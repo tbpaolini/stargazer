@@ -1,0 +1,11 @@
+{
+  "name": "stargazer",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Offline-first 3D planetarium and astronomy companion for Kindroid.",
+  "scripts": {
+    "build:catalogs": "node scripts/build_catalogs.mjs",
+    "test": "node tests/run_tests.mjs"
+  }
+}

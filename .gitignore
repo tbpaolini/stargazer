@@ -1,0 +1,14 @@
+.DS_Store
+*.log
+*.jsonl
+*.jsonl.files/
+/tmp
+tmp/
+node_modules/
+.env
+.env.*
+kin.mjs
+DESIGN.md
+AGENTS.md
+dist_pack/
+

@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>Stargazer</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app" class="app">
+    <!-- Dual-layer Sky Viewport -->
+    <canvas id="gl-canvas" class="sky-canvas"></canvas>
+    <canvas id="hud-canvas" class="sky-canvas"></canvas>
+
+    <!-- Top Floating HUD -->
+    <header class="hud-top">
+      <div class="hud-row">
+        <button id="btn-search" class="pill-btn" title="Search & Go-To">
+          <span class="icon">⌕</span><span>Search</span>
+        </button>
+        <button id="btn-location" class="pill-btn pill-grow" title="Location & Sky Conditions">
+          <span id="hud-loc-text">Loading...</span>
+        </button>
+        <button id="btn-time" class="pill-btn" title="Time Machine">
+          <span id="hud-time-text">LIVE</span>
+        </button>
+        <button id="btn-night-vision" class="icon-btn" title="Night Vision Red Mode">☾</button>
+        <button id="btn-settings" class="icon-btn" title="Settings & Layers">⚙</button>
+      </div>
+
+      <div id="hud-status-strip" class="status-strip hidden"></div>
+
+      <div id="kin-highlight-bar" class="kin-banner hidden">
+        <span id="kin-highlight-label" class="kin-banner-text"></span>
+        <div class="kin-banner-actions">
+          <button id="btn-kin-slew" class="mini-btn accent">Slew</button>
+          <button id="btn-kin-dismiss" class="mini-btn">✕</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Collapsible Time Machine Bar -->
+    <section id="time-machine" class="time-bar hidden">
+      <div class="time-row">
+        <input id="tm-datetime" type="datetime-local" class="input-dark" />
+        <button id="tm-now" class="mini-btn accent">Now</button>
+      </div>
+      <div class="time-row">
+        <input id="tm-slider" type="range" min="-720" max="720" value="0" step="5" class="slider" />
+      </div>
+      <div class="time-row time-controls">
+        <button id="tm-rev" class="mini-btn">◀◀</button>
+        <button id="tm-play" class="mini-btn accent">Play</button>
+        <button id="tm-fwd" class="mini-btn">▶▶</button>
+        <span id="tm-speed-label" class="muted-small">1×</span>
+      </div>
+    </section>
+
+    <!-- Bottom Quick Controls -->
+    <footer class="hud-bottom">
+      <div class="quick-bar">
+        <button id="btn-tier" class="pill-btn" title="Toggle Naked Eye / Amateur Equipment">
+          <span id="tier-label">Naked Eye</span>
+        </button>
+        <button id="btn-const" class="pill-btn active" title="Toggle Constellation Lines">Lines</button>
+        <button id="btn-horizon" class="pill-btn active" title="Toggle Horizon">Horizon</button>
+        <button id="btn-compass" class="pill-btn" title="Compass / Gyro AR">Compass</button>
+        <button id="btn-tonight" class="pill-btn accent" title="Tonight's Best & Observing Log">Tonight</button>
+      </div>
+    </footer>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="toast hidden"></div>
+
+    <!-- Search Modal -->
+    <aside id="search-panel" class="drawer hidden">
+      <div class="drawer-header">
+        <h2>Search &amp; Go-To</h2>
+        <button id="close-search" class="icon-btn">✕</button>
+      </div>
+      <div class="drawer-body">
+        <div class="input-group">
+          <input id="search-input" type="text" class="input-dark" placeholder="Sirius, M31, Saturn, Orion, HIP 32349..." />
+          <button id="search-clear" class="mini-btn">Clear</button>
+        </div>
+        <div id="search-results" class="list-stack"></div>
+      </div>
+    </aside>
+
+    <!-- Object Info Sheet -->
+    <aside id="info-sheet" class="sheet hidden">
+      <div class="sheet-header">
+        <div class="obj-title-wrap">
+          <span id="info-swatch" class="obj-swatch"></span>
+          <div>
+            <h2 id="info-name" class="obj-name"></h2>
+            <div id="info-codes" class="muted-small"></div>
+          </div>
+        </div>
+        <button id="close-info" class="icon-btn">✕</button>
+      </div>
+      <div class="sheet-body">
+        <div class="badge-row">
+          <span id="info-vis-badge" class="badge"></span>
+          <span id="info-type-badge" class="badge muted"></span>
+        </div>
+        <div id="info-grid" class="spec-grid"></div>
+        <p id="info-trivia" class="trivia-box"></p>
+        <div id="info-credit" class="credit-line"></div>
+        <div class="action-row">
+          <button id="btn-info-track" class="mini-btn accent">Track</button>
+          <button id="btn-info-fav" class="mini-btn">☆ Favorite</button>
+          <button id="btn-info-obs" class="mini-btn">✓ Observed</button>
+          <button id="btn-info-wiki" class="mini-btn hidden">Wikipedia ↗</button>
+          <button id="btn-info-simbad" class="mini-btn hidden">SIMBAD ↗</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Settings, Layers, Location & Pack Drawer -->
+    <aside id="settings-panel" class="drawer hidden">
+      <div class="drawer-header">
+        <h2>Sky &amp; Settings</h2>
+        <button id="close-settings" class="icon-btn">✕</button>
+      </div>
+      <div class="drawer-body">
+        <section class="card">
+          <h3>Location &amp; Presets</h3>
+          <div id="loc-current-label" class="muted-small mb-8"></div>
+          <div class="btn-row mb-8">
+            <button id="btn-gps" class="mini-btn accent">Use Device GPS</button>
+            <button id="btn-save-preset" class="mini-btn">Save Preset</button>
+          </div>
+          <div class="input-group mb-8">
+            <input id="city-search-input" type="text" class="input-dark" placeholder="Filter 125+ cities & dark-sky parks..." />
+          </div>
+          <div id="city-results" class="mini-list mb-8"></div>
+          <div class="coord-row mb-8">
+            <input id="manual-lat" type="number" step="0.01" class="input-dark" placeholder="Lat" />
+            <input id="manual-lon" type="number" step="0.01" class="input-dark" placeholder="Lon" />
+            <button id="btn-apply-coords" class="mini-btn">Set</button>
+          </div>
+          <div id="presets-list" class="mini-list"></div>
+        </section>
+
+        <section class="card">
+          <h3>Light Pollution, Weather &amp; Optics</h3>
+          <div class="control-row">
+            <label for="bortle-slider">Bortle Scale: <strong id="bortle-val">3</strong></label>
+            <input id="bortle-slider" type="range" min="1" max="9" step="1" value="3" class="slider" />
+          </div>
+          <div class="control-row">
+            <label for="mag-slider">Magnitude Filter: <strong id="mag-val">Auto</strong></label>
+            <input id="mag-slider" type="range" min="1" max="10" step="0.5" value="10" class="slider" />
+          </div>
+          <div class="control-row">
+            <label for="reticle-select">Eyepiece Reticle</label>
+            <select id="reticle-select" class="input-dark">
+              <option value="0">Off</option>
+              <option value="6.5">Binoculars (6.5°)</option>
+              <option value="1.5">Telescope Wide (1.5°)</option>
+              <option value="0.5">Telescope High (0.5°)</option>
+            </select>
+          </div>
+          <div class="toggle-grid">
+            <label class="toggle"><input id="tog-lp" type="checkbox" checked /> Light Pollution</label>
+            <label class="toggle"><input id="tog-daylight" type="checkbox" checked /> Daylight &amp; Twilight</label>
+            <label class="toggle"><input id="tog-weather" type="checkbox" /> Live Weather (Open-Meteo)</label>
+          </div>
+          <div id="weather-summary" class="muted-small mt-6"></div>
+        </section>
+
+        <section class="card">
+          <h3>Sky Layers &amp; Grids</h3>
+          <div class="toggle-grid">
+            <label class="toggle"><input id="tog-const" type="checkbox" checked /> Constellation Lines</label>
+            <label class="toggle"><input id="tog-const-lbl" type="checkbox" checked /> Constellation Labels</label>
+            <label class="toggle"><input id="tog-star-lbl" type="checkbox" checked /> Star Labels</label>
+            <label class="toggle"><input id="tog-dsos" type="checkbox" checked /> Deep-Sky Objects</label>
+            <label class="toggle"><input id="tog-mw" type="checkbox" checked /> Milky Way Band</label>
+            <label class="toggle"><input id="tog-horizon" type="checkbox" checked /> Ground Horizon</label>
+            <label class="toggle"><input id="tog-sun" type="checkbox" checked /> Show Sun</label>
+            <label class="toggle"><input id="tog-moon" type="checkbox" checked /> Show Moon</label>
+            <label class="toggle"><input id="tog-planets" type="checkbox" checked /> Show Planets</label>
+            <label class="toggle"><input id="tog-altaz" type="checkbox" /> Alt / Az Grid</label>
+            <label class="toggle"><input id="tog-eq" type="checkbox" /> Equatorial RA / Dec Grid</label>
+            <label class="toggle"><input id="tog-ecliptic" type="checkbox" /> Ecliptic &amp; Galactic Lines</label>
+          </div>
+        </section>
+
+        <section class="card">
+          <h3>Amateur Astronomy Pack (Offline)</h3>
+          <div id="pack-status-text" class="muted-small mb-8"></div>
+          <div class="input-group mb-8">
+            <input id="pack-url-input" type="text" class="input-dark" placeholder="Pinned GitHub raw base URL (optional override)" />
+          </div>
+          <div class="btn-row">
+            <button id="btn-download-pack" class="mini-btn accent">Download &amp; Verify Pack</button>
+            <button id="btn-remove-pack" class="mini-btn hidden">Remove Pack</button>
+          </div>
+        </section>
+      </div>
+    </aside>
+
+    <!-- Tonight's Best & Observing Log Drawer -->
+    <aside id="tonight-panel" class="drawer hidden">
+      <div class="drawer-header">
+        <h2>Observing Guide</h2>
+        <button id="close-tonight" class="icon-btn">✕</button>
+      </div>
+      <div class="tab-bar">
+        <button id="tab-tonight" class="tab-btn active">Tonight's Best</button>
+        <button id="tab-log" class="tab-btn">My Log</button>
+      </div>
+      <div class="drawer-body">
+        <div id="tonight-content" class="list-stack"></div>
+        <div id="log-content" class="list-stack hidden"></div>
+      </div>
+    </aside>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

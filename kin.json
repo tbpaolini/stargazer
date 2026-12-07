@@ -1,0 +1,134 @@
+{
+  "kin": 1,
+  "name": "Stargazer",
+  "purpose": "Offline-first 3D interactive star map and astronomy companion for exploring visible stars, planets, deep-sky objects, and sky events with your Kin.",
+  "run": {
+    "entry": "node backend/main.js",
+    "timeout": "5m"
+  },
+  "screens": [
+    {
+      "slot": "panel",
+      "entry": "screen/index.html",
+      "title": "Stargazer"
+    }
+  ],
+  "grants": [
+    "net:api.open-meteo.com",
+    "net:raw.githubusercontent.com"
+  ],
+  "actions": [
+    {
+      "name": "sky_report",
+      "description": "Use when the user asks what stars, planets, constellations, or deep-sky objects are visible right now or at a specific date, time, or location.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "datetime": {
+            "type": "string",
+            "description": "Optional ISO 8601 date/time (defaults to current time)."
+          },
+          "location": {
+            "type": "string",
+            "description": "Optional city or preset name to observe from."
+          },
+          "lat": {
+            "type": "number",
+            "description": "Optional latitude in decimal degrees (-90 to 90)."
+          },
+          "lon": {
+            "type": "number",
+            "description": "Optional longitude in decimal degrees (-180 to 180)."
+          },
+          "equipment": {
+            "type": "string",
+            "enum": ["naked_eye", "amateur"],
+            "description": "Equipment tier: naked_eye or amateur."
+          },
+          "bortle": {
+            "type": "number",
+            "description": "Optional Bortle light-pollution class (1 to 9)."
+          }
+        }
+      },
+      "by": ["kin"],
+      "reply": true
+    },
+    {
+      "name": "lookup_object",
+      "description": "Use when the user asks about a specific star, planet, Sun, Moon, constellation, or deep-sky object (by name or catalog code) or wants it highlighted on the star map.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Object name or catalog code (e.g. Betelgeuse, Sirius, M31, NGC 7000, HIP 32349, Saturn, Orion)."
+          },
+          "datetime": {
+            "type": "string",
+            "description": "Optional ISO 8601 date/time to check visibility for (defaults to now)."
+          },
+          "location": {
+            "type": "string",
+            "description": "Optional city or preset name."
+          },
+          "lat": {
+            "type": "number",
+            "description": "Optional latitude in decimal degrees."
+          },
+          "lon": {
+            "type": "number",
+            "description": "Optional longitude in decimal degrees."
+          },
+          "highlight": {
+            "type": "boolean",
+            "description": "Set true to pin and highlight this object on the user's Stargazer screen."
+          }
+        },
+        "required": ["query"]
+      },
+      "by": ["kin"],
+      "reply": true
+    },
+    {
+      "name": "sky_events",
+      "description": "Use when the user asks about upcoming astronomical events (moon phases, meteor showers, planetary highlights, solstices/equinoxes) or the best time to view an object.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "days": {
+            "type": "number",
+            "description": "How many days ahead to scan for events (default 30, max 180)."
+          },
+          "target": {
+            "type": "string",
+            "description": "Optional star, planet, or DSO name to find its best upcoming observing window."
+          },
+          "datetime": {
+            "type": "string",
+            "description": "Optional ISO 8601 start date/time (defaults to now)."
+          },
+          "location": {
+            "type": "string",
+            "description": "Optional city or preset name."
+          }
+        }
+      },
+      "by": ["kin"],
+      "reply": true
+    },
+    {
+      "name": "process_queue",
+      "description": "Wake the single-runner orchestrator to process Screen background jobs such as downloading the Amateur Astronomy Pack or refreshing weather.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "by": ["user"]
+    }
+  ]
+}

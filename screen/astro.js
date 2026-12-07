@@ -1,0 +1,822 @@
+/**
+ * Stargazer Pure-JS Astronomy Engine (shared by Screen & Backend).
+ * Implements Meeus / VSOP87-lite & ELP2000-lite positional astronomy,
+ * rise/transit/set, twilight, lunar phase & bright-limb orientation,
+ * Ballesteros B-V temperature/color, Bortle NELM visibility, and sky events.
+ */
+
+const DEG = Math.PI / 180;
+const RAD = 180 / Math.PI;
+
+export function normDeg(d) {
+  return ((d % 360) + 360) % 360;
+}
+
+export function normHours(h) {
+  return ((h % 24) + 24) % 24;
+}
+
+export function julianDate(date = new Date()) {
+  return date.getTime() / 86400000 + 2440587.5;
+}
+
+export function dateFromJd(jd) {
+  return new Date((jd - 2440587.5) * 86400000);
+}
+
+/** Greenwich Mean Sidereal Time in hours [0, 24). */
+export function gmst(jd) {
+  const T = (jd - 2451545.0) / 36525.0;
+  const deg =
+    280.46061837 +
+    360.98564736629 * (jd - 2451545.0) +
+    0.000387933 * T * T -
+    (T * T * T) / 38710000.0;
+  return normDeg(deg) / 15.0;
+}
+
+/** Local Mean Sidereal Time in hours [0, 24). */
+export function lmst(jd, lonDeg) {
+  return normHours(gmst(jd) + lonDeg / 15.0);
+}
+
+const COMPASS_POINTS = [
+  "N", "NNE", "NE", "ENE",
+  "E", "ESE", "SE", "SSE",
+  "S", "SSW", "SW", "WSW",
+  "W", "WNW", "NW", "NNW"
+];
+
+export function compassLabel(azDeg) {
+  const idx = Math.round(normDeg(azDeg) / 22.5) % 16;
+  return COMPASS_POINTS[idx];
+}
+
+/** Bennett's atmospheric refraction in degrees (valid down to ~ -1°). */
+export function refractionDeg(trueAltDeg) {
+  if (trueAltDeg < -1.5) return 0;
+  const h = Math.max(-1.0, trueAltDeg);
+  const arcmin = 1.02 / Math.tan((h + 10.3 / (h + 5.11)) * DEG);
+  return Math.max(0, arcmin / 60.0);
+}
+
+/**
+ * Convert Equatorial (RA hours, Dec deg) -> Horizontal (Alt deg, Az deg).
+ * Azimuth is measured clockwise from North (0°=N, 90°=E, 180°=S, 270°=W).
+ */
+export function equatorialToHorizontal(raHours, decDeg, latDeg, lonDeg, date = new Date(), applyRefraction = true) {
+  const jd = julianDate(date);
+  const lst = lmst(jd, lonDeg);
+  const haDeg = normDeg((lst - raHours) * 15.0);
+  const ha = haDeg * DEG;
+  const dec = decDeg * DEG;
+  const lat = latDeg * DEG;
+
+  const sinAlt = Math.sin(dec) * Math.sin(lat) + Math.cos(dec) * Math.cos(lat) * Math.cos(ha);
+  const trueAlt = Math.asin(Math.max(-1, Math.min(1, sinAlt))) * RAD;
+
+  const y = -Math.sin(ha) * Math.cos(dec);
+  const x = Math.sin(dec) * Math.cos(lat) - Math.cos(dec) * Math.sin(lat) * Math.cos(ha);
+  const az = normDeg(Math.atan2(y, x) * RAD);
+
+  const alt = applyRefraction ? trueAlt + refractionDeg(trueAlt) : trueAlt;
+  return { alt, trueAlt, az, compass: compassLabel(az), haHours: haDeg / 15.0 };
+}
+
+/** Convert Horizontal (Alt deg, Az deg) -> Equatorial (RA hours, Dec deg). */
+export function horizontalToEquatorial(altDeg, azDeg, latDeg, lonDeg, date = new Date()) {
+  const jd = julianDate(date);
+  const lst = lmst(jd, lonDeg);
+  const alt = altDeg * DEG;
+  const az = azDeg * DEG;
+  const lat = latDeg * DEG;
+
+  const sinDec = Math.sin(alt) * Math.sin(lat) + Math.cos(alt) * Math.cos(lat) * Math.cos(az);
+  const dec = Math.asin(Math.max(-1, Math.min(1, sinDec))) * RAD;
+
+  const y = -Math.sin(az) * Math.cos(alt);
+  const x = Math.sin(alt) * Math.cos(lat) - Math.cos(alt) * Math.sin(lat) * Math.cos(az);
+  const haDeg = normDeg(Math.atan2(y, x) * RAD);
+  const ra = normHours(lst - haDeg / 15.0);
+  return { ra, dec };
+}
+
+export function obliquityRad(T) {
+  const epsDeg = 23.439291 - 0.0130042 * T - 1.64e-7 * T * T;
+  return epsDeg * DEG;
+}
+
+export function eclipticToEquatorial(lonDeg, latDeg, T) {
+  const lon = lonDeg * DEG;
+  const lat = latDeg * DEG;
+  const eps = obliquityRad(T);
+
+  const sinDec = Math.sin(lat) * Math.cos(eps) + Math.cos(lat) * Math.sin(eps) * Math.sin(lon);
+  const dec = Math.asin(Math.max(-1, Math.min(1, sinDec))) * RAD;
+
+  const y = Math.sin(lon) * Math.cos(eps) - Math.tan(lat) * Math.sin(eps);
+  const x = Math.cos(lon);
+  const ra = normDeg(Math.atan2(y, x) * RAD) / 15.0;
+  return { ra, dec };
+}
+
+/** Galactic (l, b deg) -> J2000 Equatorial (RA hours, Dec deg). */
+export function galacticToEquatorial(lDeg, bDeg) {
+  const l = lDeg * DEG;
+  const b = bDeg * DEG;
+  const decNGP = 27.12825 * DEG;
+  const raNGP = 192.85948 * DEG;
+  const lNCP = 122.93192 * DEG;
+
+  const sinDec = Math.sin(b) * Math.sin(decNGP) + Math.cos(b) * Math.cos(decNGP) * Math.cos(lNCP - l);
+  const dec = Math.asin(Math.max(-1, Math.min(1, sinDec))) * RAD;
+
+  const y = Math.cos(b) * Math.sin(lNCP - l);
+  const x = Math.sin(b) * Math.cos(decNGP) - Math.cos(b) * Math.sin(decNGP) * Math.cos(lNCP - l);
+  const ra = normDeg((Math.atan2(y, x) + raNGP) * RAD) / 15.0;
+  return { ra, dec };
+}
+
+/** Sun apparent position (Meeus Ch. 25, ~0.01° accuracy). */
+export function sunPosition(date = new Date()) {
+  const jd = julianDate(date);
+  const T = (jd - 2451545.0) / 36525.0;
+
+  const L0 = normDeg(280.46646 + 36000.76983 * T + 0.0003032 * T * T);
+  const M = normDeg(357.52911 + 35999.05029 * T - 0.0001537 * T * T);
+  const e = 0.016708634 - 0.000042037 * T - 0.0000001267 * T * T;
+
+  const Mrad = M * DEG;
+  const C =
+    (1.914602 - 0.004817 * T - 0.000014 * T * T) * Math.sin(Mrad) +
+    (0.019993 - 0.000101 * T) * Math.sin(2 * Mrad) +
+    0.000289 * Math.sin(3 * Mrad);
+
+  const trueLon = L0 + C;
+  const nu = (M + C) * DEG;
+  const distAU = (1.000001018 * (1 - e * e)) / (1 + e * Math.cos(nu));
+
+  const omega = (125.04 - 1934.136 * T) * DEG;
+  const appLon = trueLon - 0.00569 - 0.00478 * Math.sin(omega);
+  const eps = obliquityRad(T) + 0.00256 * DEG * Math.cos(omega);
+
+  const appLonRad = appLon * DEG;
+  const ra = normDeg(Math.atan2(Math.cos(eps) * Math.sin(appLonRad), Math.cos(appLonRad)) * RAD) / 15.0;
+  const dec = Math.asin(Math.sin(eps) * Math.sin(appLonRad)) * RAD;
+  const angDiamArcsec = (1919.26 / distAU);
+
+  return {
+    id: "Sun",
+    name: "Sun",
+    type: "Star (G2V)",
+    ra,
+    dec,
+    eclLon: normDeg(appLon),
+    distAU,
+    mag: -26.74,
+    angDiamArcsec,
+    color: "#fff3c4",
+    tempK: 5778,
+    credit: "Meeus Solar Ephemeris"
+  };
+}
+
+/** Moon position, phase, illumination, and bright-limb angle (Meeus Ch. 47 & 48). */
+export function moonPosition(date = new Date()) {
+  const jd = julianDate(date);
+  const T = (jd - 2451545.0) / 36525.0;
+  const T2 = T * T;
+  const T3 = T2 * T;
+  const T4 = T3 * T;
+
+  const Lp = normDeg(218.3164477 + 481267.88123421 * T - 0.0015786 * T2 + T3 / 538841 - T4 / 65194000);
+  const D = normDeg(297.8501921 + 445267.1114034 * T - 0.0018819 * T2 + T3 / 545868 - T4 / 113065000);
+  const M = normDeg(357.5291092 + 35999.0502909 * T - 0.0001536 * T2 + T3 / 24490000);
+  const Mp = normDeg(134.9633964 + 477198.8675055 * T + 0.0087414 * T2 + T3 / 69699 - T4 / 14712000);
+  const F = normDeg(93.2720950 + 483202.0175233 * T - 0.0036539 * T2 - T3 / 3526000 + T4 / 863310000);
+
+  const Dr = D * DEG, Mr = M * DEG, Mpr = Mp * DEG, Fr = F * DEG;
+  const E = 1 - 0.002516 * T - 0.0000074 * T2;
+
+  // Major periodic terms for ecliptic longitude (units 0.000001 deg)
+  const sumL =
+    6288774 * Math.sin(Mpr) +
+    1274027 * Math.sin(2 * Dr - Mpr) +
+    658314 * Math.sin(2 * Dr) +
+    213618 * Math.sin(2 * Mpr) -
+    185116 * E * Math.sin(Mr) -
+    114332 * Math.sin(2 * Fr) +
+    58793 * Math.sin(2 * Dr - 2 * Mpr) +
+    57066 * E * Math.sin(2 * Dr - Mr - Mpr) +
+    53322 * Math.sin(2 * Dr + Mpr) +
+    45758 * E * Math.sin(2 * Dr - Mr) -
+    40923 * E * Math.sin(Mr - Mpr) -
+    34720 * Math.sin(Dr) -
+    30383 * E * Math.sin(Mr + Mpr) +
+    15327 * Math.sin(2 * Dr - 2 * Fr) -
+    12528 * Math.sin(Mpr + 2 * Fr) +
+    10980 * Math.sin(Mpr - 2 * Fr) +
+    10675 * Math.sin(4 * Dr - Mpr) +
+    10034 * Math.sin(3 * Mpr) +
+    8548 * Math.sin(4 * Dr - 2 * Mpr);
+
+  // Major periodic terms for ecliptic latitude
+  const sumB =
+    5128122 * Math.sin(Fr) +
+    280602 * Math.sin(Mpr + Fr) +
+    277693 * Math.sin(Mpr - Fr) +
+    173237 * Math.sin(2 * Dr - Fr) +
+    55413 * Math.sin(2 * Dr - Mpr + Fr) +
+    46271 * Math.sin(2 * Dr - Mpr - Fr) +
+    32573 * Math.sin(2 * Dr + Fr) +
+    17198 * Math.sin(2 * Mpr + Fr) +
+    9266 * Math.sin(2 * Dr + Mpr - Fr) +
+    8822 * Math.sin(2 * Mpr - Fr);
+
+  // Major periodic terms for distance (units 0.001 km)
+  const sumR =
+    -20905355 * Math.cos(Mpr) -
+    3699111 * Math.cos(2 * Dr - Mpr) -
+    2955968 * Math.cos(2 * Dr) -
+    569925 * Math.cos(2 * Mpr) +
+    48888 * E * Math.cos(Mr) -
+    3149 * Math.cos(2 * Fr) +
+    246158 * Math.cos(2 * Dr - 2 * Mpr) -
+    152138 * E * Math.cos(2 * Dr - Mr - Mpr);
+
+  const eclLon = normDeg(Lp + sumL / 1e6);
+  const eclLat = sumB / 1e6;
+  const distKm = 385000.56 + sumR / 1000;
+
+  const { ra, dec } = eclipticToEquatorial(eclLon, eclLat, T);
+  const sun = sunPosition(date);
+
+  const cosPsi =
+    Math.sin(sun.dec * DEG) * Math.sin(dec * DEG) +
+    Math.cos(sun.dec * DEG) * Math.cos(dec * DEG) * Math.cos((sun.ra - ra) * 15 * DEG);
+  const psi = Math.acos(Math.max(-1, Math.min(1, cosPsi)));
+  const phaseAngleDeg = Math.atan2(
+    sun.distAU * 149597870.7 * Math.sin(psi),
+    distKm - sun.distAU * 149597870.7 * Math.cos(psi)
+  ) * RAD;
+
+  const illumination = (1 + Math.cos(phaseAngleDeg * DEG)) / 2;
+  const elongLon = normDeg(eclLon - sun.eclLon);
+  const ageDays = (elongLon / 360) * 29.530588853;
+
+  // Position angle of the Moon's bright limb (Meeus Eq. 48.5)
+  const dRa = (sun.ra - ra) * 15 * DEG;
+  const chiY = Math.cos(sun.dec * DEG) * Math.sin(dRa);
+  const chiX =
+    Math.sin(sun.dec * DEG) * Math.cos(dec * DEG) -
+    Math.cos(sun.dec * DEG) * Math.sin(dec * DEG) * Math.cos(dRa);
+  const brightLimbAngle = normDeg(Math.atan2(chiY, chiX) * RAD);
+
+  let phaseName = "New Moon";
+  if (ageDays < 1.845) phaseName = "New Moon";
+  else if (ageDays < 5.537) phaseName = "Waxing Crescent";
+  else if (ageDays < 9.228) phaseName = "First Quarter";
+  else if (ageDays < 12.92) phaseName = "Waxing Gibbous";
+  else if (ageDays < 16.61) phaseName = "Full Moon";
+  else if (ageDays < 20.30) phaseName = "Waning Gibbous";
+  else if (ageDays < 23.99) phaseName = "Last Quarter";
+  else if (ageDays < 27.68) phaseName = "Waning Crescent";
+
+  // Approximate visual magnitude from phase angle
+  const pAbs = Math.abs(phaseAngleDeg);
+  const mag = -12.73 + 0.026 * pAbs + 4e-9 * Math.pow(pAbs, 4);
+  const angDiamArcsec = 2 * Math.asin(1737.4 / distKm) * RAD * 3600;
+
+  return {
+    id: "Moon",
+    name: "Moon",
+    type: "Natural Satellite",
+    ra,
+    dec,
+    eclLon,
+    distKm,
+    distAU: distKm / 149597870.7,
+    phaseAngle: phaseAngleDeg,
+    elongLon,
+    illumination,
+    ageDays,
+    phaseName,
+    brightLimbAngle,
+    mag,
+    angDiamArcsec,
+    color: "#e6e8ec",
+    credit: "Meeus Lunar Ephemeris (ELP2000-lite)"
+  };
+}
+
+/**
+ * Standish / Meeus J2000 Orbital Elements (1800-2050) for Mercury–Pluto.
+ * [a0, aDot, e0, eDot, i0, iDot, L0, LDot, wBar0, wBarDot, O0, ODot]
+ */
+const PLANET_ELEMENTS = {
+  Mercury: {
+    el: [0.38709927, 0.00000037, 0.20563593, 0.00001906, 7.00497902, -0.00594749, 252.25032350, 149472.67411175, 77.45779628, 0.16047689, 48.33076593, -0.12534081],
+    angDiam1AU: 6.72, color: "#c9c4bb", tempK: 440,
+    magFn: (r, d, p) => -0.613 + 5 * Math.log10(r * d) + 0.06328 * p - 0.0016336 * p * p + 3.3644e-5 * Math.pow(p, 3)
+  },
+  Venus: {
+    el: [0.72333566, 0.00000390, 0.00677672, -0.00004107, 3.39467605, -0.00078890, 181.97909950, 58517.81538729, 131.60246718, 0.00268329, 76.67984255, -0.27769418],
+    angDiam1AU: 16.68, color: "#fff2cc", tempK: 737,
+    magFn: (r, d, p) => -4.384 + 5 * Math.log10(r * d) - 0.001044 * p + 0.0003687 * p * p - 2.814e-6 * Math.pow(p, 3)
+  },
+  Mars: {
+    el: [1.52371034, 0.00001847, 0.09339410, 0.00007882, 1.84969142, -0.00813131, -4.55343205, 19140.30268499, -23.94362959, 0.44441088, 49.55953891, -0.29257343],
+    angDiam1AU: 9.36, color: "#ff8c61", tempK: 210,
+    magFn: (r, d, p) => -1.601 + 5 * Math.log10(r * d) + 0.02267 * p
+  },
+  Jupiter: {
+    el: [5.20288700, -0.00011607, 0.04838624, -0.00013253, 1.30439695, -0.00183714, 34.39644051, 3034.74612775, 14.72847983, 0.21252668, 100.47390909, 0.20469106],
+    extra: [-0.00012452, 0.06064060, -0.35635438, 38.35125000],
+    angDiam1AU: 196.74, color: "#f6dbb3", tempK: 165,
+    magFn: (r, d, p) => -9.395 + 5 * Math.log10(r * d) + 0.005 * p
+  },
+  Saturn: {
+    el: [9.53667594, -0.00125060, 0.05386179, -0.00050991, 2.48599187, 0.00193609, 49.95424423, 1222.49362201, 92.59887831, -0.41897216, 113.66242448, -0.28867794],
+    extra: [0.00025899, -0.13434469, 0.87320147, 38.35125000],
+    angDiam1AU: 165.6, color: "#edd79c", tempK: 134,
+    magFn: (r, d, p) => -8.914 + 5 * Math.log10(r * d) + 0.044 * p
+  },
+  Uranus: {
+    el: [19.18916464, -0.00196176, 0.04725744, -0.00004397, 0.77263783, -0.00242939, 313.23810451, 428.48202785, 170.95427630, 0.40805281, 74.01692503, 0.04240589],
+    extra: [0.00058331, -0.97731848, 0.17689245, 7.67025000],
+    angDiam1AU: 70.04, color: "#9ee8f0", tempK: 76,
+    magFn: (r, d, p) => -7.110 + 5 * Math.log10(r * d) + 0.001 * p
+  },
+  Neptune: {
+    el: [30.06992276, 0.00026291, 0.00859048, 0.00005105, 1.77004347, 0.00035372, -55.12002969, 218.45945325, 44.96476227, -0.32241464, 131.78422574, -0.00508664],
+    extra: [-0.00041348, 0.68346318, -0.10162547, 7.67025000],
+    angDiam1AU: 67.8, color: "#699dff", tempK: 72,
+    magFn: (r, d, p) => -7.00 + 5 * Math.log10(r * d)
+  },
+  Pluto: {
+    el: [39.48211675, -0.00031596, 0.24882730, 0.00005170, 17.14001206, 0.00004818, 238.92903833, 145.20780515, 224.06891629, -0.04062942, 110.30393684, -0.01183482],
+    extra: [-0.01262724, 0, 0, 0],
+    angDiam1AU: 3.2, color: "#d6c5b3", tempK: 44,
+    magFn: (r, d, p) => -1.0 + 5 * Math.log10(r * d) + 0.041 * p
+  }
+};
+
+const EARTH_EL = [1.00000261, 0.00000562, 0.01671123, -0.00004392, -0.00001531, -0.01294668, 100.46457166, 35999.37244981, 102.93768193, 0.32327364, 0, 0];
+
+function solveKepler(Mdeg, e) {
+  const M = normDeg(Mdeg) * DEG;
+  let E = M + e * Math.sin(M);
+  for (let i = 0; i < 6; i++) {
+    const dE = (M - (E - e * Math.sin(E))) / (1 - e * Math.cos(E));
+    E += dE;
+    if (Math.abs(dE) < 1e-8) break;
+  }
+  return E;
+}
+
+function helioEclipticXYZ(el, T, extra = null) {
+  const a = el[0] + el[1] * T;
+  const e = el[2] + el[3] * T;
+  const I = (el[4] + el[5] * T) * DEG;
+  const L = el[6] + el[7] * T;
+  const wBar = el[8] + el[9] * T;
+  const O = (el[10] + el[11] * T) * DEG;
+  const w = (wBar - (el[10] + el[11] * T)) * DEG;
+
+  let M = L - wBar;
+  if (extra) {
+    const [b, c, s, f] = extra;
+    M += b * T * T + c * Math.cos(f * T * DEG) + s * Math.sin(f * T * DEG);
+  }
+  const E = solveKepler(M, e);
+  const xp = a * (Math.cos(E) - e);
+  const yp = a * Math.sqrt(1 - e * e) * Math.sin(E);
+
+  const cosO = Math.cos(O), sinO = Math.sin(O);
+  const cosw = Math.cos(w), sinw = Math.sin(w);
+  const cosI = Math.cos(I), sinI = Math.sin(I);
+
+  const x = (cosO * cosw - sinO * sinw * cosI) * xp + (-cosO * sinw - sinO * cosw * cosI) * yp;
+  const y = (sinO * cosw + cosO * sinw * cosI) * xp + (-sinO * sinw + cosO * cosw * cosI) * yp;
+  const z = (sinw * sinI) * xp + (cosw * sinI) * yp;
+  const r = Math.hypot(x, y, z);
+  return { x, y, z, r };
+}
+
+/** Positions, magnitudes, distances, and elongations of Mercury–Pluto. */
+export function planetPositions(date = new Date()) {
+  const jd = julianDate(date);
+  const T = (jd - 2451545.0) / 36525.0;
+  const earth = helioEclipticXYZ(EARTH_EL, T);
+  const eps = obliquityRad(T);
+  const sun = sunPosition(date);
+
+  const results = [];
+  for (const [name, def] of Object.entries(PLANET_ELEMENTS)) {
+    const p = helioEclipticXYZ(def.el, T, def.extra || null);
+    const dx = p.x - earth.x;
+    const dy = p.y - earth.y;
+    const dz = p.z - earth.z;
+    const d = Math.hypot(dx, dy, dz);
+
+    // Ecliptic to J2000 equatorial rectangular
+    const xe = dx;
+    const ye = dy * Math.cos(eps) - dz * Math.sin(eps);
+    const ze = dy * Math.sin(eps) + dz * Math.cos(eps);
+
+    const ra = normDeg(Math.atan2(ye, xe) * RAD) / 15.0;
+    const dec = Math.asin(Math.max(-1, Math.min(1, ze / d))) * RAD;
+
+    const cosPhase = Math.max(-1, Math.min(1, (p.r * p.r + d * d - earth.r * earth.r) / (2 * p.r * d)));
+    const phaseDeg = Math.acos(cosPhase) * RAD;
+    const mag = Number(def.magFn(p.r, d, phaseDeg).toFixed(2));
+    const angDiamArcsec = Number((def.angDiam1AU / d).toFixed(2));
+
+    const eclLon = normDeg(Math.atan2(dy, dx) * RAD);
+    const cosElong =
+      Math.sin(sun.dec * DEG) * Math.sin(dec * DEG) +
+      Math.cos(sun.dec * DEG) * Math.cos(dec * DEG) * Math.cos((sun.ra - ra) * 15 * DEG);
+    const elongationDeg = Number((Math.acos(Math.max(-1, Math.min(1, cosElong))) * RAD).toFixed(1));
+
+    results.push({
+      id: name,
+      name,
+      type: name === "Pluto" ? "Dwarf Planet" : "Planet",
+      ra,
+      dec,
+      eclLon,
+      helioAU: Number(p.r.toFixed(4)),
+      distAU: Number(d.toFixed(4)),
+      mag,
+      angDiamArcsec,
+      elongationDeg,
+      phaseDeg: Number(phaseDeg.toFixed(1)),
+      color: def.color,
+      tempK: def.tempK,
+      credit: "JPL/Standish Planetary Ephemeris"
+    });
+  }
+  return results;
+}
+
+/**
+ * Compute rise, transit, and set UTC Date objects for the UTC day of `date`
+ * (or local solar day centered near `date`), using Meeus Ch. 15.
+ */
+export function riseTransitSet(raHours, decDeg, latDeg, lonDeg, date = new Date(), altThresholdDeg = -0.5667) {
+  const latRad = latDeg * DEG;
+  const decRad = decDeg * DEG;
+  const h0Rad = altThresholdDeg * DEG;
+
+  const cosH0 = (Math.sin(h0Rad) - Math.sin(latRad) * Math.sin(decRad)) / (Math.cos(latRad) * Math.cos(decRad));
+
+  // Local midnight approximation based on longitude
+  const approxTzHours = Math.round(lonDeg / 15);
+  const localRef = new Date(date.getTime() + approxTzHours * 3600000);
+  const dayStartUtcMs = Date.UTC(
+    localRef.getUTCFullYear(),
+    localRef.getUTCMonth(),
+    localRef.getUTCDate(),
+    0, 0, 0
+  ) - approxTzHours * 3600000;
+
+  const jd0 = julianDate(new Date(dayStartUtcMs));
+  const gmst0 = gmst(jd0) * 15.0; // degrees
+
+  let m0 = (raHours * 15.0 - lonDeg - gmst0) / 360.0;
+  m0 = ((m0 % 1) + 1) % 1;
+  const transit = new Date(dayStartUtcMs + m0 * 86400000);
+
+  if (cosH0 < -1) {
+    return { rise: null, transit, set: null, circumpolar: true, neverRises: false };
+  }
+  if (cosH0 > 1) {
+    return { rise: null, transit: null, set: null, circumpolar: false, neverRises: true };
+  }
+
+  const H0deg = Math.acos(cosH0) * RAD;
+  const mRise = ((m0 - H0deg / 360.0) % 1 + 1) % 1;
+  const mSet = ((m0 + H0deg / 360.0) % 1 + 1) % 1;
+
+  return {
+    rise: new Date(dayStartUtcMs + mRise * 86400000),
+    transit,
+    set: new Date(dayStartUtcMs + mSet * 86400000),
+    circumpolar: false,
+    neverRises: false
+  };
+}
+
+/** Sun rise/set & twilight times for a given date and observer coordinates. */
+export function sunTimes(date, latDeg, lonDeg) {
+  const sun = sunPosition(date);
+  const std = riseTransitSet(sun.ra, sun.dec, latDeg, lonDeg, date, -0.833);
+  const civil = riseTransitSet(sun.ra, sun.dec, latDeg, lonDeg, date, -6);
+  const nautical = riseTransitSet(sun.ra, sun.dec, latDeg, lonDeg, date, -12);
+  const astro = riseTransitSet(sun.ra, sun.dec, latDeg, lonDeg, date, -18);
+  return {
+    sunrise: std.rise,
+    solarNoon: std.transit,
+    sunset: std.set,
+    civilDawn: civil.rise,
+    civilDusk: civil.set,
+    nauticalDawn: nautical.rise,
+    nauticalDusk: nautical.set,
+    astroDawn: astro.rise,
+    astroDusk: astro.set,
+    polarDay: std.circumpolar,
+    polarNight: std.neverRises
+  };
+}
+
+/** Ballesteros' formula: B-V color index -> effective temperature (Kelvin). */
+export function bvToKelvin(bv) {
+  const x = Number.isFinite(bv) ? Math.max(-0.4, Math.min(2.2, bv)) : 0.65;
+  return Math.round(4600 * (1 / (0.92 * x + 1.7) + 1 / (0.92 * x + 0.62)));
+}
+
+/** Perceived star color RGB, hex, and label from B-V index. */
+export function bvToRgb(bv) {
+  const x = Number.isFinite(bv) ? Math.max(-0.4, Math.min(2.0, bv)) : 0.65;
+  let r, g, b;
+  // Piecewise Planckian locus approximation tuned for natural stargazing display
+  if (x < 0.0) {
+    const t = (x + 0.4) / 0.4;
+    r = 155 + t * 47;
+    g = 185 + t * 35;
+    b = 255;
+  } else if (x < 0.4) {
+    const t = x / 0.4;
+    r = 202 + t * 48;
+    g = 220 + t * 30;
+    b = 255 - t * 10;
+  } else if (x < 0.8) {
+    const t = (x - 0.4) / 0.4;
+    r = 250 + t * 5;
+    g = 250 - t * 18;
+    b = 245 - t * 55;
+  } else if (x < 1.3) {
+    const t = (x - 0.8) / 0.5;
+    r = 255;
+    g = 232 - t * 48;
+    b = 190 - t * 85;
+  } else {
+    const t = (x - 1.3) / 0.7;
+    r = 255;
+    g = 184 - t * 64;
+    b = 105 - t * 50;
+  }
+  const ri = Math.round(Math.max(0, Math.min(255, r)));
+  const gi = Math.round(Math.max(0, Math.min(255, g)));
+  const bi = Math.round(Math.max(0, Math.min(255, b)));
+  const hex = `#${ri.toString(16).padStart(2, "0")}${gi.toString(16).padStart(2, "0")}${bi.toString(16).padStart(2, "0")}`;
+
+  let label = "White";
+  if (x < -0.15) label = "Blue";
+  else if (x < 0.15) label = "Blue-White";
+  else if (x < 0.45) label = "Yellow-White";
+  else if (x < 0.85) label = "Yellow";
+  else if (x < 1.35) label = "Orange";
+  else label = "Orange-Red";
+
+  return { r: ri, g: gi, b: bi, hex, label };
+}
+
+/** Approximate Bortle Class (1-9) -> Zenith Naked-Eye Limiting Magnitude (NELM). */
+export const BORTLE_NELM = {
+  1: 7.6,
+  2: 7.1,
+  3: 6.6,
+  4: 6.2,
+  5: 5.7,
+  6: 5.2,
+  7: 4.7,
+  8: 4.2,
+  9: 3.7
+};
+
+/**
+ * Compute effective limiting magnitude & atmospheric sky factors.
+ */
+export function effectiveLimitingMag({
+  bortle = 4,
+  sunAlt = -30,
+  moonAlt = -30,
+  moonIllum = 0,
+  cloudCoverPct = 0,
+  equipmentMode = "naked_eye",
+  useLightPollution = true,
+  useDaylight = true,
+  useWeather = false,
+  manualMagLimit = null
+} = {}) {
+  const clampedBortle = Math.max(1, Math.min(9, Math.round(bortle || 4)));
+  const bortleNelm = useLightPollution ? (BORTLE_NELM[clampedBortle] ?? 6.2) : 7.6;
+
+  // Equipment bonus: amateur binoculars/small telescope pushes ~3.0 mag deeper
+  const equipBonus = equipmentMode === "amateur" ? 3.2 : 0.0;
+  let nelm = bortleNelm + equipBonus;
+
+  // Daylight / twilight attenuation
+  let daylightFactor = 0; // 0 = astro night, 1 = full sun
+  let daylightLoss = 0;
+  if (useDaylight && sunAlt > -18) {
+    if (sunAlt >= 5) {
+      daylightFactor = 1.0;
+      daylightLoss = 11.5;
+    } else if (sunAlt >= -6) {
+      const t = (sunAlt + 6) / 11;
+      daylightFactor = 0.45 + 0.55 * t;
+      daylightLoss = 4.5 + 7.0 * t;
+    } else if (sunAlt >= -12) {
+      const t = (sunAlt + 12) / 6;
+      daylightFactor = 0.12 + 0.33 * t;
+      daylightLoss = 1.6 + 2.9 * t;
+    } else {
+      const t = (sunAlt + 18) / 6;
+      daylightFactor = 0.12 * t;
+      daylightLoss = 1.6 * t;
+    }
+    nelm -= daylightLoss;
+  }
+
+  // Lunar glare (up to ~1.5 mag washout near Full Moon high in sky)
+  let moonlightLoss = 0;
+  if (moonAlt > 0 && moonIllum > 0.1) {
+    const altFactor = Math.sin(Math.min(90, moonAlt) * DEG);
+    moonlightLoss = 1.45 * Math.pow(moonIllum, 1.4) * altFactor;
+    nelm -= moonlightLoss;
+  }
+
+  // Cloud attenuation when weather is active
+  let cloudLoss = 0;
+  let cloudFactor = 0;
+  if (useWeather && Number.isFinite(cloudCoverPct) && cloudCoverPct > 0) {
+    cloudFactor = Math.max(0, Math.min(1, cloudCoverPct / 100));
+    cloudLoss = cloudFactor * 6.5;
+    nelm -= cloudLoss;
+  }
+
+  if (Number.isFinite(manualMagLimit)) {
+    nelm = manualMagLimit;
+  }
+
+  return {
+    nelm: Number(nelm.toFixed(2)),
+    bortleNelm,
+    daylightFactor: Number(daylightFactor.toFixed(3)),
+    daylightLoss: Number(daylightLoss.toFixed(2)),
+    moonlightLoss: Number(moonlightLoss.toFixed(2)),
+    cloudFactor: Number(cloudFactor.toFixed(3)),
+    cloudLoss: Number(cloudLoss.toFixed(2))
+  };
+}
+
+const METEOR_SHOWERS = [
+  { name: "Quadrantids", month: 1, day: 3, zhr: 110, ra: 15.33, dec: 49, speed: 41, parent: "2003 EH1" },
+  { name: "Lyrids", month: 4, day: 22, zhr: 18, ra: 18.07, dec: 34, speed: 49, parent: "Comet Thatcher" },
+  { name: "Eta Aquariids", month: 5, day: 6, zhr: 50, ra: 22.53, dec: -1, speed: 66, parent: "1P/Halley" },
+  { name: "Southern Delta Aquariids", month: 7, day: 30, zhr: 25, ra: 22.67, dec: -16, speed: 41, parent: "96P/Machholz" },
+  { name: "Perseids", month: 8, day: 12, zhr: 100, ra: 3.20, dec: 58, speed: 59, parent: "109P/Swift-Tuttle" },
+  { name: "Orionids", month: 10, day: 21, zhr: 20, ra: 6.33, dec: 16, speed: 66, parent: "1P/Halley" },
+  { name: "Leonids", month: 11, day: 17, zhr: 15, ra: 10.13, dec: 22, speed: 71, parent: "55P/Tempel-Tuttle" },
+  { name: "Geminids", month: 12, day: 14, zhr: 120, ra: 7.47, dec: 33, speed: 35, parent: "3200 Phaethon" },
+  { name: "Ursids", month: 12, day: 22, zhr: 10, ra: 14.47, dec: 76, speed: 33, parent: "8P/Tuttle" }
+];
+
+function findMoonPhaseDate(startDate, targetDeg, maxDays = 32) {
+  const stepMs = 6 * 3600000;
+  let prevTime = startDate.getTime();
+  let prevDiff = normDeg(moonPosition(new Date(prevTime)).elongLon - targetDeg);
+  if (prevDiff > 180) prevDiff -= 360;
+
+  for (let h = 6; h <= maxDays * 24; h += 6) {
+    const t = startDate.getTime() + h * 3600000;
+    let diff = normDeg(moonPosition(new Date(t)).elongLon - targetDeg);
+    if (diff > 180) diff -= 360;
+
+    if (prevDiff <= 0 && diff >= 0 && Math.abs(diff - prevDiff) < 90) {
+      // Bisection refinement to ~1 minute
+      let lo = prevTime;
+      let hi = t;
+      for (let i = 0; i < 16; i++) {
+        const mid = (lo + hi) / 2;
+        let md = normDeg(moonPosition(new Date(mid)).elongLon - targetDeg);
+        if (md > 180) md -= 360;
+        if (md < 0) lo = mid;
+        else hi = mid;
+      }
+      return new Date((lo + hi) / 2);
+    }
+    prevTime = t;
+    prevDiff = diff;
+  }
+  return null;
+}
+
+/** Upcoming lunar quarters, meteor showers, planetary highlights, and solstices/equinoxes. */
+export function upcomingEvents(startDate = new Date(), days = 30, latDeg = 0, lonDeg = 0) {
+  const clampedDays = Math.max(1, Math.min(180, days));
+  const endMs = startDate.getTime() + clampedDays * 86400000;
+
+  // 1. Lunar quarters
+  const quarterDefs = [
+    { name: "New Moon", deg: 0 },
+    { name: "First Quarter", deg: 90 },
+    { name: "Full Moon", deg: 180 },
+    { name: "Last Quarter", deg: 270 }
+  ];
+  const moonPhases = [];
+  for (const q of quarterDefs) {
+    const dt = findMoonPhaseDate(startDate, q.deg, Math.min(35, clampedDays + 2));
+    if (dt && dt.getTime() <= endMs) {
+      moonPhases.push({ kind: "moon_phase", name: q.name, date: dt });
+    }
+  }
+  moonPhases.sort((a, b) => a.date.getTime() - b.date.getTime());
+
+  // 2. Meteor showers within window (including +/- 4 days activity window)
+  const showers = [];
+  const startYear = startDate.getUTCFullYear();
+  for (const yr of [startYear, startYear + 1]) {
+    for (const sh of METEOR_SHOWERS) {
+      const peakDate = new Date(Date.UTC(yr, sh.month - 1, sh.day, 4, 0, 0));
+      const ms = peakDate.getTime();
+      if (ms >= startDate.getTime() - 4 * 86400000 && ms <= endMs) {
+        const radHoriz = equatorialToHorizontal(sh.ra, sh.dec, latDeg, lonDeg, peakDate);
+        const moonAtPeak = moonPosition(peakDate);
+        showers.push({
+          kind: "meteor_shower",
+          name: sh.name,
+          date: peakDate,
+          zhr: sh.zhr,
+          speedKms: sh.speed,
+          parent: sh.parent,
+          radiantRa: sh.ra,
+          radiantDec: sh.dec,
+          radiantAltAtPeak: Number(radHoriz.alt.toFixed(1)),
+          moonIllumPct: Math.round(moonAtPeak.illumination * 100)
+        });
+      }
+    }
+  }
+  showers.sort((a, b) => a.date.getTime() - b.date.getTime());
+
+  // 3. Planetary highlights at startDate
+  const planets = planetPositions(startDate).map((p) => {
+    const h = equatorialToHorizontal(p.ra, p.dec, latDeg, lonDeg, startDate);
+    let note = "Normal visibility";
+    if ((p.name === "Mercury" || p.name === "Venus") && p.elongationDeg >= 18) {
+      note = `Well placed (${p.elongationDeg}° from Sun)`;
+    } else if (p.elongationDeg >= 150) {
+      note = `Near opposition (${p.elongationDeg}° from Sun — up all night!)`;
+    } else if (p.elongationDeg < 15) {
+      note = `Too close to Sun (${p.elongationDeg}°)`;
+    }
+    return { ...p, alt: Number(h.alt.toFixed(1)), az: Number(h.az.toFixed(1)), compass: h.compass, note };
+  });
+
+  // 4. Seasons (equinoxes / solstices within window)
+  const seasonTargets = [
+    { name: "March Equinox", deg: 0 },
+    { name: "June Solstice", deg: 90 },
+    { name: "September Equinox", deg: 180 },
+    { name: "December Solstice", deg: 270 }
+  ];
+  const seasons = [];
+  let prevLon = sunPosition(startDate).eclLon;
+  for (let d = 1; d <= clampedDays; d++) {
+    const dt = new Date(startDate.getTime() + d * 86400000);
+    const lon = sunPosition(dt).eclLon;
+    for (const s of seasonTargets) {
+      const crossed =
+        s.deg === 0
+          ? prevLon > 350 && lon < 10
+          : prevLon <= s.deg && lon >= s.deg;
+      if (crossed) {
+        seasons.push({ kind: "season", name: s.name, date: dt });
+      }
+    }
+    prevLon = lon;
+  }
+
+  return { moonPhases, showers, planets, seasons };
+}
+
+export function formatRa(raHours) {
+  const h = Math.floor(normHours(raHours));
+  const mFloat = (normHours(raHours) - h) * 60;
+  const m = Math.floor(mFloat);
+  const s = Math.round((mFloat - m) * 60);
+  return `${String(h).padStart(2, "0")}h ${String(m).padStart(2, "0")}m ${String(s % 60).padStart(2, "0")}s`;
+}
+
+export function formatDec(decDeg) {
+  const sign = decDeg < 0 ? "-" : "+";
+  const abs = Math.abs(decDeg);
+  const d = Math.floor(abs);
+  const mFloat = (abs - d) * 60;
+  const m = Math.floor(mFloat);
+  const s = Math.round((mFloat - m) * 60);
+  return `${sign}${String(d).padStart(2, "0")}° ${String(m).padStart(2, "0")}' ${String(s % 60).padStart(2, "0")}"`;
+}

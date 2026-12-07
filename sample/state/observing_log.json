@@ -1,0 +1,10 @@
+{
+  "favorites": [
+    { "key": "star:27989", "name": "Betelgeuse", "ra": 5.9195, "dec": 7.407, "date": "2026-12-07T05:00:00Z" },
+    { "key": "dso:NGC 1976", "name": "Orion Nebula", "ra": 5.5881, "dec": -5.391, "date": "2026-12-07T05:00:00Z" }
+  ],
+  "observed": [
+    { "key": "star:32349", "name": "Sirius", "ra": 6.7525, "dec": -16.716, "date": "2026-12-07T05:00:00Z" },
+    { "key": "dso:NGC 224", "name": "Andromeda Galaxy", "ra": 0.7123, "dec": 41.269, "date": "2026-12-07T05:00:00Z" }
+  ]
+}

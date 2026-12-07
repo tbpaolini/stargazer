@@ -1,0 +1,35 @@
+{
+  "location": {
+    "name": "Flagstaff Dark Sky, US",
+    "lat": 35.2,
+    "lon": -111.65
+  },
+  "presets": [
+    { "name": "Flagstaff Dark Sky, US", "lat": 35.2, "lon": -111.65, "bortle": 3 },
+    { "name": "San Pedro de Atacama, CL", "lat": -22.91, "lon": -68.2, "bortle": 1 },
+    { "name": "Tokyo, JP", "lat": 35.68, "lon": 139.77, "bortle": 9 }
+  ],
+  "bortle": 3,
+  "equipmentMode": "naked_eye",
+  "manualMagLimit": null,
+  "fovReticleDeg": 0,
+  "previewIso": "2026-12-08T05:00:00Z",
+  "toggles": {
+    "constellations": true,
+    "constellationLabels": true,
+    "starLabels": true,
+    "dsos": true,
+    "milkyWay": true,
+    "horizon": true,
+    "daylight": true,
+    "sun": true,
+    "moon": true,
+    "planets": true,
+    "lightPollution": true,
+    "weather": false,
+    "altAzGrid": false,
+    "eqGrid": false,
+    "ecliptic": false,
+    "nightVision": false
+  }
+}
