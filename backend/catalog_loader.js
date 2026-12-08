@@ -6,11 +6,46 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { ROOT_DIR, filesGet } from "./kin_cli.js";
+import { ROOT_DIR, debugLog } from "./kin_cli.js";
+import { inspectLocalPackFiles, ensurePackFiles } from "./pack_manager.js";
 import { PACK_CONFIG } from "../screen/pack_config.js";
 import { sunPosition, moonPosition, planetPositions } from "../screen/astro.js";
 
 const DATA_DIR = path.join(ROOT_DIR, "screen", "data");
+
+export function normalizeSearchText(str) {
+  return String(str || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+export function parseCitiesTsv(tsvText) {
+  if (!tsvText) return [];
+  const lines = tsvText.split(/\r?\n/);
+  const cities = [];
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line) continue;
+    const [name, ascii, admin1, country, cc, lat, lon, bortle, pop] = line.split("\t");
+    const latNum = parseFloat(lat);
+    const lonNum = parseFloat(lon);
+    if (!name || !Number.isFinite(latNum) || !Number.isFinite(lonNum)) continue;
+    cities.push({
+      n: name,
+      a: ascii || name,
+      s: admin1 || "",
+      cn: country || cc || "",
+      c: cc || "",
+      lat: latNum,
+      lon: lonNum,
+      b: parseInt(bortle, 10) || 6,
+      p: parseInt(pop, 10) || 0
+    });
+  }
+  return cities;
+}
 
 export function parseStarsTsv(tsvText, tier = "core") {
   if (!tsvText) return [];
@@ -73,33 +108,93 @@ export function parseDsoTsv(tsvText, tier = "core") {
   return dsos;
 }
 
-export async function loadAllCatalogs({ includeAmateur = true } = {}) {
+export async function loadAllCatalogs({
+  includeAmateur = true,
+  includeCities = true,
+  autoDownload = true,
+  fetchFn = fetch
+} = {}) {
   const coreStarsTsv = fs.readFileSync(path.join(DATA_DIR, "stars_core.tsv"), "utf8");
   const coreDsoTsv = fs.readFileSync(path.join(DATA_DIR, "dso_core.tsv"), "utf8");
   const constellations = JSON.parse(fs.readFileSync(path.join(DATA_DIR, "constellations.json"), "utf8"));
-  const cities = JSON.parse(fs.readFileSync(path.join(DATA_DIR, "cities.json"), "utf8"));
+  let cities = JSON.parse(fs.readFileSync(path.join(DATA_DIR, "cities.json"), "utf8"));
   const trivia = JSON.parse(fs.readFileSync(path.join(DATA_DIR, "trivia.json"), "utf8"));
 
   let stars = parseStarsTsv(coreStarsTsv, "core");
   let dsos = parseDsoTsv(coreDsoTsv, "core");
   let amateurLoaded = false;
+  let citiesPackLoaded = false;
 
-  if (includeAmateur) {
-    const [amStars, amDso] = await Promise.all([
-      filesGet(PACK_CONFIG.files.amateur_stars.targetPath),
-      filesGet(PACK_CONFIG.files.amateur_dso.targetPath)
-    ]);
-    if (amStars) {
-      stars = stars.concat(parseStarsTsv(amStars, "amateur"));
+  const requestedKeys = [];
+  if (includeAmateur) requestedKeys.push("amateur_stars", "amateur_dso");
+  if (includeCities) requestedKeys.push("cities");
+
+  if (requestedKeys.length > 0) {
+    let { valid, invalidKeys } = await inspectLocalPackFiles(requestedKeys);
+    if (invalidKeys.length > 0 && autoDownload) {
+      try {
+        const res = await ensurePackFiles({ keys: requestedKeys, fetchFn });
+        valid = res.texts || valid;
+      } catch (err) {
+        debugLog("auto_download_fallback", { error: err.message, invalidKeys });
+      }
+    }
+
+    if (valid.amateur_stars) {
+      stars = stars.concat(parseStarsTsv(valid.amateur_stars, "amateur"));
       amateurLoaded = true;
     }
-    if (amDso) {
-      dsos = dsos.concat(parseDsoTsv(amDso, "amateur"));
+    if (valid.amateur_dso) {
+      dsos = dsos.concat(parseDsoTsv(valid.amateur_dso, "amateur"));
       amateurLoaded = true;
+    }
+    if (valid.cities) {
+      const parsedCities = parseCitiesTsv(valid.cities);
+      if (parsedCities.length > 0) {
+        cities = parsedCities;
+        citiesPackLoaded = true;
+      }
     }
   }
 
-  return { stars, dsos, constellations, cities, trivia, amateurLoaded };
+  return { stars, dsos, constellations, cities, trivia, amateurLoaded, citiesPackLoaded };
+}
+
+export function searchCitiesList(cities, query = "", limit = 15) {
+  const q = normalizeSearchText(query);
+  if (!q) {
+    return cities.slice(0, limit);
+  }
+  const scored = [];
+  for (const c of cities) {
+    const nNorm = normalizeSearchText(c.n);
+    const aNorm = normalizeSearchText(c.a || c.n);
+    const sNorm = normalizeSearchText(c.s || "");
+    const cnNorm = normalizeSearchText(c.cn || "");
+    const ccNorm = normalizeSearchText(c.c || "");
+
+    let score = 0;
+    if (nNorm === q || aNorm === q) score = 1000;
+    else if (nNorm.startsWith(q) || aNorm.startsWith(q)) score = 700;
+    else if (ccNorm === q) score = 600;
+    else if (nNorm.includes(q) || aNorm.includes(q)) score = 500;
+    else if (sNorm === q || cnNorm === q) score = 400;
+    else if (sNorm.startsWith(q) || cnNorm.startsWith(q)) score = 300;
+    else if (sNorm.includes(q) || cnNorm.includes(q) || ccNorm.includes(q)) score = 200;
+    else {
+      // Multi-term partial match across combined label (e.g. "sao paulo brazil" or "austin tx")
+      const combined = `${nNorm} ${aNorm} ${sNorm} ${cnNorm} ${ccNorm}`;
+      const tokens = q.split(/\s+/).filter(Boolean);
+      if (tokens.length > 1 && tokens.every((t) => combined.includes(t))) {
+        score = 350;
+      }
+    }
+    if (score > 0) {
+      scored.push({ score, pop: c.p || 0, city: c });
+    }
+  }
+  scored.sort((a, b) => b.score - a.score || b.pop - a.pop);
+  return scored.slice(0, limit).map((x) => x.city);
 }
 
 export function resolveLocation(input = {}, settings = null, cities = []) {
@@ -113,9 +208,9 @@ export function resolveLocation(input = {}, settings = null, cities = []) {
   }
 
   if (input.location) {
-    const q = input.location.trim().toLowerCase();
+    const q = normalizeSearchText(input.location);
     const presets = settings?.presets || [];
-    const presetMatch = presets.find((p) => p.name.toLowerCase().includes(q));
+    const presetMatch = presets.find((p) => normalizeSearchText(p.name).includes(q));
     if (presetMatch) {
       return {
         name: presetMatch.name,
@@ -124,15 +219,15 @@ export function resolveLocation(input = {}, settings = null, cities = []) {
         bortle: Number.isFinite(input.bortle) ? input.bortle : presetMatch.bortle ?? settings?.bortle ?? 5
       };
     }
-    const cityMatch =
-      cities.find((c) => c.n.toLowerCase() === q) ||
-      cities.find((c) => c.n.toLowerCase().includes(q));
-    if (cityMatch) {
+    const matches = searchCitiesList(cities, input.location, 1);
+    if (matches.length > 0) {
+      const m = matches[0];
+      const parts = [m.n, m.s, m.cn || m.c].filter(Boolean);
       return {
-        name: `${cityMatch.n}, ${cityMatch.c}`,
-        lat: cityMatch.lat,
-        lon: cityMatch.lon,
-        bortle: Number.isFinite(input.bortle) ? input.bortle : cityMatch.b
+        name: parts.join(", "),
+        lat: m.lat,
+        lon: m.lon,
+        bortle: Number.isFinite(input.bortle) ? input.bortle : m.b
       };
     }
   }

@@ -1,62 +1,25 @@
 /**
- * Single-runner orchestrator loop & 4-point .gz Amateur Pack verifier.
+ * Single-runner orchestrator loop for Stargazer.
  * Implements the file-based mailbox (jobs/req_* -> jobs/res_*),
- * presence/orchestrator.json heartbeat, graceful drain, and late-request re-check.
+ * presence/orchestrator.json heartbeat, priority task lanes, graceful drain,
+ * and late-request re-check.
  */
 
-import zlib from "node:zlib";
-import crypto from "node:crypto";
 import { filesGetJson, filesPut, filesLs, filesRm, kinEnd, debugLog } from "./kin_cli.js";
 import { TaskScheduler } from "./scheduler.js";
-import { PACK_CONFIG } from "../screen/pack_config.js";
+import {
+  sha256Hex,
+  verifyLocalFile,
+  verifyAndUnpackGz,
+  verifyAndUnpackTarGz,
+  ensurePackFiles,
+  removeAllPackFiles
+} from "./pack_manager.js";
 import { getWeather } from "./weather.js";
 
+export { sha256Hex, verifyLocalFile, verifyAndUnpackGz, verifyAndUnpackTarGz };
+
 const PRESENCE_PATH = "presence/orchestrator.json";
-
-export function sha256Hex(buf) {
-  return crypto.createHash("sha256").update(buf).digest("hex");
-}
-
-/**
- * Strict 4-point integrity verification for downloaded .tsv.gz packs:
- * 1. Compressed byte size matches spec.gzBytes
- * 2. Compressed SHA-256 matches spec.gzSha256
- * 3. Bounded gunzip (maxOutputLength = spec.rawBytes + 1) prevents zip bombs
- * 4. Uncompressed byte size === spec.rawBytes AND SHA-256 === spec.rawSha256
- */
-export function verifyAndUnpackGz(gzBuffer, spec) {
-  if (!Buffer.isBuffer(gzBuffer)) {
-    throw new Error("Expected Buffer for compressed pack");
-  }
-  if (!spec || !spec.gzBytes || !spec.gzSha256 || !spec.rawBytes || !spec.rawSha256) {
-    throw new Error("Incomplete 4-point integrity spec");
-  }
-
-  // Point 1: Compressed byte size
-  if (gzBuffer.byteLength !== spec.gzBytes) {
-    throw new Error(`Compressed size mismatch for ${spec.gzName}: got ${gzBuffer.byteLength}, expected ${spec.gzBytes}`);
-  }
-
-  // Point 2: Compressed SHA-256
-  const actualGzHash = sha256Hex(gzBuffer);
-  if (actualGzHash !== spec.gzSha256) {
-    throw new Error(`Compressed SHA-256 mismatch for ${spec.gzName}: got ${actualGzHash}`);
-  }
-
-  // Point 3: Bounded decompression (blocks gzip bombs)
-  const rawBuffer = zlib.gunzipSync(gzBuffer, { maxOutputLength: spec.rawBytes + 1 });
-
-  // Point 4: Uncompressed byte size & SHA-256
-  if (rawBuffer.byteLength !== spec.rawBytes) {
-    throw new Error(`Uncompressed size mismatch for ${spec.gzName}: got ${rawBuffer.byteLength}, expected ${spec.rawBytes}`);
-  }
-  const actualRawHash = sha256Hex(rawBuffer);
-  if (actualRawHash !== spec.rawSha256) {
-    throw new Error(`Uncompressed SHA-256 mismatch for ${spec.gzName}: got ${actualRawHash}`);
-  }
-
-  return rawBuffer.toString("utf8");
-}
 
 async function writeProgress(jobId, stage, detail = "") {
   await filesPut(`jobs/prog_${jobId}.json`, {
@@ -67,81 +30,59 @@ async function writeProgress(jobId, stage, detail = "") {
   });
 }
 
-async function handleDownloadAmateurPack(job, { fetchFn = fetch } = {}) {
-  const baseUrl = (job.payload?.baseUrl || PACK_CONFIG.baseUrl || "").replace(/\/+$/, "");
-  if (!baseUrl || baseUrl.includes("PLACEHOLDER_")) {
-    throw new Error(
-      "Amateur Pack GitHub baseUrl is not configured yet. Push dist_pack/ to GitHub and update PACK_CONFIG.baseUrl in screen/pack_config.js."
-    );
+export function classifyJobPriority(reqType) {
+  if (reqType === "ping" || reqType === "remove_amateur_pack") {
+    return { lane: "control", basePriority: 100, agingRate: 0, keys: [] };
   }
-
-  const installed = {};
-  const entries = Object.entries(PACK_CONFIG.files);
-
-  for (let i = 0; i < entries.length; i++) {
-    const [key, spec] = entries[i];
-    await writeProgress(job.jobId, "downloading", `Fetching ${spec.gzName} (${i + 1}/${entries.length})...`);
-    const url = `${baseUrl}/${spec.gzName}`;
-    const res = await fetchFn(url, { headers: { "User-Agent": "Stargazer-Pack-Downloader/1.0" } });
-    if (!res.ok) {
-      throw new Error(`Failed downloading ${spec.gzName}: HTTP ${res.status}`);
-    }
-    const gzBuffer = Buffer.from(await res.arrayBuffer());
-
-    await writeProgress(job.jobId, "verifying", `Verifying 4-point SHA-256 & sizes for ${spec.gzName}...`);
-    const tsvText = verifyAndUnpackGz(gzBuffer, spec);
-
-    await writeProgress(job.jobId, "saving", `Saving ${spec.targetPath} to offline storage...`);
-    await filesPut(spec.targetPath, tsvText);
-    installed[key] = {
-      targetPath: spec.targetPath,
-      gzBytes: spec.gzBytes,
-      rawBytes: spec.rawBytes,
-      rawSha256: spec.rawSha256
-    };
+  if (reqType === "refresh_weather") {
+    return { lane: "default", basePriority: 85, agingRate: 3, keys: ["weather_io"] };
   }
-
-  const statusObj = {
-    installed: true,
-    version: PACK_CONFIG.version,
-    installedAtIso: new Date().toISOString(),
-    files: installed
-  };
-  await filesPut("packs/status.json", statusObj);
-  return statusObj;
+  if (reqType === "download_pack_files") {
+    return { lane: "default", basePriority: 75, agingRate: 3, keys: ["pack_io"] };
+  }
+  // Full bundle / boot download / ensure_pack
+  return { lane: "default", basePriority: 50, agingRate: 2, keys: ["pack_io"] };
 }
 
-async function handleRemoveAmateurPack() {
-  for (const spec of Object.values(PACK_CONFIG.files)) {
-    await filesRm(spec.targetPath);
-  }
-  await filesPut("packs/status.json", {
-    installed: false,
-    removedAtIso: new Date().toISOString()
-  });
-  return { installed: false };
-}
-
-async function processJobRequest(reqPath, deps = {}) {
-  const req = await filesGetJson(reqPath);
+async function processJobRequest(reqPath, preloadedReq = null, deps = {}) {
+  const req = preloadedReq || (await filesGetJson(reqPath));
   if (!req) {
     await filesRm(reqPath);
     return;
   }
   const jobId = req.jobId || reqPath.replace(/^jobs\/req_\d+_/, "").replace(/\.json$/, "");
+  const onProgress = (stage, detail) => writeProgress(jobId, stage, detail);
+  const fetchFn = deps.fetchFn || fetch;
+
   let resultPayload;
   try {
     let data;
-    if (req.type === "download_amateur_pack") {
-      data = await handleDownloadAmateurPack({ ...req, jobId }, deps);
+    if (
+      req.type === "download_pack_bundle" ||
+      req.type === "download_pack_files" ||
+      req.type === "download_amateur_pack" ||
+      req.type === "ensure_pack"
+    ) {
+      const keys = Array.isArray(req.payload?.keys) && req.payload.keys.length > 0 ? req.payload.keys : undefined;
+      const forceBundle = req.type === "download_pack_bundle" || Boolean(req.payload?.forceBundle);
+      const res = await ensurePackFiles({
+        keys,
+        baseUrl: req.payload?.baseUrl || undefined,
+        fetchFn,
+        onProgress,
+        forceBundle
+      });
+      // Strip raw TSV texts from the small JSON response file; Screen reads them from `packs/*.tsv`
+      const { texts, ...meta } = res;
+      data = meta;
     } else if (req.type === "remove_amateur_pack") {
-      data = await handleRemoveAmateurPack();
+      data = await removeAllPackFiles();
     } else if (req.type === "refresh_weather") {
       const { lat, lon } = req.payload || {};
       if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
         throw new Error("Missing lat/lon for weather refresh");
       }
-      data = await getWeather(lat, lon, { forceRefresh: true, fetchFn: deps.fetchFn || fetch });
+      data = await getWeather(lat, lon, { forceRefresh: true, fetchFn });
     } else if (req.type === "ping") {
       data = { pong: true, ts: Date.now() };
     } else {
@@ -149,6 +90,7 @@ async function processJobRequest(reqPath, deps = {}) {
     }
     resultPayload = { jobId, ok: true, data, finishedAtMs: Date.now() };
   } catch (err) {
+    debugLog("job_error", { jobId, type: req.type, error: err.message });
     resultPayload = { jobId, ok: false, error: err.message, finishedAtMs: Date.now() };
   }
 
@@ -202,13 +144,15 @@ export async function runOrchestrator(
     for (const reqPath of reqs) {
       if (dispatchedReqs.has(reqPath)) continue;
       dispatchedReqs.add(reqPath);
-      const isControl = reqPath.includes("ping") || reqPath.includes("remove");
+      const req = await filesGetJson(reqPath);
+      const prio = classifyJobPriority(req?.type || "");
       scheduler.enqueue({
         id: reqPath,
-        lane: isControl ? "control" : "default",
-        basePriority: isControl ? 100 : 60,
-        keys: ["mailbox_job"],
-        run: () => processJobRequest(reqPath, { fetchFn })
+        lane: prio.lane,
+        basePriority: prio.basePriority,
+        agingRate: prio.agingRate,
+        keys: prio.keys,
+        run: () => processJobRequest(reqPath, req, { fetchFn })
       });
     }
     return reqs.length;
@@ -241,7 +185,7 @@ export async function runOrchestrator(
     const lateFiles = await filesLs("jobs");
     const lateReqs = parseReqPaths(lateFiles).filter((p) => !dispatchedReqs.has(p));
     for (const reqPath of lateReqs) {
-      await processJobRequest(reqPath, { fetchFn });
+      await processJobRequest(reqPath, null, { fetchFn });
       processedCount++;
     }
 

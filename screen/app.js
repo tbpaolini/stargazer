@@ -26,7 +26,6 @@ import {
   openExternalUrl,
   submitMailboxJob
 } from "./kin_bridge.js";
-import { requestBrowserLocation, CompassController } from "./sensors.js";
 import { SkyRenderer } from "./renderer.js";
 
 const DEFAULT_SETTINGS = {
@@ -72,7 +71,6 @@ const state = {
   timeOffsetMs: 0,
   timeLive: true,
   playbackSpeed: 0, // seconds per real second
-  compassActive: false,
   selectedObject: null,
   trackedObject: null,
   kinHighlight: null,
@@ -107,8 +105,72 @@ const snapshot = {
 const $ = (id) => document.getElementById(id);
 
 let renderer;
-let compass;
 let toastTimer;
+let packSyncInFlight = false;
+let editingPresetIndex = -1;
+
+const coreCache = {
+  stars: [],
+  dsos: [],
+  cities: []
+};
+
+function normalizeSearchText(str) {
+  return String(str || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+function parseCitiesTsv(tsvText) {
+  if (!tsvText) return [];
+  const lines = tsvText.split(/\r?\n/);
+  const cities = [];
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line) continue;
+    const [name, ascii, admin1, country, cc, lat, lon, bortle, pop] = line.split("\t");
+    const latNum = parseFloat(lat);
+    const lonNum = parseFloat(lon);
+    if (!name || !Number.isFinite(latNum) || !Number.isFinite(lonNum)) continue;
+    cities.push({
+      n: name,
+      a: ascii || name,
+      s: admin1 || "",
+      cn: country || cc || "",
+      c: cc || "",
+      lat: latNum,
+      lon: lonNum,
+      b: parseInt(bortle, 10) || 6,
+      p: parseInt(pop, 10) || 0
+    });
+  }
+  return cities;
+}
+
+async function verifyTextIntegrityBrowser(text, spec) {
+  if (typeof text !== "string" || !spec || !spec.rawBytes || !spec.rawSha256) return false;
+  const bytes = new TextEncoder().encode(text);
+  if (bytes.byteLength !== spec.rawBytes) return false;
+  if (typeof crypto !== "undefined" && crypto.subtle) {
+    const hashBuf = await crypto.subtle.digest("SHA-256", bytes);
+    const hex = [...new Uint8Array(hashBuf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    return hex === spec.rawSha256;
+  }
+  return true;
+}
+
+function setStatusStrip(text) {
+  const el = $("hud-status-strip");
+  if (!text) {
+    el.textContent = "";
+    el.classList.add("hidden");
+  } else {
+    el.textContent = text;
+    el.classList.remove("hidden");
+  }
+}
 
 function showToast(msg) {
   const el = $("toast");
@@ -213,10 +275,116 @@ async function loadCoreCatalogs() {
   catalogs.milkyWay = mw;
   catalogs.cities = cities;
   catalogs.trivia = trivia;
+  coreCache.stars = [...catalogs.stars];
+  coreCache.dsos = [...catalogs.dsos];
+  coreCache.cities = [...catalogs.cities];
 
   snapshot.dsos = catalogs.dsos;
   snapshot.constellations = catalogs.constellations;
   snapshot.milkyWay = catalogs.milkyWay;
+}
+
+function applyVerifiedPackTexts(validTexts) {
+  catalogs.stars = [...coreCache.stars];
+  catalogs.dsos = [...coreCache.dsos];
+  catalogs.cities = [...coreCache.cities];
+
+  if (validTexts.amateur_stars) {
+    catalogs.stars = catalogs.stars.concat(parseStarsTsv(validTexts.amateur_stars, "amateur"));
+  }
+  if (validTexts.amateur_dso) {
+    catalogs.dsos = catalogs.dsos.concat(parseDsoTsv(validTexts.amateur_dso, "amateur"));
+  }
+  if (validTexts.cities) {
+    const parsedCities = parseCitiesTsv(validTexts.cities);
+    if (parsedCities.length > 0) catalogs.cities = parsedCities;
+  }
+  snapshot.dsos = catalogs.dsos;
+  if (renderer) renderer.uploadStars(catalogs.stars);
+}
+
+async function verifyAndSyncPackFiles({ autoDownload = false, forceBundle = false, silent = false } = {}) {
+  if (!isEmbeddedInKindroid() || packSyncInFlight) return;
+  packSyncInFlight = true;
+  try {
+    const allKeys = Object.keys(PACK_CONFIG.files);
+    const validTexts = {};
+    const invalidKeys = [];
+
+    await Promise.all(
+      allKeys.map(async (key) => {
+        const spec = PACK_CONFIG.files[key];
+        const text = await readKinFile(spec.targetPath);
+        const ok = await verifyTextIntegrityBrowser(text, spec);
+        if (ok) validTexts[key] = text;
+        else invalidKeys.push(key);
+      })
+    );
+
+    applyVerifiedPackTexts(validTexts);
+
+    if (invalidKeys.length === 0 && !forceBundle) {
+      state.packStatus = { installed: true, version: PACK_CONFIG.version };
+      syncUiControls();
+      renderCityResults($("city-search-input").value);
+      return;
+    }
+
+    if (!autoDownload) {
+      state.packStatus = { installed: false, missing: invalidKeys };
+      syncUiControls();
+      return;
+    }
+
+    const useBundle = forceBundle || invalidKeys.length === allKeys.length;
+    const jobType = useBundle ? "download_pack_bundle" : "download_pack_files";
+    const jobPayload = {
+      baseUrl: state.packBaseUrlOverride || undefined,
+      keys: useBundle ? undefined : invalidKeys,
+      forceBundle: useBundle
+    };
+
+    const statusMsg = useBundle
+      ? "Downloading offline sky & cities bundle..."
+      : `Repairing ${invalidKeys.length} offline data file(s)...`;
+    setStatusStrip(statusMsg);
+    $("pack-status-text").textContent = statusMsg;
+
+    const res = await submitMailboxJob(jobType, jobPayload, (prog) => {
+      setStatusStrip(prog.detail);
+      $("pack-status-text").textContent = prog.detail;
+    });
+
+    // Re-read & verify after backend completes download
+    const refreshedTexts = {};
+    let allValid = true;
+    await Promise.all(
+      allKeys.map(async (key) => {
+        const spec = PACK_CONFIG.files[key];
+        const text = await readKinFile(spec.targetPath);
+        if (await verifyTextIntegrityBrowser(text, spec)) {
+          refreshedTexts[key] = text;
+        } else {
+          allValid = false;
+        }
+      })
+    );
+
+    applyVerifiedPackTexts(refreshedTexts);
+    state.packStatus = allValid ? { ...res, installed: true } : { installed: false };
+    syncUiControls();
+    renderCityResults($("city-search-input").value);
+    setStatusStrip("");
+    if (!silent) {
+      showToast(allValid ? "Offline sky & cities pack verified!" : "Pack downloaded with partial verification.");
+    }
+  } catch (err) {
+    setStatusStrip("");
+    $("pack-status-text").textContent = `Pack sync failed: ${err.message}`;
+    if (!silent) showToast(err.message);
+  } finally {
+    packSyncInFlight = false;
+  }
 }
 
 async function loadSavedOrSampleState() {
@@ -266,17 +434,6 @@ async function loadSavedOrSampleState() {
   }
   if (packStatus && packStatus.installed) {
     state.packStatus = packStatus;
-    const [amStars, amDso] = await Promise.all([
-      readKinFile(PACK_CONFIG.files.amateur_stars.targetPath),
-      readKinFile(PACK_CONFIG.files.amateur_dso.targetPath)
-    ]);
-    if (typeof amStars === "string" && amStars.length > 0) {
-      catalogs.stars = catalogs.stars.concat(parseStarsTsv(amStars, "amateur"));
-    }
-    if (typeof amDso === "string" && amDso.length > 0) {
-      catalogs.dsos = catalogs.dsos.concat(parseDsoTsv(amDso, "amateur"));
-      snapshot.dsos = catalogs.dsos;
-    }
   }
 }
 
@@ -513,21 +670,66 @@ function searchObjectsUi(query) {
 }
 
 function renderCityResults(query = "") {
-  const q = query.trim().toLowerCase();
+  const q = normalizeSearchText(query);
   const list = $("city-results");
   list.replaceChildren();
-  const filtered = (q ? catalogs.cities.filter((c) => c.n.toLowerCase().includes(q) || c.c.toLowerCase().includes(q)) : catalogs.cities.slice(0, 8)).slice(0, 12);
+
+  let filtered;
+  if (!q) {
+    filtered = catalogs.cities.slice(0, 10);
+  } else {
+    const scored = [];
+    const tokens = q.split(/\s+/).filter(Boolean);
+    for (const c of catalogs.cities) {
+      const nNorm = normalizeSearchText(c.n);
+      const aNorm = normalizeSearchText(c.a || c.n);
+      const sNorm = normalizeSearchText(c.s || "");
+      const cnNorm = normalizeSearchText(c.cn || "");
+      const ccNorm = normalizeSearchText(c.c || "");
+
+      let score = 0;
+      if (nNorm === q || aNorm === q) score = 1000;
+      else if (nNorm.startsWith(q) || aNorm.startsWith(q)) score = 700;
+      else if (ccNorm === q) score = 600;
+      else if (nNorm.includes(q) || aNorm.includes(q)) score = 500;
+      else if (sNorm === q || cnNorm === q) score = 400;
+      else if (sNorm.startsWith(q) || cnNorm.startsWith(q)) score = 300;
+      else if (sNorm.includes(q) || cnNorm.includes(q) || ccNorm.includes(q)) score = 200;
+      else if (tokens.length > 1) {
+        const combined = `${nNorm} ${aNorm} ${sNorm} ${cnNorm} ${ccNorm}`;
+        if (tokens.every((t) => combined.includes(t))) score = 350;
+      }
+      if (score > 0) {
+        scored.push({ score, pop: c.p || 0, city: c });
+      }
+    }
+    scored.sort((a, b) => b.score - a.score || b.pop - a.pop);
+    filtered = scored.slice(0, 15).map((x) => x.city);
+  }
+
+  if (filtered.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "muted-small";
+    empty.style.padding = "6px 8px";
+    empty.textContent = `No matching cities found for "${query.trim()}". Try a city, state/province, country, or ISO code.`;
+    list.appendChild(empty);
+    return;
+  }
+
   for (const c of filtered) {
     const item = document.createElement("div");
     item.className = "list-item";
     const left = document.createElement("span");
-    left.textContent = `${c.n}, ${c.c}`;
+    const regionPart = [c.s, c.cn || c.c].filter(Boolean).join(", ");
+    const isoPart = c.c ? ` (${c.c})` : "";
+    left.textContent = regionPart ? `${c.n}, ${regionPart}${isoPart}` : `${c.n}${isoPart}`;
     const right = document.createElement("span");
     right.className = "muted-small";
     right.textContent = `Bortle ${c.b}`;
     item.append(left, right);
     item.addEventListener("click", () => {
-      state.location = { name: `${c.n}, ${c.c}`, lat: c.lat, lon: c.lon };
+      const label = [c.n, c.s, c.c].filter(Boolean).join(", ");
+      state.location = { name: label, lat: c.lat, lon: c.lon };
       state.bortle = c.b;
       scheduleSaveSettings();
       syncUiControls();
@@ -541,22 +743,112 @@ function renderCityResults(query = "") {
 function renderPresets() {
   const list = $("presets-list");
   list.replaceChildren();
+  if (state.presets.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "muted-small";
+    empty.style.padding = "6px 8px";
+    empty.textContent = "No saved presets yet.";
+    list.appendChild(empty);
+    return;
+  }
+
   for (let i = 0; i < state.presets.length; i++) {
     const p = state.presets[i];
     const row = document.createElement("div");
     row.className = "list-item";
+
+    if (editingPresetIndex === i) {
+      const input = document.createElement("input");
+      input.type = "text";
+      input.className = "input-dark";
+      input.value = p.name;
+      input.style.flex = "1";
+      input.style.marginRight = "6px";
+      input.addEventListener("click", (ev) => ev.stopPropagation());
+
+      const saveBtn = document.createElement("button");
+      saveBtn.className = "mini-btn accent";
+      saveBtn.textContent = "✓";
+      const commitRename = () => {
+        const nextName = input.value.trim();
+        if (!nextName) {
+          showToast("Preset name cannot be empty.");
+          return;
+        }
+        const prevName = p.name;
+        p.name = nextName;
+        if (
+          state.location.name === prevName &&
+          Math.abs(state.location.lat - p.lat) < 0.001 &&
+          Math.abs(state.location.lon - p.lon) < 0.001
+        ) {
+          state.location.name = nextName;
+        }
+        editingPresetIndex = -1;
+        scheduleSaveSettings();
+        syncUiControls();
+        renderPresets();
+        showToast(`Renamed preset to "${nextName}"`);
+      };
+      saveBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        commitRename();
+      });
+      input.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          commitRename();
+        } else if (ev.key === "Escape") {
+          editingPresetIndex = -1;
+          renderPresets();
+        }
+      });
+
+      const cancelBtn = document.createElement("button");
+      cancelBtn.className = "mini-btn";
+      cancelBtn.textContent = "✕";
+      cancelBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        editingPresetIndex = -1;
+        renderPresets();
+      });
+
+      row.append(input, saveBtn, cancelBtn);
+      list.appendChild(row);
+      setTimeout(() => input.focus(), 0);
+      continue;
+    }
+
     const lbl = document.createElement("span");
     lbl.textContent = `${p.name} (B${p.bortle ?? 4})`;
+    const actions = document.createElement("div");
+    actions.style.display = "flex";
+    actions.style.gap = "4px";
+
+    const editBtn = document.createElement("button");
+    editBtn.className = "mini-btn";
+    editBtn.title = "Rename preset";
+    editBtn.textContent = "✎";
+    editBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      editingPresetIndex = i;
+      renderPresets();
+    });
+
     const del = document.createElement("button");
     del.className = "mini-btn";
+    del.title = "Delete preset";
     del.textContent = "✕";
     del.addEventListener("click", (ev) => {
       ev.stopPropagation();
       state.presets.splice(i, 1);
+      if (editingPresetIndex === i) editingPresetIndex = -1;
       scheduleSaveSettings();
       renderPresets();
     });
-    row.append(lbl, del);
+
+    actions.append(editBtn, del);
+    row.append(lbl, actions);
     row.addEventListener("click", () => {
       state.location = { name: p.name, lat: p.lat, lon: p.lon };
       if (Number.isFinite(p.bortle)) state.bortle = p.bortle;
@@ -703,7 +995,6 @@ function syncUiControls() {
   $("btn-tier").classList.toggle("active", state.equipmentMode === "amateur");
   $("btn-const").classList.toggle("active", state.toggles.constellations);
   $("btn-horizon").classList.toggle("active", state.toggles.horizon);
-  $("btn-compass").classList.toggle("active", state.compassActive);
 
   $("bortle-slider").value = String(state.bortle);
   $("bortle-val").textContent = String(state.bortle);
@@ -734,8 +1025,8 @@ function syncUiControls() {
     : "Weather simulation is off (100% offline).";
 
   const packCountTxt = state.packStatus?.installed
-    ? `Installed (${catalogs.stars.length.toLocaleString()} stars, ${catalogs.dsos.length.toLocaleString()} DSOs) — 4-point SHA-256 verified`
-    : `Core offline bundle active (${catalogs.stars.length.toLocaleString()} naked-eye stars, ${catalogs.dsos.length} DSOs).`;
+    ? `Installed (${catalogs.stars.length.toLocaleString()} stars, ${catalogs.dsos.length.toLocaleString()} DSOs, ${catalogs.cities.length.toLocaleString()} cities) — 4-point SHA-256 verified`
+    : `Core offline bundle active (${catalogs.stars.length.toLocaleString()} naked-eye stars, ${catalogs.dsos.length} DSOs, ${catalogs.cities.length} cities).`;
   $("pack-status-text").textContent = packCountTxt;
   $("btn-remove-pack").classList.toggle("hidden", !state.packStatus?.installed);
   $("pack-url-input").value = state.packBaseUrlOverride || "";
@@ -784,11 +1075,6 @@ function bindEvents() {
       if (downPos && Math.hypot(ev.clientX - downPos.x, ev.clientY - downPos.y) > 6) {
         dragMoved = true;
         state.trackedObject = null;
-        if (state.compassActive) {
-          compass.stop();
-          state.compassActive = false;
-          syncUiControls();
-        }
       }
       const degPerPx = state.camera.fov / Math.min(renderer.width, renderer.height);
       state.camera.az = (state.camera.az - dx * degPerPx + 360) % 360;
@@ -916,35 +1202,6 @@ function bindEvents() {
     syncUiControls();
   });
 
-  compass = new CompassController((az, alt, warn) => {
-    if (warn) {
-      showToast(warn);
-      compass.stop();
-      state.compassActive = false;
-      syncUiControls();
-      return;
-    }
-    state.camera.az = az;
-    state.camera.alt = alt;
-  });
-
-  $("btn-compass").addEventListener("click", async () => {
-    if (state.compassActive) {
-      compass.stop();
-      state.compassActive = false;
-      syncUiControls();
-      return;
-    }
-    try {
-      await compass.start();
-      state.compassActive = true;
-      state.trackedObject = null;
-      syncUiControls();
-    } catch (err) {
-      showToast(err.message);
-    }
-  });
-
   $("btn-tonight").addEventListener("click", () => {
     renderTonightAndLog();
     $("tonight-panel").classList.remove("hidden");
@@ -1025,18 +1282,6 @@ function bindEvents() {
 
   // Settings bindings
   $("city-search-input").addEventListener("input", (e) => renderCityResults(e.target.value));
-  $("btn-gps").addEventListener("click", async () => {
-    try {
-      const pos = await requestBrowserLocation();
-      state.location = { name: `GPS (${pos.lat.toFixed(2)}, ${pos.lon.toFixed(2)})`, lat: pos.lat, lon: pos.lon };
-      scheduleSaveSettings();
-      syncUiControls();
-      refreshWeatherDirect();
-      showToast("Updated location from GPS");
-    } catch (err) {
-      showToast(err.message);
-    }
-  });
   $("btn-apply-coords").addEventListener("click", () => {
     const lat = parseFloat($("manual-lat").value);
     const lon = parseFloat($("manual-lon").value);
@@ -1044,18 +1289,28 @@ function bindEvents() {
       showToast("Enter valid Lat (-90..90) and Lon (-180..180)");
       return;
     }
-    state.location = { name: `Custom (${lat.toFixed(2)}, ${lon.toFixed(2)})`, lat, lon };
+    const customLabel = $("preset-name-input").value.trim() || `Custom (${lat.toFixed(2)}, ${lon.toFixed(2)})`;
+    state.location = { name: customLabel, lat, lon };
     scheduleSaveSettings();
     syncUiControls();
     refreshWeatherDirect();
   });
   $("btn-save-preset").addEventListener("click", () => {
-    if (!state.presets.some((p) => p.name === state.location.name)) {
-      state.presets.push({ ...state.location, bortle: state.bortle });
-      scheduleSaveSettings();
-      renderPresets();
-      showToast(`Saved "${state.location.name}"`);
+    const customName = $("preset-name-input").value.trim() || state.location.name;
+    const existingIdx = state.presets.findIndex((p) => p.name.toLowerCase() === customName.toLowerCase());
+    const entry = { name: customName, lat: state.location.lat, lon: state.location.lon, bortle: state.bortle };
+    if (existingIdx >= 0) {
+      state.presets[existingIdx] = entry;
+      showToast(`Updated preset "${customName}"`);
+    } else {
+      state.presets.push(entry);
+      showToast(`Saved preset "${customName}"`);
     }
+    state.location.name = customName;
+    $("preset-name-input").value = "";
+    scheduleSaveSettings();
+    syncUiControls();
+    renderPresets();
   });
 
   $("bortle-slider").addEventListener("input", (e) => {
@@ -1106,43 +1361,17 @@ function bindEvents() {
   });
 
   $("btn-download-pack").addEventListener("click", async () => {
-    try {
-      $("pack-status-text").textContent = "Submitting download job...";
-      const res = await submitMailboxJob(
-        "download_amateur_pack",
-        { baseUrl: state.packBaseUrlOverride || undefined },
-        (prog) => {
-          $("pack-status-text").textContent = prog.detail;
-        }
-      );
-      state.packStatus = res;
-      const [amStars, amDso] = await Promise.all([
-        readKinFile(PACK_CONFIG.files.amateur_stars.targetPath),
-        readKinFile(PACK_CONFIG.files.amateur_dso.targetPath)
-      ]);
-      await loadCoreCatalogs();
-      if (typeof amStars === "string") catalogs.stars = catalogs.stars.concat(parseStarsTsv(amStars, "amateur"));
-      if (typeof amDso === "string") {
-        catalogs.dsos = catalogs.dsos.concat(parseDsoTsv(amDso, "amateur"));
-        snapshot.dsos = catalogs.dsos;
-      }
-      renderer.uploadStars(catalogs.stars);
-      syncUiControls();
-      showToast("Amateur Astronomy Pack verified & installed!");
-    } catch (err) {
-      $("pack-status-text").textContent = err.message;
-      showToast(err.message);
-    }
+    await verifyAndSyncPackFiles({ autoDownload: true, forceBundle: false, silent: false });
   });
 
   $("btn-remove-pack").addEventListener("click", async () => {
     try {
       await submitMailboxJob("remove_amateur_pack", {});
       state.packStatus = { installed: false };
-      await loadCoreCatalogs();
-      renderer.uploadStars(catalogs.stars);
+      applyVerifiedPackTexts({});
       syncUiControls();
-      showToast("Amateur Pack removed.");
+      renderCityResults($("city-search-input").value);
+      showToast("Offline data pack removed.");
     } catch (err) {
       showToast(err.message);
     }
@@ -1191,6 +1420,8 @@ async function boot() {
   syncUiControls();
   if (state.toggles.weather) refreshWeatherDirect();
   requestAnimationFrame(tick);
+  // Non-blocking boot integrity check & auto-download when embedded in Kindroid
+  verifyAndSyncPackFiles({ autoDownload: true, silent: true });
 }
 
 boot();
