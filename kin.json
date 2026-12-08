@@ -13,9 +13,18 @@
       "title": "Stargazer"
     }
   ],
+  "triggers": [
+    {
+      "on": "schedule",
+      "cron": "0 4 * * *",
+      "tz": "user"
+    }
+  ],
   "grants": [
     "net:api.open-meteo.com",
-    "net:raw.githubusercontent.com"
+    "net:raw.githubusercontent.com",
+    "net:aa.usno.navy.mil",
+    "net:cobs.si"
   ],
   "actions": [
     {
@@ -26,11 +35,20 @@
         "properties": {
           "datetime": {
             "type": "string",
-            "description": "Optional ISO 8601 date/time (defaults to current time)."
+            "description": "Optional date/time. Use ISO 8601 format 'YYYY-MM-DDTHH:MM:SSZ' or 'YYYY-MM-DDTHH:MM:SS±HH:MM' (e.g. '2026-12-08T22:00:00-03:00'), or shortcuts 'tonight' / 'tomorrow'. Takes precedence over integer year/month/day/hour/minute fields if set."
+          },
+          "year": { "type": "integer", "description": "Optional 4-digit year (used if datetime is omitted; defaults to current year)." },
+          "month": { "type": "integer", "description": "Optional month 1-12 (used if datetime is omitted; defaults to current month)." },
+          "day": { "type": "integer", "description": "Optional day of month 1-31 (used if datetime is omitted; defaults to current day)." },
+          "hour": { "type": "integer", "description": "Optional hour 0-23 (used if datetime is omitted; defaults to current hour)." },
+          "minute": { "type": "integer", "description": "Optional minute 0-59 (used if datetime is omitted; defaults to current minute)." },
+          "timezone": {
+            "type": "string",
+            "description": "Optional timezone when datetime lacks an offset or integer fields are used. Accepts 'utc', 'user', 'location', 3-letter codes (EST, EDT, PST, BRT, CET, JST, IST, etc.), or 'UTC±HH:MM' / 'GMT±HH:MM'."
           },
           "location": {
             "type": "string",
-            "description": "Optional city or preset name to observe from."
+            "description": "Optional city name, saved preset name, or 'default' for the user's configured default location."
           },
           "lat": {
             "type": "number",
@@ -56,21 +74,30 @@
     },
     {
       "name": "lookup_object",
-      "description": "Use when the user asks about a specific star, planet, Sun, Moon, constellation, or deep-sky object (by name or catalog code) or wants it highlighted on the star map.",
+      "description": "Use when the user asks about a specific star, planet, Sun, Moon, constellation, or deep-sky object (by name, alias, or catalog code) or wants it highlighted on the star map.",
       "input": {
         "type": "object",
         "properties": {
           "query": {
             "type": "string",
-            "description": "Object name or catalog code (e.g. Betelgeuse, Sirius, M31, NGC 7000, HIP 32349, Saturn, Orion)."
+            "description": "Object name, alternate name, or catalog code (e.g. Betelgeuse, Dog Star, M31, NGC 7000, HIP 32349, Alpha Orionis, Saturn, Orion)."
           },
           "datetime": {
             "type": "string",
-            "description": "Optional ISO 8601 date/time to check visibility for (defaults to now)."
+            "description": "Optional date/time in ISO 8601 ('YYYY-MM-DDTHH:MM:SSZ' or 'YYYY-MM-DDTHH:MM:SS±HH:MM') or 'tonight' / 'tomorrow'. Takes precedence over integer fields."
+          },
+          "year": { "type": "integer", "description": "Optional 4-digit year (used if datetime is omitted)." },
+          "month": { "type": "integer", "description": "Optional month 1-12 (used if datetime is omitted)." },
+          "day": { "type": "integer", "description": "Optional day 1-31 (used if datetime is omitted)." },
+          "hour": { "type": "integer", "description": "Optional hour 0-23 (used if datetime is omitted)." },
+          "minute": { "type": "integer", "description": "Optional minute 0-59 (used if datetime is omitted)." },
+          "timezone": {
+            "type": "string",
+            "description": "Optional timezone ('utc', 'user', 'location', EST/BRT/CET/JST/etc., or 'UTC±HH:MM' / 'GMT±HH:MM')."
           },
           "location": {
             "type": "string",
-            "description": "Optional city or preset name."
+            "description": "Optional city name, preset name, or 'default' for the user's configured default location."
           },
           "lat": {
             "type": "number",
@@ -92,7 +119,7 @@
     },
     {
       "name": "sky_events",
-      "description": "Use when the user asks about upcoming astronomical events (moon phases, meteor showers, planetary highlights, solstices/equinoxes) or the best time to view an object.",
+      "description": "Use when the user asks about upcoming astronomical events (moon phases, meteor showers, solar eclipses, bright comets, planetary highlights, solstices/equinoxes) or the best time to view an object.",
       "input": {
         "type": "object",
         "properties": {
@@ -102,15 +129,24 @@
           },
           "target": {
             "type": "string",
-            "description": "Optional star, planet, or DSO name to find its best upcoming observing window."
+            "description": "Optional star, planet, constellation, or DSO name to find its best upcoming observing window."
           },
           "datetime": {
             "type": "string",
-            "description": "Optional ISO 8601 start date/time (defaults to now)."
+            "description": "Optional start date/time in ISO 8601 ('YYYY-MM-DDTHH:MM:SSZ') or 'tonight' / 'tomorrow'. Takes precedence over integer fields."
+          },
+          "year": { "type": "integer", "description": "Optional start year (used if datetime is omitted)." },
+          "month": { "type": "integer", "description": "Optional start month 1-12 (used if datetime is omitted)." },
+          "day": { "type": "integer", "description": "Optional start day 1-31 (used if datetime is omitted)." },
+          "hour": { "type": "integer", "description": "Optional start hour 0-23 (used if datetime is omitted)." },
+          "minute": { "type": "integer", "description": "Optional start minute 0-59 (used if datetime is omitted)." },
+          "timezone": {
+            "type": "string",
+            "description": "Optional timezone ('utc', 'user', 'location', EST/BRT/CET/JST/etc., or 'UTC±HH:MM' / 'GMT±HH:MM')."
           },
           "location": {
             "type": "string",
-            "description": "Optional city or preset name."
+            "description": "Optional city name, preset name, or 'default' for the user's configured default location."
           }
         }
       },
@@ -119,7 +155,7 @@
     },
     {
       "name": "process_queue",
-      "description": "Wake the single-runner orchestrator to process Screen background jobs such as downloading the Amateur Astronomy Pack or refreshing weather.",
+      "description": "Wake the single-runner orchestrator to process Screen background jobs such as downloading packs, refreshing weather forecasts, or updating dynamic celestial events.",
       "input": {
         "type": "object",
         "properties": {

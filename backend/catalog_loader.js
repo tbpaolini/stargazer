@@ -1,25 +1,24 @@
 /**
- * Backend catalog loader & fuzzy celestial object search.
- * Reads committed core catalogs from `screen/data/` and merges any downloaded
- * Amateur Astronomy Pack files from `kin files` (`packs/amateur_*.tsv`).
+ * Backend catalog loader, multi-name/fuzzy object search & location resolver.
+ * Imports committed core catalogs directly from `../screen/data_*.js` ES modules
+ * and merges verified Amateur Astronomy Pack & Cities files from `kin files`.
  */
 
-import fs from "node:fs";
-import path from "node:path";
-import { ROOT_DIR, debugLog } from "./kin_cli.js";
+import { debugLog } from "./kin_cli.js";
 import { inspectLocalPackFiles, ensurePackFiles, resolveActivePackSource } from "./pack_manager.js";
 import { PACK_CONFIG } from "../screen/pack_config.js";
-import { sunPosition, moonPosition, planetPositions } from "../screen/astro.js";
+import { STARS_CORE_TSV } from "../screen/data_stars.js";
+import { DSO_CORE_TSV } from "../screen/data_dso.js";
+import { CONSTELLATIONS } from "../screen/data_constellations.js";
+import { CITIES_CORE } from "../screen/data_cities.js";
+import { TRIVIA } from "../screen/data_trivia.js";
+import {
+  normalizeSearchText,
+  searchCitiesWithFuzzy,
+  searchObjectsWithFuzzy
+} from "../screen/search_utils.js";
 
-const DATA_DIR = path.join(ROOT_DIR, "screen", "data");
-
-export function normalizeSearchText(str) {
-  return String(str || "")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .trim();
-}
+export { normalizeSearchText };
 
 export function parseCitiesTsv(tsvText) {
   if (!tsvText) return [];
@@ -86,7 +85,7 @@ export function parseDsoTsv(tsvText, tier = "core") {
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i];
     if (!line) continue;
-    const [id, m, name, type, ra, dec, mag, size, con] = line.split("\t");
+    const [id, m, name, type, ra, dec, mag, size, con, alts] = line.split("\t");
     const raNum = parseFloat(ra);
     const decNum = parseFloat(dec);
     if (!Number.isFinite(raNum) || !Number.isFinite(decNum)) continue;
@@ -96,6 +95,7 @@ export function parseDsoTsv(tsvText, tier = "core") {
       id: id || m,
       messier: m || "",
       name: name || "",
+      alts: alts || "",
       type: type || "Deep-Sky Object",
       ra: raNum,
       dec: decNum,
@@ -115,14 +115,17 @@ export async function loadAllCatalogs({
   settings = null,
   fetchFn = fetch
 } = {}) {
-  const coreStarsTsv = fs.readFileSync(path.join(DATA_DIR, "stars_core.tsv"), "utf8");
-  const coreDsoTsv = fs.readFileSync(path.join(DATA_DIR, "dso_core.tsv"), "utf8");
-  const constellations = JSON.parse(fs.readFileSync(path.join(DATA_DIR, "constellations.json"), "utf8"));
-  let cities = JSON.parse(fs.readFileSync(path.join(DATA_DIR, "cities.json"), "utf8"));
-  const trivia = JSON.parse(fs.readFileSync(path.join(DATA_DIR, "trivia.json"), "utf8"));
+  let stars = parseStarsTsv(STARS_CORE_TSV, "core");
+  let dsos = parseDsoTsv(DSO_CORE_TSV, "core");
+  const constellations = CONSTELLATIONS.map((c) => ({
+    ...c,
+    kind: "constellation",
+    type: "IAU Constellation",
+    credit: PACK_CONFIG.credits.constellations
+  }));
+  let cities = CITIES_CORE;
+  const trivia = TRIVIA;
 
-  let stars = parseStarsTsv(coreStarsTsv, "core");
-  let dsos = parseDsoTsv(coreDsoTsv, "core");
   let amateurLoaded = false;
   let citiesPackLoaded = false;
 
@@ -169,40 +172,7 @@ export async function loadAllCatalogs({
 }
 
 export function searchCitiesList(cities, query = "", limit = 15) {
-  const q = normalizeSearchText(query);
-  if (!q) {
-    return cities.slice(0, limit);
-  }
-  const scored = [];
-  for (const c of cities) {
-    const nNorm = normalizeSearchText(c.n);
-    const aNorm = normalizeSearchText(c.a || c.n);
-    const sNorm = normalizeSearchText(c.s || "");
-    const cnNorm = normalizeSearchText(c.cn || "");
-    const ccNorm = normalizeSearchText(c.c || "");
-
-    let score = 0;
-    if (nNorm === q || aNorm === q) score = 1000;
-    else if (nNorm.startsWith(q) || aNorm.startsWith(q)) score = 700;
-    else if (ccNorm === q) score = 600;
-    else if (nNorm.includes(q) || aNorm.includes(q)) score = 500;
-    else if (sNorm === q || cnNorm === q) score = 400;
-    else if (sNorm.startsWith(q) || cnNorm.startsWith(q)) score = 300;
-    else if (sNorm.includes(q) || cnNorm.includes(q) || ccNorm.includes(q)) score = 200;
-    else {
-      // Multi-term partial match across combined label (e.g. "sao paulo brazil" or "austin tx")
-      const combined = `${nNorm} ${aNorm} ${sNorm} ${cnNorm} ${ccNorm}`;
-      const tokens = q.split(/\s+/).filter(Boolean);
-      if (tokens.length > 1 && tokens.every((t) => combined.includes(t))) {
-        score = 350;
-      }
-    }
-    if (score > 0) {
-      scored.push({ score, pop: c.p || 0, city: c });
-    }
-  }
-  scored.sort((a, b) => b.score - a.score || b.pop - a.pop);
-  return scored.slice(0, limit).map((x) => x.city);
+  return searchCitiesWithFuzzy(cities, query, { limit }).results;
 }
 
 export function resolveLocation(input = {}, settings = null, cities = []) {
@@ -217,6 +187,22 @@ export function resolveLocation(input = {}, settings = null, cities = []) {
 
   if (input.location) {
     const q = normalizeSearchText(input.location);
+    if (q === "default") {
+      const def = settings?.defaultLocation;
+      if (!def || !Number.isFinite(def.lat) || !Number.isFinite(def.lon)) {
+        throw new Error(
+          "No default location is configured yet. Open Stargazer's Location panel to set a Default Location first."
+        );
+      }
+      return {
+        name: def.name || "Default Location",
+        lat: def.lat,
+        lon: def.lon,
+        bortle: Number.isFinite(input.bortle) ? input.bortle : def.bortle ?? settings?.bortle ?? 4,
+        lightSettings: def.lightSettings || null
+      };
+    }
+
     const presets = settings?.presets || [];
     const presetMatch = presets.find((p) => normalizeSearchText(p.name).includes(q));
     if (presetMatch) {
@@ -224,9 +210,11 @@ export function resolveLocation(input = {}, settings = null, cities = []) {
         name: presetMatch.name,
         lat: presetMatch.lat,
         lon: presetMatch.lon,
-        bortle: Number.isFinite(input.bortle) ? input.bortle : presetMatch.bortle ?? settings?.bortle ?? 5
+        bortle: Number.isFinite(input.bortle) ? input.bortle : presetMatch.bortle ?? settings?.bortle ?? 5,
+        lightSettings: presetMatch.lightSettings || null
       };
     }
+
     const matches = searchCitiesList(cities, input.location, 1);
     if (matches.length > 0) {
       const m = matches[0];
@@ -249,98 +237,20 @@ export function resolveLocation(input = {}, settings = null, cities = []) {
     };
   }
 
-  // Fallback default: Greenwich / Dark-Sky friendly sample
   return {
-    name: "Flagstaff Dark Sky (Default)",
+    name: "Flagstaff Dark Sky (Default Fallback)",
     lat: 35.2,
     lon: -111.65,
     bortle: Number.isFinite(input.bortle) ? input.bortle : 3
   };
 }
 
-function normCode(s) {
-  return String(s || "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, "");
-}
-
 /** Find matching celestial objects across Solar System, Stars, DSOs, and Constellations. */
-export function searchCelestialObjects(query, catalogs, date = new Date(), limit = 5) {
-  const raw = String(query || "").trim();
-  if (!raw) return [];
-  const qLower = raw.toLowerCase();
-  const qNorm = normCode(raw);
-
-  const candidates = [];
-
-  // 1. Sun, Moon, Planets
-  const solarBodies = [
-    { ...sunPosition(date), kind: "sun" },
-    { ...moonPosition(date), kind: "moon" },
-    ...planetPositions(date).map((p) => ({ ...p, kind: "planet" }))
-  ];
-  for (const b of solarBodies) {
-    const nl = b.name.toLowerCase();
-    if (nl === qLower) candidates.push({ score: 1000, obj: b });
-    else if (nl.includes(qLower)) candidates.push({ score: 700, obj: b });
-  }
-
-  // 2. Constellations
-  for (const c of catalogs.constellations) {
-    const idL = c.id.toLowerCase();
-    const nameL = c.name.toLowerCase();
-    const enL = c.en.toLowerCase();
-    if (nameL === qLower || enL === qLower || idL === qLower) {
-      candidates.push({
-        score: 920,
-        obj: { ...c, kind: "constellation", type: "IAU Constellation", credit: PACK_CONFIG.credits.constellations }
-      });
-    } else if (nameL.includes(qLower) || enL.includes(qLower)) {
-      candidates.push({
-        score: 620,
-        obj: { ...c, kind: "constellation", type: "IAU Constellation", credit: PACK_CONFIG.credits.constellations }
-      });
-    }
-  }
-
-  // 3. DSOs (Messier, NGC, IC, Common name)
-  for (const d of catalogs.dsos) {
-    const mNorm = normCode(d.messier);
-    const idNorm = normCode(d.id);
-    const nameL = d.name.toLowerCase();
-    let score = 0;
-    if ((mNorm && mNorm === qNorm) || (idNorm && idNorm === qNorm) || (nameL && nameL === qLower)) {
-      score = 980;
-    } else if (nameL && nameL.includes(qLower)) {
-      score = 720 - (d.mag ?? 10);
-    } else if ((mNorm && mNorm.startsWith(qNorm) && qNorm.length >= 2) || (idNorm && idNorm.startsWith(qNorm) && qNorm.length >= 4)) {
-      score = 650 - (d.mag ?? 10);
-    }
-    if (score > 0) candidates.push({ score, obj: d });
-  }
-
-  // 4. Stars (Proper name, HIP, HR, Bayer/Flamsteed)
-  for (const s of catalogs.stars) {
-    const nameL = s.name.toLowerCase();
-    const bfNorm = normCode(s.bf);
-    const hipCode = s.hip ? `hip${s.hip}` : "";
-    const hrCode = s.hr ? `hr${s.hr}` : "";
-    let score = 0;
-    if (
-      (nameL && nameL === qLower) ||
-      (hipCode && hipCode === qNorm) ||
-      (hrCode && hrCode === qNorm) ||
-      (bfNorm && bfNorm === qNorm)
-    ) {
-      score = 990 - s.mag;
-    } else if (nameL && nameL.includes(qLower)) {
-      score = 750 - s.mag;
-    } else if (bfNorm && qNorm.length >= 4 && bfNorm.includes(qNorm)) {
-      score = 600 - s.mag;
-    }
-    if (score > 0) candidates.push({ score, obj: s });
-  }
-
-  candidates.sort((a, b) => b.score - a.score);
-  return candidates.slice(0, limit).map((c) => c.obj);
+export function searchCelestialObjects(query, catalogs, date = new Date(), limit = 5, visOpts = {}) {
+  const res = searchObjectsWithFuzzy(query, catalogs, date, {
+    ...visOpts,
+    showHidden: true,
+    limit
+  });
+  return res.map((x) => x.obj);
 }

@@ -1,8 +1,9 @@
 /**
  * Single-runner orchestrator loop for Stargazer.
  * Implements the file-based mailbox (jobs/req_* -> jobs/res_*),
- * presence/orchestrator.json heartbeat, priority task lanes, graceful drain,
- * and late-request re-check.
+ * presence/orchestrator.json heartbeat, priority task lanes, daily cron
+ * housekeeping (events refresh + pack repair + pending jobs recovery),
+ * graceful drain, and late-request re-check.
  */
 
 import { filesGetJson, filesPut, filesLs, filesRm, kinEnd, debugLog } from "./kin_cli.js";
@@ -15,6 +16,7 @@ import {
   ensurePackFiles,
   removeAllPackFiles
 } from "./pack_manager.js";
+import { ensureFreshEvents } from "./events_updater.js";
 import { getWeather } from "./weather.js";
 
 export { sha256Hex, verifyLocalFile, verifyAndUnpackGz, verifyAndUnpackTarGz };
@@ -36,6 +38,9 @@ export function classifyJobPriority(reqType) {
   }
   if (reqType === "refresh_weather") {
     return { lane: "default", basePriority: 85, agingRate: 3, keys: ["weather_io"] };
+  }
+  if (reqType === "refresh_events") {
+    return { lane: "default", basePriority: 80, agingRate: 3, keys: ["events_io"] };
   }
   if (reqType === "download_pack_files") {
     return { lane: "default", basePriority: 75, agingRate: 3, keys: ["pack_io"] };
@@ -74,11 +79,17 @@ async function processJobRequest(reqPath, preloadedReq = null, deps = {}) {
         forceRedownload,
         refreshRemoteManifest: Boolean(req.payload?.refreshRemoteManifest)
       });
-      // Strip raw TSV texts from the small JSON response file; Screen reads them from `packs/*.tsv`
       const { texts, ...meta } = res;
       data = meta;
     } else if (req.type === "remove_amateur_pack") {
       data = await removeAllPackFiles();
+    } else if (req.type === "refresh_events") {
+      await onProgress("downloading", "Updating dynamic celestial events (USNO & COBS)...");
+      data = await ensureFreshEvents({
+        maxAgeDays: req.payload?.maxAgeDays,
+        force: req.payload?.force !== false,
+        fetchFn
+      });
     } else if (req.type === "refresh_weather") {
       const { lat, lon } = req.payload || {};
       if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
@@ -96,7 +107,6 @@ async function processJobRequest(reqPath, preloadedReq = null, deps = {}) {
     resultPayload = { jobId, ok: false, error: err.message, finishedAtMs: Date.now() };
   }
 
-  // Crash-safe commit: write res_* BEFORE removing req_*, then clean up prog_*
   await filesPut(`jobs/res_${jobId}.json`, resultPayload);
   await filesRm(reqPath);
   await filesRm(`jobs/prog_${jobId}.json`);
@@ -104,6 +114,33 @@ async function processJobRequest(reqPath, preloadedReq = null, deps = {}) {
 
 function parseReqPaths(allFiles) {
   return allFiles.filter((p) => /^jobs\/req_.*\.json$/.test(p)).sort();
+}
+
+export async function runCronHousekeeping({ fetchFn = fetch } = {}) {
+  const settings = (await filesGetJson("state/settings.json")) || {};
+  const report = { events: "skipped", pack: "skipped" };
+
+  try {
+    const ev = await ensureFreshEvents({
+      maxAgeDays: settings.eventsMaxAgeDays ?? 7,
+      force: false,
+      fetchFn
+    });
+    report.events = ev.fromCache ? "fresh" : "updated";
+  } catch (err) {
+    report.events = `error: ${err.message}`;
+    debugLog("cron_events_err", { error: err.message });
+  }
+
+  try {
+    const pk = await ensurePackFiles({ settings, fetchFn });
+    report.pack = pk.downloaded?.length ? `repaired:${pk.downloaded.join(",")}` : "verified";
+  } catch (err) {
+    report.pack = `error: ${err.message}`;
+    debugLog("cron_pack_err", { error: err.message });
+  }
+
+  return report;
 }
 
 export async function runOrchestrator(
@@ -161,8 +198,14 @@ export async function runOrchestrator(
   }
 
   let processedCount = 0;
+  let cronReport = null;
   try {
     await publishPresence("running");
+
+    if (triggerEvent.trigger === "schedule") {
+      cronReport = await runCronHousekeeping({ fetchFn });
+    }
+
     let lastActiveMs = Date.now();
 
     while (!sigRequested && Date.now() - startedAtMs < sliceBudgetMs) {
@@ -191,18 +234,18 @@ export async function runOrchestrator(
       processedCount++;
     }
 
-    // Check if unfinished work remains
     const remaining = parseReqPaths(await filesLs("jobs"));
     const nextIso = remaining.length > 0 ? new Date(Date.now() + 60000).toISOString() : null;
 
     await publishPresence("exited");
-    const summary = `Queue processed (${processedCount} job${processedCount === 1 ? "" : "s"}).`;
-    debugLog("orchestrator exit", { processedCount, remaining: remaining.length, nextIso });
+    const cronTxt = cronReport ? ` Housekeeping: events=${cronReport.events}, pack=${cronReport.pack}.` : "";
+    const summary = `Queue processed (${processedCount} job${processedCount === 1 ? "" : "s"}).${cronTxt}`;
+    debugLog("orchestrator exit", { processedCount, remaining: remaining.length, nextIso, cronReport });
 
     if (!skipKinEnd) {
       await kinEnd(summary, { nextIso });
     }
-    return { ok: true, processedCount, remaining: remaining.length, nextIso };
+    return { ok: true, processedCount, remaining: remaining.length, nextIso, cronReport };
   } finally {
     process.off("SIGTERM", onSig);
     process.off("SIGINT", onSig);
