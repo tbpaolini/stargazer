@@ -64,13 +64,15 @@ async function processJobRequest(reqPath, preloadedReq = null, deps = {}) {
       req.type === "ensure_pack"
     ) {
       const keys = Array.isArray(req.payload?.keys) && req.payload.keys.length > 0 ? req.payload.keys : undefined;
-      const forceBundle = req.type === "download_pack_bundle" || Boolean(req.payload?.forceBundle);
+      const forceRedownload = Boolean(req.payload?.forceRedownload);
       const res = await ensurePackFiles({
         keys,
-        baseUrl: req.payload?.baseUrl || undefined,
+        useCustomBaseUrl: req.payload?.useCustomBaseUrl ?? null,
+        baseUrl: req.payload?.baseUrl || null,
         fetchFn,
         onProgress,
-        forceBundle
+        forceRedownload,
+        refreshRemoteManifest: Boolean(req.payload?.refreshRemoteManifest)
       });
       // Strip raw TSV texts from the small JSON response file; Screen reads them from `packs/*.tsv`
       const { texts, ...meta } = res;

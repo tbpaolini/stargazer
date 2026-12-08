@@ -189,9 +189,14 @@
 
         <section class="card">
           <h3>Offline Data Packs (Sky &amp; Cities)</h3>
+          <div id="pack-manifest-mode" class="muted-small mb-8"></div>
           <div id="pack-status-text" class="muted-small mb-8"></div>
+          <label class="toggle mb-8">
+            <input id="tog-custom-pack-url" type="checkbox" />
+            Use custom base URL (remote manifest)
+          </label>
           <div class="input-group mb-8">
-            <input id="pack-url-input" type="text" class="input-dark" placeholder="Pinned GitHub raw base URL (optional override)" />
+            <input id="pack-url-input" type="text" class="input-dark" placeholder="https://raw.githubusercontent.com/user/repo/commit-or-branch" />
           </div>
           <div class="btn-row">
             <button id="btn-download-pack" class="mini-btn accent">Verify / Download Pack</button>

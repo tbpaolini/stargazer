@@ -7,7 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { ROOT_DIR, debugLog } from "./kin_cli.js";
-import { inspectLocalPackFiles, ensurePackFiles } from "./pack_manager.js";
+import { inspectLocalPackFiles, ensurePackFiles, resolveActivePackSource } from "./pack_manager.js";
 import { PACK_CONFIG } from "../screen/pack_config.js";
 import { sunPosition, moonPosition, planetPositions } from "../screen/astro.js";
 
@@ -112,6 +112,7 @@ export async function loadAllCatalogs({
   includeAmateur = true,
   includeCities = true,
   autoDownload = true,
+  settings = null,
   fetchFn = fetch
 } = {}) {
   const coreStarsTsv = fs.readFileSync(path.join(DATA_DIR, "stars_core.tsv"), "utf8");
@@ -130,10 +131,17 @@ export async function loadAllCatalogs({
   if (includeCities) requestedKeys.push("cities");
 
   if (requestedKeys.length > 0) {
-    let { valid, invalidKeys } = await inspectLocalPackFiles(requestedKeys);
+    let activeSource = null;
+    try {
+      activeSource = await resolveActivePackSource({ settings, fetchFn });
+    } catch (err) {
+      debugLog("resolve_source_fallback", { error: err.message });
+    }
+
+    let { valid, invalidKeys } = await inspectLocalPackFiles(requestedKeys, activeSource?.manifest);
     if (invalidKeys.length > 0 && autoDownload) {
       try {
-        const res = await ensurePackFiles({ keys: requestedKeys, fetchFn });
+        const res = await ensurePackFiles({ keys: requestedKeys, settings, fetchFn });
         valid = res.texts || valid;
       } catch (err) {
         debugLog("auto_download_fallback", { error: err.message, invalidKeys });

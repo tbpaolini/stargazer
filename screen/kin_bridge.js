@@ -47,8 +47,29 @@ export function canOpenExternalLinks() {
   return !openBlockedByHost;
 }
 
-export async function readKinFile(path) {
-  const res = await sendKinRequest({ kin: "files.read", path }, 3500);
+export async function readKinText(path, timeoutMs = 25000) {
+  const res = await sendKinRequest({ kin: "files.read", path }, timeoutMs);
+  if (!res.ok) {
+    return {
+      ok: false,
+      missing: false,
+      timeout: Boolean(res.timeout),
+      body: null
+    };
+  }
+  if (res.body === null || res.body === undefined) {
+    return { ok: true, missing: true, timeout: false, body: null };
+  }
+  return {
+    ok: true,
+    missing: false,
+    timeout: false,
+    body: typeof res.body === "string" ? res.body : String(res.body)
+  };
+}
+
+export async function readKinFile(path, timeoutMs = 6000) {
+  const res = await sendKinRequest({ kin: "files.read", path }, timeoutMs);
   if (!res.ok) return null;
   if (res.body === null || res.body === undefined) return null;
   if (typeof res.body === "string") {
