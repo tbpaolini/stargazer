@@ -18,14 +18,15 @@
         <button id="btn-search" class="pill-btn" title="Search & Go-To">
           <span class="icon">⌕</span><span>Search</span>
         </button>
-        <button id="btn-location" class="pill-btn pill-grow" title="Location & Sky Conditions">
+        <button id="btn-location" class="pill-btn pill-grow" title="Location & Presets">
           <span id="hud-loc-text">Loading...</span>
         </button>
+        <button id="btn-home" class="icon-btn" title="Snap to Default Location">🏠</button>
         <button id="btn-time" class="pill-btn" title="Time Machine">
           <span id="hud-time-text">LIVE</span>
         </button>
         <button id="btn-night-vision" class="icon-btn" title="Night Vision Red Mode">☾</button>
-        <button id="btn-settings" class="icon-btn" title="Settings & Layers">⚙</button>
+        <button id="btn-settings" class="icon-btn" title="Sky Settings & Layers">⚙</button>
       </div>
 
       <div id="hud-status-strip" class="status-strip hidden"></div>
@@ -39,8 +40,12 @@
       </div>
     </header>
 
-    <!-- Collapsible Time Machine Bar -->
+    <!-- Collapsible Time Machine Popover (anchored under top-right time pill) -->
     <section id="time-machine" class="time-bar hidden">
+      <div class="time-bar-head">
+        <span>Time Machine</span>
+        <button id="tm-close" class="mini-btn" title="Close Time Machine">✕</button>
+      </div>
       <div class="time-row">
         <input id="tm-datetime" type="datetime-local" class="input-dark" />
         <button id="tm-now" class="mini-btn accent">Now</button>
@@ -64,6 +69,9 @@
         </button>
         <button id="btn-const" class="pill-btn active" title="Toggle Constellation Lines">Lines</button>
         <button id="btn-horizon" class="pill-btn active" title="Toggle Horizon">Horizon</button>
+        <button id="btn-env-toggle" class="pill-btn active" title="Toggle Weather, Daylight & Light Pollution Filters Together">
+          <span id="env-toggle-label">Filters On</span>
+        </button>
         <button id="btn-tonight" class="pill-btn accent" title="Tonight's Best & Observing Log">Tonight</button>
       </div>
     </footer>
@@ -79,16 +87,20 @@
       </div>
       <div class="drawer-body">
         <div class="input-group">
-          <input id="search-input" type="text" class="input-dark" placeholder="Sirius, M31, Saturn, Orion, HIP 32349..." />
+          <input id="search-input" type="text" class="input-dark" placeholder="Sirius, Dog Star, Betelgeuse, M31, Orion, Big Dipper..." />
           <button id="search-clear" class="mini-btn">Clear</button>
         </div>
+        <label class="toggle">
+          <input id="tog-search-hidden" type="checkbox" />
+          Show objects not currently visible
+        </label>
         <div id="search-results" class="list-stack"></div>
       </div>
     </aside>
 
-    <!-- Object Info Sheet -->
+    <!-- Draggable Object Info Sheet -->
     <aside id="info-sheet" class="sheet hidden">
-      <div class="sheet-header">
+      <div id="info-drag-handle" class="sheet-header" title="Drag to move">
         <div class="obj-title-wrap">
           <span id="info-swatch" class="obj-swatch"></span>
           <div>
@@ -103,8 +115,24 @@
           <span id="info-vis-badge" class="badge"></span>
           <span id="info-type-badge" class="badge muted"></span>
         </div>
+        <div id="info-alts" class="muted-small hidden"></div>
         <div id="info-grid" class="spec-grid"></div>
         <p id="info-trivia" class="trivia-box"></p>
+
+        <details id="vis-chart-details" class="vis-details">
+          <summary>Annual Visibility Window (Daylight + LP)</summary>
+          <div id="vis-chart-status" class="vis-status hidden">
+            <span class="vis-spinner"></span>
+            <span id="vis-chart-status-text">Calculating...</span>
+          </div>
+          <canvas id="vis-chart-canvas" class="vis-chart-canvas hidden" width="330" height="175"></canvas>
+          <div class="vis-legend">
+            <span><span class="vis-dot" style="background:#38bdf8;"></span>Visible (With LP)</span>
+            <span><span class="vis-dot" style="background:#facc15;"></span>Visible (Without LP)</span>
+          </div>
+          <div class="muted-small mt-6">Centered on local midnight (12h–00h–12h) with daylight excluded. Weather conditions may affect actual visibility.</div>
+        </details>
+
         <div id="info-credit" class="credit-line"></div>
         <div class="action-row">
           <button id="btn-info-track" class="mini-btn accent">Track</button>
@@ -116,18 +144,50 @@
       </div>
     </aside>
 
-    <!-- Settings, Layers, Location & Pack Drawer -->
-    <aside id="settings-panel" class="drawer hidden">
+    <!-- Dedicated Location & Presets Drawer -->
+    <aside id="location-panel" class="drawer hidden">
       <div class="drawer-header">
-        <h2>Sky &amp; Settings</h2>
-        <button id="close-settings" class="icon-btn">✕</button>
+        <h2>Location &amp; Presets</h2>
+        <button id="close-location" class="icon-btn">✕</button>
       </div>
       <div class="drawer-body">
         <section class="card">
-          <h3>Location &amp; Presets</h3>
+          <h3>Default Location (Home)</h3>
+          <div id="default-loc-summary" class="muted-small mb-8">No default location set yet.</div>
+          <label class="toggle mb-8">
+            <input id="tog-always-default" type="checkbox" />
+            Always open app at Default Location
+          </label>
+          <div class="btn-row mb-8">
+            <button id="btn-set-default-loc" class="mini-btn accent">Set Active as Default</button>
+            <button id="btn-edit-default-light" class="mini-btn hidden">Edit Default Lights</button>
+          </div>
+          <div id="default-light-editor" class="preset-edit-grid hidden">
+            <div class="control-row">
+              <label>Default Bortle: <strong id="def-bortle-val">3</strong></label>
+              <input id="def-bortle-slider" type="range" min="1" max="9" step="1" value="3" class="slider" />
+            </div>
+            <div class="control-row">
+              <label>Default Mag Filter: <strong id="def-mag-val">Auto</strong></label>
+              <input id="def-mag-slider" type="range" min="1" max="10" step="0.5" value="10" class="slider" />
+            </div>
+            <div class="toggle-grid">
+              <label class="toggle"><input id="def-tog-lp" type="checkbox" checked /> Light Pollution</label>
+              <label class="toggle"><input id="def-tog-daylight" type="checkbox" checked /> Daylight</label>
+              <label class="toggle"><input id="def-tog-weather" type="checkbox" /> Weather</label>
+            </div>
+            <div class="btn-row">
+              <button id="btn-save-default-light" class="mini-btn accent">Save Default Settings</button>
+              <button id="btn-cancel-default-light" class="mini-btn">Cancel</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <h3>Search Global Cities (12,400+)</h3>
           <div id="loc-current-label" class="muted-small mb-8"></div>
           <div class="input-group mb-8">
-            <input id="city-search-input" type="text" class="input-dark" placeholder="Search city, state/province, country, or ISO code..." />
+            <input id="city-search-input" type="text" class="input-dark" placeholder="Type 3+ chars (city, state, country) or 2-letter ISO..." />
           </div>
           <div id="city-results" class="mini-list mb-8"></div>
           <div class="coord-row mb-8">
@@ -135,13 +195,26 @@
             <input id="manual-lon" type="number" step="0.01" class="input-dark" placeholder="Lon" />
             <button id="btn-apply-coords" class="mini-btn">Set</button>
           </div>
+        </section>
+
+        <section class="card">
+          <h3>Saved Presets (with Light Settings)</h3>
           <div class="input-group mb-8">
             <input id="preset-name-input" type="text" class="input-dark" placeholder="Preset name (defaults to active location)" />
             <button id="btn-save-preset" class="mini-btn accent">Save Preset</button>
           </div>
           <div id="presets-list" class="mini-list"></div>
         </section>
+      </div>
+    </aside>
 
+    <!-- Sky Settings, Layers, Events & Pack Drawer -->
+    <aside id="settings-panel" class="drawer hidden">
+      <div class="drawer-header">
+        <h2>Sky &amp; Settings</h2>
+        <button id="close-settings" class="icon-btn">✕</button>
+      </div>
+      <div class="drawer-body">
         <section class="card">
           <h3>Light Pollution, Weather &amp; Optics</h3>
           <div class="control-row">
@@ -164,7 +237,7 @@
           <div class="toggle-grid">
             <label class="toggle"><input id="tog-lp" type="checkbox" checked /> Light Pollution</label>
             <label class="toggle"><input id="tog-daylight" type="checkbox" checked /> Daylight &amp; Twilight</label>
-            <label class="toggle"><input id="tog-weather" type="checkbox" /> Live Weather (Open-Meteo)</label>
+            <label class="toggle"><input id="tog-weather" type="checkbox" /> Live Weather / 16d Forecast</label>
           </div>
           <div id="weather-summary" class="muted-small mt-6"></div>
         </section>
@@ -184,6 +257,16 @@
             <label class="toggle"><input id="tog-altaz" type="checkbox" /> Alt / Az Grid</label>
             <label class="toggle"><input id="tog-eq" type="checkbox" /> Equatorial RA / Dec Grid</label>
             <label class="toggle"><input id="tog-ecliptic" type="checkbox" /> Ecliptic &amp; Galactic Lines</label>
+          </div>
+        </section>
+
+        <section class="card">
+          <h3>Dynamic Celestial Events</h3>
+          <div id="events-status-text" class="muted-small mb-8">Hybrid offline + USNO eclipses &amp; COBS comets.</div>
+          <div class="coord-row mb-8">
+            <label for="events-age-input" class="muted-small" style="align-self:center;">Auto-refresh (days):</label>
+            <input id="events-age-input" type="number" min="1" max="90" value="7" class="input-dark" style="max-width:80px;" />
+            <button id="btn-refresh-events" class="mini-btn accent">Update Events Now</button>
           </div>
         </section>
 

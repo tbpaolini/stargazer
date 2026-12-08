@@ -526,12 +526,15 @@ export class SkyRenderer {
       this._render2DFallback(ctx, eqToEnu, camBasis, scale, lim, daylightNorm, bortleNorm, cloudNorm, nv);
     }
 
-    // Milky Way
-    if (st.toggles.milkyWay && snapshot.milkyWay?.length && daylightNorm < 0.45 && cloudNorm < 0.85) {
-      const mwAlphaBase = Math.max(0.02, (1 - bortleNorm * 0.72) * (1 - daylightNorm * 2.0) * (1 - cloudNorm * 0.75));
+    // Milky Way (obeys Light Pollution, Daylight, and Cloud filters)
+    const mwVis =
+      (st.toggles.lightPollution ? Math.max(0, 1 - bortleNorm * 1.15) : 1) *
+      Math.max(0, 1 - daylightNorm * 2.5) *
+      Math.max(0, 1 - cloudNorm * 1.15);
+    if (st.toggles.milkyWay && snapshot.milkyWay?.length && mwVis > 0.04 && cloudNorm <= 0.85) {
       for (const tier of snapshot.milkyWay) {
-        const alpha = (tier.level === 1 ? 0.065 : 0.085) * mwAlphaBase;
-        ctx.fillStyle = redTint(175, 200, 255, alpha);
+        const alpha = (tier.level === 1 ? 0.14 : 0.22) * mwVis;
+        ctx.fillStyle = redTint(175, 205, 255, alpha);
         for (const poly of tier.polygons) {
           ctx.beginPath();
           let started = false;
@@ -539,8 +542,12 @@ export class SkyRenderer {
           for (const [ra, dec] of poly) {
             const enu = this._eqToEnuVec(ra, dec, eqToEnu);
             const pt = this._projectVecEnu(enu, camBasis, scale);
-            if (!pt) continue;
-            if (!started || (prevPt && Math.hypot(pt.x - prevPt.x, pt.y - prevPt.y) > this.width * 0.5)) {
+            if (!pt || pt.cz < -0.35) {
+              started = false;
+              prevPt = null;
+              continue;
+            }
+            if (!started || (prevPt && Math.hypot(pt.x - prevPt.x, pt.y - prevPt.y) > this.width * 0.45)) {
               ctx.moveTo(pt.x, pt.y);
               started = true;
             } else {
@@ -566,9 +573,9 @@ export class SkyRenderer {
     }
 
     // Constellation Lines & Labels
-    if (st.toggles.constellations && snapshot.constellations?.length && daylightNorm < 0.75) {
-      ctx.strokeStyle = redTint(130, 180, 255, 0.32 * (1 - daylightNorm * 0.8));
-      ctx.lineWidth = 1.1;
+    if (st.toggles.constellations && snapshot.constellations?.length && daylightNorm < 0.75 && cloudNorm <= 0.85) {
+      ctx.strokeStyle = redTint(130, 185, 255, 0.42 * (1 - daylightNorm * 0.75));
+      ctx.lineWidth = 1.15;
       for (const c of snapshot.constellations) {
         for (const seg of c.lines) {
           ctx.beginPath();
@@ -596,7 +603,7 @@ export class SkyRenderer {
       if (st.toggles.constellationLabels) {
         ctx.font = "600 11px system-ui, -apple-system, sans-serif";
         ctx.textAlign = "center";
-        ctx.fillStyle = redTint(160, 200, 255, 0.55 * (1 - daylightNorm * 0.85));
+        ctx.fillStyle = redTint(165, 205, 255, 0.65 * (1 - daylightNorm * 0.8));
         for (const c of snapshot.constellations) {
           const enu = this._eqToEnuVec(c.ra, c.dec, eqToEnu);
           if (st.toggles.horizon && enu[2] < 0.03) continue;
@@ -607,20 +614,21 @@ export class SkyRenderer {
       }
     }
 
-    // Deep-Sky Objects
-    if (st.toggles.dsos && snapshot.dsos?.length && daylightNorm < 0.35) {
+    // Deep-Sky Objects (obey Bortle LP, Daylight, and Cloud visibility filters)
+    if (st.toggles.dsos && snapshot.dsos?.length && daylightNorm < 0.35 && cloudNorm <= 0.85) {
       ctx.font = "500 10px system-ui, sans-serif";
       ctx.textAlign = "left";
       for (const d of snapshot.dsos) {
         const dMag = d.mag ?? 9.5;
-        if (dMag > lim.nelm + 1.2) continue;
+        if (dMag > lim.nelm + 0.3) continue;
         const enu = this._eqToEnuVec(d.ra, d.dec, eqToEnu);
         if (st.toggles.horizon && enu[2] < 0) continue;
         const pt = this._projectVecEnu(enu, camBasis, scale);
         if (!pt || pt.x < -20 || pt.x > this.width + 20 || pt.y < -20 || pt.y > this.height + 20) continue;
 
         const r = Math.max(4, Math.min(14, ((d.sizeArcmin || 10) / 60) * (scale * DEG)));
-        const col = redTint(120, 225, 195, 0.78);
+        const dsoAlpha = Math.max(0.28, Math.min(0.88, (lim.nelm + 0.3 - dMag) / 2.0 + 0.28));
+        const col = redTint(120, 225, 195, dsoAlpha);
         ctx.strokeStyle = col;
         ctx.fillStyle = col;
         ctx.lineWidth = 1.1;
@@ -667,13 +675,12 @@ export class SkyRenderer {
       }
     }
 
-    // Planets
-    if (st.toggles.planets && snapshot.planets?.length) {
+    // Planets (obey Bortle LP, Daylight, and Cloud visibility filters)
+    if (st.toggles.planets && snapshot.planets?.length && cloudNorm <= 0.85) {
       ctx.font = "600 11px system-ui, sans-serif";
       ctx.textAlign = "left";
       for (const p of snapshot.planets) {
-        if (p.mag > lim.nelm + 0.6 && p.name === "Pluto") continue;
-        if (daylightNorm > 0.65 && p.mag > -2.5) continue;
+        if (p.mag > lim.nelm + 0.4) continue;
         const enu = this._eqToEnuVec(p.ra, p.dec, eqToEnu);
         if (st.toggles.horizon && enu[2] < 0) continue;
         const pt = this._projectVecEnu(enu, camBasis, scale);
@@ -1011,24 +1018,29 @@ export class SkyRenderer {
     const camBasis = buildEnuToCamMatrix(st.camera.az, st.camera.alt);
     const scale = this._stereographicScale();
     const nelm = snapshot.limiting?.nelm ?? 6.2;
+    const cloudNorm = st.toggles.weather ? Math.min(1, (st.weather?.cloudCoverPct ?? 0) / 100) : 0;
 
     let best = null;
     let bestDist = 28; // tap tolerance in CSS px
 
     const checkList = [];
     if (st.toggles.sun && snapshot.sun) checkList.push({ ...snapshot.sun, kind: "sun" });
-    if (st.toggles.moon && snapshot.moon) checkList.push({ ...snapshot.moon, kind: "moon" });
-    if (st.toggles.planets && snapshot.planets) {
-      for (const p of snapshot.planets) checkList.push({ ...p, kind: "planet" });
-    }
-    if (st.toggles.dsos && snapshot.dsos) {
-      for (const d of snapshot.dsos) {
-        if ((d.mag ?? 9.5) <= nelm + 1.2) checkList.push(d);
+    if (cloudNorm <= 0.85) {
+      if (st.toggles.moon && snapshot.moon) checkList.push({ ...snapshot.moon, kind: "moon" });
+      if (st.toggles.planets && snapshot.planets) {
+        for (const p of snapshot.planets) {
+          if (p.mag <= nelm + 0.4) checkList.push({ ...p, kind: "planet" });
+        }
       }
-    }
-    for (const s of this.starDataCpu) {
-      if (s.mag > nelm + 0.5) break;
-      checkList.push(s);
+      if (st.toggles.dsos && snapshot.dsos) {
+        for (const d of snapshot.dsos) {
+          if ((d.mag ?? 9.5) <= nelm + 0.3) checkList.push(d);
+        }
+      }
+      for (const s of this.starDataCpu) {
+        if (s.mag > nelm + 0.5) break;
+        checkList.push(s);
+      }
     }
 
     for (const obj of checkList) {

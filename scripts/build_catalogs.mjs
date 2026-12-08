@@ -15,13 +15,16 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
-const SCREEN_DATA = path.join(ROOT, "screen", "data");
+const SCREEN_DIR = path.join(ROOT, "screen");
 const DIST_PACK = path.join(ROOT, "dist_pack");
 const CACHE_DIR = path.join(ROOT, "tmp", "catalog_sources");
 
-fs.mkdirSync(SCREEN_DATA, { recursive: true });
 fs.mkdirSync(DIST_PACK, { recursive: true });
 fs.mkdirSync(CACHE_DIR, { recursive: true });
+
+function escapeTemplateLiteral(s) {
+  return s.replace(/\\/g, "\\\\").replace(/`/g, "\\`").replace(/\$\{/g, "\\${");
+}
 
 const SOURCES = {
   hyg: [
@@ -199,7 +202,7 @@ function buildStars(hygBuf) {
       proper
     ];
 
-    if (mag <= 6.0) {
+    if (mag <= 5.5) {
       coreRows.push({ mag, tsv: row.join("\t") });
     } else {
       amateurRows.push({ mag, tsv: row.join("\t") });
@@ -213,8 +216,9 @@ function buildStars(hygBuf) {
   const coreTsv = [headerLine, ...coreRows.map((r) => r.tsv)].join("\n");
   const amateurTsv = [headerLine, ...amateurRows.map((r) => r.tsv)].join("\n");
 
-  fs.writeFileSync(path.join(SCREEN_DATA, "stars_core.tsv"), coreTsv, "utf8");
-  console.log(`[ok] stars_core.tsv: ${coreRows.length} stars (${coreTsv.length} chars)`);
+  const dataStarsSrc = `export const STARS_CORE_TSV = \`${escapeTemplateLiteral(coreTsv)}\`;\n`;
+  fs.writeFileSync(path.join(SCREEN_DIR, "data_stars.js"), dataStarsSrc, "utf8");
+  console.log(`[ok] data_stars.js: ${coreRows.length} stars (${dataStarsSrc.length} chars)`);
   console.log(`[ok] amateur_stars.tsv: ${amateurRows.length} stars (${amateurTsv.length} chars)`);
   return amateurTsv;
 }
@@ -283,7 +287,12 @@ function buildDsos(ngcBuf) {
     const mag = Number.isFinite(vMag) ? vMag : Number.isFinite(bMag) ? bMag : NaN;
     const majAx = parseFloat(cols[idx.MajAx]);
     const con = sanitizeField(cols[idx.Const]);
-    const common = sanitizeField(cols[idx["Common names"]]).split(",")[0].trim();
+    const allCommon = sanitizeField(cols[idx["Common names"]])
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const common = allCommon[0] || "";
+    const alts = allCommon.slice(1).join(", ");
     const typeLabel = DSO_TYPE_MAP[rawType] || rawType;
 
     const isCore = Boolean(mCode) || ICONIC_NON_MESSIER.has(name);
@@ -304,7 +313,8 @@ function buildDsos(ngcBuf) {
       roundStr(dec, 3),
       Number.isFinite(mag) ? roundStr(mag, 2) : "",
       Number.isFinite(majAx) ? roundStr(majAx, 1) : "",
-      con
+      con,
+      alts
     ];
 
     seen.add(cleanId);
@@ -315,12 +325,13 @@ function buildDsos(ngcBuf) {
     }
   }
 
-  // Ensure LMC, SMC, Hyades, and Coalsack are present
+  // Ensure LMC, SMC, Hyades, Coalsack, and Pleiades (M45) are present
   const extras = [
-    ["LMC", "", "Large Magellanic Cloud", "Galaxy", "5.3928", "-69.756", "0.90", "645.0", "Dor"],
-    ["SMC", "", "Small Magellanic Cloud", "Galaxy", "0.8772", "-72.800", "2.70", "320.0", "Tuc"],
-    ["Mel 25", "", "Hyades", "Open Cluster", "4.4500", "15.867", "0.50", "330.0", "Tau"],
-    ["Coalsack", "", "Coalsack Nebula", "Dark Nebula", "12.8833", "-63.000", "4.00", "420.0", "Cru"]
+    ["Mel 22", "M45", "Pleiades", "Open Cluster", "3.7900", "24.117", "1.60", "110.0", "Tau", "Seven Sisters, Subaru"],
+    ["LMC", "", "Large Magellanic Cloud", "Galaxy", "5.3928", "-69.756", "0.90", "645.0", "Dor", ""],
+    ["SMC", "", "Small Magellanic Cloud", "Galaxy", "0.8772", "-72.800", "2.70", "320.0", "Tuc", ""],
+    ["Mel 25", "", "Hyades", "Open Cluster", "4.4500", "15.867", "0.50", "330.0", "Tau", ""],
+    ["Coalsack", "", "Coalsack Nebula", "Dark Nebula", "12.8833", "-63.000", "4.00", "420.0", "Cru", ""]
   ];
   for (const ex of extras) {
     if (!seen.has(ex[0])) {
@@ -331,12 +342,13 @@ function buildDsos(ngcBuf) {
   core.sort((a, b) => a.sortMag - b.sortMag);
   amateur.sort((a, b) => a.sortMag - b.sortMag);
 
-  const headerLine = "id\tm\tname\ttype\tra\tdec\tmag\tsize\tcon";
+  const headerLine = "id\tm\tname\ttype\tra\tdec\tmag\tsize\tcon\talts";
   const coreTsv = [headerLine, ...core.map((r) => r.tsv)].join("\n");
   const amateurTsv = [headerLine, ...amateur.map((r) => r.tsv)].join("\n");
 
-  fs.writeFileSync(path.join(SCREEN_DATA, "dso_core.tsv"), coreTsv, "utf8");
-  console.log(`[ok] dso_core.tsv: ${core.length} objects (${coreTsv.length} chars)`);
+  const dataDsoSrc = `export const DSO_CORE_TSV = \`${escapeTemplateLiteral(coreTsv)}\`;\n`;
+  fs.writeFileSync(path.join(SCREEN_DIR, "data_dso.js"), dataDsoSrc, "utf8");
+  console.log(`[ok] data_dso.js: ${core.length} objects (${dataDsoSrc.length} chars)`);
   console.log(`[ok] amateur_dso.tsv: ${amateur.length} objects (${amateurTsv.length} chars)`);
   return amateurTsv;
 }
@@ -373,6 +385,44 @@ const CONSTELLATION_LORE = {
   UMa: "Contains the Big Dipper / Plough, whose pointer stars aim straight at Polaris.",
   UMi: "Holds Polaris, the North Star, within a degree of the north celestial pole.",
   Vir: "Second-largest constellation, housing white-blue Spica and the massive Virgo Galaxy Cluster."
+};
+
+const CONSTELLATION_ALTS = {
+  And: ["Chained Maiden"],
+  Aqr: ["Water Bearer"],
+  Aql: ["Eagle"],
+  Ari: ["Ram"],
+  Aur: ["Charioteer"],
+  Boo: ["Herdsman"],
+  Cnc: ["Crab"],
+  CMa: ["Great Dog"],
+  CMi: ["Little Dog"],
+  Cap: ["Sea Goat"],
+  Car: ["Keel"],
+  Cas: ["Cassie", "W Constellation", "Queen"],
+  Cen: ["Centaur"],
+  Cru: ["Southern Cross", "Cross"],
+  Cyg: ["Northern Cross", "Swan"],
+  Dra: ["Dragon"],
+  Eri: ["River"],
+  Gem: ["Twins"],
+  Her: ["Kneeler"],
+  Hya: ["Water Snake"],
+  Leo: ["Lion"],
+  Lib: ["Scales"],
+  Lyr: ["Harp", "Lyre"],
+  Oph: ["Serpent Bearer"],
+  Ori: ["Hunter"],
+  Peg: ["Great Square", "Winged Horse"],
+  Per: ["Hero"],
+  Psc: ["Fishes"],
+  PsA: ["Southern Fish"],
+  Sgr: ["Archer", "Teapot"],
+  Sco: ["Scorpion", "Scorpio"],
+  Tau: ["Bull"],
+  UMa: ["Big Dipper", "Plough", "Great Bear", "Ursa Major"],
+  UMi: ["Little Dipper", "Little Bear", "Ursa Minor"],
+  Vir: ["Virgin", "Maiden"]
 };
 
 function buildConstellations(linesBuf, metaBuf) {
@@ -417,6 +467,7 @@ function buildConstellations(linesBuf, metaBuf) {
       id: meta.id,
       name: meta.name,
       en: meta.en,
+      alts: CONSTELLATION_ALTS[id] || [],
       ra: meta.ra,
       dec: meta.dec,
       lines: lineMap.get(id) || [],
@@ -424,9 +475,9 @@ function buildConstellations(linesBuf, metaBuf) {
     });
   }
   out.sort((a, b) => a.name.localeCompare(b.name));
-  const jsonStr = JSON.stringify(out);
-  fs.writeFileSync(path.join(SCREEN_DATA, "constellations.json"), jsonStr, "utf8");
-  console.log(`[ok] constellations.json: ${out.length} constellations (${jsonStr.length} chars)`);
+  const src = `export const CONSTELLATIONS = ${JSON.stringify(out)};\n`;
+  fs.writeFileSync(path.join(SCREEN_DIR, "data_constellations.js"), src, "utf8");
+  console.log(`[ok] data_constellations.js: ${out.length} constellations (${src.length} chars)`);
 }
 
 function buildMilkyWay(mwBuf) {
@@ -478,9 +529,9 @@ function buildMilkyWay(mwBuf) {
     }
   }
 
-  const jsonStr = JSON.stringify(tiers);
-  fs.writeFileSync(path.join(SCREEN_DATA, "milky_way.json"), jsonStr, "utf8");
-  console.log(`[ok] milky_way.json: ${tiers.length} tiers (${jsonStr.length} chars)`);
+  const src = `export const MILKY_WAY = ${JSON.stringify(tiers)};\n`;
+  fs.writeFileSync(path.join(SCREEN_DIR, "data_milky_way.js"), src, "utf8");
+  console.log(`[ok] data_milky_way.js: ${tiers.length} tiers (${src.length} chars)`);
 }
 
 function buildCities(citiesZipBuf, admin1Buf, countryInfoBuf) {
@@ -662,9 +713,9 @@ function buildCities(citiesZipBuf, admin1Buf, countryInfoBuf) {
       p: c.pop
     }));
 
-  const jsonStr = JSON.stringify(fallbackCities);
-  fs.writeFileSync(path.join(SCREEN_DATA, "cities.json"), jsonStr, "utf8");
-  console.log(`[ok] cities.json (fallback): ${fallbackCities.length} locations (${jsonStr.length} chars)`);
+  const src = `export const CITIES_CORE = ${JSON.stringify(fallbackCities)};\n`;
+  fs.writeFileSync(path.join(SCREEN_DIR, "data_cities.js"), src, "utf8");
+  console.log(`[ok] data_cities.js (fallback): ${fallbackCities.length} locations (${src.length} chars)`);
 
   return citiesTsv;
 }
@@ -938,9 +989,9 @@ function buildTrivia() {
     }
   };
 
-  const jsonStr = JSON.stringify(trivia);
-  fs.writeFileSync(path.join(SCREEN_DATA, "trivia.json"), jsonStr, "utf8");
-  console.log(`[ok] trivia.json: ${Object.keys(trivia).length} entries (${jsonStr.length} chars)`);
+  const src = `export const TRIVIA = ${JSON.stringify(trivia)};\n`;
+  fs.writeFileSync(path.join(SCREEN_DIR, "data_trivia.js"), src, "utf8");
+  console.log(`[ok] data_trivia.js: ${Object.keys(trivia).length} entries (${src.length} chars)`);
 }
 
 function sha256Hex(buf) {
@@ -981,7 +1032,7 @@ function writeAmateurPack(amateurStarsTsv, amateurDsoTsv, citiesTsv) {
       key: "amateur_stars",
       name: "amateur_stars.tsv",
       targetPath: "packs/amateur_stars.tsv",
-      description: "Amateur telescopic stars (mag 6.0–9.0)",
+      description: "Amateur & deep naked-eye stars (mag 5.5–9.0)",
       content: amateurStarsTsv
     },
     {
@@ -1002,7 +1053,7 @@ function writeAmateurPack(amateurStarsTsv, amateurDsoTsv, citiesTsv) {
 
   const tarEntries = [];
   const manifest = {
-    version: "1.1.0",
+    version: "1.2.1",
     generatedAt: new Date().toISOString(),
     bundle: null,
     files: {}
