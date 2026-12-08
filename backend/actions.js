@@ -41,7 +41,12 @@ function fmtDateShort(d) {
 
 async function loadContext(input, deps = {}) {
   const settings = (await filesGetJson("state/settings.json")) || {};
-  const catalogs = await loadAllCatalogs({ includeAmateur: true });
+  const catalogs = await loadAllCatalogs({
+    includeAmateur: true,
+    includeCities: true,
+    autoDownload: deps.autoDownload !== false,
+    fetchFn: deps.fetchFn || fetch
+  });
   const date = parseDateInput(input.datetime);
   const loc = resolveLocation(input, settings, catalogs.cities);
   const equipmentMode = input.equipment || settings.equipmentMode || (catalogs.amateurLoaded ? "amateur" : "naked_eye");

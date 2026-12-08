@@ -131,12 +131,15 @@ function handleLocalMock(args, stdinData) {
           const full = path.join(dir, ent.name);
           const p = prefix ? `${prefix}/${ent.name}` : ent.name;
           if (ent.isDirectory()) walk(full, p);
-          else out.push(p);
+          else {
+            const sz = fs.statSync(full).size;
+            out.push(`${sz}\t${p}`);
+          }
         }
       }
       const stat = fs.statSync(target);
       if (stat.isDirectory()) walk(target, rel.replace(/\/+$/, ""));
-      else out.push(rel);
+      else out.push(`${stat.size}\t${rel}`);
       return { code: 0, stdout: out.join("\n"), stderr: "" };
     }
     if (op === "rm") {
@@ -215,14 +218,27 @@ export async function filesPut(relPath, content) {
   return enqueueWrite(relPath, content);
 }
 
+export function parseFilesLsLines(stdout) {
+  return String(stdout || "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      // Real `kin files ls` emits `<bytes>\t<path>` (or `<bytes> <path>`).
+      const tabIdx = line.indexOf("\t");
+      if (tabIdx !== -1) {
+        return line.slice(tabIdx + 1).trim();
+      }
+      return line.replace(/^\d+\s+/, "").trim();
+    })
+    .filter(Boolean);
+}
+
 export async function filesLs(prefix = "") {
   const args = prefix ? ["files", "ls", prefix] : ["files", "ls"];
   const res = await runKinWithMockFallback(args);
   if (res.code !== 0) return [];
-  return res.stdout
-    .split(/\r?\n/)
-    .map((s) => s.trim())
-    .filter(Boolean);
+  return parseFilesLsLines(res.stdout);
 }
 
 export async function filesRm(relPath) {

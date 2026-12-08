@@ -40,6 +40,15 @@ const SOURCES = {
   ],
   milkyWay: [
     "https://raw.githubusercontent.com/ofrohn/d3-celestial/master/data/mw.json"
+  ],
+  cities15000: [
+    "https://download.geonames.org/export/dump/cities15000.zip"
+  ],
+  admin1: [
+    "https://download.geonames.org/export/dump/admin1CodesASCII.txt"
+  ],
+  countryInfo: [
+    "https://download.geonames.org/export/dump/countryInfo.txt"
   ]
 };
 
@@ -474,140 +483,190 @@ function buildMilkyWay(mwBuf) {
   console.log(`[ok] milky_way.json: ${tiers.length} tiers (${jsonStr.length} chars)`);
 }
 
-function buildCities() {
-  // Curated global cities & dark-sky reserves: [name, country, lat, lon, bortle]
-  const raw = [
-    ["New York", "US", 40.71, -74.01, 9],
-    ["Los Angeles", "US", 34.05, -118.24, 9],
-    ["Chicago", "US", 41.88, -87.63, 9],
-    ["Houston", "US", 29.76, -95.37, 9],
-    ["Phoenix", "US", 33.45, -112.07, 8],
-    ["Denver", "US", 39.74, -104.99, 7],
-    ["Seattle", "US", 47.61, -122.33, 8],
-    ["San Francisco", "US", 37.77, -122.42, 8],
-    ["Miami", "US", 25.76, -80.19, 8],
-    ["Boston", "US", 42.36, -71.06, 8],
-    ["Anchorage", "US", 61.22, -149.9, 6],
-    ["Honolulu", "US", 21.31, -157.86, 6],
-    ["Flagstaff (Dark Sky City)", "US", 35.2, -111.65, 3],
-    ["Mauna Kea Summit", "US", 19.82, -155.47, 1],
-    ["Big Bend Dark Sky Park", "US", 29.25, -103.25, 1],
-    ["Toronto", "CA", 43.65, -79.38, 8],
-    ["Vancouver", "CA", 49.28, -123.12, 8],
-    ["Montreal", "CA", 45.5, -73.57, 8],
-    ["Banff", "CA", 51.18, -115.57, 3],
-    ["Yellowknife", "CA", 62.45, -114.37, 3],
-    ["Mexico City", "MX", 19.43, -99.13, 9],
-    ["Guadalajara", "MX", 20.66, -103.35, 8],
-    ["Cancun", "MX", 21.16, -86.85, 6],
-    ["Sao Paulo", "BR", -23.55, -46.63, 9],
-    ["Rio de Janeiro", "BR", -22.91, -43.17, 9],
-    ["Brasilia", "BR", -15.79, -47.88, 7],
-    ["Belo Horizonte", "BR", -19.92, -43.94, 8],
-    ["Curitiba", "BR", -25.43, -49.27, 8],
-    ["Porto Alegre", "BR", -30.03, -51.23, 8],
-    ["Salvador", "BR", -12.97, -38.5, 8],
-    ["Manaus", "BR", -3.12, -60.02, 7],
-    ["Florianopolis", "BR", -27.6, -48.55, 6],
-    ["Alto Paraiso (Chapada)", "BR", -14.13, -47.51, 2],
-    ["Buenos Aires", "AR", -34.6, -58.38, 9],
-    ["Cordoba", "AR", -31.42, -64.18, 7],
-    ["Bariloche", "AR", -41.13, -71.31, 3],
-    ["Ushuaia", "AR", -54.8, -68.3, 3],
-    ["Santiago", "CL", -33.45, -70.67, 8],
-    ["San Pedro de Atacama", "CL", -22.91, -68.2, 1],
-    ["La Silla Observatory", "CL", -29.26, -70.73, 1],
-    ["Bogota", "CO", 4.71, -74.07, 9],
-    ["Lima", "PE", -12.05, -77.04, 9],
-    ["Cusco", "PE", -13.53, -71.97, 4],
-    ["Quito", "EC", -0.18, -78.47, 7],
-    ["Montevideo", "UY", -34.9, -56.16, 7],
-    ["London", "GB", 51.51, -0.13, 9],
-    ["Edinburgh", "GB", 55.95, -3.19, 7],
-    ["Manchester", "GB", 53.48, -2.24, 8],
-    ["Galloway Forest Park", "GB", 55.08, -4.46, 2],
-    ["Dublin", "IE", 53.35, -6.26, 7],
-    ["Kerry Dark Sky Reserve", "IE", 51.85, -10.22, 2],
-    ["Paris", "FR", 48.86, 2.35, 9],
-    ["Lyon", "FR", 45.76, 4.84, 8],
-    ["Marseille", "FR", 43.3, 5.37, 8],
-    ["Pic du Midi", "FR", 42.94, 0.14, 2],
-    ["Madrid", "ES", 40.42, -3.7, 9],
-    ["Barcelona", "ES", 41.39, 2.17, 8],
-    ["La Palma (Roque)", "ES", 28.76, -17.89, 1],
-    ["Tenerife (Teide)", "ES", 28.27, -16.64, 2],
-    ["Lisbon", "PT", 38.72, -9.14, 8],
-    ["Porto", "PT", 41.15, -8.61, 7],
-    ["Alqueva Dark Sky", "PT", 38.42, -7.49, 2],
-    ["Berlin", "DE", 52.52, 13.4, 8],
-    ["Munich", "DE", 48.14, 11.58, 8],
-    ["Hamburg", "DE", 53.55, 10.0, 8],
-    ["Westhavelland Dark Sky", "DE", 52.71, 12.35, 3],
-    ["Rome", "IT", 41.9, 12.5, 8],
-    ["Milan", "IT", 45.46, 9.19, 9],
-    ["Florence", "IT", 43.77, 11.26, 7],
-    ["Zurich", "CH", 47.37, 8.54, 7],
-    ["Zermatt", "CH", 46.02, 7.75, 3],
-    ["Vienna", "AT", 48.21, 16.37, 8],
-    ["Amsterdam", "NL", 52.37, 4.9, 8],
-    ["Brussels", "BE", 50.85, 4.35, 8],
-    ["Prague", "CZ", 50.08, 14.44, 8],
-    ["Warsaw", "PL", 52.23, 21.01, 8],
-    ["Budapest", "HU", 47.5, 19.04, 8],
-    ["Athens", "GR", 37.98, 23.73, 8],
-    ["Istanbul", "TR", 41.01, 28.98, 9],
-    ["Stockholm", "SE", 59.33, 18.07, 7],
-    ["Oslo", "NO", 59.91, 10.75, 7],
-    ["Tromso", "NO", 69.65, 18.96, 4],
-    ["Copenhagen", "DK", 55.68, 12.57, 7],
-    ["Helsinki", "FI", 60.17, 24.94, 7],
-    ["Reykjavik", "IS", 64.15, -21.94, 5],
-    ["Moscow", "RU", 55.76, 37.62, 9],
-    ["Cairo", "EG", 30.04, 31.24, 9],
-    ["Marrakech", "MA", 31.63, -7.98, 6],
-    ["Ouarzazate (Atlas)", "MA", 30.92, -6.91, 2],
-    ["Nairobi", "KE", -1.29, 36.82, 7],
-    ["Cape Town", "ZA", -33.92, 18.42, 7],
-    ["Sutherland (SALT)", "ZA", -32.38, 20.81, 1],
-    ["Windhoek", "NA", -22.56, 17.08, 5],
-    ["NamibRand Nature Reserve", "NA", -24.95, 16.06, 1],
-    ["Dubai", "AE", 25.2, 55.27, 9],
-    ["Tel Aviv", "IL", 32.09, 34.78, 8],
-    ["Riyadh", "SA", 24.71, 46.68, 8],
-    ["Mumbai", "IN", 19.08, 72.88, 9],
-    ["New Delhi", "IN", 28.61, 77.21, 9],
-    ["Bengaluru", "IN", 12.97, 77.59, 8],
-    ["Hanle Dark Sky Reserve", "IN", 32.78, 78.96, 1],
-    ["Bangkok", "TH", 13.76, 100.5, 9],
-    ["Singapore", "SG", 1.35, 103.82, 9],
-    ["Jakarta", "ID", -6.21, 106.85, 9],
-    ["Manila", "PH", 14.6, 120.98, 9],
-    ["Ho Chi Minh City", "VN", 10.82, 106.63, 9],
-    ["Beijing", "CN", 39.9, 116.41, 9],
-    ["Shanghai", "CN", 31.23, 121.47, 9],
-    ["Hong Kong", "HK", 22.32, 114.17, 9],
-    ["Taipei", "TW", 25.03, 121.57, 8],
-    ["Seoul", "KR", 37.57, 126.98, 9],
-    ["Tokyo", "JP", 35.68, 139.77, 9],
-    ["Osaka", "JP", 34.69, 135.5, 9],
-    ["Sapporo", "JP", 43.06, 141.35, 7],
-    ["Ishigaki Dark Sky Park", "JP", 24.41, 124.16, 2],
-    ["Sydney", "AU", -33.87, 151.21, 8],
-    ["Melbourne", "AU", -37.81, 144.96, 8],
-    ["Brisbane", "AU", -27.47, 153.03, 7],
-    ["Perth", "AU", -31.95, 115.86, 7],
-    ["Coonabarabran (Siding Spring)", "AU", -31.27, 149.06, 1],
-    ["Alice Springs", "AU", -23.7, 133.88, 2],
-    ["Auckland", "NZ", -36.85, 174.76, 7],
-    ["Wellington", "NZ", -41.29, 174.78, 6],
-    ["Aoraki Mt John (Tekapo)", "NZ", -43.99, 170.46, 1],
-    ["McMurdo Station", "AQ", -77.85, 166.67, 2]
+function buildCities(citiesZipBuf, admin1Buf, countryInfoBuf) {
+  console.log("[build] Parsing GeoNames global cities (pop >= 50,000 + capitals + dark-sky reserves)...");
+
+  // Extract cities15000.txt from ZIP using central directory (handles data descriptors cleanly)
+  function extractZipFile(buf, targetName) {
+    let eocdOffset = -1;
+    for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65558); i--) {
+      if (buf.readUInt32LE(i) === 0x06054b50) {
+        eocdOffset = i;
+        break;
+      }
+    }
+    if (eocdOffset < 0) throw new Error("ZIP EOCD not found");
+    const cdCount = buf.readUInt16LE(eocdOffset + 10);
+    let pos = buf.readUInt32LE(eocdOffset + 16);
+    for (let i = 0; i < cdCount; i++) {
+      if (buf.readUInt32LE(pos) !== 0x02014b50) throw new Error("Invalid ZIP central directory header");
+      const method = buf.readUInt16LE(pos + 10);
+      const compSize = buf.readUInt32LE(pos + 20);
+      const nameLen = buf.readUInt16LE(pos + 28);
+      const extraLen = buf.readUInt16LE(pos + 30);
+      const commentLen = buf.readUInt16LE(pos + 32);
+      const localOff = buf.readUInt32LE(pos + 42);
+      const name = buf.subarray(pos + 46, pos + 46 + nameLen).toString("utf8");
+      pos += 46 + nameLen + extraLen + commentLen;
+      if (name === targetName || name.endsWith("/" + targetName)) {
+        const lNameLen = buf.readUInt16LE(localOff + 26);
+        const lExtraLen = buf.readUInt16LE(localOff + 28);
+        const dataStart = localOff + 30 + lNameLen + lExtraLen;
+        const compBuf = buf.subarray(dataStart, dataStart + compSize);
+        if (method === 0) return compBuf;
+        if (method === 8) return zlib.inflateRawSync(compBuf);
+        throw new Error(`Unsupported ZIP compression method: ${method}`);
+      }
+    }
+    throw new Error(`File ${targetName} not found in ZIP`);
+  }
+
+  // Parse countryInfo.txt: ISO2 -> full country name
+  const countryMap = new Map();
+  for (const line of countryInfoBuf.toString("utf8").split(/\r?\n/)) {
+    if (!line || line.startsWith("#")) continue;
+    const cols = line.split("\t");
+    if (cols[0] && cols[4]) countryMap.set(cols[0].trim(), sanitizeField(cols[4]));
+  }
+  countryMap.set("AQ", "Antarctica");
+
+  // Parse admin1CodesASCII.txt: "CC.CODE" -> state/province name
+  const admin1Map = new Map();
+  for (const line of admin1Buf.toString("utf8").split(/\r?\n/)) {
+    if (!line) continue;
+    const cols = line.split("\t");
+    if (cols[0] && cols[1]) admin1Map.set(cols[0].trim(), sanitizeField(cols[1]));
+  }
+
+  function popToBortle(pop) {
+    if (pop >= 2000000) return 9;
+    if (pop >= 500000) return 8;
+    if (pop >= 150000) return 7;
+    if (pop >= 50000) return 6;
+    if (pop >= 15000) return 5;
+    return 4;
+  }
+
+  const citiesTxt = extractZipFile(citiesZipBuf, "cities15000.txt").toString("utf8");
+  const allCities = [];
+  const seenKeys = new Set();
+
+  for (const line of citiesTxt.split(/\r?\n/)) {
+    if (!line) continue;
+    const cols = line.split("\t");
+    if (cols.length < 15) continue;
+    const name = sanitizeField(cols[1]);
+    const ascii = sanitizeField(cols[2]) || name;
+    const lat = parseFloat(cols[4]);
+    const lon = parseFloat(cols[5]);
+    const fcode = sanitizeField(cols[7]);
+    const cc = sanitizeField(cols[8]);
+    const admin1Code = sanitizeField(cols[10]);
+    const pop = parseInt(cols[14], 10) || 0;
+
+    if (!name || !cc || !Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+    if (pop < 50000 && fcode !== "PPLC") continue;
+
+    const country = countryMap.get(cc) || cc;
+    const admin1 = admin1Map.get(`${cc}.${admin1Code}`) || "";
+    const bortle = popToBortle(pop);
+    const dedupKey = `${ascii.toLowerCase()}|${cc}|${lat.toFixed(1)}|${lon.toFixed(1)}`;
+    if (seenKeys.has(dedupKey)) continue;
+    seenKeys.add(dedupKey);
+
+    allCities.push({
+      name,
+      ascii,
+      admin1,
+      country,
+      cc,
+      lat: Number(lat.toFixed(2)),
+      lon: Number(lon.toFixed(2)),
+      bortle,
+      pop
+    });
+  }
+
+  // Curated global dark-sky reserves & observatories (preserved with exact Bortle 1-3)
+  const darkSkyReserves = [
+    ["Flagstaff (Dark Sky City)", "Flagstaff (Dark Sky City)", "Arizona", "United States", "US", 35.2, -111.65, 3, 76000],
+    ["Mauna Kea Summit", "Mauna Kea Summit", "Hawaii", "United States", "US", 19.82, -155.47, 1, 1000],
+    ["Big Bend Dark Sky Park", "Big Bend Dark Sky Park", "Texas", "United States", "US", 29.25, -103.25, 1, 500],
+    ["Banff", "Banff", "Alberta", "Canada", "CA", 51.18, -115.57, 3, 8300],
+    ["Yellowknife", "Yellowknife", "Northwest Territories", "Canada", "CA", 62.45, -114.37, 3, 20000],
+    ["Alto Paraíso de Goiás (Chapada)", "Alto Paraiso de Goias (Chapada)", "Goias", "Brazil", "BR", -14.13, -47.51, 2, 7700],
+    ["San Pedro de Atacama", "San Pedro de Atacama", "Antofagasta", "Chile", "CL", -22.91, -68.2, 1, 11000],
+    ["La Silla Observatory", "La Silla Observatory", "Coquimbo", "Chile", "CL", -29.26, -70.73, 1, 500],
+    ["Galloway Forest Park", "Galloway Forest Park", "Scotland", "United Kingdom", "GB", 55.08, -4.46, 2, 500],
+    ["Kerry Dark Sky Reserve", "Kerry Dark Sky Reserve", "Munster", "Ireland", "IE", 51.85, -10.22, 2, 1000],
+    ["Pic du Midi", "Pic du Midi", "Occitanie", "France", "FR", 42.94, 0.14, 2, 500],
+    ["La Palma (Roque de los Muchachos)", "La Palma (Roque de los Muchachos)", "Canary Islands", "Spain", "ES", 28.76, -17.89, 1, 2000],
+    ["Tenerife (Teide Observatory)", "Tenerife (Teide Observatory)", "Canary Islands", "Spain", "ES", 28.27, -16.64, 2, 2000],
+    ["Alqueva Dark Sky Reserve", "Alqueva Dark Sky Reserve", "Evora", "Portugal", "PT", 38.42, -7.49, 2, 1500],
+    ["Westhavelland Dark Sky Park", "Westhavelland Dark Sky Park", "Brandenburg", "Germany", "DE", 52.71, 12.35, 3, 2000],
+    ["Zermatt", "Zermatt", "Valais", "Switzerland", "CH", 46.02, 7.75, 3, 5800],
+    ["Tromsø", "Tromso", "Troms", "Norway", "NO", 69.65, 18.96, 4, 77000],
+    ["Sutherland (SALT)", "Sutherland (SALT)", "Northern Cape", "South Africa", "ZA", -32.38, 20.81, 1, 2800],
+    ["NamibRand Nature Reserve", "NamibRand Nature Reserve", "Hardap", "Namibia", "NA", -24.95, 16.06, 1, 500],
+    ["Hanle Dark Sky Reserve", "Hanle Dark Sky Reserve", "Ladakh", "India", "IN", 32.78, 78.96, 1, 1800],
+    ["Ishigaki Dark Sky Park", "Ishigaki Dark Sky Park", "Okinawa", "Japan", "JP", 24.41, 124.16, 2, 47000],
+    ["Coonabarabran (Siding Spring)", "Coonabarabran (Siding Spring)", "New South Wales", "Australia", "AU", -31.27, 149.06, 1, 3300],
+    ["Aoraki Mt John (Tekapo)", "Aoraki Mt John (Tekapo)", "Canterbury", "New Zealand", "NZ", -43.99, 170.46, 1, 600],
+    ["McMurdo Station", "McMurdo Station", "Ross Island", "Antarctica", "AQ", -77.85, 166.67, 2, 1000]
   ];
 
-  const cities = raw.map(([n, c, lat, lon, bortle]) => ({ n, c, lat, lon, b: bortle }));
-  const jsonStr = JSON.stringify(cities);
+  for (const [name, ascii, admin1, country, cc, lat, lon, bortle, pop] of darkSkyReserves) {
+    const dedupKey = `${ascii.toLowerCase()}|${cc}|${lat.toFixed(1)}|${lon.toFixed(1)}`;
+    if (!seenKeys.has(dedupKey)) {
+      seenKeys.add(dedupKey);
+      allCities.push({ name, ascii, admin1, country, cc, lat, lon, bortle, pop });
+    }
+  }
+
+  allCities.sort((a, b) => b.pop - a.pop);
+
+  const headerLine = "name\tascii\tadmin1\tcountry\tcc\tlat\tlon\tbortle\tpop";
+  const citiesTsv = [
+    headerLine,
+    ...allCities.map((c) =>
+      [c.name, c.ascii, c.admin1, c.country, c.cc, c.lat, c.lon, c.bortle, c.pop].join("\t")
+    )
+  ].join("\n");
+
+  console.log(`[ok] dist_pack/cities.tsv: ${allCities.length} global cities & reserves (${citiesTsv.length} chars)`);
+
+  // Compact ~45-city fallback in screen/data/cities.json for instant offline boot before pack loads
+  const fallbackNames = new Set([
+    "New York City", "Los Angeles", "London", "Paris", "Tokyo", "São Paulo", "Rio de Janeiro",
+    "Sydney", "Cairo", "Mumbai", "Beijing", "Moscow", "Mexico City", "Buenos Aires",
+    "Toronto", "Berlin", "Madrid", "Rome", "Seoul", "Singapore", "Cape Town", "Nairobi",
+    "Auckland", "Reykjavík", "Santiago", "Lima", "Bangkok", "Istanbul", "Dubai",
+    "Flagstaff (Dark Sky City)", "Mauna Kea Summit", "San Pedro de Atacama",
+    "La Palma (Roque de los Muchachos)", "NamibRand Nature Reserve", "Aoraki Mt John (Tekapo)",
+    "Alto Paraíso de Goiás (Chapada)", "Sutherland (SALT)", "Hanle Dark Sky Reserve",
+    "Coonabarabran (Siding Spring)", "McMurdo Station"
+  ]);
+
+  const fallbackCities = allCities
+    .filter((c) => fallbackNames.has(c.name))
+    .slice(0, 45)
+    .map((c) => ({
+      n: c.name,
+      a: c.ascii,
+      s: c.admin1,
+      cn: c.country,
+      c: c.cc,
+      lat: c.lat,
+      lon: c.lon,
+      b: c.bortle,
+      p: c.pop
+    }));
+
+  const jsonStr = JSON.stringify(fallbackCities);
   fs.writeFileSync(path.join(SCREEN_DATA, "cities.json"), jsonStr, "utf8");
-  console.log(`[ok] cities.json: ${cities.length} locations (${jsonStr.length} chars)`);
+  console.log(`[ok] cities.json (fallback): ${fallbackCities.length} locations (${jsonStr.length} chars)`);
+
+  return citiesTsv;
 }
 
 function buildTrivia() {
@@ -888,15 +947,64 @@ function sha256Hex(buf) {
   return crypto.createHash("sha256").update(buf).digest("hex");
 }
 
-function writeAmateurPack(amateurStarsTsv, amateurDsoTsv) {
+function createUstarTar(entries) {
+  const chunks = [];
+  for (const { name, data } of entries) {
+    const header = Buffer.alloc(512, 0);
+    header.write(name, 0, Math.min(name.length, 100), "utf8");
+    header.write("0000644\0", 100, 8, "ascii"); // mode
+    header.write("0000000\0", 108, 8, "ascii"); // uid
+    header.write("0000000\0", 116, 8, "ascii"); // gid
+    header.write(data.byteLength.toString(8).padStart(11, "0") + "\0", 124, 12, "ascii"); // size
+    header.write("00000000000\0", 136, 12, "ascii"); // mtime = 0 (deterministic)
+    header.fill(0x20, 148, 156); // checksum spaces
+    header.write("0", 156, 1, "ascii"); // regular file
+    header.write("ustar\0", 257, 6, "ascii"); // ustar magic
+    header.write("00", 263, 2, "ascii"); // version
+
+    let sum = 0;
+    for (let i = 0; i < 512; i++) sum += header[i];
+    header.write(sum.toString(8).padStart(6, "0") + "\0 ", 148, 8, "ascii");
+
+    chunks.push(header);
+    chunks.push(data);
+    const rem = data.byteLength % 512;
+    if (rem > 0) chunks.push(Buffer.alloc(512 - rem, 0));
+  }
+  chunks.push(Buffer.alloc(1024, 0)); // two 512-byte EOF blocks
+  return Buffer.concat(chunks);
+}
+
+function writeAmateurPack(amateurStarsTsv, amateurDsoTsv, citiesTsv) {
   const files = [
-    { key: "amateur_stars", name: "amateur_stars.tsv", content: amateurStarsTsv },
-    { key: "amateur_dso", name: "amateur_dso.tsv", content: amateurDsoTsv }
+    {
+      key: "amateur_stars",
+      name: "amateur_stars.tsv",
+      targetPath: "packs/amateur_stars.tsv",
+      description: "Amateur telescopic stars (mag 6.0–9.0)",
+      content: amateurStarsTsv
+    },
+    {
+      key: "amateur_dso",
+      name: "amateur_dso.tsv",
+      targetPath: "packs/amateur_dso.tsv",
+      description: "Extended NGC/IC/Caldwell deep-sky objects",
+      content: amateurDsoTsv
+    },
+    {
+      key: "cities",
+      name: "cities.tsv",
+      targetPath: "packs/cities.tsv",
+      description: "Global cities (pop >= 50k), national capitals & dark-sky reserves",
+      content: citiesTsv
+    }
   ];
 
+  const tarEntries = [];
   const manifest = {
-    version: "1.0.0",
+    version: "1.1.0",
     generatedAt: new Date().toISOString(),
+    bundle: null,
     files: {}
   };
 
@@ -906,38 +1014,73 @@ function writeAmateurPack(amateurStarsTsv, amateurDsoTsv) {
 
     fs.writeFileSync(path.join(DIST_PACK, item.name), rawBuf);
     fs.writeFileSync(path.join(DIST_PACK, `${item.name}.gz`), gzBuf);
+    tarEntries.push({ name: item.name, data: rawBuf });
 
     manifest.files[item.key] = {
+      name: item.name,
       gzName: `${item.name}.gz`,
+      targetPath: item.targetPath,
       gzBytes: gzBuf.byteLength,
       gzSha256: sha256Hex(gzBuf),
       rawBytes: rawBuf.byteLength,
-      rawSha256: sha256Hex(rawBuf)
+      rawSha256: sha256Hex(rawBuf),
+      description: item.description
     };
     console.log(
       `[pack] ${item.name}.gz: ${gzBuf.byteLength} B (raw ${rawBuf.byteLength} B) sha256=${manifest.files[item.key].gzSha256.slice(0, 12)}...`
     );
   }
 
-  fs.writeFileSync(
-    path.join(DIST_PACK, "pack_manifest.json"),
-    JSON.stringify(manifest, null, 2),
-    "utf8"
+  // Build combined .tar.gz bundle containing all uncompressed .tsv files
+  const tarBuf = createUstarTar(tarEntries);
+  const tarGzBuf = zlib.gzipSync(tarBuf, { level: 9 });
+  const bundleGzName = "stargazer_pack.tar.gz";
+  fs.writeFileSync(path.join(DIST_PACK, bundleGzName), tarGzBuf);
+
+  manifest.bundle = {
+    gzName: bundleGzName,
+    gzBytes: tarGzBuf.byteLength,
+    gzSha256: sha256Hex(tarGzBuf),
+    rawBytes: tarBuf.byteLength,
+    rawSha256: sha256Hex(tarBuf),
+    entries: files.map((f) => f.name)
+  };
+  console.log(
+    `[pack] ${bundleGzName}: ${tarGzBuf.byteLength} B (tar ${tarBuf.byteLength} B) sha256=${manifest.bundle.gzSha256.slice(0, 12)}...`
   );
 
-  // Update screen/pack_config.js with exact 4-point hashes and byte sizes
+  const manifestJson = JSON.stringify(manifest, null, 2);
+  fs.writeFileSync(path.join(DIST_PACK, "pack_manifest.json"), manifestJson, "utf8");
+  fs.writeFileSync(path.join(ROOT, "screen", "pack_manifest.json"), manifestJson, "utf8");
+
+  // Preserve existing baseUrl in screen/pack_config.js and rewrite with bundled manifest
   const packConfigPath = path.join(ROOT, "screen", "pack_config.js");
-  let cfgSrc = fs.readFileSync(packConfigPath, "utf8");
-  for (const key of ["amateur_stars", "amateur_dso"]) {
-    const m = manifest.files[key];
-    const re = new RegExp(`(${key}:\\s*\\{[\\s\\S]*?gzBytes:\\s*)\\d+(,\\s*gzSha256:\\s*)"[^"]*"(,\\s*rawBytes:\\s*)\\d+(,\\s*rawSha256:\\s*)"[^"]*"`, "m");
-    cfgSrc = cfgSrc.replace(
-      re,
-      `$1${m.gzBytes}$2"${m.gzSha256}"$3${m.rawBytes}$4"${m.rawSha256}"`
-    );
+  let existingBaseUrl = "https://raw.githubusercontent.com/tbpaolini/stargazer_dist_pack/59e1dc2386bb1a755dac697b1826b972668e2f91";
+  if (fs.existsSync(packConfigPath)) {
+    const m = fs.readFileSync(packConfigPath, "utf8").match(/baseUrl:\s*"([^"]+)"/);
+    if (m) existingBaseUrl = m[1];
   }
-  fs.writeFileSync(packConfigPath, cfgSrc, "utf8");
-  console.log("[ok] Updated screen/pack_config.js with 4-point hashes & byte sizes");
+
+  const packConfigSrc = `/**
+ * Configuration & bundled 4-point integrity manifest for Stargazer downloadable packs.
+ * Both the combined .tar.gz bundle and individual .tsv.gz files are verified against
+ * these bundled byte sizes and SHA-256 hashes (preventing remote manifest tampering).
+ */
+export const PACK_CONFIG = {
+  version: ${JSON.stringify(manifest.version)},
+  baseUrl: ${JSON.stringify(existingBaseUrl)},
+  credits: {
+    stars: "HYG Database v4 (Astronexus — Hipparcos, Yale Bright Star Catalog, Gliese)",
+    dso: "OpenNGC (Mattia Verga — Messier, NGC, IC)",
+    constellations: "IAU / d3-celestial",
+    cities: "GeoNames (CC-BY-4.0) + curated dark-sky reserves"
+  },
+  bundle: ${JSON.stringify(manifest.bundle, null, 2).replace(/\n/g, "\n  ")},
+  files: ${JSON.stringify(manifest.files, null, 2).replace(/\n/g, "\n  ")}
+};
+`;
+  fs.writeFileSync(packConfigPath, packConfigSrc, "utf8");
+  console.log("[ok] Updated dist_pack/pack_manifest.json, screen/pack_manifest.json, and screen/pack_config.js");
 }
 
 function reportCharBudget() {
@@ -957,21 +1100,24 @@ function reportCharBudget() {
 }
 
 async function main() {
-  const [hygBuf, ngcBuf, linesBuf, metaBuf, mwBuf] = await Promise.all([
+  const [hygBuf, ngcBuf, linesBuf, metaBuf, mwBuf, citiesZipBuf, admin1Buf, countryInfoBuf] = await Promise.all([
     fetchWithFallback(SOURCES.hyg, "hyg.csv.gz"),
     fetchWithFallback(SOURCES.openNgc, "NGC.csv"),
     fetchWithFallback(SOURCES.constLines, "constellations.lines.json"),
     fetchWithFallback(SOURCES.constMeta, "constellations.json"),
-    fetchWithFallback(SOURCES.milkyWay, "mw.json")
+    fetchWithFallback(SOURCES.milkyWay, "mw.json"),
+    fetchWithFallback(SOURCES.cities15000, "cities15000.zip"),
+    fetchWithFallback(SOURCES.admin1, "admin1CodesASCII.txt"),
+    fetchWithFallback(SOURCES.countryInfo, "countryInfo.txt")
   ]);
 
   const amateurStarsTsv = buildStars(hygBuf);
   const amateurDsoTsv = buildDsos(ngcBuf);
   buildConstellations(linesBuf, metaBuf);
   buildMilkyWay(mwBuf);
-  buildCities();
+  const citiesTsv = buildCities(citiesZipBuf, admin1Buf, countryInfoBuf);
   buildTrivia();
-  writeAmateurPack(amateurStarsTsv, amateurDsoTsv);
+  writeAmateurPack(amateurStarsTsv, amateurDsoTsv, citiesTsv);
   reportCharBudget();
 }
 
