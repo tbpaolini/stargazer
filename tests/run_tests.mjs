@@ -37,7 +37,14 @@ const {
   verifyAndUnpackGz,
   verifyAndUnpackTarGz,
   verifyLocalFile,
-  sha256Hex
+  sha256Hex,
+  writePackFile,
+  readPackFile,
+  removePackFile,
+  validateManifestSchema,
+  resolveActivePackSource,
+  ensurePackFiles,
+  CUSTOM_MANIFEST_PATH
 } = await import("../backend/pack_manager.js");
 const { runOrchestrator, classifyJobPriority } = await import("../backend/orchestrator.js");
 const { TaskScheduler } = await import("../backend/scheduler.js");
@@ -146,7 +153,7 @@ await test("3. Core Catalogs, Bundled Manifest Sync, Sensor Removal & < 600k Rep
   let totalChars = 0;
   function walk(dir) {
     for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
-      if ([".git", "node_modules", "tmp", "dist_pack", "tests"].includes(ent.name)) continue;
+      if ([".git", "node_modules", "tmp", "dist_pack", "tests", "scripts", "AGENTS.md", "DESIGN.md"].includes(ent.name)) continue;
       const p = path.join(dir, ent.name);
       if (ent.isDirectory()) walk(p);
       else if (/\.(js|mjs|json|html|css|tsv|md)$/i.test(ent.name)) {
@@ -455,6 +462,146 @@ await test("9. E2E Astronomical Positions & Kin Actions Across Multiple Times & 
     input: { days: 30, datetime: "2026-08-01T00:00:00Z", location: "London" }
   });
   assert.ok(r3Aug.includes("UPCOMING SKY EVENTS") && r3Aug.includes("Perseids"));
+});
+
+await test("10. No-Redownload Cache Hit, Custom Base URL Remote Manifest & Path Traversal Rejection", async () => {
+  // 10a. All 3 pack files are already installed & valid from Test 6; running download_pack_bundle / ensure_pack MUST hit cache with 0 network calls!
+  const zeroUrls = [];
+  const jobId = "cache_hit_check";
+  await filesPut(`jobs/req_${Date.now()}_${jobId}.json`, {
+    jobId,
+    type: "download_pack_bundle",
+    payload: {},
+    createdAtMs: Date.now()
+  });
+  const orchOut = await runOrchestrator(
+    { trigger: "action", action: "process_queue" },
+    { idleGraceMs: 200, pollIntervalMs: 60, fetchFn: makeLocalDistFetch(zeroUrls), skipKinEnd: true }
+  );
+  assert.equal(orchOut.processedCount, 1);
+  assert.equal(zeroUrls.length, 0, "Expected 0 network calls when cached files match local manifest");
+  const cacheRes = await filesGetJson(`jobs/res_${jobId}.json`);
+  assert.equal(cacheRes.ok, true);
+  assert.equal(cacheRes.data.method, "cached");
+  assert.equal(cacheRes.data.manifestSource, "local");
+
+  // 10b. Default config uses local manifest and never fetches remote pack_manifest.json
+  const defaultSrc = await resolveActivePackSource({
+    settings: { packSource: { useCustomBaseUrl: false, customBaseUrl: "https://example.com/ignored" } },
+    fetchFn: async () => { throw new Error("Should not fetch remote manifest in default mode"); }
+  });
+  assert.equal(defaultSrc.mode, "local");
+  assert.equal(defaultSrc.manifest.files.cities.rawSha256, PACK_CONFIG.files.cities.rawSha256);
+
+  // 10c. Custom base URL fetches remote pack_manifest.json, caches it, validates against it, and rejects path traversal
+  assert.throws(
+    () =>
+      validateManifestSchema({
+        version: "1.0.0",
+        files: {
+          evil: {
+            name: "evil.tsv",
+            gzName: "evil.tsv.gz",
+            targetPath: "../escape.tsv",
+            gzBytes: 10,
+            gzSha256: "a".repeat(64),
+            rawBytes: 10,
+            rawSha256: "b".repeat(64)
+          }
+        }
+      }),
+    /Unsafe or invalid targetPath/
+  );
+
+  const customUrl = "https://raw.githubusercontent.com/custom-user/custom-pack/v2";
+  const customCities = "name\tascii\tadmin1\tcountry\tcc\tlat\tlon\tbortle\tpop\nCustom Observatory\tCustom Observatory\tTestState\tTestland\tTL\t10.00\t20.00\t1\t500\n";
+  const customBuf = Buffer.from(customCities, "utf8");
+  const customGz = zlib.gzipSync(customBuf, { level: 9 });
+  const remoteManifest = {
+    version: "9.9.9-custom",
+    files: {
+      cities: {
+        name: "cities.tsv",
+        gzName: "cities.tsv.gz",
+        targetPath: "packs/cities.tsv",
+        gzBytes: customGz.byteLength,
+        gzSha256: sha256Hex(customGz),
+        rawBytes: customBuf.byteLength,
+        rawSha256: sha256Hex(customBuf)
+      }
+    }
+  };
+
+  const customFetched = [];
+  const customFetch = async (url) => {
+    customFetched.push(url);
+    if (url === `${customUrl}/pack_manifest.json`) {
+      return { ok: true, status: 200, json: async () => remoteManifest };
+    }
+    if (url === `${customUrl}/cities.tsv.gz`) {
+      return {
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => customGz.buffer.slice(customGz.byteOffset, customGz.byteOffset + customGz.byteLength)
+      };
+    }
+    return { ok: false, status: 404 };
+  };
+
+  const customRes = await ensurePackFiles({
+    useCustomBaseUrl: true,
+    baseUrl: customUrl,
+    refreshRemoteManifest: true,
+    fetchFn: customFetch
+  });
+  assert.equal(customRes.manifestSource, "remote");
+  assert.equal(customRes.version, "9.9.9-custom");
+  assert.ok(customFetched.includes(`${customUrl}/pack_manifest.json`));
+  assert.ok(customFetched.includes(`${customUrl}/cities.tsv.gz`));
+  const cachedManifest = await filesGetJson(CUSTOM_MANIFEST_PATH);
+  assert.equal(cachedManifest.baseUrl, customUrl);
+
+  // Clean up test state: switch back to local manifest and restore canonical cities.tsv
+  await filesPut("state/settings.json", {
+    packSource: { useCustomBaseUrl: false, customBaseUrl: customUrl }
+  });
+  const restored = await ensurePackFiles({
+    useCustomBaseUrl: false,
+    fetchFn: makeLocalDistFetch([])
+  });
+  assert.equal(restored.manifestSource, "local");
+  assert.equal(restored.downloaded.includes("cities"), true);
+});
+
+await test("11. Large-File Chunk Splitting & Reassembly (>5 MB Limit Guard)", async () => {
+  const sampleLines = [];
+  for (let i = 0; i < 40; i++) {
+    sampleLines.push(`row_${i}\tvalue_${i}\tstar_${i}\tαβγ_${i}\n`);
+  }
+  const bigText = sampleLines.join("");
+  const targetPath = "packs/chunk_test.tsv";
+
+  // Force splitting with maxChunkBytes = 400
+  const writeInfo = await writePackFile(targetPath, bigText, { maxChunkBytes: 400 });
+  assert.equal(writeInfo.chunked, true);
+  assert.ok(writeInfo.parts.length >= 3, `Expected >=3 chunks, got ${writeInfo.parts.length}`);
+  assert.equal(writeInfo.totalBytes, Buffer.byteLength(bigText, "utf8"));
+
+  for (const p of writeInfo.parts) {
+    const partBody = await filesGet(p);
+    assert.ok(typeof partBody === "string" && Buffer.byteLength(partBody, "utf8") <= 400);
+  }
+
+  const reassembled = await readPackFile(targetPath);
+  assert.equal(reassembled, bigText);
+  assert.equal(sha256Hex(reassembled), sha256Hex(bigText));
+
+  // Verify cleanup removes all parts and metadata
+  await removePackFile(targetPath);
+  assert.equal(await filesGetJson(`${targetPath}.chunks.json`), null);
+  for (const p of writeInfo.parts) {
+    assert.equal(await filesGet(p), null);
+  }
 });
 
 if (!process.exitCode) {

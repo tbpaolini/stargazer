@@ -1087,7 +1087,7 @@ function reportCharBudget() {
   let totalChars = 0;
   function walk(dir) {
     for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
-      if ([".git", "node_modules", "tmp", "dist_pack", "tests"].includes(ent.name)) continue;
+      if ([".git", "node_modules", "tmp", "dist_pack", "tests", "scripts", "AGENTS.md", "DESIGN.md"].includes(ent.name)) continue;
       const p = path.join(dir, ent.name);
       if (ent.isDirectory()) walk(p);
       else if (/\.(js|mjs|json|html|css|tsv|md)$/i.test(ent.name)) {

@@ -22,6 +22,7 @@ import {
   isEmbeddedInKindroid,
   canOpenExternalLinks,
   readKinFile,
+  readKinText,
   writeKinFile,
   openExternalUrl,
   submitMailboxJob
@@ -76,7 +77,10 @@ const state = {
   kinHighlight: null,
   weather: null,
   packStatus: { installed: false },
-  packBaseUrlOverride: "",
+  packSource: {
+    useCustomBaseUrl: false,
+    customBaseUrl: ""
+  },
   log: { favorites: [], observed: [] }
 };
 
@@ -154,11 +158,50 @@ async function verifyTextIntegrityBrowser(text, spec) {
   const bytes = new TextEncoder().encode(text);
   if (bytes.byteLength !== spec.rawBytes) return false;
   if (typeof crypto !== "undefined" && crypto.subtle) {
-    const hashBuf = await crypto.subtle.digest("SHA-256", bytes);
-    const hex = [...new Uint8Array(hashBuf)].map((b) => b.toString(16).padStart(2, "0")).join("");
-    return hex === spec.rawSha256;
+    try {
+      const hashBuf = await crypto.subtle.digest("SHA-256", bytes);
+      const hex = [...new Uint8Array(hashBuf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+      return hex === spec.rawSha256;
+    } catch {
+      // If Web Crypto is restricted in an opaque frame, rely on exact UTF-8 byte-size match
+      return true;
+    }
   }
   return true;
+}
+
+async function readKinTextWithRetry(path, timeoutMs = 25000) {
+  let res = await readKinText(path, timeoutMs);
+  if (!res.ok) {
+    res = await readKinText(path, timeoutMs);
+  }
+  return res;
+}
+
+async function readPackTextBrowser(targetPath) {
+  const metaRes = await readKinTextWithRetry(`${targetPath}.chunks.json`, 6000);
+  if (metaRes.ok && !metaRes.missing && metaRes.body) {
+    try {
+      const meta = JSON.parse(metaRes.body);
+      if (meta && meta.chunked === true && Array.isArray(meta.parts) && meta.parts.length > 0) {
+        const chunks = [];
+        for (const partPath of meta.parts) {
+          const partRes = await readKinTextWithRetry(partPath, 25000);
+          if (!partRes.ok) return { status: "error", timeout: partRes.timeout };
+          if (partRes.missing) return { status: "missing" };
+          chunks.push(partRes.body);
+        }
+        return { status: "ok", text: chunks.join("") };
+      }
+    } catch {
+      // Fall through to single-file read
+    }
+  }
+
+  const singleRes = await readKinTextWithRetry(targetPath, 25000);
+  if (!singleRes.ok) return { status: "error", timeout: singleRes.timeout };
+  if (singleRes.missing) return { status: "missing" };
+  return { status: "ok", text: singleRes.body };
 }
 
 function setStatusStrip(text) {
@@ -303,31 +346,88 @@ function applyVerifiedPackTexts(validTexts) {
   if (renderer) renderer.uploadStars(catalogs.stars);
 }
 
-async function verifyAndSyncPackFiles({ autoDownload = false, forceBundle = false, silent = false } = {}) {
+async function resolveScreenManifest() {
+  const useCustom = Boolean(state.packSource?.useCustomBaseUrl);
+  const customUrl = String(state.packSource?.customBaseUrl || "").trim().replace(/\/+$/, "");
+  if (useCustom && customUrl) {
+    const cached = await readKinFile("packs/custom_manifest.json");
+    if (cached && cached.baseUrl === customUrl && cached.manifest?.files) {
+      return { manifestSource: "remote", baseUrl: customUrl, manifest: cached.manifest, needsRemoteFetch: false };
+    }
+    return { manifestSource: "remote", baseUrl: customUrl, manifest: null, needsRemoteFetch: true };
+  }
+  return {
+    manifestSource: "local",
+    baseUrl: PACK_CONFIG.baseUrl,
+    manifest: { version: PACK_CONFIG.version, bundle: PACK_CONFIG.bundle, files: PACK_CONFIG.files },
+    needsRemoteFetch: false
+  };
+}
+
+async function readAndVerifyAllSequentially(manifest) {
+  const fileMap = manifest?.files || PACK_CONFIG.files;
+  const validTexts = {};
+  const invalidKeys = [];
+  const readErrors = [];
+
+  for (const [key, spec] of Object.entries(fileMap)) {
+    const res = await readPackTextBrowser(spec.targetPath);
+    if (res.status === "error") {
+      readErrors.push(key);
+      continue;
+    }
+    if (res.status === "missing") {
+      invalidKeys.push(key);
+      continue;
+    }
+    const ok = await verifyTextIntegrityBrowser(res.text, spec);
+    if (ok) {
+      validTexts[key] = res.text;
+    } else {
+      invalidKeys.push(key);
+    }
+  }
+
+  return { validTexts, invalidKeys, readErrors };
+}
+
+async function verifyAndSyncPackFiles({ autoDownload = false, refreshRemoteManifest = false, silent = false } = {}) {
   if (!isEmbeddedInKindroid() || packSyncInFlight) return;
   packSyncInFlight = true;
   try {
-    const allKeys = Object.keys(PACK_CONFIG.files);
-    const validTexts = {};
-    const invalidKeys = [];
+    let resolved = await resolveScreenManifest();
+    let activeManifest = resolved.manifest;
 
-    await Promise.all(
-      allKeys.map(async (key) => {
-        const spec = PACK_CONFIG.files[key];
-        const text = await readKinFile(spec.targetPath);
-        const ok = await verifyTextIntegrityBrowser(text, spec);
-        if (ok) validTexts[key] = text;
-        else invalidKeys.push(key);
-      })
-    );
+    let validTexts = {};
+    let invalidKeys = [];
+    let readErrors = [];
 
-    applyVerifiedPackTexts(validTexts);
+    if (!resolved.needsRemoteFetch && !refreshRemoteManifest && activeManifest) {
+      const scan = await readAndVerifyAllSequentially(activeManifest);
+      validTexts = scan.validTexts;
+      invalidKeys = scan.invalidKeys;
+      readErrors = scan.readErrors;
+      applyVerifiedPackTexts(validTexts);
 
-    if (invalidKeys.length === 0 && !forceBundle) {
-      state.packStatus = { installed: true, version: PACK_CONFIG.version };
-      syncUiControls();
-      renderCityResults($("city-search-input").value);
-      return;
+      // Never launch a download loop if reads only failed/timed out!
+      if (readErrors.length > 0 && invalidKeys.length === 0) {
+        const warnMsg = `Storage read timed out for ${readErrors.join(", ")}. Tap Verify / Download Pack to retry.`;
+        $("pack-status-text").textContent = warnMsg;
+        setStatusStrip("");
+        if (!silent) showToast(warnMsg);
+        return;
+      }
+
+      if (invalidKeys.length === 0) {
+        state.packStatus = {
+          installed: true,
+          version: activeManifest.version || PACK_CONFIG.version,
+          manifestSource: resolved.manifestSource
+        };
+        syncUiControls();
+        renderCityResults($("city-search-input").value);
+        return;
+      }
     }
 
     if (!autoDownload) {
@@ -336,17 +436,24 @@ async function verifyAndSyncPackFiles({ autoDownload = false, forceBundle = fals
       return;
     }
 
-    const useBundle = forceBundle || invalidKeys.length === allKeys.length;
-    const jobType = useBundle ? "download_pack_bundle" : "download_pack_files";
+    const useCustom = resolved.manifestSource === "remote";
+    const jobType =
+      !useCustom && !refreshRemoteManifest && invalidKeys.length > 0 && activeManifest && invalidKeys.length < Object.keys(activeManifest.files).length
+        ? "download_pack_files"
+        : "ensure_pack";
+
     const jobPayload = {
-      baseUrl: state.packBaseUrlOverride || undefined,
-      keys: useBundle ? undefined : invalidKeys,
-      forceBundle: useBundle
+      useCustomBaseUrl: useCustom,
+      baseUrl: useCustom ? resolved.baseUrl : undefined,
+      keys: jobType === "download_pack_files" ? invalidKeys : undefined,
+      refreshRemoteManifest: useCustom && (resolved.needsRemoteFetch || refreshRemoteManifest)
     };
 
-    const statusMsg = useBundle
-      ? "Downloading offline sky & cities bundle..."
-      : `Repairing ${invalidKeys.length} offline data file(s)...`;
+    const statusMsg = useCustom
+      ? "Syncing custom pack & remote manifest..."
+      : invalidKeys.length > 0 && activeManifest && invalidKeys.length < Object.keys(activeManifest.files).length
+        ? `Repairing ${invalidKeys.length} offline data file(s)...`
+        : "Checking & syncing offline sky bundle...";
     setStatusStrip(statusMsg);
     $("pack-status-text").textContent = statusMsg;
 
@@ -355,28 +462,24 @@ async function verifyAndSyncPackFiles({ autoDownload = false, forceBundle = fals
       $("pack-status-text").textContent = prog.detail;
     });
 
-    // Re-read & verify after backend completes download
-    const refreshedTexts = {};
-    let allValid = true;
-    await Promise.all(
-      allKeys.map(async (key) => {
-        const spec = PACK_CONFIG.files[key];
-        const text = await readKinFile(spec.targetPath);
-        if (await verifyTextIntegrityBrowser(text, spec)) {
-          refreshedTexts[key] = text;
-        } else {
-          allValid = false;
-        }
-      })
-    );
+    resolved = await resolveScreenManifest();
+    activeManifest = resolved.manifest || { version: PACK_CONFIG.version, files: PACK_CONFIG.files };
+    const refreshed = await readAndVerifyAllSequentially(activeManifest);
+    applyVerifiedPackTexts(refreshed.validTexts);
 
-    applyVerifiedPackTexts(refreshedTexts);
-    state.packStatus = allValid ? { ...res, installed: true } : { installed: false };
+    const allValid = refreshed.invalidKeys.length === 0 && refreshed.readErrors.length === 0;
+    state.packStatus = allValid
+      ? { ...res, installed: true, manifestSource: resolved.manifestSource }
+      : { installed: false };
     syncUiControls();
     renderCityResults($("city-search-input").value);
     setStatusStrip("");
     if (!silent) {
-      showToast(allValid ? "Offline sky & cities pack verified!" : "Pack downloaded with partial verification.");
+      showToast(
+        allValid
+          ? `Offline pack verified (${resolved.manifestSource} manifest)!`
+          : "Pack synced with partial read/verification issues."
+      );
     }
   } catch (err) {
     setStatusStrip("");
@@ -411,7 +514,17 @@ async function loadSavedOrSampleState() {
     if (savedSettings.manualMagLimit !== undefined) state.manualMagLimit = savedSettings.manualMagLimit;
     if (Number.isFinite(savedSettings.fovReticleDeg)) state.fovReticleDeg = savedSettings.fovReticleDeg;
     if (savedSettings.toggles) state.toggles = { ...state.toggles, ...savedSettings.toggles };
-    if (savedSettings.packBaseUrlOverride) state.packBaseUrlOverride = savedSettings.packBaseUrlOverride;
+    if (savedSettings.packSource && typeof savedSettings.packSource === "object") {
+      state.packSource = {
+        useCustomBaseUrl: Boolean(savedSettings.packSource.useCustomBaseUrl),
+        customBaseUrl: String(savedSettings.packSource.customBaseUrl || "").trim()
+      };
+    } else if (typeof savedSettings.packBaseUrlOverride === "string" && savedSettings.packBaseUrlOverride.trim()) {
+      state.packSource = {
+        useCustomBaseUrl: true,
+        customBaseUrl: savedSettings.packBaseUrlOverride.trim()
+      };
+    }
     if (usingSample && savedSettings.previewIso) {
       const d = new Date(savedSettings.previewIso);
       if (!Number.isNaN(d.getTime())) {
@@ -449,7 +562,10 @@ function scheduleSaveSettings() {
       manualMagLimit: state.manualMagLimit,
       fovReticleDeg: state.fovReticleDeg,
       toggles: state.toggles,
-      packBaseUrlOverride: state.packBaseUrlOverride
+      packSource: {
+        useCustomBaseUrl: Boolean(state.packSource?.useCustomBaseUrl),
+        customBaseUrl: String(state.packSource?.customBaseUrl || "").trim()
+      }
     });
   }, 350);
 }
@@ -1024,12 +1140,19 @@ function syncUiControls() {
       : "Fetching weather..."
     : "Weather simulation is off (100% offline).";
 
+  const useCustomSource = Boolean(state.packSource?.useCustomBaseUrl && state.packSource?.customBaseUrl);
+  $("pack-manifest-mode").textContent = useCustomSource
+    ? `Validation Mode: Remote Manifest (${state.packSource.customBaseUrl})`
+    : "Validation Mode: Local Bundled Manifest (tamper-hardened default)";
+
   const packCountTxt = state.packStatus?.installed
     ? `Installed (${catalogs.stars.length.toLocaleString()} stars, ${catalogs.dsos.length.toLocaleString()} DSOs, ${catalogs.cities.length.toLocaleString()} cities) — 4-point SHA-256 verified`
     : `Core offline bundle active (${catalogs.stars.length.toLocaleString()} naked-eye stars, ${catalogs.dsos.length} DSOs, ${catalogs.cities.length} cities).`;
   $("pack-status-text").textContent = packCountTxt;
   $("btn-remove-pack").classList.toggle("hidden", !state.packStatus?.installed);
-  $("pack-url-input").value = state.packBaseUrlOverride || "";
+  $("tog-custom-pack-url").checked = Boolean(state.packSource?.useCustomBaseUrl);
+  $("pack-url-input").value = state.packSource?.customBaseUrl || "";
+  $("pack-url-input").disabled = !state.packSource?.useCustomBaseUrl;
 
   if (state.kinHighlight) {
     $("kin-highlight-bar").classList.remove("hidden");
@@ -1355,13 +1478,23 @@ function bindEvents() {
     });
   }
 
-  $("pack-url-input").addEventListener("change", (e) => {
-    state.packBaseUrlOverride = e.target.value.trim();
+  $("tog-custom-pack-url").addEventListener("change", (e) => {
+    state.packSource.useCustomBaseUrl = e.target.checked;
+    scheduleSaveSettings();
+    syncUiControls();
+  });
+
+  $("pack-url-input").addEventListener("input", (e) => {
+    state.packSource.customBaseUrl = e.target.value.trim();
     scheduleSaveSettings();
   });
 
   $("btn-download-pack").addEventListener("click", async () => {
-    await verifyAndSyncPackFiles({ autoDownload: true, forceBundle: false, silent: false });
+    await verifyAndSyncPackFiles({
+      autoDownload: true,
+      refreshRemoteManifest: Boolean(state.packSource?.useCustomBaseUrl && state.packSource?.customBaseUrl),
+      silent: false
+    });
   });
 
   $("btn-remove-pack").addEventListener("click", async () => {

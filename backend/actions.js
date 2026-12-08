@@ -45,6 +45,7 @@ async function loadContext(input, deps = {}) {
     includeAmateur: true,
     includeCities: true,
     autoDownload: deps.autoDownload !== false,
+    settings,
     fetchFn: deps.fetchFn || fetch
   });
   const date = parseDateInput(input.datetime);
