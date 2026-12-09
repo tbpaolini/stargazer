@@ -85,7 +85,7 @@
     <!-- Bottom Quick Controls -->
     <footer class="hud-bottom">
       <div class="quick-bar">
-        <button id="btn-tier" class="pill-btn" title="Toggle Naked Eye / Binoculars or Telescope Equipment">
+        <button id="btn-tier" class="pill-btn" title="Cycle Optics: Naked Eye → Binoculars / Scope → Long Exposure">
           <span id="tier-label">Naked Eye</span>
         </button>
         <button id="btn-const" class="pill-btn active" title="Toggle Constellation Lines">Lines</button>
@@ -210,7 +210,15 @@
           </div>
           <div class="control-row">
             <label for="mag-slider">Magnitude Filter: <strong id="mag-val">Auto</strong></label>
-            <input id="mag-slider" type="range" min="1" max="10" step="0.5" value="10" class="slider" />
+            <input id="mag-slider" type="range" min="1" max="14" step="0.5" value="14" class="slider" />
+          </div>
+          <div class="control-row">
+            <label for="optics-mode-select">Optics / Exposure Mode</label>
+            <select id="optics-mode-select" class="input-dark">
+              <option value="naked_eye">Naked Eye (+0.0 mag)</option>
+              <option value="amateur">Binoculars / Scope (+3.2 mag)</option>
+              <option value="long_exposure">Long Exposure (+5.2 mag, Astro)</option>
+            </select>
           </div>
           <div class="control-row">
             <label for="reticle-select">Eyepiece Reticle</label>
@@ -321,7 +329,7 @@
             </div>
             <div class="control-row">
               <label>Default Mag Filter: <strong id="def-mag-val">Auto</strong></label>
-              <input id="def-mag-slider" type="range" min="1" max="10" step="0.5" value="10" class="slider" />
+              <input id="def-mag-slider" type="range" min="1" max="14" step="0.5" value="14" class="slider" />
             </div>
             <div class="toggle-grid">
               <label class="toggle"><input id="def-tog-lp" type="checkbox" checked /> Light Pollution</label>

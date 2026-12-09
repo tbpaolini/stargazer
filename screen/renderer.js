@@ -164,15 +164,19 @@ uniform float u_dpr;
 uniform float u_horizonOn;
 uniform float u_timeSec;
 uniform float u_nightVision;
+uniform float u_cloud;
+uniform float u_longExposure;
 
 out vec3 v_col;
 out float v_alpha;
+out float v_spike;
 
 void main() {
-  if (a_mag > u_nelm + 0.6) {
+  if (a_mag > u_nelm + 0.6 || u_cloud > 0.85) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     gl_PointSize = 0.0;
     v_alpha = 0.0;
+    v_spike = 0.0;
     return;
   }
 
@@ -181,6 +185,7 @@ void main() {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     gl_PointSize = 0.0;
     v_alpha = 0.0;
+    v_spike = 0.0;
     return;
   }
 
@@ -189,6 +194,7 @@ void main() {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     gl_PointSize = 0.0;
     v_alpha = 0.0;
+    v_spike = 0.0;
     return;
   }
 
@@ -202,32 +208,40 @@ void main() {
   float fovBoost = clamp(65.0 / u_fovDeg, 0.75, 2.2);
   float baseSize = (1.35 + pow(max(0.0, magDiff), 1.32) * 0.92) * pow(fovBoost, 0.35);
 
-  // Atmospheric extinction & subtle scintillation near horizon
+  // Atmospheric extinction, subtle scintillation, & cloud attenuation
   float airmassFade = u_horizonOn > 0.5 ? smoothstep(-0.01, 0.14, enu.z) : 1.0;
   float twinkle = 1.0;
   if (enu.z > 0.0 && enu.z < 0.55) {
     float seed = fract(sin(dot(a_eq.xy, vec2(12.9898, 78.233))) * 43758.5453);
     twinkle = 0.88 + 0.12 * sin(u_timeSec * (4.0 + seed * 5.0) + seed * 60.0);
   }
-
-  float alpha = clamp(smoothstep(-0.6, 1.1, magDiff), 0.08, 1.0) * airmassFade * twinkle;
+  float cloudAtten = clamp(1.0 - u_cloud * 0.85, 0.08, 1.0);
+  float alpha = clamp(smoothstep(-0.6, 1.1, magDiff), 0.08, 1.0) * airmassFade * twinkle * cloudAtten;
 
   vec3 col = a_col;
+  if (u_longExposure > 0.5) {
+    float luma = dot(col, vec3(0.299, 0.587, 0.114));
+    col = clamp(mix(vec3(luma), col, 1.65), 0.0, 1.0);
+  }
   if (u_nightVision > 0.5) {
     float lum = dot(col, vec3(0.299, 0.587, 0.114));
     col = vec3(min(1.0, lum * 1.2), lum * 0.14, lum * 0.08);
   }
 
+  float spike = (u_longExposure > 0.5 && a_mag < 1.8) ? clamp((1.8 - a_mag) / 2.2, 0.25, 1.0) : 0.0;
   v_col = col;
   v_alpha = alpha;
+  v_spike = spike;
   gl_Position = vec4(ndc, 0.0, 1.0);
-  gl_PointSize = clamp(baseSize * u_dpr * 1.65, 1.5, 26.0);
+  gl_PointSize = clamp(baseSize * u_dpr * 1.65 * (1.0 + spike * 0.7), 1.5, 42.0);
 }`;
 
 const STAR_FRAG = `#version 300 es
 precision highp float;
 in vec3 v_col;
 in float v_alpha;
+in float v_spike;
+uniform float u_longExposure;
 out vec4 outColor;
 
 void main() {
@@ -236,11 +250,14 @@ void main() {
   float r = length(d);
   if (r > 1.0) discard;
 
-  // Sharp Airy-like core + soft chromatic halo
+  // Sharp Airy-like core + soft chromatic halo + Long Exposure diffraction spikes
   float core = exp(-r * r * 14.0);
-  float halo = exp(-r * r * 3.2) * 0.48;
-  float intensity = (core + halo) * v_alpha;
-  vec3 finalCol = mix(v_col, vec3(1.0), core * 0.55);
+  float halo = exp(-r * r * (u_longExposure > 0.5 ? 2.6 : 3.2)) * (u_longExposure > 0.5 ? 0.68 : 0.48);
+  float spikes = v_spike > 0.01
+    ? (exp(-abs(d.x) * 26.0) * exp(-abs(d.y) * 2.6) + exp(-abs(d.y) * 26.0) * exp(-abs(d.x) * 2.6)) * v_spike * 0.48
+    : 0.0;
+  float intensity = (core + halo + spikes) * v_alpha;
+  vec3 finalCol = mix(v_col, vec3(1.0), core * (u_longExposure > 0.5 ? 0.25 : 0.55));
   outColor = vec4(finalCol * intensity, intensity);
 }`;
 
@@ -503,6 +520,7 @@ export class SkyRenderer {
     const bortleNorm = st.toggles.lightPollution ? (st.bortle - 1) / 8 : 0;
     const cloudNorm = st.toggles.weather ? Math.min(1, cloudPct / 100) : 0;
     const daylightNorm = st.toggles.daylight ? lim.daylightFactor : 0;
+    const isLongExp = st.equipmentMode === "long_exposure";
 
     // 1. WebGL2 Sky & Starfield
     if (this.gl) {
@@ -544,6 +562,8 @@ export class SkyRenderer {
         gl.uniform1f(gl.getUniformLocation(this.starProg, "u_horizonOn"), st.toggles.horizon ? 1 : 0);
         gl.uniform1f(gl.getUniformLocation(this.starProg, "u_timeSec"), nowMs * 0.001);
         gl.uniform1f(gl.getUniformLocation(this.starProg, "u_nightVision"), st.toggles.nightVision ? 1 : 0);
+        gl.uniform1f(gl.getUniformLocation(this.starProg, "u_cloud"), cloudNorm);
+        gl.uniform1f(gl.getUniformLocation(this.starProg, "u_longExposure"), isLongExp ? 1 : 0);
 
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
@@ -566,15 +586,19 @@ export class SkyRenderer {
       this._render2DFallback(ctx, eqToEnu, camBasis, scale, lim, daylightNorm, bortleNorm, cloudNorm, nv);
     }
 
-    // Milky Way (obeys Light Pollution, Daylight, and Cloud filters)
-    const mwVis =
+    // Milky Way (obeys Light Pollution, Daylight, and Cloud filters; richer contrast in Long Exposure)
+    const mwBaseVis =
       (st.toggles.lightPollution ? Math.max(0, 1 - bortleNorm * 1.15) : 1) *
       Math.max(0, 1 - daylightNorm * 2.5) *
       Math.max(0, 1 - cloudNorm * 1.15);
+    const mwVis = Math.min(1.6, mwBaseVis * (isLongExp ? 1.75 : 1.0));
     if (st.toggles.milkyWay && snapshot.milkyWay?.length && mwVis > 0.04 && cloudNorm <= 0.85) {
       for (const tier of snapshot.milkyWay) {
-        const alpha = (tier.level === 1 ? 0.14 : 0.22) * mwVis;
-        ctx.fillStyle = redTint(175, 205, 255, alpha);
+        const alpha = Math.min(0.45, (tier.level === 1 ? 0.14 : 0.22) * mwVis);
+        ctx.fillStyle =
+          isLongExp && tier.level >= 2
+            ? redTint(215, 200, 175, alpha)
+            : redTint(175, 205, 255, alpha);
         for (const poly of tier.polygons) {
           ctx.beginPath();
           let started = false;
@@ -664,37 +688,20 @@ export class SkyRenderer {
         const enu = this._eqToEnuVec(d.ra, d.dec, eqToEnu);
         if (st.toggles.horizon && enu[2] < 0) continue;
         const pt = this._projectVecEnu(enu, camBasis, scale);
-        if (!pt || pt.x < -20 || pt.x > this.width + 20 || pt.y < -20 || pt.y > this.height + 20) continue;
+        if (!pt || pt.x < -30 || pt.x > this.width + 30 || pt.y < -30 || pt.y > this.height + 30) continue;
 
-        const r = Math.max(4, Math.min(14, ((d.sizeArcmin || 10) / 60) * (scale * DEG)));
-        const dsoAlpha = Math.max(0.28, Math.min(0.88, (lim.nelm + 0.3 - dMag) / 2.0 + 0.28));
-        const col = redTint(120, 225, 195, dsoAlpha);
-        ctx.strokeStyle = col;
-        ctx.fillStyle = col;
-        ctx.lineWidth = 1.1;
+        const rMaj = Math.max(4, Math.min(isLongExp ? 48 : 14, (((d.sizeArcmin || 10) * 0.5) / 60) * (scale * DEG)));
+        const axisRatio = d.sizeArcmin && d.minAxArcmin ? Math.max(0.22, Math.min(1, d.minAxArcmin / d.sizeArcmin)) : 0.58;
+        const angleRad = Number.isFinite(d.posAngDeg)
+          ? this._skyPaToScreenRad(d.ra, d.dec, d.posAngDeg, eqToEnu, camBasis, scale, pt)
+          : -0.4;
+        const dsoAlpha = Math.max(0.28, Math.min(0.92, (lim.nelm + 0.3 - dMag) / 2.0 + 0.28)) * (1 - cloudNorm * 0.65);
 
-        ctx.beginPath();
-        if (d.type.includes("Galaxy")) {
-          ctx.ellipse(pt.x, pt.y, r * 1.3, r * 0.7, -0.4, 0, Math.PI * 2);
-          ctx.stroke();
-        } else if (d.type.includes("Globular")) {
-          ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
-          ctx.moveTo(pt.x - r, pt.y);
-          ctx.lineTo(pt.x + r, pt.y);
-          ctx.moveTo(pt.x, pt.y - r);
-          ctx.lineTo(pt.x, pt.y + r);
-          ctx.stroke();
-        } else if (d.type.includes("Cluster")) {
-          ctx.setLineDash([2, 2]);
-          ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.setLineDash([]);
-        } else {
-          ctx.strokeRect(pt.x - r, pt.y - r, r * 2, r * 2);
-        }
+        this._drawProceduralDso(ctx, d, pt, rMaj, axisRatio, angleRad, dsoAlpha, isLongExp, redTint);
 
         if (st.camera.fov < 55 || d.messier || d.mag < 5.0) {
-          ctx.fillText(d.messier || d.name || d.id, pt.x + r + 4, pt.y + 3);
+          ctx.fillStyle = redTint(135, 228, 205, dsoAlpha);
+          ctx.fillText(d.messier || d.name || d.id, pt.x + rMaj + 4, pt.y + 3);
         }
       }
     }
@@ -744,23 +751,23 @@ export class SkyRenderer {
       }
     }
 
-    // Moon (with illuminated phase disc)
-    if (st.toggles.moon && snapshot.moon) {
+    // Moon (with illuminated phase disc; hidden > 85% overcast to match hitTest/Overcast)
+    if (st.toggles.moon && snapshot.moon && cloudNorm <= 0.85) {
       const enu = this._eqToEnuVec(snapshot.moon.ra, snapshot.moon.dec, eqToEnu);
       if (!st.toggles.horizon || enu[2] >= -0.02) {
         const pt = this._projectVecEnu(enu, camBasis, scale);
         if (pt) {
-          this._drawMoonDisc(ctx, pt.x, pt.y, snapshot.moon, scale, nv);
+          this._drawMoonDisc(ctx, pt.x, pt.y, snapshot.moon, scale, nv, cloudNorm);
         }
       }
     }
 
-    // Sun
+    // Sun (soft cloud-veiled attenuation under overcast)
     if (st.toggles.sun && snapshot.sun) {
       if (!st.toggles.horizon || sunEnu[2] >= -0.02) {
         const pt = this._projectVecEnu(sunEnu, camBasis, scale);
         if (pt) {
-          this._drawSunDisc(ctx, pt.x, pt.y, scale, nv);
+          this._drawSunDisc(ctx, pt.x, pt.y, scale, nv, cloudNorm);
         }
       }
     }
@@ -821,18 +828,23 @@ export class SkyRenderer {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, this.width, this.height);
 
-    for (const s of this.starDataCpu) {
-      if (s.mag > lim.nelm) break;
-      const enu = this._eqToEnuVec(s.ra, s.dec, eqToEnu);
-      if (this.state.toggles.horizon && enu[2] < 0) continue;
-      const pt = this._projectVecEnu(enu, camBasis, scale);
-      if (!pt || pt.x < -5 || pt.x > this.width + 5 || pt.y < -5 || pt.y > this.height + 5) continue;
-      const r = Math.max(0.7, 3.2 - s.mag * 0.42);
-      const rgb = bvToRgb(s.bv);
-      ctx.fillStyle = nv ? `rgba(255,80,60,0.85)` : rgb.hex;
-      ctx.beginPath();
-      ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
-      ctx.fill();
+    if (cloudNorm <= 0.85) {
+      const dim = Math.max(0.12, 1 - cloudNorm * 0.85);
+      ctx.globalAlpha = dim;
+      for (const s of this.starDataCpu) {
+        if (s.mag > lim.nelm) break;
+        const enu = this._eqToEnuVec(s.ra, s.dec, eqToEnu);
+        if (this.state.toggles.horizon && enu[2] < 0) continue;
+        const pt = this._projectVecEnu(enu, camBasis, scale);
+        if (!pt || pt.x < -5 || pt.x > this.width + 5 || pt.y < -5 || pt.y > this.height + 5) continue;
+        const r = Math.max(0.7, 3.2 - s.mag * 0.42);
+        const rgb = bvToRgb(s.bv);
+        ctx.fillStyle = nv ? "rgba(255,80,60,0.85)" : rgb.hex;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
     }
 
     if (cloudNorm > 0.05) {
@@ -841,9 +853,187 @@ export class SkyRenderer {
     }
   }
 
-  _drawMoonDisc(ctx, x, y, moon, scale, nv) {
-    const r = Math.max(9, Math.min(26, ((moon.angDiamArcsec / 3600) * 0.5 * DEG) * scale * 1.4));
+  _skyPaToScreenRad(raHours, decDeg, paDeg, eqToEnu, camBasis, scale, basePt = null) {
+    const p0 = basePt || this._projectVecEnu(this._eqToEnuVec(raHours, decDeg, eqToEnu), camBasis, scale);
+    if (!p0) return 0;
+    const pa = paDeg * DEG;
+    const step = 0.15;
+    const cosD = Math.max(0.1, Math.cos(decDeg * DEG));
+    const ra2 = raHours + (step * Math.sin(pa)) / (15 * cosD);
+    const dec2 = Math.max(-89.9, Math.min(89.9, decDeg + step * Math.cos(pa)));
+    const p1 = this._projectVecEnu(this._eqToEnuVec(ra2, dec2, eqToEnu), camBasis, scale);
+    if (!p1) return 0;
+    return Math.atan2(p1.y - p0.y, p1.x - p0.x);
+  }
+
+  _drawProceduralDso(ctx, d, pt, rMaj, axisRatio, angleRad, dsoAlpha, isLongExp, redTint) {
+    const t = d.type || "";
+    const r = Math.max(4, rMaj);
+    if (!isLongExp) {
+      const col = redTint(120, 225, 195, dsoAlpha);
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      if (t.includes("Galaxy")) {
+        ctx.ellipse(pt.x, pt.y, r * 1.2, Math.max(2.5, r * 1.2 * axisRatio), angleRad, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (t.includes("Globular")) {
+        ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
+        ctx.moveTo(pt.x - r, pt.y);
+        ctx.lineTo(pt.x + r, pt.y);
+        ctx.moveTo(pt.x, pt.y - r);
+        ctx.lineTo(pt.x, pt.y + r);
+        ctx.stroke();
+      } else if (t.includes("Cluster") || t.includes("Association")) {
+        ctx.setLineDash([2, 2]);
+        ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      } else {
+        ctx.strokeRect(pt.x - r, pt.y - r, r * 2, r * 2);
+      }
+      return;
+    }
+
+    const seed = (d.ra || 1) * 19.3 + (d.dec || 1) * 7.1;
+    const hash = (i) => {
+      const x = Math.sin(seed + i * 12.9898) * 43758.5453;
+      return x - Math.floor(x);
+    };
+    const a = Math.min(0.9, dsoAlpha * 0.92);
+
     ctx.save();
+    ctx.translate(pt.x, pt.y);
+    if (t.includes("Galaxy")) {
+      const rx = Math.max(6, r * 1.35);
+      const ry = Math.max(3, rx * axisRatio);
+      ctx.rotate(angleRad);
+      ctx.save();
+      ctx.scale(1, ry / rx);
+      const disk = ctx.createRadialGradient(0, 0, rx * 0.06, 0, 0, rx);
+      disk.addColorStop(0, redTint(255, 232, 185, a));
+      disk.addColorStop(0.28, redTint(225, 215, 240, a * 0.65));
+      disk.addColorStop(0.7, redTint(125, 165, 245, a * 0.28));
+      disk.addColorStop(1, redTint(90, 130, 220, 0));
+      ctx.fillStyle = disk;
+      ctx.beginPath();
+      ctx.arc(0, 0, rx, 0, Math.PI * 2);
+      ctx.fill();
+      if (/^S/i.test(d.hubble || "") && axisRatio > 0.35 && rx > 9) {
+        ctx.strokeStyle = redTint(155, 195, 255, a * 0.32);
+        ctx.lineWidth = Math.max(1.2, rx * 0.14);
+        for (let arm = 0; arm < 2; arm++) {
+          ctx.beginPath();
+          for (let s = 0; s <= 14; s++) {
+            const th = arm * Math.PI + s * 0.24;
+            const sr = (0.22 + (s / 14) * 0.72) * rx;
+            const px = Math.cos(th) * sr, py = Math.sin(th) * sr;
+            if (s === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.stroke();
+        }
+      } else if (axisRatio <= 0.35 && rx > 8) {
+        ctx.strokeStyle = redTint(28, 18, 14, a * 0.55);
+        ctx.lineWidth = Math.max(1.2, rx * 0.12);
+        ctx.beginPath();
+        ctx.moveTo(-rx * 0.85, 0);
+        ctx.lineTo(rx * 0.85, 0);
+        ctx.stroke();
+      }
+      ctx.restore();
+    } else if (t.includes("Planetary")) {
+      const pr = Math.max(5, r);
+      const ring = ctx.createRadialGradient(0, 0, pr * 0.12, 0, 0, pr);
+      ring.addColorStop(0, redTint(220, 255, 255, a * 0.3));
+      ring.addColorStop(0.62, redTint(70, 235, 220, a * 0.78));
+      ring.addColorStop(0.85, redTint(240, 105, 145, a * 0.38));
+      ring.addColorStop(1, redTint(60, 180, 190, 0));
+      ctx.fillStyle = ring;
+      ctx.beginPath();
+      ctx.arc(0, 0, pr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = redTint(255, 255, 255, a);
+      ctx.beginPath();
+      ctx.arc(0, 0, 1.3, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (t.includes("Globular")) {
+      const gr = Math.max(5, r);
+      const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, gr);
+      glow.addColorStop(0, redTint(255, 238, 195, a * 0.92));
+      glow.addColorStop(0.45, redTint(250, 210, 150, a * 0.38));
+      glow.addColorStop(1, redTint(220, 175, 120, 0));
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, 0, gr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = redTint(255, 240, 200, a * 0.85);
+      for (let i = 0; i < 20; i++) {
+        const ang = hash(i) * Math.PI * 2;
+        const rad = Math.pow(hash(i + 30), 1.5) * gr;
+        ctx.fillRect(Math.cos(ang) * rad, Math.sin(ang) * rad, 1.2, 1.2);
+      }
+    } else if (t.includes("Cluster") && !t.includes("Nebula")) {
+      const cr = Math.max(5, r);
+      ctx.fillStyle = redTint(185, 220, 255, a * 0.92);
+      for (let i = 0; i < 14; i++) {
+        const ang = hash(i) * Math.PI * 2;
+        const rad = Math.sqrt(hash(i + 40)) * cr;
+        const sz = hash(i + 80) > 0.65 ? 1.8 : 1.1;
+        ctx.beginPath();
+        ctx.arc(Math.cos(ang) * rad, Math.sin(ang) * rad, sz, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (t.includes("Dark")) {
+      const dr = Math.max(6, r);
+      ctx.rotate(angleRad);
+      const dk = ctx.createRadialGradient(0, 0, dr * 0.1, 0, 0, dr);
+      dk.addColorStop(0, "rgba(4,6,14,0.72)");
+      dk.addColorStop(1, "rgba(4,6,14,0)");
+      ctx.fillStyle = dk;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, dr, dr * axisRatio, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Emission, Reflection, SNR, Cluster + Nebula
+      const nr = Math.max(6, r * 1.15);
+      const isRefl = t.includes("Reflection");
+      ctx.rotate(angleRad);
+      const puffs = 4;
+      for (let i = 0; i < puffs; i++) {
+        const ox = (hash(i) - 0.5) * nr * 0.65;
+        const oy = (hash(i + 10) - 0.5) * nr * axisRatio * 0.65;
+        const pr = nr * (0.55 + hash(i + 20) * 0.45);
+        const neb = ctx.createRadialGradient(ox, oy, pr * 0.08, ox, oy, pr);
+        if (isRefl) {
+          neb.addColorStop(0, redTint(110, 175, 255, a * 0.52));
+          neb.addColorStop(1, redTint(70, 130, 235, 0));
+        } else {
+          const teal = i % 2 === 1;
+          neb.addColorStop(0, teal ? redTint(75, 210, 210, a * 0.36) : redTint(240, 88, 132, a * 0.52));
+          neb.addColorStop(1, teal ? redTint(60, 165, 190, 0) : redTint(190, 60, 115, 0));
+        }
+        ctx.fillStyle = neb;
+        ctx.beginPath();
+        ctx.arc(ox, oy, pr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (t.includes("Cluster")) {
+        ctx.fillStyle = redTint(220, 238, 255, a * 0.9);
+        for (let i = 0; i < 6; i++) {
+          ctx.fillRect((hash(i + 50) - 0.5) * nr * 0.6, (hash(i + 60) - 0.5) * nr * 0.6, 1.4, 1.4);
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  _drawMoonDisc(ctx, x, y, moon, scale, nv, cloudNorm = 0) {
+    if (cloudNorm > 0.85) return;
+    const r = Math.max(9, Math.min(26, ((moon.angDiamArcsec / 3600) * 0.5 * DEG) * scale * 1.4));
+    const vis = Math.max(0.18, 1 - cloudNorm * 0.78);
+    ctx.save();
+    ctx.globalAlpha = vis;
     // Soft glow
     const glow = ctx.createRadialGradient(x, y, r * 0.5, x, y, r * 3.2);
     glow.addColorStop(0, nv ? "rgba(255,100,80,0.35)" : "rgba(235,240,255,0.35)");
@@ -878,26 +1068,34 @@ export class SkyRenderer {
     ctx.restore();
   }
 
-  _drawSunDisc(ctx, x, y, scale, nv) {
+  _drawSunDisc(ctx, x, y, scale, nv, cloudNorm = 0) {
+    const overcast = cloudNorm > 0.85;
     const r = Math.max(12, Math.min(30, (0.27 * DEG) * scale * 1.4));
-    const glow = ctx.createRadialGradient(x, y, r * 0.6, x, y, r * 4.5);
+    const vis = overcast ? 0.28 : Math.max(0.32, 1 - cloudNorm * 0.65);
+    ctx.save();
+    ctx.globalAlpha = vis;
+    const glowR = r * (overcast ? 5.2 : 4.5);
+    const glow = ctx.createRadialGradient(x, y, r * (overcast ? 0.2 : 0.6), x, y, glowR);
     glow.addColorStop(0, nv ? "rgba(255,100,70,0.95)" : "rgba(255,245,190,0.95)");
     glow.addColorStop(0.35, nv ? "rgba(255,70,50,0.45)" : "rgba(255,210,110,0.42)");
     glow.addColorStop(1, "rgba(0,0,0,0)");
     ctx.fillStyle = glow;
     ctx.beginPath();
-    ctx.arc(x, y, r * 4.5, 0, Math.PI * 2);
+    ctx.arc(x, y, glowR, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = nv ? "#ff7755" : "#fff7d6";
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fill();
+    if (!overcast) {
+      ctx.fillStyle = nv ? "#ff7755" : "#fff7d6";
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     ctx.font = "600 11px system-ui, sans-serif";
     ctx.fillStyle = nv ? "#ff8866" : "#fde68a";
     ctx.textAlign = "left";
-    ctx.fillText("Sun", x + r + 6, y + 4);
+    ctx.fillText(overcast ? "Sun (overcast)" : "Sun", x + r + 6, y + 4);
+    ctx.restore();
   }
 
   _drawHorizon(ctx, camBasis, scale, horizonOn, redTint) {
@@ -1174,6 +1372,57 @@ export class SkyRenderer {
         ctx.fillStyle = redTint(191, 219, 254, 0.92);
         ctx.textAlign = "left";
         ctx.fillText(ev.name, pt.x + pulseR + 4, pt.y - 8);
+      } else if (ev.eventType === "comet") {
+        const isLE = this.state.equipmentMode === "long_exposure";
+        const tailPa = Number.isFinite(pos.tailPaDeg) ? pos.tailPaDeg : 45;
+        const tailAng = this._skyPaToScreenRad(pos.ra, pos.dec, tailPa, eqToEnu, camBasis, scale, pt);
+        const fade = Math.max(0.25, (1 - daylightNorm * 0.85) * (1 - cloudNorm * 0.85) * (1 - bortleNorm * 0.25));
+        const shimmer = animate ? 0.88 + 0.12 * Math.sin(nowMs * 0.004 + pos.ra) : 1;
+        const tailLen = (isLE ? 56 : 34) * shimmer;
+
+        // Ion & Dust Tails oriented away from Sun
+        ctx.save();
+        ctx.translate(pt.x, pt.y);
+        ctx.rotate(tailAng);
+        const ion = ctx.createLinearGradient(0, 0, tailLen, 0);
+        ion.addColorStop(0, redTint(110, 235, 255, 0.72 * fade * (isLE ? 1.2 : 1)));
+        ion.addColorStop(1, redTint(90, 180, 255, 0));
+        ctx.fillStyle = ion;
+        ctx.beginPath();
+        ctx.moveTo(0, -2.5);
+        ctx.lineTo(tailLen, -5.5);
+        ctx.lineTo(tailLen, 3.5);
+        ctx.lineTo(0, 2.5);
+        ctx.closePath();
+        ctx.fill();
+
+        const dust = ctx.createLinearGradient(0, 0, tailLen * 0.78, tailLen * 0.16);
+        dust.addColorStop(0, redTint(255, 228, 175, 0.45 * fade * (isLE ? 1.25 : 1)));
+        dust.addColorStop(1, redTint(255, 210, 140, 0));
+        ctx.fillStyle = dust;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(tailLen * 0.45, tailLen * 0.05, tailLen * 0.78, tailLen * 0.22);
+        ctx.lineTo(tailLen * 0.68, tailLen * 0.04);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        // Coma & pseudo-nucleus
+        const comaR = isLE ? 13 : 8;
+        const coma = ctx.createRadialGradient(pt.x, pt.y, 1, pt.x, pt.y, comaR);
+        coma.addColorStop(0, redTint(235, 255, 250, 0.95 * fade));
+        coma.addColorStop(0.45, redTint(95, 240, 200, 0.52 * fade));
+        coma.addColorStop(1, redTint(70, 210, 190, 0));
+        ctx.fillStyle = coma;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, comaR, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.font = "600 10px system-ui, sans-serif";
+        ctx.fillStyle = redTint(165, 243, 252, 0.94 * fade);
+        ctx.textAlign = "left";
+        ctx.fillText(`☄ ${ev.designation || ev.name}`, pt.x + 12, pt.y - 6);
       } else {
         const pulseR = animate ? 15 + Math.sin(nowMs * 0.0035) * 2.5 : 15;
         ctx.strokeStyle = redTint(250, 204, 21, 0.72);

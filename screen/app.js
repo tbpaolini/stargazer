@@ -170,6 +170,7 @@ const catalogs = {
   constellations: [],
   milkyWay: [],
   cities: [],
+  comets: [],
   trivia: {}
 };
 
@@ -424,7 +425,8 @@ function parseDsoTsv(text, tier = "core") {
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i];
     if (!line) continue;
-    const [id, m, name, type, ra, dec, mag, size, con, alts] = line.split("\t");
+    const [id, m, name, type, ra, dec, mag, size, con, alts, minAx, pa, hubble, surfBr, pax, z, distLy] =
+      line.split("\t");
     const raN = parseFloat(ra);
     const decN = parseFloat(dec);
     if (!Number.isFinite(raN) || !Number.isFinite(decN)) continue;
@@ -440,6 +442,13 @@ function parseDsoTsv(text, tier = "core") {
       dec: decN,
       mag: mag !== "" ? parseFloat(mag) : null,
       sizeArcmin: size !== "" ? parseFloat(size) : null,
+      minAxArcmin: minAx && minAx !== "" ? parseFloat(minAx) : null,
+      posAngDeg: pa && pa !== "" ? parseFloat(pa) : null,
+      hubble: hubble || "",
+      surfBr: surfBr && surfBr !== "" ? parseFloat(surfBr) : null,
+      paxMas: pax && pax !== "" ? parseFloat(pax) : null,
+      redshift: z && z !== "" ? parseFloat(z) : null,
+      distLy: distLy && distLy !== "" ? parseFloat(distLy) : null,
       con: con || "",
       credit: PACK_CONFIG.credits.dso
     });
@@ -1047,6 +1056,7 @@ function getUnifiedEvents(refDate = snapshot.date) {
       dynamicEvents: state.dynamicEvents,
       days: 180
     });
+    catalogs.comets = unifiedEventsCache.filter((ev) => ev.eventType === "comet" && ev.orbit);
   }
   return unifiedEventsCache;
 }
@@ -1190,6 +1200,21 @@ function formatCountdown(targetDate, refDate) {
   return `${Math.round(absH / 24)}d ${suffix}`;
 }
 
+function formatDsoDistance(obj) {
+  const fmtLy = (ly, suffix = "") => {
+    if (ly >= 1e6) return `${(ly / 1e6).toFixed(2)} Mly${suffix}`;
+    if (ly >= 1e3) return `${(ly / 1e3).toFixed(1)} kly${suffix}`;
+    return `${Math.round(ly).toLocaleString()} ly${suffix}`;
+  };
+  if (Number.isFinite(obj.distLy) && obj.distLy > 0) return fmtLy(obj.distLy);
+  if (Number.isFinite(obj.paxMas) && obj.paxMas > 0) return fmtLy(3261.56 / obj.paxMas, " (via Pax)");
+  if (Number.isFinite(obj.redshift) && obj.redshift >= 0.003) {
+    const mly = (299792.458 * obj.redshift / 70) * 3.26156;
+    return `~${mly >= 100 ? Math.round(mly).toLocaleString() : mly.toFixed(1)} Mly (H₀=70)`;
+  }
+  return null;
+}
+
 function updateInfoSheet() {
   const obj = state.selectedObject;
   if (!obj || $("info-sheet").classList.contains("hidden")) return;
@@ -1230,29 +1255,43 @@ function updateInfoSheet() {
       weatherOn: state.toggles.weather,
       cloudCoverPct: state.weather?.cloudCoverPct ?? 0
     });
+    const isComet = obj.eventType === "comet";
+    const pos = vis.pos;
 
     $("info-swatch").style.background =
-      obj.eventType === "solar_eclipse" ? "#fb923c" : obj.eventType === "meteor_shower" ? "#facc15" : "#60a5fa";
-    $("info-codes").textContent = `${eventTypeLabel(obj.eventType)}${obj.date ? " • " + formatDateTimeInTz(obj.date, tzOff, { includeYear: true }) + " " + tzLbl : ""}`;
+      isComet ? "#5eead4" : obj.eventType === "solar_eclipse" ? "#fb923c" : obj.eventType === "meteor_shower" ? "#facc15" : "#60a5fa";
+    $("info-codes").textContent = isComet
+      ? `${obj.designation || "Active Comet"}${obj.date ? " • Perihelion " + formatDateTimeInTz(obj.date, tzOff, { includeDate: true, includeTime: false, includeYear: true }) : ""}`
+      : `${eventTypeLabel(obj.eventType)}${obj.date ? " • " + formatDateTimeInTz(obj.date, tzOff, { includeYear: true }) + " " + tzLbl : ""}`;
     $("info-alts").classList.add("hidden");
     $("info-vis-badge").textContent = vis.visible ? (vis.activeNow ? "Active & Visible" : "Visible Position") : vis.reason;
     $("info-type-badge").textContent = eventTypeLabel(obj.eventType);
 
-    addCell("Event Time", obj.date ? `${formatDateTimeInTz(obj.date, tzOff, { includeYear: true })} (${tzLbl})` : "Ongoing");
-    addCell("Timing", formatCountdown(obj.date, date));
-    addCell("Sky Position", vis.alt != null ? `Alt ${vis.alt.toFixed(1)}° / Az ${vis.az.toFixed(1)}° (${vis.compass})` : "All-sky / No fixed coords");
-    if (obj.zhr != null) addCell("Peak Rate / Speed", `ZHR ~${obj.zhr} • ${obj.speedKms || "?"} km/s`);
-    else if (obj.mag != null) addCell("Magnitude", obj.mag.toFixed(1));
-    if (obj.parent) addCell("Parent Body", obj.parent);
-    if (obj.elongationDeg != null) addCell("Solar Elongation", `${obj.elongationDeg}°`);
+    if (isComet) {
+      addCell("Alt / Az", vis.alt != null ? `${vis.alt.toFixed(1)}° / ${vis.az.toFixed(1)}° (${vis.compass})` : "No orbital coords");
+      const effMag = Number.isFinite(obj.mag) ? obj.mag : pos?.mag;
+      addCell("Magnitude", Number.isFinite(effMag) ? effMag.toFixed(1) : "—");
+      if (pos?.distAU != null) addCell("Earth / Sun Dist", `${pos.distAU.toFixed(2)} AU / ${pos.helioAU?.toFixed(2) ?? "?"} AU`);
+      if (pos?.elongationDeg != null) addCell("Elong. / Phase", `${pos.elongationDeg}° / ${pos.phaseDeg ?? "?"}°`);
+      addCell("Perihelion", obj.date ? `${formatDateTimeInTz(obj.date, tzOff, { includeYear: true })} (${formatCountdown(obj.date, date)})` : "Unknown");
+    } else {
+      addCell("Event Time", obj.date ? `${formatDateTimeInTz(obj.date, tzOff, { includeYear: true })} (${tzLbl})` : "Ongoing");
+      addCell("Timing", formatCountdown(obj.date, date));
+      addCell("Sky Position", vis.alt != null ? `Alt ${vis.alt.toFixed(1)}° / Az ${vis.az.toFixed(1)}° (${vis.compass})` : "All-sky / No fixed coords");
+      if (obj.zhr != null) addCell("Peak Rate / Speed", `ZHR ~${obj.zhr} • ${obj.speedKms || "?"} km/s`);
+      else if (obj.mag != null) addCell("Magnitude", obj.mag.toFixed(1));
+      if (obj.parent) addCell("Parent Body", obj.parent);
+      if (obj.elongationDeg != null) addCell("Solar Elongation", `${obj.elongationDeg}°`);
+    }
 
     $("info-trivia").textContent = obj.summary || "Upcoming celestial event.";
     $("info-credit").textContent = `Source: ${obj.source || "Stargazer Ephemeris"}`;
 
     $("vis-chart-details").classList.add("hidden");
     $("btn-info-jump-event").classList.toggle("hidden", !obj.date);
-    $("btn-info-follow").disabled = !vis.pos;
-    $("btn-info-pin").disabled = !vis.pos;
+    $("btn-info-jump-event").textContent = isComet ? "⏱ Jump to Perihelion" : "⏱ Jump to Event Time";
+    $("btn-info-follow").disabled = !pos;
+    $("btn-info-pin").disabled = !pos;
     $("btn-info-fav").classList.add("hidden");
     $("btn-info-obs").classList.add("hidden");
     $("btn-info-wiki").classList.add("hidden");
@@ -1297,14 +1336,11 @@ function updateInfoSheet() {
   let tempText = "—";
   if (obj.kind === "star") {
     const rgb = bvToRgb(obj.bv);
-    const k = bvToKelvin(obj.bv);
-    swatch.style.background = rgb.hex;
     colorLabel = rgb.label;
-    tempText = `${k.toLocaleString()} K`;
+    tempText = `${bvToKelvin(obj.bv).toLocaleString()} K`;
+    swatch.style.background = rgb.hex;
   } else {
-    swatch.style.background = obj.color || "#7dd3fc";
-    colorLabel = obj.kind === "dso" ? "Deep Sky" : obj.kind === "constellation" ? "Constellation" : "Solar System";
-    tempText = obj.tempK ? `${obj.tempK} K` : "—";
+    swatch.style.background = obj.color || (obj.kind === "dso" ? "#5eead4" : "#7dd3fc");
   }
 
   const lim = snapshot.limiting?.nelm ?? 6.2;
@@ -1327,21 +1363,52 @@ function updateInfoSheet() {
   $("info-type-badge").textContent = obj.type || (obj.kind === "star" ? `Star ${obj.spect || ""}`.trim() : obj.kind);
 
   const fmtT = (d) => (d ? formatDateTimeInTz(d, tzOff, { includeDate: false, includeTime: true }) : "—");
-  const distStr =
-    obj.kind === "moon"
-      ? `${Math.round(obj.distKm).toLocaleString()} km`
-      : obj.kind === "planet" || obj.kind === "sun"
-      ? `${obj.distAU} AU`
-      : Number.isFinite(obj.distPc)
-      ? `${(obj.distPc * 3.26156).toFixed(1)} ly`
-      : "Unknown";
+  const rtsStr = rts.circumpolar ? "Circumpolar" : rts.neverRises ? "Never Rises" : `${fmtT(rts.rise)} / ${fmtT(rts.set)}`;
 
   addCell("Alt / Az", `${h.alt.toFixed(1)}° / ${h.az.toFixed(1)}° (${h.compass})`);
-  addCell("Magnitude", Number.isFinite(obj.mag) ? obj.mag.toFixed(2) : "—");
-  addCell(`Rise / Set (${tzLbl})`, rts.circumpolar ? "Circumpolar" : rts.neverRises ? "Never Rises" : `${fmtT(rts.rise)} / ${fmtT(rts.set)}`);
+  if (obj.kind !== "constellation") {
+    addCell("Magnitude", Number.isFinite(obj.mag) ? obj.mag.toFixed(2) : "—");
+  }
+  addCell(`Rise / Set (${tzLbl})`, rtsStr);
   addCell(`Transit (${tzLbl})`, fmtT(rts.transit));
-  addCell("Color / Class", obj.kind === "star" ? `${colorLabel}${obj.spect ? " (" + obj.spect + ")" : ""}` : colorLabel);
-  addCell("Temp / Distance", obj.kind === "star" ? `${tempText} • ${distStr}` : distStr);
+
+  if (obj.kind === "star") {
+    const distStr = Number.isFinite(obj.distPc) ? `${(obj.distPc * 3.26156).toFixed(1)} ly` : "Unknown";
+    addCell("Color / Spectral", `${colorLabel}${obj.spect ? " (" + obj.spect + ")" : ""}`);
+    addCell("Temp • Distance", `${tempText} • ${distStr}`);
+    if (Number.isFinite(obj.distPc) && obj.distPc > 0 && obj.distPc < 10000) {
+      addCell("Parallax", `${(1000 / obj.distPc).toFixed(2)} mas`);
+    }
+  } else if (obj.kind === "dso") {
+    addCell("Morphology / Const.", `${obj.type}${obj.hubble ? ` (${obj.hubble})` : ""}${obj.con ? ` • ${obj.con}` : ""}`);
+    const sz = obj.sizeArcmin
+      ? obj.minAxArcmin ? `${obj.sizeArcmin.toFixed(1)}′ × ${obj.minAxArcmin.toFixed(1)}′` : `${obj.sizeArcmin.toFixed(1)}′`
+      : "—";
+    addCell("Size / Surf. Br.", `${sz}${Number.isFinite(obj.surfBr) ? ` • ${obj.surfBr.toFixed(1)} m/″²` : ""}`);
+    const dsoDist = formatDsoDistance(obj);
+    if (dsoDist) addCell("Distance", dsoDist);
+    if (Number.isFinite(obj.paxMas) && obj.paxMas > 0) addCell("Parallax", `${obj.paxMas.toFixed(3)} mas`);
+    if (Number.isFinite(obj.redshift)) addCell("Redshift (z)", `z = ${obj.redshift.toFixed(5)}`);
+  } else if (obj.kind === "constellation") {
+    addCell("IAU Code", `${obj.id || "—"} (${obj.name})`);
+  } else {
+    // Solar System (Sun, Moon, Planets)
+    const distStr = obj.kind === "moon" ? `${Math.round(obj.distKm).toLocaleString()} km` : `${obj.distAU} AU`;
+    addCell("Distance", distStr);
+    if (obj.kind === "moon") {
+      addCell("Phase / Size", `${obj.phaseName} (${Math.round(obj.illumination * 100)}%) • ${(obj.angDiamArcsec / 60).toFixed(1)}′`);
+    } else if (obj.kind === "sun") {
+      addCell("Ang. Size / Temp", `${(obj.angDiamArcsec / 60).toFixed(1)}′ • ${obj.tempK || 5778} K`);
+    } else {
+      const illumPct = Number.isFinite(obj.phaseDeg)
+        ? Math.round(((1 + Math.cos((obj.phaseDeg * Math.PI) / 180)) / 2) * 100)
+        : null;
+      addCell(
+        "Elong. / Phase / Size",
+        `${obj.elongationDeg}°${illumPct != null ? ` • ${illumPct}%` : ""}${obj.angDiamArcsec ? ` • ${obj.angDiamArcsec.toFixed(1)}″` : ""}`
+      );
+    }
+  }
 
   const name = objectDisplayName(obj);
   const tr = catalogs.trivia[name] || catalogs.trivia[obj.messier] || catalogs.trivia[obj.id] || null;
@@ -1374,7 +1441,12 @@ function updateInfoSheet() {
 }
 
 function updateVisChartLegendAndNote() {
-  const equipTxt = state.equipmentMode === "amateur" ? "Bino/Scope" : "Naked Eye";
+  const equipTxt =
+    state.equipmentMode === "long_exposure"
+      ? "Long Exposure"
+      : state.equipmentMode === "amateur"
+      ? "Bino/Scope"
+      : "Naked Eye";
   const magTxt = state.manualMagLimit != null ? ` • ≤${state.manualMagLimit.toFixed(1)}m` : "";
   $("vis-legend-lp-label").textContent = `Visible (B${state.bortle} • ${equipTxt}${magTxt})`;
   const lpNote = $("vis-chart-lp-note");
@@ -1527,6 +1599,7 @@ function renderSearchPanel() {
 function renderObjectSearchResults(q) {
   const box = $("search-results");
   if (!q) return;
+  getUnifiedEvents(snapshot.date);
 
   const matches = searchObjectsWithFuzzy(q, catalogs, snapshot.date, {
     lat: state.location.lat,
@@ -1806,9 +1879,9 @@ function renderDefaultLocationUi() {
     editor.classList.remove("hidden");
     $("def-bortle-slider").value = String(ls.bortle ?? def.bortle ?? 4);
     $("def-bortle-val").textContent = String(ls.bortle ?? def.bortle ?? 4);
-    const mv = ls.manualMagLimit == null ? 10 : ls.manualMagLimit;
+    const mv = ls.manualMagLimit == null ? 14 : Math.min(14, ls.manualMagLimit);
     $("def-mag-slider").value = String(mv);
-    $("def-mag-val").textContent = mv >= 10 ? "Auto" : `${mv.toFixed(1)}m`;
+    $("def-mag-val").textContent = mv >= 14 ? "Auto" : `${mv.toFixed(1)}m`;
     $("def-tog-lp").checked = ls.lightPollution !== false;
     $("def-tog-daylight").checked = ls.daylight !== false;
     $("def-tog-weather").checked = Boolean(ls.weather);
@@ -1868,18 +1941,18 @@ function renderPresets() {
 
       const magWrap = document.createElement("label");
       magWrap.className = "muted-small";
-      const curMag = ls.manualMagLimit == null ? 10 : ls.manualMagLimit;
-      magWrap.textContent = `Mag Filter: ${curMag >= 10 ? "Auto" : curMag.toFixed(1) + "m"}`;
+      const curMag = ls.manualMagLimit == null ? 14 : Math.min(14, ls.manualMagLimit);
+      magWrap.textContent = `Mag Filter: ${curMag >= 14 ? "Auto" : curMag.toFixed(1) + "m"}`;
       const magIn = document.createElement("input");
       magIn.type = "range";
       magIn.min = "1";
-      magIn.max = "10";
+      magIn.max = "14";
       magIn.step = "0.5";
       magIn.value = String(curMag);
       magIn.className = "slider";
       magIn.addEventListener("input", () => {
         const v = Number(magIn.value);
-        magWrap.textContent = `Mag Filter: ${v >= 10 ? "Auto" : v.toFixed(1) + "m"}`;
+        magWrap.textContent = `Mag Filter: ${v >= 14 ? "Auto" : v.toFixed(1) + "m"}`;
       });
 
       const togglesRow = document.createElement("div");
@@ -1919,7 +1992,7 @@ function renderPresets() {
           lightPollution: lpCb.cb.checked,
           daylight: dlCb.cb.checked,
           weather: wxCb.cb.checked,
-          manualMagLimit: mVal >= 10 ? null : mVal
+          manualMagLimit: mVal >= 14 ? null : mVal
         };
         editingPresetIndex = -1;
         scheduleSaveSettings();
@@ -2213,8 +2286,15 @@ function syncUiControls() {
   const weatherTxt = state.toggles.weather && state.weather ? ` • ${state.weather.cloudCoverPct}% clouds` : "";
   $("hud-loc-text").textContent = `${state.location.name} • B${state.bortle}${weatherTxt}`;
   $("loc-current-label").textContent = `Active: ${state.location.name} (${state.location.lat.toFixed(2)}°, ${state.location.lon.toFixed(2)}°)`;
-  $("tier-label").textContent = state.equipmentMode === "amateur" ? "Binoculars / Scope" : "Naked Eye";
-  $("btn-tier").classList.toggle("active", state.equipmentMode === "amateur");
+  const tierLabel =
+    state.equipmentMode === "long_exposure"
+      ? "Long Exposure"
+      : state.equipmentMode === "amateur"
+      ? "Binoculars / Scope"
+      : "Naked Eye";
+  $("tier-label").textContent = tierLabel;
+  $("btn-tier").classList.toggle("active", state.equipmentMode !== "naked_eye");
+  if ($("optics-mode-select")) $("optics-mode-select").value = state.equipmentMode;
   $("btn-const").classList.toggle("active", state.toggles.constellations);
   $("btn-horizon").classList.toggle("active", state.toggles.horizon);
 
@@ -2239,8 +2319,9 @@ function syncUiControls() {
 
   $("bortle-slider").value = String(state.bortle);
   $("bortle-val").textContent = String(state.bortle);
-  $("mag-slider").value = state.manualMagLimit === null ? "10" : String(state.manualMagLimit);
-  $("mag-val").textContent = state.manualMagLimit === null ? "Auto" : `${state.manualMagLimit.toFixed(1)}m`;
+  const magDisp = state.manualMagLimit === null || state.manualMagLimit >= 14 ? 14 : state.manualMagLimit;
+  $("mag-slider").value = String(magDisp);
+  $("mag-val").textContent = magDisp >= 14 ? "Auto" : `${magDisp.toFixed(1)}m`;
   $("reticle-select").value = String(state.fovReticleDeg);
 
   $("tog-lp").checked = state.toggles.lightPollution;
@@ -2710,13 +2791,21 @@ function bindEvents() {
     showToast(`Timezone set to ${formatTzLabel(mins, "custom")}`);
   });
 
-  // Quick bottom bar
-  $("btn-tier").addEventListener("click", () => {
-    state.equipmentMode = state.equipmentMode === "naked_eye" ? "amateur" : "naked_eye";
+  // Quick bottom bar (3-state optics cycle synced with #optics-mode-select)
+  const setOpticsMode = (mode) => {
+    state.equipmentMode = mode;
     scheduleSaveSettings();
     syncUiControls();
-    showToast(state.equipmentMode === "amateur" ? "Binoculars / Scope Mode" : "Naked Eye Mode");
+    if (state.selectedObject) updateInfoSheet();
+    const lbl = mode === "long_exposure" ? "Long Exposure Mode (+5.2 mag)" : mode === "amateur" ? "Binoculars / Scope Mode (+3.2 mag)" : "Naked Eye Mode";
+    showToast(lbl);
+  };
+  $("btn-tier").addEventListener("click", () => {
+    const order = ["naked_eye", "amateur", "long_exposure"];
+    const next = order[(order.indexOf(state.equipmentMode) + 1) % order.length];
+    setOpticsMode(next);
   });
+  $("optics-mode-select").addEventListener("change", (e) => setOpticsMode(e.target.value));
   $("btn-const").addEventListener("click", () => {
     state.toggles.constellations = !state.toggles.constellations;
     scheduleSaveSettings();
@@ -2913,6 +3002,7 @@ function bindEvents() {
         planetName: obj.planetName,
         eventType: obj.eventType,
         dateIso: obj.dateIso,
+        ...(obj.orbit ? { orbit: obj.orbit } : {}),
         ra: pos.ra,
         dec: pos.dec
       });
@@ -3005,7 +3095,7 @@ function bindEvents() {
   });
   $("def-mag-slider").addEventListener("input", (e) => {
     const v = Number(e.target.value);
-    $("def-mag-val").textContent = v >= 10 ? "Auto" : `${v.toFixed(1)}m`;
+    $("def-mag-val").textContent = v >= 14 ? "Auto" : `${v.toFixed(1)}m`;
   });
   $("btn-save-default-light").addEventListener("click", () => {
     if (!state.defaultLocation) return;
@@ -3017,7 +3107,7 @@ function bindEvents() {
       lightPollution: $("def-tog-lp").checked,
       daylight: $("def-tog-daylight").checked,
       weather: $("def-tog-weather").checked,
-      manualMagLimit: m >= 10 ? null : m
+      manualMagLimit: m >= 14 ? null : m
     };
     editingDefaultLights = false;
     scheduleSaveSettings();
@@ -3061,7 +3151,7 @@ function bindEvents() {
   });
   $("mag-slider").addEventListener("input", (e) => {
     const v = Number(e.target.value);
-    state.manualMagLimit = v >= 10 ? null : v;
+    state.manualMagLimit = v >= 14 ? null : v;
     scheduleSaveSettings();
     syncUiControls();
   });

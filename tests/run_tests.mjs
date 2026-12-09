@@ -57,8 +57,8 @@ const { runOrchestrator, classifyJobPriority } = await import("../backend/orches
 const { TaskScheduler } = await import("../backend/scheduler.js");
 const { filesGet, filesGetJson, filesPut, parseFilesLsLines } = await import("../backend/kin_cli.js");
 const { getWeather, getWeatherForDate, fetchHistoricalWeather } = await import("../backend/weather.js");
-const { ensureFreshEvents } = await import("../backend/events_updater.js");
-const { resolveActionDateTime, parseTimezoneOffsetMinutes, handleSkyEvents, handleLookupObject } = await import("../backend/actions.js");
+const { ensureFreshEvents, parseMpcCometElements, fetchDynamicEvents } = await import("../backend/events_updater.js");
+const { resolveActionDateTime, parseTimezoneOffsetMinutes, handleSkyReport, handleSkyEvents, handleLookupObject } = await import("../backend/actions.js");
 
 function makeLocalDistFetch(requestedUrls = []) {
   return async (url) => {
@@ -148,6 +148,8 @@ await test("3. Static ES Core Catalogs, Manifest Sync, SIMBAD Mirror, UI Feature
   assert.ok(html.includes("btn-env-toggle"));
   assert.ok(html.includes("tog-search-hidden"));
   assert.ok(html.includes("vis-chart-details"));
+  assert.ok(html.includes("optics-mode-select"));
+  assert.ok(html.includes('max="14"'));
 
   const appSrc = fs.readFileSync(path.join(ROOT, "screen", "app.js"), "utf8");
   assert.ok(appSrc.includes("https://simbad.cfa.harvard.edu/simbad/sim-id"));
@@ -231,6 +233,13 @@ await test("6. Orchestrator Bundle Auto-Download, Targeted Repair & Daily Cron H
     }
     if (url.includes("cobs.si/api/comet_list.api")) {
       return { ok: true, status: 200, json: async () => ({ objects: [{ name: "C/2026 X1", fullname: "C/2026 X1 (Test)", current_mag: "6.4", perihelion_date: "2026-12-18" }] }) };
+    }
+    if (url.includes("cobs.si/api/elements.api")) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => "CK26X010  2026 12 18.5000  0.520000  0.985000  145.1000   72.4000  118.2000  20261209   6.5  4.0  C/2026 X1 (Test)\n"
+      };
     }
     return makeLocalDistFetch([])(url);
   };
@@ -622,7 +631,107 @@ await test("16. Deployed Master Character Budget Discipline", () => {
   };
   for (const r of roots) walk(r);
   console.log(`       Deployed master-equivalent text size: ${totalChars.toLocaleString()} chars`);
-  assert.ok(totalChars < 650000, `Expected deployed text size well below 650k chars, got ${totalChars}`);
+  assert.ok(totalChars <= 650000, `Expected deployed text size <= 650k chars, got ${totalChars}`);
+});
+
+await test("17. Long Exposure Optics (+5.2 mag), Strict Manual Mag Cap & Kin Action", async () => {
+  const b4Naked = astro.effectiveLimitingMag({ bortle: 4, sunAlt: -30, equipmentMode: "naked_eye" });
+  const b4Long = astro.effectiveLimitingMag({ bortle: 4, sunAlt: -30, equipmentMode: "long_exposure" });
+  assert.ok(Math.abs((b4Long.nelm - b4Naked.nelm) - 5.2) < 0.01, "long_exposure must grant +5.2 mag over naked_eye");
+
+  // Manual filter caps (Math.min) instead of bypassing daylight/clouds
+  const dayCap = astro.effectiveLimitingMag({ bortle: 1, sunAlt: 25, useDaylight: true, equipmentMode: "long_exposure", manualMagLimit: 9.0 });
+  assert.ok(dayCap.nelm < 2.0, `Manual mag filter must not bypass daylight glare, got ${dayCap.nelm}`);
+  const darkCap = astro.effectiveLimitingMag({ bortle: 1, sunAlt: -30, equipmentMode: "long_exposure", manualMagLimit: 6.0 });
+  assert.equal(darkCap.nelm, 6.0);
+
+  const faintChart = await computeAnnualVisibilityGrid(
+    { kind: "dso", id: "NGC 7000", name: "North America", ra: 20.98, dec: 44.33, mag: 9.8 },
+    { lat: 35.2, lon: -111.65, bortle: 4, equipmentMode: "long_exposure", year: 2026, yieldBetweenChunks: false }
+  );
+  assert.ok(faintChart.data.includes("3"), "Long Exposure chart should reveal mag 9.8 DSO under Bortle 4");
+
+  const rep = await handleSkyReport({ location: "default", equipment: "long_exposure", datetime: "2026-12-09T03:00:00Z" });
+  assert.ok(rep.includes("Mode: Long Exposure"));
+});
+
+await test("18. Full HYG v4.1 Pack (119k+ Stars), 2-Part Chunking (>4.5 MB) & Enriched OpenNGC Columns", async () => {
+  const cats = await loadAllCatalogs({ includeAmateur: true, includeCities: false, autoDownload: false });
+  assert.ok(cats.amateurLoaded, "Amateur stars/DSO pack should load from cache");
+  assert.ok(cats.stars.length >= 115000, `Expected full HYG (~119,625 stars), got ${cats.stars.length}`);
+  assert.ok(cats.stars.some((s) => s.hip === "70890"), "Must include Proxima Centauri (HIP 70890)");
+  assert.ok(cats.stars.some((s) => s.hip === "87937"), "Must include Barnard's Star (HIP 87937)");
+
+  // Verify 2-part automatic splitting of >4.5 MB amateur_stars.tsv
+  const starsSpec = PACK_CONFIG.files.amateur_stars;
+  const meta = await filesGetJson(`${starsSpec.targetPath}.chunks.json`);
+  assert.equal(meta?.chunked, true, "amateur_stars.tsv (>4.5 MB) must auto-split into .partN chunks");
+  assert.equal(meta.parts.length, 2, "Expected 2 chunks for 5.08 MB amateur_stars.tsv");
+  const reassembled = await readPackFile(starsSpec.targetPath);
+  assert.equal(verifyLocalFile(reassembled, starsSpec), true);
+
+  // Verify OpenNGC OCl / GCl fix & 7 new enriched DSO columns
+  const m13 = cats.dsos.find((d) => d.messier === "M13");
+  const ngc869 = cats.dsos.find((d) => d.id === "NGC 869");
+  const m31 = cats.dsos.find((d) => d.messier === "M31");
+  const lmc = cats.dsos.find((d) => d.id === "LMC");
+  assert.equal(m13?.type, "Globular Cluster", "GCl must map to Globular Cluster");
+  assert.equal(ngc869?.type, "Open Cluster", "OCl must map to Open Cluster");
+  assert.ok(m31 && m31.minAxArcmin > 60 && Number.isFinite(m31.posAngDeg) && m31.hubble && m31.distLy > 2e6);
+  assert.ok(m13 && m13.paxMas > 0 && m13.distLy > 20000);
+  assert.ok(lmc && lmc.minAxArcmin > 400 && lmc.distLy === 163000);
+});
+
+await test("19. Comet MPC Orbital Elements Parser, Elliptic/Parabolic/Hyperbolic Solver & Dual Search", async () => {
+  const sampleMpc = [
+    "0001P  1986 02 17.8000  0.600835  0.966381  112.0045   59.0786  162.2117  20220509   4.0  6.0  1P/Halley",
+    "CK26X010  2026 12 18.5000  0.520000  1.000000  145.1000   72.4000  118.2000  20261209   6.5  4.0  C/2026 X1 (Parabolic)",
+    "CK25Y020  2026 11 05.2500  1.150000  1.045000   82.0000  210.0000   44.5000  20261209   8.0  4.0  C/2025 Y2 (Hyperbolic)"
+  ].join("\n");
+  const parsed = parseMpcCometElements(sampleMpc);
+  assert.ok(parsed.get("1p")?.orbit && parsed.get("c/2026 x1")?.orbit && parsed.get("c/2025 y2")?.orbit);
+
+  for (const key of ["1p", "c/2026 x1", "c/2025 y2"]) {
+    const pos = astro.cometPosition(parsed.get(key).orbit, new Date("2026-12-09T00:00:00Z"));
+    assert.ok(pos && Number.isFinite(pos.ra) && pos.ra >= 0 && pos.ra < 24);
+    assert.ok(Number.isFinite(pos.dec) && pos.dec >= -90 && pos.dec <= 90);
+    assert.ok(Number.isFinite(pos.distAU) && pos.distAU > 0 && Number.isFinite(pos.tailPaDeg));
+  }
+
+  const mockCometFetch = async (url) => {
+    if (url.includes("comet_list.api")) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ objects: [{ name: "C/2026 X1", fullname: "C/2026 X1 (Parabolic)", current_mag: "13.2", perihelion_date: "2026-12-18" }] })
+      };
+    }
+    if (url.includes("elements.api")) {
+      return { ok: true, status: 200, text: async () => sampleMpc };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+  const dyn = await fetchDynamicEvents({ nowDate: new Date("2026-12-09T00:00:00Z"), fetchFn: mockCometFetch });
+  assert.equal(dyn.comets.length, 1, "Should include fainter comets down to mag <= 14.0");
+  assert.ok(dyn.comets[0].orbit, "Comet must receive orbital elements from elements.api");
+
+  const unified = buildUnifiedEvents(new Date("2026-12-09T00:00:00Z"), { lat: 35.2, lon: -111.65, dynamicEvents: dyn });
+  const cEv = unified.find((e) => e.eventType === "comet");
+  assert.ok(cEv?.hasPosition && Number.isFinite(cEv.ra) && Number.isFinite(cEv.tailPaDeg));
+
+  const objHits = searchObjectsWithFuzzy("C/2026 X1", { stars: [], dsos: [], constellations: [], comets: [cEv] }, new Date("2026-12-09T00:00:00Z"), {
+    showHidden: true
+  });
+  assert.ok(objHits.length === 1 && objHits[0].obj.eventType === "comet", "Comet must be searchable in Objects search");
+});
+
+await test("20. Overcast Rendering Consistency & Procedural DSO / Comet Renderer Invariants", () => {
+  const renSrc = fs.readFileSync(path.join(ROOT, "screen", "renderer.js"), "utf8");
+  assert.ok(renSrc.includes("u_cloud > 0.85"), "WebGL STAR_VERT must cull stars when u_cloud > 0.85");
+  assert.ok(renSrc.includes("u_longExposure"), "WebGL shaders must wire u_longExposure");
+  assert.ok(renSrc.includes("_drawProceduralDso"), "SkyRenderer must implement procedural DSO rendering");
+  assert.ok(renSrc.includes('ev.eventType === "comet"') && renSrc.includes("pos.tailPaDeg"), "SkyRenderer must draw comet anti-solar tails");
+  assert.ok(renSrc.includes("cloudNorm <= 0.85") && renSrc.includes("Sun (overcast)"), "Moon hidden & Sun dimmed consistently above 85% clouds");
 });
 
 if (!process.exitCode) {

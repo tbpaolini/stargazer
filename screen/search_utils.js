@@ -4,7 +4,14 @@
  */
 
 import { OBJECT_ALIASES } from "./data_aliases.js";
-import { equatorialToHorizontal, sunPosition, moonPosition, planetPositions, effectiveLimitingMag } from "./astro.js";
+import {
+  equatorialToHorizontal,
+  sunPosition,
+  moonPosition,
+  planetPositions,
+  cometPosition,
+  effectiveLimitingMag
+} from "./astro.js";
 
 export function normalizeSearchText(str) {
   return String(str || "")
@@ -313,7 +320,7 @@ export function evaluateObjectVisibility(
       reason = "Daylight Glare";
     }
   } else if (kind !== "sun" && kind !== "moon") {
-    const margin = kind === "planet" ? 0.4 : kind === "dso" ? 0.3 : 0.0;
+    const margin = kind === "planet" || obj.eventType === "comet" ? 0.4 : kind === "dso" ? 0.3 : 0.0;
     if (mag > nelm + margin) {
       visible = false;
       reason = daylightFactor > 0.35 ? "Daylight Glare" : "Too Faint";
@@ -325,6 +332,7 @@ export function evaluateObjectVisibility(
     (kind === "sun" ||
       kind === "moon" ||
       (kind === "planet" && mag <= 0.5) ||
+      (obj.eventType === "comet" && mag <= 3.5) ||
       (kind === "star" && mag <= 1.5));
 
   return { ...h, visible, reason, intense };
@@ -379,6 +387,13 @@ export function searchObjectsWithFuzzy(
   for (const p of planets) candidates.push({ ...p, kind: "planet" });
   for (const c of catalogs.constellations || []) {
     candidates.push({ ...c, kind: "constellation", type: "Constellation", mag: 2.5 });
+  }
+  for (const cm of catalogs.comets || []) {
+    const pos = cm.orbit ? cometPosition(cm.orbit, date) : null;
+    const merged = pos ? { ...cm, ...pos, mag: Number.isFinite(cm.mag) ? cm.mag : pos.mag } : cm;
+    if (Number.isFinite(merged.ra) && Number.isFinite(merged.dec)) {
+      candidates.push(merged);
+    }
   }
   for (const d of catalogs.dsos || []) candidates.push(d);
   for (const s of catalogs.stars || []) candidates.push(s);

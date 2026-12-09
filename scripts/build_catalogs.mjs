@@ -169,7 +169,7 @@ function buildStars(hygBuf) {
     if (id === "0" || proper === "Sol") continue;
 
     const mag = parseFloat(cols[idx.mag]);
-    if (!Number.isFinite(mag) || mag > 9.0) continue;
+    if (!Number.isFinite(mag)) continue;
 
     const ra = parseFloat(cols[idx.ra]);
     const dec = parseFloat(cols[idx.dec]);
@@ -239,7 +239,9 @@ const DSO_TYPE_MAP = {
   GTrpl: "Galaxy Triplet",
   GGroup: "Galaxy Group",
   OC: "Open Cluster",
+  OCl: "Open Cluster",
   Gb: "Globular Cluster",
+  GCl: "Globular Cluster",
   PN: "Planetary Nebula",
   HII: "Emission Nebula",
   EmN: "Emission Nebula",
@@ -249,10 +251,26 @@ const DSO_TYPE_MAP = {
   "Cl+N": "Cluster + Nebula",
   "*Ass": "Star Association",
   DrkN: "Dark Nebula",
+  Nova: "Nova",
   Dup: "Duplicate",
   NonEx: "Nonexistent",
   "*": "Star",
   "**": "Double Star"
+};
+
+const CURATED_DSO_DIST_LY = {
+  M31: 2540000, M32: 2490000, M110: 2690000, M33: 2730000,
+  M42: 1344, M43: 1600, M45: 444, M1: 6500, M8: 4100, M16: 5700,
+  M17: 5500, M20: 4100, M27: 1360, M57: 2570, M78: 1350, M97: 2030,
+  M13: 22200, M4: 7200, M5: 24500, M15: 33600, M22: 10600,
+  M7: 980, M6: 1600, M44: 577, M35: 2800, M37: 4500, M67: 2800,
+  M51: 23500000, M81: 11800000, M82: 11900000, M101: 20900000, M104: 31100000,
+  LMC: 163000, SMC: 200000, "Mel 25": 153, Coalsack: 600,
+  "NGC 5139": 17090, "NGC 104": 14500, "NGC 3372": 8500, "NGC 2070": 160000,
+  "NGC 7000": 2590, "NGC 2237": 5200, "NGC 2244": 5200, "NGC 6960": 2400,
+  "NGC 6992": 2400, "NGC 7293": 655, "NGC 6543": 3300, "NGC 869": 7500,
+  "NGC 884": 7500, "NGC 253": 11400000, "NGC 5128": 12400000,
+  "IC 434": 1375, "NGC 2024": 1350, "NGC 1499": 1000
 };
 
 function buildDsos(ngcBuf) {
@@ -286,6 +304,12 @@ function buildDsos(ngcBuf) {
     const bMag = parseFloat(cols[idx["B-Mag"]]);
     const mag = Number.isFinite(vMag) ? vMag : Number.isFinite(bMag) ? bMag : NaN;
     const majAx = parseFloat(cols[idx.MajAx]);
+    const minAx = parseFloat(cols[idx.MinAx]);
+    const pa = parseFloat(cols[idx.PosAng]);
+    const hubble = sanitizeField(cols[idx.Hubble]).slice(0, 10);
+    const surfBr = parseFloat(cols[idx.SurfBr]);
+    const pax = parseFloat(cols[idx.Pax]);
+    const redshift = parseFloat(cols[idx.Redshift]);
     const con = sanitizeField(cols[idx.Const]);
     const allCommon = sanitizeField(cols[idx["Common names"]])
       .split(",")
@@ -298,12 +322,13 @@ function buildDsos(ngcBuf) {
     const isCore = Boolean(mCode) || ICONIC_NON_MESSIER.has(name);
     const isAmateur =
       !isCore &&
-      ((Number.isFinite(mag) && mag <= 12.2) ||
-        (Number.isFinite(majAx) && majAx >= 6 && (!Number.isFinite(mag) || mag <= 13.5)));
+      ((Number.isFinite(mag) && mag <= 13.5) ||
+        (Number.isFinite(majAx) && majAx >= 4 && (!Number.isFinite(mag) || mag <= 14.5)));
 
     if (!isCore && !isAmateur) continue;
 
     const cleanId = name.replace(/^(NGC|IC)0+/, "$1 ");
+    const distLy = CURATED_DSO_DIST_LY[mCode] ?? CURATED_DSO_DIST_LY[cleanId] ?? "";
     const row = [
       cleanId,
       mCode,
@@ -314,24 +339,31 @@ function buildDsos(ngcBuf) {
       Number.isFinite(mag) ? roundStr(mag, 2) : "",
       Number.isFinite(majAx) ? roundStr(majAx, 1) : "",
       con,
-      alts
+      alts,
+      Number.isFinite(minAx) ? roundStr(minAx, 1) : "",
+      Number.isFinite(pa) ? roundStr(pa, 0) : "",
+      hubble,
+      Number.isFinite(surfBr) ? roundStr(surfBr, 1) : "",
+      Number.isFinite(pax) && pax > 0 ? roundStr(pax, 3) : "",
+      Number.isFinite(redshift) ? roundStr(redshift, 5) : "",
+      distLy ? String(distLy) : ""
     ];
 
     seen.add(cleanId);
     if (isCore) {
       core.push({ sortMag: Number.isFinite(mag) ? mag : 99, tsv: row.join("\t") });
     } else {
-      amateur.push({ sortMag: Number.isFinite(mag) ? mag : 13, tsv: row.join("\t") });
+      amateur.push({ sortMag: Number.isFinite(mag) ? mag : 13.5, tsv: row.join("\t") });
     }
   }
 
   // Ensure LMC, SMC, Hyades, Coalsack, and Pleiades (M45) are present
   const extras = [
-    ["Mel 22", "M45", "Pleiades", "Open Cluster", "3.7900", "24.117", "1.60", "110.0", "Tau", "Seven Sisters, Subaru"],
-    ["LMC", "", "Large Magellanic Cloud", "Galaxy", "5.3928", "-69.756", "0.90", "645.0", "Dor", ""],
-    ["SMC", "", "Small Magellanic Cloud", "Galaxy", "0.8772", "-72.800", "2.70", "320.0", "Tuc", ""],
-    ["Mel 25", "", "Hyades", "Open Cluster", "4.4500", "15.867", "0.50", "330.0", "Tau", ""],
-    ["Coalsack", "", "Coalsack Nebula", "Dark Nebula", "12.8833", "-63.000", "4.00", "420.0", "Cru", ""]
+    ["Mel 22", "M45", "Pleiades", "Open Cluster", "3.7900", "24.117", "1.60", "110.0", "Tau", "Seven Sisters, Subaru", "110.0", "", "", "", "", "", "444"],
+    ["LMC", "", "Large Magellanic Cloud", "Galaxy", "5.3928", "-69.756", "0.90", "645.0", "Dor", "", "550.0", "170", "SB(s)m", "", "", "", "163000"],
+    ["SMC", "", "Small Magellanic Cloud", "Galaxy", "0.8772", "-72.800", "2.70", "320.0", "Tuc", "", "205.0", "45", "SB(s)m", "", "", "", "200000"],
+    ["Mel 25", "", "Hyades", "Open Cluster", "4.4500", "15.867", "0.50", "330.0", "Tau", "", "330.0", "", "", "", "", "", "153"],
+    ["Coalsack", "", "Coalsack Nebula", "Dark Nebula", "12.8833", "-63.000", "4.00", "420.0", "Cru", "", "300.0", "", "", "", "", "", "600"]
   ];
   for (const ex of extras) {
     if (!seen.has(ex[0])) {
@@ -342,7 +374,7 @@ function buildDsos(ngcBuf) {
   core.sort((a, b) => a.sortMag - b.sortMag);
   amateur.sort((a, b) => a.sortMag - b.sortMag);
 
-  const headerLine = "id\tm\tname\ttype\tra\tdec\tmag\tsize\tcon\talts";
+  const headerLine = "id\tm\tname\ttype\tra\tdec\tmag\tsize\tcon\talts\tminAx\tpa\thubble\tsurfBr\tpax\tz\tdistLy";
   const coreTsv = [headerLine, ...core.map((r) => r.tsv)].join("\n");
   const amateurTsv = [headerLine, ...amateur.map((r) => r.tsv)].join("\n");
 
@@ -1032,14 +1064,14 @@ function writeAmateurPack(amateurStarsTsv, amateurDsoTsv, citiesTsv) {
       key: "amateur_stars",
       name: "amateur_stars.tsv",
       targetPath: "packs/amateur_stars.tsv",
-      description: "Amateur & deep naked-eye stars (mag 5.5–9.0)",
+      description: "Full HYG v4.1 extended stars (mag > 5.5, 119k+ total catalog)",
       content: amateurStarsTsv
     },
     {
       key: "amateur_dso",
       name: "amateur_dso.tsv",
       targetPath: "packs/amateur_dso.tsv",
-      description: "Extended NGC/IC/Caldwell deep-sky objects",
+      description: "Extended OpenNGC deep-sky objects (mag <= 13.5) with morphology, size, PA, parallax & redshift",
       content: amateurDsoTsv
     },
     {
@@ -1053,7 +1085,7 @@ function writeAmateurPack(amateurStarsTsv, amateurDsoTsv, citiesTsv) {
 
   const tarEntries = [];
   const manifest = {
-    version: "1.2.1",
+    version: "1.4.0",
     generatedAt: new Date().toISOString(),
     bundle: null,
     files: {}
@@ -1106,7 +1138,7 @@ function writeAmateurPack(amateurStarsTsv, amateurDsoTsv, citiesTsv) {
 
   // Preserve existing baseUrl in screen/pack_config.js and rewrite with bundled manifest
   const packConfigPath = path.join(ROOT, "screen", "pack_config.js");
-  let existingBaseUrl = "https://raw.githubusercontent.com/tbpaolini/stargazer_dist_pack/59e1dc2386bb1a755dac697b1826b972668e2f91";
+  let existingBaseUrl = "https://raw.githubusercontent.com/tbpaolini/stargazer_dist_pack/cacb16016ea9718c11b9526e4278a176b2a86436";
   if (fs.existsSync(packConfigPath)) {
     const m = fs.readFileSync(packConfigPath, "utf8").match(/baseUrl:\s*"([^"]+)"/);
     if (m) existingBaseUrl = m[1];

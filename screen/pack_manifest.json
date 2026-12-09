@@ -1,12 +1,12 @@
 {
-  "version": "1.2.1",
-  "generatedAt": "2026-12-08T18:00:22.384Z",
+  "version": "1.4.0",
+  "generatedAt": "2026-12-09T16:09:50.725Z",
   "bundle": {
     "gzName": "stargazer_pack.tar.gz",
-    "gzBytes": 1663010,
-    "gzSha256": "6e03e4f23bd0739fa7e9291a137f92bf865383c6bb86841709f70010b80ffb69",
-    "rawBytes": 4427776,
-    "rawSha256": "0c725e4dd3636e227aee331430b6d26da7303378f9fa7752ffd6da4dec46ecca",
+    "gzBytes": 2299383,
+    "gzSha256": "d063cd6601b42ef3f8a50c11b9371a3f18e62b62188b002f0bcfeb3200767db8",
+    "rawBytes": 6157312,
+    "rawSha256": "c4b5157f89293ba3b969b29c59c4dd011beb7ff48cb0636f82ccf7c9eb9a6eb2",
     "entries": [
       "amateur_stars.tsv",
       "amateur_dso.tsv",
@@ -18,21 +18,21 @@
       "name": "amateur_stars.tsv",
       "gzName": "amateur_stars.tsv.gz",
       "targetPath": "packs/amateur_stars.tsv",
-      "gzBytes": 1338091,
-      "gzSha256": "4ae123a2e2afa44677510f09b902ad08a76ed5a9010c5bf96b6af6b877914543",
-      "rawBytes": 3549809,
-      "rawSha256": "9996ecde662280238fdc4f66dc5cc373ee41002e889337bf0c184cdadd8bc979",
-      "description": "Amateur & deep naked-eye stars (mag 5.5–9.0)"
+      "gzBytes": 1913700,
+      "gzSha256": "7fdd2149cb1fde0a8edbc5171e5e793ff57849b279204b95d70f2703f2ae7471",
+      "rawBytes": 5087757,
+      "rawSha256": "8609f77ebe6b2d3d630c561c08bce2f26e923872fd770199864f81641ff1894c",
+      "description": "Full HYG v4.1 extended stars (mag > 5.5, 119k+ total catalog)"
     },
     "amateur_dso": {
       "name": "amateur_dso.tsv",
       "gzName": "amateur_dso.tsv.gz",
       "targetPath": "packs/amateur_dso.tsv",
-      "gzBytes": 30241,
-      "gzSha256": "c76ce75ec224f2623701667f11b8fc00a6071c22bc44414903dd0059398f5b0f",
-      "rawBytes": 89027,
-      "rawSha256": "4a48245302bd7ae9293fe3db2505ff5e9b15c2e08e843cb3c3285f7432beb0d9",
-      "description": "Extended NGC/IC/Caldwell deep-sky objects"
+      "gzBytes": 91066,
+      "gzSha256": "873b5c515407dffe6f7249fb99340b7853ebe88e038c3a40c2d1cfab745b344b",
+      "rawBytes": 280480,
+      "rawSha256": "2b035298a754d3ce5510dc8b59e94545e8ca12aef50460a568e7c8d7f7be47de",
+      "description": "Extended OpenNGC deep-sky objects (mag <= 13.5) with morphology, size, PA, parallax & redshift"
     },
     "cities": {
       "name": "cities.tsv",
