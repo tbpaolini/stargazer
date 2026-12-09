@@ -14,6 +14,7 @@ import {
   sunTimes,
   moonPosition,
   planetPositions,
+  cometPosition,
   riseTransitSet,
   bvToKelvin,
   bvToRgb,
@@ -215,6 +216,35 @@ async function loadContext(input, deps = {}) {
     }
   }
 
+  const dynamicEvents = await getCachedEvents();
+  if (dynamicEvents?.comets?.length) {
+    catalogs.comets = dynamicEvents.comets
+      .map((cm) => {
+        const pos = cm.orbit ? cometPosition(cm.orbit, date) : null;
+        if (!pos) return null;
+        return {
+          kind: "event",
+          eventType: "comet",
+          id: `event:comet:${String(cm.name || "").toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+          name: /^comet\s/i.test(cm.name || "") ? cm.name : `Comet ${cm.name}`,
+          designation: cm.designation || cm.name,
+          alts: cm.designation ? [cm.designation] : [],
+          orbit: cm.orbit,
+          ra: pos.ra,
+          dec: pos.dec,
+          distAU: pos.distAU,
+          helioAU: pos.helioAU,
+          elongationDeg: pos.elongationDeg,
+          phaseDeg: pos.phaseDeg,
+          tailPaDeg: pos.tailPaDeg,
+          mag: Number.isFinite(cm.mag) ? cm.mag : pos.mag,
+          date: cm.perihelion ? new Date(cm.perihelion) : null,
+          credit: "COBS Comet Observation Database (cobs.si)"
+        };
+      })
+      .filter(Boolean);
+  }
+
   return { settings, catalogs, date, tzLabel, loc, equipmentMode, useLightPollution, useDaylight, useWeather, weather };
 }
 
@@ -297,9 +327,16 @@ export async function handleSkyReport(input = {}, deps = {}) {
     ? "Weather/Forecast: Outside 16-day forecast range (clear-sky model applied)"
     : "Weather: Simulated Clear Sky (live weather off)";
 
+  const modeLabel =
+    equipmentMode === "long_exposure"
+      ? "Long Exposure"
+      : equipmentMode === "amateur"
+      ? "Amateur Optics"
+      : "Naked Eye";
+
   const lines = [
     `SKY REPORT — ${loc.name} (${loc.lat.toFixed(2)}°, ${loc.lon.toFixed(2)}°) at ${fmtDateShort(date)}`,
-    `Conditions: ${skyState} | Bortle ${loc.bortle} (LP ${useLightPollution ? "ON" : "OFF"}) | Mode: ${equipmentMode === "amateur" ? "Amateur Optics" : "Naked Eye"} | Est. Limiting Mag: ${lim.nelm}`,
+    `Conditions: ${skyState} | Bortle ${loc.bortle} (LP ${useLightPollution ? "ON" : "OFF"}) | Mode: ${modeLabel} | Est. Limiting Mag: ${lim.nelm}`,
     weatherLine,
     `Sun: Rise ${fmtUtcTime(sTimes.sunrise)} | Set ${fmtUtcTime(sTimes.sunset)} | Astro Dusk ${fmtUtcTime(sTimes.astroDusk)} | Astro Dawn ${fmtUtcTime(sTimes.astroDawn)}`,
     `Moon: ${moon.phaseName} (${Math.round(moon.illumination * 100)}% lit) — ${moonH.alt > 0 ? `Up at Alt ${moonH.alt.toFixed(1)}° ${moonH.compass}` : `Below horizon (Alt ${moonH.alt.toFixed(1)}°)`} | Rise ${fmtUtcTime(moonRts.rise)} / Set ${fmtUtcTime(moonRts.set)}`
@@ -429,7 +466,28 @@ export async function handleLookupObject(input = {}, deps = {}) {
   } else if (obj.kind === "moon") {
     lines.push(`Phase: ${obj.phaseName} (${Math.round(obj.illumination * 100)}% lit, Age ${obj.ageDays.toFixed(1)}d) | Distance: ${Math.round(obj.distKm).toLocaleString()} km`);
   } else if (obj.kind === "dso") {
-    lines.push(`Constellation: ${obj.con || "—"} | Apparent Size: ${obj.sizeArcmin ? obj.sizeArcmin + "'" : "—"}`);
+    const sizeTxt = obj.sizeArcmin
+      ? obj.minAxArcmin
+        ? `${obj.sizeArcmin}' × ${obj.minAxArcmin}'`
+        : `${obj.sizeArcmin}'`
+      : "—";
+    const morph = obj.hubble ? ` (${obj.hubble})` : "";
+    const dsoExtras = [
+      `Constellation: ${obj.con || "—"}${morph}`,
+      `Apparent Size: ${sizeTxt}${Number.isFinite(obj.surfBr) ? ` | SurfBr: ${obj.surfBr.toFixed(1)} mag/arcsec²` : ""}`
+    ];
+    if (Number.isFinite(obj.distLy)) {
+      dsoExtras.push(`Distance: ~${obj.distLy >= 1e6 ? (obj.distLy / 1e6).toFixed(2) + " Mly" : obj.distLy.toLocaleString() + " ly"}`);
+    }
+    if (Number.isFinite(obj.paxMas) && obj.paxMas > 0) dsoExtras.push(`Parallax: ${obj.paxMas.toFixed(3)} mas`);
+    if (Number.isFinite(obj.redshift)) dsoExtras.push(`Redshift: z = ${obj.redshift.toFixed(5)}`);
+    lines.push(...dsoExtras);
+  } else if (obj.eventType === "comet") {
+    lines.push(
+      `Distance: Earth ${obj.distAU ?? "?"} AU | Sun ${obj.helioAU ?? "?"} AU | Elongation ${obj.elongationDeg ?? "?"}°${
+        obj.date ? ` | Perihelion ${obj.date.toISOString().slice(0, 10)}` : ""
+      }`
+    );
   }
 
   const triviaEntry =

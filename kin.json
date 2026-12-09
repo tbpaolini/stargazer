@@ -61,8 +61,8 @@
           },
           "equipment": {
             "type": "string",
-            "enum": ["naked_eye", "amateur"],
-            "description": "Equipment tier: naked_eye or amateur."
+            "enum": ["naked_eye", "amateur", "long_exposure"],
+            "description": "Equipment tier: naked_eye, amateur (binoculars/telescope), or long_exposure (astrophotography)."
           },
           "bortle": {
             "type": "number",

@@ -17,7 +17,7 @@ import {
 } from "./astro.js";
 
 const VIS_CACHE_PATH = "cache/vis_charts.json";
-const VERSION = 2;
+const VERSION = 3;
 const MAX_CACHE_ENTRIES = 15;
 const WEEKS = 52;
 const SLOTS = 48; // 30-min steps from 12:00 -> 00:00 -> 11:30 in active timezone

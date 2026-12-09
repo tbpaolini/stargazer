@@ -8,6 +8,7 @@ import {
   sunPosition,
   moonPosition,
   planetPositions,
+  cometPosition,
   upcomingEvents
 } from "./astro.js";
 import { normalizeSearchText, damerauLevenshtein } from "./search_utils.js";
@@ -210,19 +211,34 @@ export function buildUnifiedEvents(
     }
 
     for (const cm of dynamicEvents.comets || []) {
+      const pos = cm.orbit ? cometPosition(cm.orbit, refDate) : null;
+      const ra = pos ? pos.ra : Number.isFinite(cm.ra) ? cm.ra : null;
+      const dec = pos ? pos.dec : Number.isFinite(cm.dec) ? cm.dec : null;
+      const dispName = /^comet\s/i.test(cm.name || "") ? cm.name : `Comet ${cm.name}`;
+      const mag = Number.isFinite(cm.mag) ? cm.mag : pos?.mag ?? null;
       events.push({
         kind: "event",
         eventType: "comet",
         id: `event:comet:${slugify(cm.name)}`,
-        name: `Comet ${cm.name}`,
+        name: dispName,
+        designation: cm.designation || cm.name || "",
+        alts: cm.designation && cm.designation !== cm.name ? cm.designation : "",
+        orbit: cm.orbit || null,
         date: cm.perihelion ? new Date(cm.perihelion) : null,
         dateIso: cm.perihelion || "",
         windowHours: 720,
-        ra: Number.isFinite(cm.ra) ? cm.ra : null,
-        dec: Number.isFinite(cm.dec) ? cm.dec : null,
-        hasPosition: Number.isFinite(cm.ra) && Number.isFinite(cm.dec),
-        mag: cm.mag,
-        summary: `Active observed comet at ~mag ${cm.mag}${cm.perihelion ? `, perihelion ${cm.perihelion.slice(0, 10)}` : ""}.`,
+        ra,
+        dec,
+        distAU: pos?.distAU ?? null,
+        helioAU: pos?.helioAU ?? null,
+        elongationDeg: pos?.elongationDeg ?? null,
+        phaseDeg: pos?.phaseDeg ?? null,
+        tailPaDeg: pos?.tailPaDeg ?? null,
+        hasPosition: Number.isFinite(ra) && Number.isFinite(dec),
+        mag,
+        summary: `Active observed comet at ~mag ${mag ?? "?"}${pos ? ` (${pos.distAU} AU from Earth)` : ""}${
+          cm.perihelion ? `, perihelion ${cm.perihelion.slice(0, 10)}` : ""
+        }.`,
         source: "COBS Comet Observation Database (cobs.si)"
       });
     }
@@ -340,6 +356,10 @@ export function resolveEventPosition(ev, atDate = new Date()) {
       (x) => x.name === ev.planetName || ev.name?.startsWith(x.name)
     );
     if (p) return { ra: p.ra, dec: p.dec, mag: p.mag };
+  }
+  if (ev.eventType === "comet" && ev.orbit) {
+    const cPos = cometPosition(ev.orbit, atDate);
+    if (cPos) return cPos;
   }
   if (Number.isFinite(ev.ra) && Number.isFinite(ev.dec)) {
     return { ra: ev.ra, dec: ev.dec };

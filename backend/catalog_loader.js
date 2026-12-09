@@ -85,7 +85,8 @@ export function parseDsoTsv(tsvText, tier = "core") {
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i];
     if (!line) continue;
-    const [id, m, name, type, ra, dec, mag, size, con, alts] = line.split("\t");
+    const [id, m, name, type, ra, dec, mag, size, con, alts, minAx, pa, hubble, surfBr, pax, z, distLy] =
+      line.split("\t");
     const raNum = parseFloat(ra);
     const decNum = parseFloat(dec);
     if (!Number.isFinite(raNum) || !Number.isFinite(decNum)) continue;
@@ -101,6 +102,13 @@ export function parseDsoTsv(tsvText, tier = "core") {
       dec: decNum,
       mag: mag !== "" ? parseFloat(mag) : null,
       sizeArcmin: size !== "" ? parseFloat(size) : null,
+      minAxArcmin: minAx && minAx !== "" ? parseFloat(minAx) : null,
+      posAngDeg: pa && pa !== "" ? parseFloat(pa) : null,
+      hubble: hubble || "",
+      surfBr: surfBr && surfBr !== "" ? parseFloat(surfBr) : null,
+      paxMas: pax && pax !== "" ? parseFloat(pax) : null,
+      redshift: z && z !== "" ? parseFloat(z) : null,
+      distLy: distLy && distLy !== "" ? parseFloat(distLy) : null,
       con: con || "",
       credit: PACK_CONFIG.credits.dso
     });

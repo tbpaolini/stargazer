@@ -403,6 +403,138 @@ function helioEclipticXYZ(el, T, extra = null) {
   return { x, y, z, r };
 }
 
+/** Heliocentric J2000 ecliptic Cartesian coordinates of Earth (AU). */
+export function earthHelioEcliptic(date = new Date()) {
+  const jd = julianDate(date);
+  const T = (jd - 2451545.0) / 36525.0;
+  return helioEclipticXYZ(EARTH_EL, T);
+}
+
+/**
+ * Two-body orbital solver for comets (elliptic, parabolic, and hyperbolic)
+ * using J2000 MPC elements: { tpJd, q, e, omegaDeg, nodeDeg, inclDeg, H, k }.
+ */
+export function cometPosition(orbit, date = new Date()) {
+  if (!orbit || !Number.isFinite(orbit.tpJd) || !Number.isFinite(orbit.q) || !Number.isFinite(orbit.e)) {
+    return null;
+  }
+  const jd = julianDate(date);
+  const K_GAUSS = 0.01720209895;
+  const dt = jd - orbit.tpJd;
+  const q = Math.max(1e-5, orbit.q);
+  const e = Math.max(0, orbit.e);
+
+  let xp = 0;
+  let yp = 0;
+  if (Math.abs(e - 1) <= 1e-4) {
+    // Parabolic: Barker's equation
+    const W = (3 * K_GAUSS * dt) / (Math.SQRT2 * Math.pow(q, 1.5));
+    const Y = Math.cbrt(W + Math.sqrt(W * W + 1));
+    const s = Y - 1 / Y;
+    xp = q * (1 - s * s);
+    yp = 2 * q * s;
+  } else if (e < 1) {
+    const a = q / (1 - e);
+    let M = (K_GAUSS * dt) / Math.pow(a, 1.5);
+    M = ((M + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
+    let E = M + e * Math.sin(M);
+    for (let i = 0; i < 10; i++) {
+      const f = E - e * Math.sin(E) - M;
+      const fp = 1 - e * Math.cos(E);
+      const dE = f / fp;
+      E -= dE;
+      if (Math.abs(dE) < 1e-9) break;
+    }
+    xp = a * (Math.cos(E) - e);
+    yp = a * Math.sqrt(1 - e * e) * Math.sin(E);
+  } else {
+    // Hyperbolic: e * sinh(H) - H = M
+    const a = q / (e - 1);
+    const M = (K_GAUSS * dt) / Math.pow(a, 1.5);
+    let H = M === 0 ? 0 : Math.sign(M) * Math.asinh(Math.abs(M) / e);
+    for (let i = 0; i < 12; i++) {
+      const f = e * Math.sinh(H) - H - M;
+      const fp = e * Math.cosh(H) - 1;
+      const dH = f / (Math.abs(fp) < 1e-8 ? 1e-8 : fp);
+      H -= dH;
+      if (Math.abs(dH) < 1e-9) break;
+    }
+    xp = a * (e - Math.cosh(H));
+    yp = a * Math.sqrt(e * e - 1) * Math.sinh(H);
+  }
+
+  const w = (orbit.omegaDeg || 0) * DEG;
+  const O = (orbit.nodeDeg || 0) * DEG;
+  const I = (orbit.inclDeg || 0) * DEG;
+  const cosO = Math.cos(O), sinO = Math.sin(O);
+  const cosw = Math.cos(w), sinw = Math.sin(w);
+  const cosI = Math.cos(I), sinI = Math.sin(I);
+
+  const xh = (cosO * cosw - sinO * sinw * cosI) * xp + (-cosO * sinw - sinO * cosw * cosI) * yp;
+  const yh = (sinO * cosw + cosO * sinw * cosI) * xp + (-sinO * sinw + cosO * cosw * cosI) * yp;
+  const zh = (sinw * sinI) * xp + (cosw * sinI) * yp;
+  const helioAU = Math.hypot(xh, yh, zh);
+
+  const T = (jd - 2451545.0) / 36525.0;
+  const earth = helioEclipticXYZ(EARTH_EL, T);
+  const dx = xh - earth.x;
+  const dy = yh - earth.y;
+  const dz = zh - earth.z;
+  const distAU = Math.hypot(dx, dy, dz);
+
+  const eps2000 = 23.4392911 * DEG;
+  const cE = Math.cos(eps2000), sE = Math.sin(eps2000);
+  const toEq = (vx, vy, vz) => {
+    const xe = vx;
+    const ye = vy * cE - vz * sE;
+    const ze = vy * sE + vz * cE;
+    const len = Math.max(1e-9, Math.hypot(xe, ye, ze));
+    return {
+      ra: normDeg(Math.atan2(ye, xe) * RAD) / 15.0,
+      dec: Math.asin(Math.max(-1, Math.min(1, ze / len))) * RAD
+    };
+  };
+
+  const pos = toEq(dx, dy, dz);
+  const sun = sunPosition(date);
+  const cosElong =
+    Math.sin(sun.dec * DEG) * Math.sin(pos.dec * DEG) +
+    Math.cos(sun.dec * DEG) * Math.cos(pos.dec * DEG) * Math.cos((sun.ra - pos.ra) * 15 * DEG);
+  const elongationDeg = Number((Math.acos(Math.max(-1, Math.min(1, cosElong))) * RAD).toFixed(1));
+  const cosPhase = Math.max(-1, Math.min(1, (helioAU * helioAU + distAU * distAU - earth.r * earth.r) / Math.max(1e-9, 2 * helioAU * distAU)));
+  const phaseDeg = Number((Math.acos(cosPhase) * RAD).toFixed(1));
+
+  // Real anti-solar tail position angle (East of North on celestial sphere)
+  const step = 0.03 / Math.max(0.05, helioAU);
+  const tailPt = toEq(dx + xh * step, dy + yh * step, dz + zh * step);
+  const dRa = (tailPt.ra - pos.ra) * 15 * DEG;
+  const dec1 = pos.dec * DEG;
+  const dec2 = tailPt.dec * DEG;
+  const tailPaDeg = normDeg(
+    Math.atan2(
+      Math.sin(dRa) * Math.cos(dec2),
+      Math.cos(dec1) * Math.sin(dec2) - Math.sin(dec1) * Math.cos(dec2) * Math.cos(dRa)
+    ) * RAD
+  );
+
+  let mag = Number.isFinite(orbit.magFallback) ? orbit.magFallback : null;
+  if (Number.isFinite(orbit.H) && Number.isFinite(orbit.k)) {
+    const comp = orbit.H + 5 * Math.log10(Math.max(0.01, distAU)) + 2.5 * orbit.k * Math.log10(Math.max(0.05, helioAU));
+    if (Number.isFinite(comp)) mag = Number(comp.toFixed(1));
+  }
+
+  return {
+    ra: pos.ra,
+    dec: pos.dec,
+    distAU: Number(distAU.toFixed(4)),
+    helioAU: Number(helioAU.toFixed(4)),
+    elongationDeg,
+    phaseDeg,
+    tailPaDeg: Number(tailPaDeg.toFixed(1)),
+    mag
+  };
+}
+
 /** Positions, magnitudes, distances, and elongations of Mercury–Pluto. */
 export function planetPositions(date = new Date()) {
   const jd = julianDate(date);
@@ -613,8 +745,8 @@ export function effectiveLimitingMag({
   const clampedBortle = Math.max(1, Math.min(9, Math.round(bortle || 4)));
   const bortleNelm = useLightPollution ? (BORTLE_NELM[clampedBortle] ?? 6.2) : 7.6;
 
-  // Equipment bonus: amateur binoculars/small telescope pushes ~3.0 mag deeper
-  const equipBonus = equipmentMode === "amateur" ? 3.2 : 0.0;
+  // Equipment bonus: amateur binoculars (+3.2 mag), long exposure (+5.2 mag)
+  const equipBonus = equipmentMode === "long_exposure" ? 5.2 : equipmentMode === "amateur" ? 3.2 : 0.0;
   let nelm = bortleNelm + equipBonus;
 
   // Daylight / twilight attenuation
@@ -658,7 +790,7 @@ export function effectiveLimitingMag({
   }
 
   if (Number.isFinite(manualMagLimit)) {
-    nelm = manualMagLimit;
+    nelm = Math.min(nelm, manualMagLimit);
   }
 
   return {
