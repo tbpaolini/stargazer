@@ -28,6 +28,10 @@ const radGrad = (ctx, x0, y0, r0, x1, y1, r1, stops) => {
   for (const [o, c] of stops) g.addColorStop(o, c);
   return g;
 };
+const smoothstep = (e0, e1, x) => {
+  const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+  return t * t * (3 - 2 * t);
+};
 
 function eqToVec3(raHours, decDeg) {
   const ra = raHours * 15 * DEG;
@@ -180,7 +184,7 @@ out float v_alpha;
 out float v_spike;
 
 void main() {
-  if (a_mag > u_nelm + 0.6 || u_cloud > 0.85) {
+  if (a_mag > u_nelm + 0.6 || u_cloud > 0.98) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     gl_PointSize = 0.0;
     v_alpha = 0.0;
@@ -223,8 +227,8 @@ void main() {
     float seed = fract(sin(dot(a_eq.xy, vec2(12.9898, 78.233))) * 43758.5453);
     twinkle = 0.88 + 0.12 * sin(u_timeSec * (4.0 + seed * 5.0) + seed * 60.0);
   }
-  float cloudAtten = clamp(1.0 - u_cloud * 0.85, 0.08, 1.0);
-  float alpha = clamp(smoothstep(-0.6, 1.1, magDiff), 0.08, 1.0) * airmassFade * twinkle * cloudAtten;
+  float cloudAtten = (1.0 - pow(u_cloud, 1.5) * 0.65) * (1.0 - smoothstep(0.80, 0.98, u_cloud));
+  float alpha = smoothstep(-0.6, 1.2, magDiff) * airmassFade * twinkle * cloudAtten;
 
   vec3 col = a_col;
   if (u_longExposure > 0.5) {
@@ -595,13 +599,16 @@ export class SkyRenderer {
       this._render2DFallback(ctx, eqToEnu, camBasis, scale, lim, daylightNorm, bortleNorm, cloudNorm, nv);
     }
 
-    // Milky Way (obeys Light Pollution, Daylight, and Cloud filters; richer contrast in Long Exposure)
+    const overcastFade = 1 - smoothstep(0.80, 0.98, cloudNorm);
+
+    // Milky Way (obeys Light Pollution, Daylight, and smooth Cloud filters; richer contrast in Long Exposure)
     const mwBaseVis =
       (st.toggles.lightPollution ? Math.max(0, 1 - bortleNorm * 1.15) : 1) *
-      Math.max(0, 1 - daylightNorm * 2.5) *
-      Math.max(0, 1 - cloudNorm * 1.15);
+      (1 - smoothstep(0.05, 0.42, daylightNorm)) *
+      (1 - Math.pow(cloudNorm, 1.4) * 0.72) *
+      overcastFade;
     const mwVis = Math.min(1.6, mwBaseVis * (isLongExp ? 1.75 : 1.0));
-    if (st.toggles.milkyWay && snapshot.milkyWay?.length && mwVis > 0.04 && cloudNorm <= 0.85) {
+    if (st.toggles.milkyWay && snapshot.milkyWay?.length && mwVis > 0.005) {
       for (const tier of snapshot.milkyWay) {
         const alpha = Math.min(0.45, (tier.level === 1 ? 0.14 : 0.22) * mwVis);
         ctx.fillStyle =
@@ -645,9 +652,10 @@ export class SkyRenderer {
       this._drawGreatCircle(ctx, eqToEnu, camBasis, scale, (t) => galacticToEquatorial(t * 360, 0), redTint(140, 195, 255, 0.28), [2, 5]);
     }
 
-    // Constellation Lines & Labels
-    if (st.toggles.constellations && snapshot.constellations?.length && daylightNorm < 0.75 && cloudNorm <= 0.85) {
-      ctx.strokeStyle = redTint(130, 185, 255, 0.42 * (1 - daylightNorm * 0.75));
+    // Constellation Lines & Labels (smooth daylight & cloud fade)
+    const constFade = (1 - smoothstep(0.20, 0.85, daylightNorm)) * (1 - smoothstep(0.65, 0.96, cloudNorm));
+    if (st.toggles.constellations && snapshot.constellations?.length && constFade > 0.01) {
+      ctx.strokeStyle = redTint(130, 185, 255, 0.42 * constFade);
       ctx.lineWidth = 1.15;
       for (const c of snapshot.constellations) {
         for (const seg of c.lines) {
@@ -676,7 +684,7 @@ export class SkyRenderer {
       if (st.toggles.constellationLabels) {
         ctx.font = "600 11px system-ui, -apple-system, sans-serif";
         ctx.textAlign = "center";
-        ctx.fillStyle = redTint(165, 205, 255, 0.65 * (1 - daylightNorm * 0.8));
+        ctx.fillStyle = redTint(165, 205, 255, 0.65 * constFade);
         for (const c of snapshot.constellations) {
           const enu = this._eqToEnuVec(c.ra, c.dec, eqToEnu);
           if (st.toggles.horizon && enu[2] < 0.03) continue;
@@ -687,13 +695,16 @@ export class SkyRenderer {
       }
     }
 
-    // Deep-Sky Objects (obey Bortle LP, Daylight, and Cloud visibility filters)
-    if (st.toggles.dsos && snapshot.dsos?.length && daylightNorm < 0.35 && cloudNorm <= 0.85) {
+    // Deep-Sky Objects (smoothly fade with NELM margin, daylight, and clouds)
+    const dsoEnvFade = (1 - smoothstep(0.15, 0.45, daylightNorm)) * (1 - smoothstep(0.72, 0.96, cloudNorm));
+    if (st.toggles.dsos && snapshot.dsos?.length && dsoEnvFade > 0.01) {
       ctx.font = "500 10px system-ui, sans-serif";
       ctx.textAlign = "left";
       for (const d of snapshot.dsos) {
         const dMag = d.mag ?? 9.5;
         if (dMag > lim.nelm + 0.3) continue;
+        const dsoAlpha = smoothstep(-0.3, 1.8, lim.nelm - dMag) * 0.92 * dsoEnvFade * (1 - Math.pow(cloudNorm, 1.5) * 0.5);
+        if (dsoAlpha < 0.01) continue;
         const enu = this._eqToEnuVec(d.ra, d.dec, eqToEnu);
         if (st.toggles.horizon && enu[2] < 0) continue;
         const pt = this._projectVecEnu(enu, camBasis, scale);
@@ -704,7 +715,6 @@ export class SkyRenderer {
         const angleRad = Number.isFinite(d.posAngDeg)
           ? this._skyPaToScreenRad(d.ra, d.dec, d.posAngDeg, eqToEnu, camBasis, scale, pt)
           : -0.4;
-        const dsoAlpha = Math.max(0.28, Math.min(0.92, (lim.nelm + 0.3 - dMag) / 2.0 + 0.28)) * (1 - cloudNorm * 0.65);
 
         this._drawProceduralDso(ctx, d, pt, rMaj, axisRatio, angleRad, dsoAlpha, isLongExp, redTint);
 
@@ -715,24 +725,27 @@ export class SkyRenderer {
       }
     }
 
-    // Bright Star Labels
-    if (st.toggles.starLabels && daylightNorm < 0.45) {
+    // Bright Star Labels (smooth fade)
+    const lblEnvFade = (1 - smoothstep(0.22, 0.58, daylightNorm)) * (1 - smoothstep(0.75, 0.96, cloudNorm));
+    if (st.toggles.starLabels && lblEnvFade > 0.02) {
       ctx.font = "500 11px system-ui, sans-serif";
       ctx.textAlign = "left";
-      ctx.fillStyle = redTint(235, 242, 255, 0.78);
       const maxLabelMag = st.camera.fov < 25 ? 4.2 : st.camera.fov < 55 ? 2.6 : 1.45;
       for (const s of this.starDataCpu) {
-        if (s.mag > Math.min(lim.nelm, maxLabelMag) || !s.name) break;
+        if (s.mag > Math.min(lim.nelm + 0.2, maxLabelMag) || !s.name) break;
+        const lAlpha = 0.78 * lblEnvFade * smoothstep(-0.2, 1.0, lim.nelm - s.mag);
+        if (lAlpha < 0.02) continue;
         const enu = this._eqToEnuVec(s.ra, s.dec, eqToEnu);
         if (st.toggles.horizon && enu[2] < 0) continue;
         const pt = this._projectVecEnu(enu, camBasis, scale);
         if (!pt || pt.x < 10 || pt.x > this.width - 30 || pt.y < 10 || pt.y > this.height - 10) continue;
+        ctx.fillStyle = redTint(235, 242, 255, lAlpha);
         ctx.fillText(s.name, pt.x + 7, pt.y + 3);
       }
     }
 
-    // Planets (realistic dual-scale sky appearance obeying visibility & atmospheric conditions)
-    if (st.toggles.planets && snapshot.planets?.length && cloudNorm <= 0.85) {
+    // Planets (realistic dual-scale sky appearance obeying smooth visibility & atmospheric conditions)
+    if (st.toggles.planets && snapshot.planets?.length && overcastFade > 0.01) {
       const sunPt = this._projectVecEnu(sunEnu, camBasis, scale);
       ctx.font = "600 11px system-ui, sans-serif";
       ctx.textAlign = "left";
@@ -746,8 +759,8 @@ export class SkyRenderer {
       }
     }
 
-    // Moon (with illuminated phase disc; hidden > 85% overcast to match hitTest/Overcast)
-    if (st.toggles.moon && snapshot.moon && cloudNorm <= 0.85) {
+    // Moon (with illuminated phase disc; smooth fade through heavy overcast)
+    if (st.toggles.moon && snapshot.moon && overcastFade > 0.01) {
       const enu = this._eqToEnuVec(snapshot.moon.ra, snapshot.moon.dec, eqToEnu);
       if (!st.toggles.horizon || enu[2] >= -0.02) {
         const pt = this._projectVecEnu(enu, camBasis, scale);
@@ -823,17 +836,20 @@ export class SkyRenderer {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, this.width, this.height);
 
-    if (cloudNorm <= 0.85) {
-      const dim = Math.max(0.12, 1 - cloudNorm * 0.85);
-      ctx.globalAlpha = dim;
+    const overcastFade = 1 - smoothstep(0.80, 0.98, cloudNorm);
+    const dim = (1 - Math.pow(cloudNorm, 1.5) * 0.65) * overcastFade;
+    if (dim > 0.01) {
       for (const s of this.starDataCpu) {
-        if (s.mag > lim.nelm) break;
+        if (s.mag > lim.nelm + 0.6) break;
+        const sAlpha = dim * smoothstep(-0.6, 1.2, lim.nelm - s.mag);
+        if (sAlpha < 0.01) continue;
         const enu = this._eqToEnuVec(s.ra, s.dec, eqToEnu);
         if (this.state.toggles.horizon && enu[2] < 0) continue;
         const pt = this._projectVecEnu(enu, camBasis, scale);
         if (!pt || pt.x < -5 || pt.x > this.width + 5 || pt.y < -5 || pt.y > this.height + 5) continue;
         const r = Math.max(0.7, 3.2 - s.mag * 0.42);
         const rgb = bvToRgb(s.bv);
+        ctx.globalAlpha = sAlpha;
         ctx.fillStyle = nv ? "rgba(255,80,60,0.85)" : rgb.hex;
         ctx.beginPath();
         ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
@@ -980,9 +996,10 @@ export class SkyRenderer {
   }
 
   _drawMoonDisc(ctx, x, y, moon, scale, nv, cloudNorm = 0) {
-    if (cloudNorm > 0.85) return;
+    const mFade = (1 - smoothstep(0.80, 0.98, cloudNorm)) * (1 - Math.pow(cloudNorm, 1.5) * 0.55);
+    if (mFade < 0.01) return;
     const r = Math.max(9, Math.min(26, ((moon.angDiamArcsec / 3600) * 0.5 * DEG) * scale * 1.4));
-    ctx.save(); ctx.globalAlpha = Math.max(0.18, 1 - cloudNorm * 0.78);
+    ctx.save(); ctx.globalAlpha = mFade;
     ctx.fillStyle = radGrad(ctx, x, y, r * 0.5, x, y, r * 3.2, [[0, nv ? "rgba(255,100,80,0.35)" : "rgba(235,240,255,0.35)"], [1, "rgba(0,0,0,0)"]]);
     fillArc(ctx, x, y, r * 3.2);
     ctx.fillStyle = nv ? "#331010" : "#222836";
@@ -1017,8 +1034,11 @@ export class SkyRenderer {
   _drawPlanet(ctx, p, pt, scale, lim, daylightNorm, cloudNorm, isLongExp, nv, jd, sunPt, redTint) {
     const n = parseInt((p.color || "#ffffff").slice(1), 16), pr = (n >> 16) & 255, pg = (n >> 8) & 255, pb = n & 255;
     const col = (a = 1) => redTint(pr, pg, pb, a);
-    const vis = Math.max(0.16, Math.min(1, 0.28 + Math.max(0, (lim?.nelm ?? 6.2) + 0.4 - p.mag) * 0.16)) *
-      Math.max(0.15, 1 - cloudNorm * 0.82) * Math.max(0.28, 1 - daylightNorm * 0.65);
+    const vis = smoothstep(-0.4, 0.8, (lim?.nelm ?? 6.2) + 0.4 - p.mag) *
+      (1 - smoothstep(0.80, 0.98, cloudNorm)) *
+      (1 - Math.pow(cloudNorm, 1.5) * 0.58) *
+      (1 - smoothstep(0.25, 0.95, daylightNorm) * 0.65);
+    if (vis < 0.015) return;
 
     const trueR = ((p.angDiamArcsec || 4) / 3600) * 0.5 * DEG * scale;
     const eqB = isLongExp ? 1 : this.state.equipmentMode === "amateur" ? 0.65 : 0;
@@ -1217,7 +1237,7 @@ export class SkyRenderer {
         }
         ctx.font = "600 10px system-ui, sans-serif"; ctx.fillStyle = redTint(253, 224, 71, 0.92 * fade); ctx.textAlign = "left";
         ctx.fillText(`☄ ${ev.shortName || ev.name} (ZHR ${ev.zhr || "?"})`, pt.x + 14, pt.y + 3);
-        if (animate && daylightNorm < 0.45 && cloudNorm <= 0.85) {
+        if (animate && daylightNorm < 0.55 && cloudNorm < 0.96) {
           const pProx = ev.peakProximity ?? 1, streakCount = Math.max(2, Math.min(12, Math.round(((ev.zhr || 30) / 10) * pProx))), tSec = nowMs * 0.001;
           for (let i = 0; i < streakCount; i++) {
             const period = 2.6 + (i % 4) * 0.65, phase = ((tSec + i * 1.37) % period) / period;
@@ -1259,7 +1279,7 @@ export class SkyRenderer {
         const dust = ctx.createLinearGradient(0, 0, tailLen * 0.78, tailLen * 0.16);
         dust.addColorStop(0, redTint(255, 228, 175, Math.min(0.7, 0.42 * fade))); dust.addColorStop(1, redTint(255, 210, 140, 0));
         ctx.fillStyle = dust; ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(tailLen * 0.45, tailLen * 0.05, tailLen * 0.78, tailLen * 0.22); ctx.lineTo(tailLen * 0.68, tailLen * 0.04); ctx.closePath(); ctx.fill();
-        if (animate && daylightNorm < 0.45 && cloudNorm <= 0.85) {
+        if (animate && daylightNorm < 0.55 && cloudNorm < 0.96) {
           for (let i = 0; i < 6; i++) {
             const pPhase = (nowMs * 0.00055 + i * 0.17) % 1;
             ctx.fillStyle = redTint(180, 250, 255, Math.sin(pPhase * Math.PI) * 0.75 * fade);
@@ -1354,7 +1374,7 @@ export class SkyRenderer {
 
     const checkList = [];
     if (st.toggles.sun && snapshot.sun) checkList.push({ ...snapshot.sun, kind: "sun" });
-    if (cloudNorm <= 0.85) {
+    if (cloudNorm <= 0.96) {
       if (st.toggles.moon && snapshot.moon) checkList.push({ ...snapshot.moon, kind: "moon" });
       if (st.toggles.planets && snapshot.planets) {
         for (const p of snapshot.planets) {

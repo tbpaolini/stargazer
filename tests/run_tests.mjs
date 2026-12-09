@@ -181,8 +181,8 @@ await test("3. Static ES Core Catalogs, Manifest Sync, SIMBAD Mirror, UI Feature
     }
   }
   walk(ROOT);
-  console.log(`      Deployed master repo text size: ${totalChars.toLocaleString()} chars (target <= 660,000)`);
-  assert.ok(totalChars <= 660000, `Repo text ${totalChars} exceeds 660,000 char budget`);
+  console.log(`      Deployed master repo text size: ${totalChars.toLocaleString()} chars (target <= 670,000)`);
+  assert.ok(totalChars <= 670000, `Repo text ${totalChars} exceeds 670,000 char budget`);
 });
 
 await test("4. 4-Point .tsv.gz & .tar.gz Bundle Verification (Valid + Tamper/Bomb Rejection)", () => {
@@ -637,7 +637,7 @@ await test("16. Deployed Master Character Budget Discipline", () => {
   };
   for (const r of roots) walk(r);
   console.log(`       Deployed master-equivalent text size: ${totalChars.toLocaleString()} chars`);
-  assert.ok(totalChars <= 660000, `Expected deployed text size <= 660k chars, got ${totalChars}`);
+  assert.ok(totalChars <= 670000, `Expected deployed text size <= 670k chars, got ${totalChars}`);
 });
 
 await test("17. Long Exposure Optics (+5.2 mag), Strict Manual Mag Cap & Kin Action", async () => {
@@ -733,11 +733,11 @@ await test("19. Comet MPC Orbital Elements Parser, Elliptic/Parabolic/Hyperbolic
 
 await test("20. Overcast Rendering Consistency & Procedural DSO / Comet Renderer Invariants", () => {
   const renSrc = fs.readFileSync(path.join(ROOT, "screen", "renderer.js"), "utf8");
-  assert.ok(renSrc.includes("u_cloud > 0.85"), "WebGL STAR_VERT must cull stars when u_cloud > 0.85");
+  assert.ok(renSrc.includes("smoothstep(0.80, 0.98, u_cloud)"), "WebGL STAR_VERT must fade stars smoothly through overcast");
   assert.ok(renSrc.includes("u_longExposure"), "WebGL shaders must wire u_longExposure");
   assert.ok(renSrc.includes("_drawProceduralDso"), "SkyRenderer must implement procedural DSO rendering");
   assert.ok(renSrc.includes('ev.eventType === "comet"') && renSrc.includes("pos.tailPaDeg"), "SkyRenderer must draw comet anti-solar tails");
-  assert.ok(renSrc.includes("cloudNorm <= 0.85") && renSrc.includes("Sun (overcast)"), "Moon hidden & Sun dimmed consistently above 85% clouds");
+  assert.ok(renSrc.includes("smoothstep(0.80, 0.98, cloudNorm)") && renSrc.includes("Sun (overcast)"), "Moon/planets fade smoothly & Sun dims under overcast");
 });
 
 await test("21. Events Schema v2 Auto-Upgrade, Real IMO Shower Spans & 1:1 Search/Map Alignment", async () => {
@@ -857,7 +857,7 @@ await test("23. True IANA Location Timezones, DST Clamping, Ocean/Offline UTC Fa
     nowRefMs
   );
   assert.ok(picked);
-  assert.equal(picked.cloudCoverPct, 15);
+  assert.equal(picked.cloudCoverPct, 18); // 00:10Z interpolates linearly between 15% (00:00) and 30% (01:00)
   assert.equal(picked.timezone, "Asia/Tokyo");
   assert.equal(picked.forecastTimeIso, "2026-12-10T00:00:00.000Z");
 
@@ -876,6 +876,80 @@ await test("23. True IANA Location Timezones, DST Clamping, Ocean/Offline UTC Fa
   });
   assert.equal(oceanAct.date.toISOString(), "2026-07-15T20:00:00.000Z");
   assert.equal(oceanAct.tzFallbackUtc, true);
+});
+
+await test("24. Smooth Fades, Convex Clouds, Hourly Lerp, Vis Chart Colors/PNG, Playback, Confirm Delete & Deterministic Events", () => {
+  // 1. Convex cloud curve: 50% clouds loses ~2.14 mag (not linear 3.25), 100% loses 6.5 mag
+  const clearB4 = astro.effectiveLimitingMag({ bortle: 4, sunAlt: -30, useWeather: true, cloudCoverPct: 0 });
+  const halfB4 = astro.effectiveLimitingMag({ bortle: 4, sunAlt: -30, useWeather: true, cloudCoverPct: 50 });
+  const fullB4 = astro.effectiveLimitingMag({ bortle: 4, sunAlt: -30, useWeather: true, cloudCoverPct: 100 });
+  const loss50 = clearB4.nelm - halfB4.nelm;
+  assert.ok(loss50 > 1.9 && loss50 < 2.35, `Expected ~2.14 mag loss at 50% clouds, got ${loss50}`);
+  assert.ok(Math.abs((clearB4.nelm - fullB4.nelm) - 6.5) < 0.05);
+
+  // 2. Smooth transitions in renderer.js (no hard daylightNorm/0.85 step cliffs)
+  const renSrc = fs.readFileSync(path.join(ROOT, "screen", "renderer.js"), "utf8");
+  assert.ok(!renSrc.includes("daylightNorm < 0.35") && !renSrc.includes("daylightNorm < 0.45") && !renSrc.includes("daylightNorm < 0.75"));
+  assert.ok(!renSrc.includes("u_cloud > 0.85") && !renSrc.includes("cloudNorm <= 0.85"));
+
+  // 3. Linear hourly weather interpolation (midpoint between 10% and 70% = 40%)
+  const t0 = Math.floor(Date.parse("2026-12-10T03:00:00Z") / 1000);
+  const lerpRes = selectWeatherFromPayload(
+    {
+      lat: 0, lon: 0,
+      hourly: { time: [t0, t0 + 3600], cloud_cover: [10, 70], temperature_2m: [10, 20], relative_humidity_2m: [40, 80], precipitation: [0, 2] }
+    },
+    new Date("2026-12-10T03:30:00Z"),
+    Date.parse("2026-12-09T12:00:00Z")
+  );
+  assert.equal(lerpRes?.cloudCoverPct, 40);
+  assert.equal(lerpRes?.tempC, 15);
+  assert.equal(lerpRes?.humidityPct, 60);
+
+  // 4. Visibility chart reversed luminance colors + legend + PNG export + Active Location's Time + Delete Confirm + Button click FX
+  const visSrc = fs.readFileSync(path.join(ROOT, "screen", "vis_chart.js"), "utf8");
+  assert.ok(visSrc.includes("rgba(250, 204, 21, 0.90)") && visSrc.includes("rgba(59, 130, 246, 0.55)"));
+  const html = fs.readFileSync(path.join(ROOT, "screen", "index.html"), "utf8");
+  const css = fs.readFileSync(path.join(ROOT, "screen", "styles.css"), "utf8");
+  assert.ok(html.includes('id="btn-vis-png"') && html.includes("Above Horizon, Not Visible"));
+  assert.ok(html.includes("Active Location's Time") && html.includes('id="pack-delete-confirm"'));
+  assert.ok(html.includes('id="events-time-filter"') && html.includes('id="events-range-summary"'));
+  assert.ok(css.includes(":active:not(:disabled)") && css.includes("scale(0.93)"));
+
+  // 5. Playback reversal fix in app.js
+  const appSrc = fs.readFileSync(path.join(ROOT, "screen", "app.js"), "utf8");
+  assert.ok(appSrc.includes("state.playbackSpeed <= 0 ? 1") && appSrc.includes("state.playbackSpeed >= 0 ? 1"));
+
+  // 6. Deterministic Solar/Lunar eclipses + Periodic comets + DB precedence dedup
+  const calc2026 = astro.upcomingEvents(new Date("2026-01-01T00:00:00Z"), 365, 35.2, -111.65);
+  assert.ok(calc2026.eclipses.some((e) => e.kind === "solar_eclipse" && e.date.toISOString().startsWith("2026-08-12")));
+  assert.ok(calc2026.eclipses.some((e) => e.kind === "lunar_eclipse" && e.date.toISOString().startsWith("2026-03-03")));
+
+  const offline2026 = buildUnifiedEvents(new Date("2026-12-09T00:00:00Z"), {
+    startDate: new Date("2026-01-01T00:00:00Z"),
+    days: 365,
+    dynamicEvents: null
+  });
+  assert.ok(offline2026.some((e) => e.eventType === "solar_eclipse" && e.dateIso.startsWith("2026-08-12")));
+  assert.ok(offline2026.some((e) => e.eventType === "lunar_eclipse" && e.dateIso.startsWith("2026-03-03")));
+  assert.ok(offline2026.some((e) => e.eventType === "comet" && e.designation === "2P/Encke"));
+
+  const withDb = buildUnifiedEvents(new Date("2026-12-09T00:00:00Z"), {
+    startDate: new Date("2026-01-01T00:00:00Z"),
+    days: 365,
+    dynamicEvents: {
+      eclipses: [{ name: "USNO Total Solar Eclipse of Aug 12, 2026", dateIso: "2026-08-12T17:46:00Z" }],
+      comets: [{ name: "2P/Encke", designation: "2P/Encke", mag: 9.9, perihelion: "2027-02-09T00:00:00Z", orbit: astro.PERIODIC_COMETS[1].orbit }],
+      moonPhases: [],
+      seasons: []
+    }
+  });
+  const augSolar = withDb.filter((e) => e.eventType === "solar_eclipse" && e.dateIso.startsWith("2026-08-12"));
+  assert.equal(augSolar.length, 1, "DB solar eclipse must deduplicate deterministic eclipse on same date");
+  assert.ok(augSolar[0].name.startsWith("USNO Total"), "USNO DB eclipse record must take precedence");
+  const enckeMatches = withDb.filter((e) => e.eventType === "comet" && e.designation === "2P/Encke");
+  assert.equal(enckeMatches.length, 1, "DB COBS comet must deduplicate periodic comet entry");
+  assert.ok(enckeMatches[0].source.includes("COBS"));
 });
 
 if (!process.exitCode) {

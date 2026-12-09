@@ -17,20 +17,47 @@ function formatSlotIso(rawT) {
   return typeof rawT === "number" && Number.isFinite(rawT) ? new Date(rawT * 1000).toISOString() : (rawT ?? null);
 }
 
-function findNearestHourlySlot(hourly, targetMs) {
-  if (!Array.isArray(hourly?.time) || !hourly.time.length) return -1;
-  let bestIdx = -1;
-  let bestDiff = Infinity;
+function interpolateHourlySlot(hourly, targetMs) {
+  if (!Array.isArray(hourly?.time) || !hourly.time.length) return null;
+  let i0 = -1, t0 = -Infinity, i1 = -1, t1 = Infinity;
   for (let i = 0; i < hourly.time.length; i++) {
     const tMs = parseHourlyTimeMs(hourly.time[i]);
     if (Number.isNaN(tMs)) continue;
-    const diff = Math.abs(tMs - targetMs);
-    if (diff < bestDiff) {
-      bestDiff = diff;
-      bestIdx = i;
-    }
+    if (tMs <= targetMs && tMs > t0) { t0 = tMs; i0 = i; }
+    if (tMs >= targetMs && tMs < t1) { t1 = tMs; i1 = i; }
   }
-  return bestIdx >= 0 && bestDiff <= 3 * 3600 * 1000 ? bestIdx : -1;
+  const has0 = i0 >= 0 && targetMs - t0 <= 3 * 3600 * 1000;
+  const has1 = i1 >= 0 && t1 - targetMs <= 3 * 3600 * 1000;
+  if (!has0 && !has1) return null;
+  const idx = has0 ? i0 : i1;
+  const f = has0 && has1 && t1 > t0 ? (targetMs - t0) / (t1 - t0) : 0;
+  const lerp = (arr, def = 0) => {
+    const v0 = Number(arr?.[has0 ? i0 : i1] ?? def);
+    if (!has0 || !has1 || i0 === i1) return v0;
+    const v1 = Number(arr?.[i1] ?? v0);
+    return Number((v0 + (v1 - v0) * f).toFixed(1));
+  };
+  const precipMm = lerp(hourly.precipitation, 0);
+  const humidityPct = Math.round(lerp(hourly.relative_humidity_2m, 60));
+  const v0Vis = hourly.visibility?.[has0 ? i0 : i1];
+  const v1Vis = hourly.visibility?.[has1 ? i1 : i0];
+  const visibilityM = Number.isFinite(v0Vis) && Number.isFinite(v1Vis)
+    ? Math.round(v0Vis + (v1Vis - v0Vis) * f)
+    : Number.isFinite(hourly.visibility?.[idx])
+    ? Number(hourly.visibility[idx])
+    : estimateVisibilityMeters(precipMm, humidityPct);
+
+  return {
+    cloudCoverPct: Math.round(lerp(hourly.cloud_cover, 0)),
+    cloudLowPct: Math.round(lerp(hourly.cloud_cover_low, 0)),
+    cloudMidPct: Math.round(lerp(hourly.cloud_cover_mid, 0)),
+    cloudHighPct: Math.round(lerp(hourly.cloud_cover_high, 0)),
+    visibilityM,
+    humidityPct,
+    tempC: lerp(hourly.temperature_2m, 0),
+    precipMm,
+    forecastTimeIso: formatSlotIso(hourly.time[idx])
+  };
 }
 
 const CACHE_PATH = "cache/weather.json";
@@ -103,15 +130,8 @@ export function selectWeatherFromPayload(payload, targetDate = new Date(), nowMs
     };
   }
 
-  const hourly = payload.hourly;
-  const bestIdx = findNearestHourlySlot(hourly, targetMs);
-  if (bestIdx < 0) return null;
-
-  const cloudCoverPct = Number(hourly.cloud_cover?.[bestIdx] ?? 0);
-  const precipMm = Number(hourly.precipitation?.[bestIdx] ?? 0);
-  const humidityPct = Number(hourly.relative_humidity_2m?.[bestIdx] ?? 60);
-  const rawVis = hourly.visibility?.[bestIdx];
-  const visibilityM = Number.isFinite(rawVis) ? Number(rawVis) : estimateVisibilityMeters(precipMm, humidityPct);
+  const slot = interpolateHourlySlot(payload.hourly, targetMs);
+  if (!slot) return null;
   const pastSlot = deltaMs < 0;
 
   return {
@@ -121,18 +141,18 @@ export function selectWeatherFromPayload(payload, targetDate = new Date(), nowMs
     fetchedAtIso: payload.fetchedAtIso,
     timezone: payload.timezone ?? null,
     utcOffsetSeconds: payload.utcOffsetSeconds ?? null,
-    cloudCoverPct,
-    cloudLowPct: Number(hourly.cloud_cover_low?.[bestIdx] ?? 0),
-    cloudMidPct: Number(hourly.cloud_cover_mid?.[bestIdx] ?? 0),
-    cloudHighPct: Number(hourly.cloud_cover_high?.[bestIdx] ?? 0),
-    visibilityKm: Number((visibilityM / 1000).toFixed(1)),
-    humidityPct,
-    tempC: Number(hourly.temperature_2m?.[bestIdx] ?? 0),
-    precipMm,
-    rating: rateObservingConditions(cloudCoverPct, visibilityM, precipMm),
+    cloudCoverPct: slot.cloudCoverPct,
+    cloudLowPct: slot.cloudLowPct,
+    cloudMidPct: slot.cloudMidPct,
+    cloudHighPct: slot.cloudHighPct,
+    visibilityKm: Number((slot.visibilityM / 1000).toFixed(1)),
+    humidityPct: slot.humidityPct,
+    tempC: slot.tempC,
+    precipMm: slot.precipMm,
+    rating: rateObservingConditions(slot.cloudCoverPct, slot.visibilityM, slot.precipMm),
     isForecast: !pastSlot,
     isHistorical: pastSlot,
-    forecastTimeIso: formatSlotIso(hourly.time[bestIdx]),
+    forecastTimeIso: slot.forecastTimeIso,
     source: pastSlot ? "Open-Meteo Recent Past (open-meteo.com)" : "Open-Meteo 16-day Forecast (open-meteo.com)"
   };
 }
@@ -214,30 +234,25 @@ export async function getWeather(lat, lon, opts = {}) {
 }
 
 function selectHourlyFromArchive(archivePayload, targetDate, lat, lon) {
-  const hourly = archivePayload?.hourly;
-  const bestIdx = findNearestHourlySlot(hourly, targetDate.getTime());
-  if (bestIdx < 0) return null;
-  const cloudCoverPct = Number(hourly.cloud_cover?.[bestIdx] ?? 0);
-  const precipMm = Number(hourly.precipitation?.[bestIdx] ?? 0);
-  const humidityPct = Number(hourly.relative_humidity_2m?.[bestIdx] ?? 60);
-  const visibilityM = estimateVisibilityMeters(precipMm, humidityPct);
+  const slot = interpolateHourlySlot(archivePayload?.hourly, targetDate.getTime());
+  if (!slot) return null;
   return {
     lat: archivePayload.lat ?? Number(lat.toFixed(3)),
     lon: archivePayload.lon ?? Number(lon.toFixed(3)),
     fetchedAtMs: archivePayload.fetchedAtMs || Date.now(),
     utcOffsetSeconds: archivePayload.utcOffsetSeconds ?? null,
-    cloudCoverPct,
-    cloudLowPct: Number(hourly.cloud_cover_low?.[bestIdx] ?? 0),
-    cloudMidPct: Number(hourly.cloud_cover_mid?.[bestIdx] ?? 0),
-    cloudHighPct: Number(hourly.cloud_cover_high?.[bestIdx] ?? 0),
-    visibilityKm: Number((visibilityM / 1000).toFixed(1)),
-    humidityPct,
-    tempC: Number(hourly.temperature_2m?.[bestIdx] ?? 0),
-    precipMm,
-    rating: rateObservingConditions(cloudCoverPct, visibilityM, precipMm),
+    cloudCoverPct: slot.cloudCoverPct,
+    cloudLowPct: slot.cloudLowPct,
+    cloudMidPct: slot.cloudMidPct,
+    cloudHighPct: slot.cloudHighPct,
+    visibilityKm: Number((slot.visibilityM / 1000).toFixed(1)),
+    humidityPct: slot.humidityPct,
+    tempC: slot.tempC,
+    precipMm: slot.precipMm,
+    rating: rateObservingConditions(slot.cloudCoverPct, slot.visibilityM, slot.precipMm),
     isForecast: false,
     isHistorical: true,
-    forecastTimeIso: formatSlotIso(hourly.time[bestIdx]),
+    forecastTimeIso: slot.forecastTimeIso,
     source: "Open-Meteo ERA5 Historical Archive (open-meteo.com)"
   };
 }
