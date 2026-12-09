@@ -22,6 +22,7 @@
   ],
   "grants": [
     "net:api.open-meteo.com",
+    "net:archive-api.open-meteo.com",
     "net:raw.githubusercontent.com",
     "net:aa.usno.navy.mil",
     "net:cobs.si"

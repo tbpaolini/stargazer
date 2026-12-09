@@ -1,14 +1,27 @@
 /**
- * Opt-in Open-Meteo weather client with 16-day hourly forecast & 20-minute kin-files cache.
- * Requires zero API keys or secrets (grant: net:api.open-meteo.com).
+ * Opt-in Open-Meteo weather client with current, 16-day forecast, 7-day recent past,
+ * and ERA5 historical archive back to 1940 (`archive-api.open-meteo.com`).
+ * Requires zero API keys or secrets (grants: net:api.open-meteo.com, net:archive-api.open-meteo.com).
  */
 
 import { filesGetJson, filesPut } from "./kin_cli.js";
 
 const CACHE_PATH = "cache/weather.json";
+const HISTORY_CACHE_PATH = "cache/weather_history.json";
 const TTL_MS = 20 * 60 * 1000;
 const NEAR_NOW_MS = 90 * 60 * 1000;
+const RECENT_PAST_DAYS = 7;
 const FORECAST_MAX_MS = 16 * 86400 * 1000;
+const HISTORY_MIN_MS = Date.UTC(1940, 0, 1, 0, 0, 0);
+const MAX_HISTORY_ENTRIES = 8;
+
+export function estimateVisibilityMeters(precipMm = 0, humidityPct = 60) {
+  if (precipMm > 1.0) return 6000;
+  if (precipMm > 0.2) return 10000;
+  if (humidityPct >= 92) return 8000;
+  if (humidityPct >= 82) return 14000;
+  return 24000;
+}
 
 export function rateObservingConditions(cloudPct, visibilityMeters, precipMm = 0) {
   if (precipMm > 0.2) return "Poor (Precipitation)";
@@ -21,16 +34,17 @@ export function rateObservingConditions(cloudPct, visibilityMeters, precipMm = 0
 
 /**
  * Extract conditions for `targetDate` from a cached Open-Meteo payload:
- *  - Within +/- 90 min of fetch/now -> `current` conditions (`isForecast: false`)
- *  - Future within 16 days -> nearest hourly forecast slot (`isForecast: true`)
- *  - Otherwise (far past or >16 days future) -> null
+ *  - Within +/- 90 min of fetch/now -> `current` conditions (`isForecast: false, isHistorical: false`)
+ *  - Recent past (up to 7 days ago) -> nearest hourly slot (`isHistorical: true, isForecast: false`)
+ *  - Future within 16 days -> nearest hourly forecast slot (`isForecast: true, isHistorical: false`)
+ *  - Otherwise -> null
  */
 export function selectWeatherFromPayload(payload, targetDate = new Date(), nowMs = Date.now()) {
   if (!payload) return null;
   const targetMs = targetDate.getTime();
   const deltaMs = targetMs - nowMs;
 
-  if (deltaMs < -NEAR_NOW_MS || deltaMs > FORECAST_MAX_MS) {
+  if (deltaMs < -RECENT_PAST_DAYS * 86400 * 1000 || deltaMs > FORECAST_MAX_MS) {
     return null;
   }
 
@@ -55,12 +69,13 @@ export function selectWeatherFromPayload(payload, targetDate = new Date(), nowMs
       precipMm,
       rating: payload.rating || rateObservingConditions(cloudCoverPct, visibilityM, precipMm),
       isForecast: false,
+      isHistorical: false,
       forecastTimeIso: null,
       source: payload.source || "Open-Meteo (open-meteo.com)"
     };
   }
 
-  // Future forecast slot from hourly arrays
+  // Recent past or future hourly slot
   const hourly = payload.hourly;
   if (!hourly || !Array.isArray(hourly.time) || hourly.time.length === 0) {
     return null;
@@ -81,8 +96,11 @@ export function selectWeatherFromPayload(payload, targetDate = new Date(), nowMs
   if (bestIdx < 0 || bestDiff > 3 * 3600 * 1000) return null;
 
   const cloudCoverPct = Number(hourly.cloud_cover?.[bestIdx] ?? 0);
-  const visibilityM = Number(hourly.visibility?.[bestIdx] ?? 24000);
   const precipMm = Number(hourly.precipitation?.[bestIdx] ?? 0);
+  const humidityPct = Number(hourly.relative_humidity_2m?.[bestIdx] ?? 60);
+  const rawVis = hourly.visibility?.[bestIdx];
+  const visibilityM = Number.isFinite(rawVis) ? Number(rawVis) : estimateVisibilityMeters(precipMm, humidityPct);
+  const pastSlot = deltaMs < 0;
 
   return {
     lat: payload.lat,
@@ -95,13 +113,14 @@ export function selectWeatherFromPayload(payload, targetDate = new Date(), nowMs
     cloudMidPct: Number(hourly.cloud_cover_mid?.[bestIdx] ?? 0),
     cloudHighPct: Number(hourly.cloud_cover_high?.[bestIdx] ?? 0),
     visibilityKm: Number((visibilityM / 1000).toFixed(1)),
-    humidityPct: Number(hourly.relative_humidity_2m?.[bestIdx] ?? 0),
+    humidityPct,
     tempC: Number(hourly.temperature_2m?.[bestIdx] ?? 0),
     precipMm,
     rating: rateObservingConditions(cloudCoverPct, visibilityM, precipMm),
-    isForecast: true,
+    isForecast: !pastSlot,
+    isHistorical: pastSlot,
     forecastTimeIso: hourly.time[bestIdx],
-    source: "Open-Meteo 16-day Forecast (open-meteo.com)"
+    source: pastSlot ? "Open-Meteo Recent Past (open-meteo.com)" : "Open-Meteo 16-day Forecast (open-meteo.com)"
   };
 }
 
@@ -123,7 +142,7 @@ export async function fetchAndCacheWeather(lat, lon, { forceRefresh = false, fet
     `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}` +
     `&current=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,visibility,relative_humidity_2m,temperature_2m,precipitation` +
     `&hourly=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,visibility,relative_humidity_2m,temperature_2m,precipitation` +
-    `&forecast_days=16&timezone=UTC`;
+    `&forecast_days=16&past_days=${RECENT_PAST_DAYS}&timezone=UTC`;
 
   const res = await fetchFn(url, {
     headers: { "User-Agent": "Stargazer-Kindroid/1.2" }
@@ -166,12 +185,112 @@ export async function getWeather(lat, lon, opts = {}) {
   return { ...selected, fromCache: payload.fromCache };
 }
 
-export async function getWeatherForDate(lat, lon, targetDate = new Date(), opts = {}) {
-  const deltaMs = targetDate.getTime() - Date.now();
-  if (deltaMs < -NEAR_NOW_MS || deltaMs > FORECAST_MAX_MS) {
+function selectHourlyFromArchive(archivePayload, targetDate, lat, lon) {
+  const hourly = archivePayload?.hourly;
+  if (!hourly || !Array.isArray(hourly.time) || !hourly.time.length) return null;
+  const targetMs = targetDate.getTime();
+  let bestIdx = -1;
+  let bestDiff = Infinity;
+  for (let i = 0; i < hourly.time.length; i++) {
+    const tStr = hourly.time[i];
+    const tMs = Date.parse(tStr.endsWith("Z") ? tStr : `${tStr}:00Z`);
+    if (Number.isNaN(tMs)) continue;
+    const diff = Math.abs(tMs - targetMs);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      bestIdx = i;
+    }
+  }
+  if (bestIdx < 0 || bestDiff > 3 * 3600 * 1000) return null;
+  const cloudCoverPct = Number(hourly.cloud_cover?.[bestIdx] ?? 0);
+  const precipMm = Number(hourly.precipitation?.[bestIdx] ?? 0);
+  const humidityPct = Number(hourly.relative_humidity_2m?.[bestIdx] ?? 60);
+  const visibilityM = estimateVisibilityMeters(precipMm, humidityPct);
+  return {
+    lat: archivePayload.lat ?? Number(lat.toFixed(3)),
+    lon: archivePayload.lon ?? Number(lon.toFixed(3)),
+    fetchedAtMs: archivePayload.fetchedAtMs || Date.now(),
+    utcOffsetSeconds: archivePayload.utcOffsetSeconds ?? null,
+    cloudCoverPct,
+    cloudLowPct: Number(hourly.cloud_cover_low?.[bestIdx] ?? 0),
+    cloudMidPct: Number(hourly.cloud_cover_mid?.[bestIdx] ?? 0),
+    cloudHighPct: Number(hourly.cloud_cover_high?.[bestIdx] ?? 0),
+    visibilityKm: Number((visibilityM / 1000).toFixed(1)),
+    humidityPct,
+    tempC: Number(hourly.temperature_2m?.[bestIdx] ?? 0),
+    precipMm,
+    rating: rateObservingConditions(cloudCoverPct, visibilityM, precipMm),
+    isForecast: false,
+    isHistorical: true,
+    forecastTimeIso: hourly.time[bestIdx],
+    source: "Open-Meteo ERA5 Historical Archive (open-meteo.com)"
+  };
+}
+
+export async function fetchHistoricalWeather(lat, lon, targetDate, { fetchFn = fetch } = {}) {
+  const targetMs = targetDate.getTime();
+  const maxArchiveMs = Date.now() - 4 * 86400 * 1000;
+  if (!Number.isFinite(targetMs) || targetMs < HISTORY_MIN_MS || targetMs > maxArchiveMs) {
     return null;
   }
-  const payload = await fetchAndCacheWeather(lat, lon, opts);
-  const selected = selectWeatherFromPayload(payload, targetDate, Date.now());
-  return selected ? { ...selected, fromCache: payload.fromCache } : null;
+
+  const startMs = Math.max(HISTORY_MIN_MS, targetMs - 3 * 86400 * 1000);
+  const endMs = Math.min(maxArchiveMs, startMs + 6 * 86400 * 1000);
+  const startDateStr = new Date(startMs).toISOString().slice(0, 10);
+  const endDateStr = new Date(endMs).toISOString().slice(0, 10);
+  const cacheKey = `${lat.toFixed(2)}|${lon.toFixed(2)}|${startDateStr}|${endDateStr}`;
+
+  const histStore = (await filesGetJson(HISTORY_CACHE_PATH)) || { version: 1, entries: {} };
+  const entries = histStore.entries && typeof histStore.entries === "object" ? { ...histStore.entries } : {};
+  if (entries[cacheKey]?.hourly?.time?.length) {
+    const hit = selectHourlyFromArchive(entries[cacheKey], targetDate, lat, lon);
+    if (hit) return { ...hit, fromCache: true };
+  }
+
+  const url =
+    `https://archive-api.open-meteo.com/v1/archive?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}` +
+    `&start_date=${startDateStr}&end_date=${endDateStr}` +
+    `&hourly=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,relative_humidity_2m,temperature_2m,precipitation&timezone=UTC`;
+
+  const res = await fetchFn(url, {
+    headers: { "User-Agent": "Stargazer-Kindroid/1.3" }
+  });
+  if (!res.ok) {
+    throw new Error(`Open-Meteo Archive HTTP ${res.status}`);
+  }
+  const json = await res.json();
+  entries[cacheKey] = {
+    lat: Number(lat.toFixed(3)),
+    lon: Number(lon.toFixed(3)),
+    utcOffsetSeconds: Number.isFinite(json.utc_offset_seconds) ? json.utc_offset_seconds : null,
+    hourly: json.hourly || null,
+    fetchedAtMs: Date.now()
+  };
+
+  const keys = Object.keys(entries);
+  if (keys.length > MAX_HISTORY_ENTRIES) {
+    keys.sort((a, b) => (entries[a].fetchedAtMs || 0) - (entries[b].fetchedAtMs || 0));
+    while (keys.length > MAX_HISTORY_ENTRIES) {
+      delete entries[keys.shift()];
+    }
+  }
+  await filesPut(HISTORY_CACHE_PATH, { version: 1, entries });
+
+  const selected = selectHourlyFromArchive(entries[cacheKey], targetDate, lat, lon);
+  return selected ? { ...selected, fromCache: false } : null;
+}
+
+export async function getWeatherForDate(lat, lon, targetDate = new Date(), opts = {}) {
+  const targetMs = targetDate.getTime();
+  const nowMs = Date.now();
+  const deltaMs = targetMs - nowMs;
+  if (targetMs < HISTORY_MIN_MS || deltaMs > FORECAST_MAX_MS) {
+    return null;
+  }
+  if (deltaMs >= -RECENT_PAST_DAYS * 86400 * 1000) {
+    const payload = await fetchAndCacheWeather(lat, lon, opts);
+    const selected = selectWeatherFromPayload(payload, targetDate, nowMs);
+    return selected ? { ...selected, fromCache: payload.fromCache } : null;
+  }
+  return fetchHistoricalWeather(lat, lon, targetDate, opts);
 }

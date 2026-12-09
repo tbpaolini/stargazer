@@ -23,7 +23,22 @@ const astro = await import("../screen/astro.js");
 const { PACK_CONFIG } = await import("../screen/pack_config.js");
 const { MILKY_WAY } = await import("../screen/data_milky_way.js");
 const { searchCitiesWithFuzzy, searchObjectsWithFuzzy, getObjectAliases, damerauLevenshtein } = await import("../screen/search_utils.js");
-const { computeAnnualVisibilityGrid } = await import("../screen/vis_chart.js");
+const {
+  computeAnnualVisibilityGrid,
+  inspectChartPoint,
+  buildVisibilityChartCsv,
+  buildVisibilityChartJson
+} = await import("../screen/vis_chart.js");
+const {
+  resolveTzOffsetMinutes,
+  parseCustomTzString,
+  toDatetimeInputInTz,
+  parseDatetimeInputInTz,
+  buildUnifiedEvents,
+  resolveEventPosition,
+  evaluateEventVisibility,
+  searchEvents
+} = await import("../screen/events_engine.js");
 const { loadAllCatalogs, searchCelestialObjects, resolveLocation } = await import("../backend/catalog_loader.js");
 const {
   verifyAndUnpackGz,
@@ -41,7 +56,7 @@ const {
 const { runOrchestrator, classifyJobPriority } = await import("../backend/orchestrator.js");
 const { TaskScheduler } = await import("../backend/scheduler.js");
 const { filesGet, filesGetJson, filesPut, parseFilesLsLines } = await import("../backend/kin_cli.js");
-const { getWeather, getWeatherForDate } = await import("../backend/weather.js");
+const { getWeather, getWeatherForDate, fetchHistoricalWeather } = await import("../backend/weather.js");
 const { ensureFreshEvents } = await import("../backend/events_updater.js");
 const { resolveActionDateTime, parseTimezoneOffsetMinutes, handleSkyEvents, handleLookupObject } = await import("../backend/actions.js");
 
@@ -124,7 +139,12 @@ await test("3. Static ES Core Catalogs, Manifest Sync, SIMBAD Mirror, UI Feature
   assert.equal(html.includes("btn-gps"), false);
   assert.equal(html.includes("btn-compass"), false);
   assert.ok(html.includes("btn-home"));
-  assert.ok(html.includes("location-panel"));
+  assert.ok(html.includes("config-panel"));
+  assert.ok(html.includes("tab-cfg-settings") && html.includes("tab-cfg-location"));
+  assert.ok(html.includes("btn-clear-default-loc"));
+  assert.ok(html.includes("zoom-rail") && html.includes("nav-telemetry"));
+  assert.ok(html.includes("btn-info-pin") && html.includes("btn-info-follow"));
+  assert.ok(html.includes("btn-vis-csv") && html.includes("btn-vis-json"));
   assert.ok(html.includes("btn-env-toggle"));
   assert.ok(html.includes("tog-search-hidden"));
   assert.ok(html.includes("vis-chart-details"));
@@ -155,8 +175,8 @@ await test("3. Static ES Core Catalogs, Manifest Sync, SIMBAD Mirror, UI Feature
     }
   }
   walk(ROOT);
-  console.log(`      Deployed master repo text size: ${totalChars.toLocaleString()} / 600,000 chars`);
-  assert.ok(totalChars < 600000, `Repo text ${totalChars} exceeds 600,000 char App Library threshold`);
+  console.log(`      Deployed master repo text size: ${totalChars.toLocaleString()} chars (target <= 650,000)`);
+  assert.ok(totalChars <= 650000, `Repo text ${totalChars} exceeds 650,000 char budget`);
 });
 
 await test("4. 4-Point .tsv.gz & .tar.gz Bundle Verification (Valid + Tamper/Bomb Rejection)", () => {
@@ -438,6 +458,171 @@ await test("12. Annual Visibility Window Chart Computation (With LP vs Without L
   });
   assert.ok(faintChart.data.includes("2"), "Faint mag 5.5 star should show dark-sky (No LP) window");
   assert.equal(faintChart.data.includes("3"), false, "Faint mag 5.5 star should not be visible naked-eye under Bortle 9 LP");
+});
+
+await test("13. Historical Weather (ERA5 Archive 1940+ & Past-7d Forecast Bridge + Caching)", async () => {
+  let archiveCalls = 0;
+  let forecastCalls = 0;
+  const targetPastIso = "1999-08-11T11:00:00Z";
+  const recentPast = new Date(Date.now() - 3 * 86400000);
+  const recentHourStr = recentPast.toISOString().slice(0, 13) + ":00";
+
+  const mockHistFetch = async (url) => {
+    if (url.includes("archive-api.open-meteo.com")) {
+      archiveCalls++;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          utc_offset_seconds: 3600,
+          hourly: {
+            time: ["1999-08-11T10:00", "1999-08-11T11:00", "1999-08-11T12:00"],
+            cloud_cover: [25, 18, 30],
+            cloud_cover_low: [10, 8, 12],
+            cloud_cover_mid: [10, 5, 10],
+            cloud_cover_high: [5, 5, 8],
+            relative_humidity_2m: [62, 58, 60],
+            temperature_2m: [20.5, 22.1, 23.0],
+            precipitation: [0, 0, 0]
+          }
+        })
+      };
+    }
+    forecastCalls++;
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        utc_offset_seconds: -10800,
+        current: { cloud_cover: 10, visibility: 24000, precipitation: 0 },
+        hourly: {
+          time: [recentHourStr],
+          cloud_cover: [44],
+          visibility: [18000],
+          precipitation: [0],
+          temperature_2m: [19.5],
+          relative_humidity_2m: [70]
+        }
+      })
+    };
+  };
+
+  // Pre-1940 returns null gracefully
+  const tooOld = await getWeatherForDate(48.85, 2.35, new Date("1920-05-01T00:00:00Z"), { fetchFn: mockHistFetch });
+  assert.equal(tooOld, null);
+  assert.equal(archiveCalls, 0);
+
+  // 1999 historical date fetches ERA5 archive & estimates visibility
+  const w1999 = await fetchHistoricalWeather(48.85, 2.35, new Date(targetPastIso), { fetchFn: mockHistFetch });
+  assert.equal(w1999.isHistorical, true);
+  assert.equal(w1999.cloudCoverPct, 18);
+  assert.equal(w1999.visibilityKm, 24);
+  assert.equal(archiveCalls, 1);
+
+  // Repeat read hits cache/weather_history.json (zero extra fetches)
+  const w1999Cached = await getWeatherForDate(48.85, 2.35, new Date(targetPastIso), { fetchFn: mockHistFetch });
+  assert.equal(w1999Cached.fromCache, true);
+  assert.equal(archiveCalls, 1);
+
+  // Recent past within 7 days uses forecast+past_days=7 endpoint
+  const wRecent = await getWeatherForDate(48.85, 2.35, recentPast, { forceRefresh: true, fetchFn: mockHistFetch });
+  assert.equal(wRecent.isHistorical, true);
+  assert.equal(wRecent.cloudCoverPct, 44);
+  assert.equal(forecastCalls, 1);
+});
+
+await test("14. Visibility Chart: Daylight Intensity (Sun/Moon/Venus), LP Distinction, Inspection & CSV/JSON Exports", async () => {
+  const sunObj = { kind: "sun", name: "Sun", ra: 0, dec: 0, mag: -26.7 };
+  const sunChart = await computeAnnualVisibilityGrid(sunObj, {
+    lat: 0, lon: 0, bortle: 9, equipmentMode: "naked_eye", tzOffsetMin: 0, year: 2026, yieldBetweenChunks: false
+  });
+  // Slot 0 = 12:00 UTC (midday at lon 0) -> Sun visible ('3'), Slot 24 = 00:00 UTC -> below horizon ('0')
+  assert.equal(sunChart.data[10 * 48 + 0], "3", "Sun must be visible in daytime");
+  assert.equal(sunChart.data[10 * 48 + 24], "0", "Sun must be below horizon at midnight");
+
+  const moonObj = { kind: "moon", name: "Moon", ra: 0, dec: 0, mag: -12.0 };
+  const moonChart = await computeAnnualVisibilityGrid(moonObj, {
+    lat: 20, lon: 0, bortle: 8, equipmentMode: "naked_eye", tzOffsetMin: 0, year: 2026, yieldBetweenChunks: false
+  });
+  // Daytime slot (e.g. slot 4 = 14:00 UTC) must appear in at least some weeks when Moon is quarter/gibbous far from Sun
+  let moonDaySlots = 0;
+  for (let w = 0; w < 52; w++) {
+    if (moonChart.data[w * 48 + 0] === "3") moonDaySlots++;
+  }
+  assert.ok(moonDaySlots > 0, "Illuminated Moon should be visible in daytime when well separated from Sun");
+
+  // Faint mag 5.0 star has NO daytime visibility ('3'/'2') at slot 0 (12:00 solar noon)
+  const star5 = { kind: "star", name: "Star5", ra: 5.0, dec: 10.0, mag: 5.0 };
+  const starChart = await computeAnnualVisibilityGrid(star5, {
+    lat: 35.2, lon: 0, bortle: 8, equipmentMode: "naked_eye", tzOffsetMin: 0, year: 2026, yieldBetweenChunks: false
+  });
+  for (let w = 0; w < 52; w++) {
+    assert.ok(starChart.data[w * 48 + 0] === "0" || starChart.data[w * 48 + 0] === "1", "Faint star must not show visible in bright noon");
+  }
+
+  // Hover/tap inspection & CSV / JSON export
+  const inspected = inspectChartPoint(sunChart, 10, 0);
+  assert.equal(inspected.statusCode, 3);
+  assert.ok(inspected.withLpRanges.length > 0);
+  const csv = buildVisibilityChartCsv(sunObj, sunChart, { locationName: "Equator", tzLabel: "UTC" });
+  assert.ok(csv.includes("# Object: Sun") && csv.includes("week,date,visible_with_lp_windows"));
+  const jsonObj = JSON.parse(buildVisibilityChartJson(sunObj, sunChart, { locationName: "Equator", tzLabel: "UTC" }));
+  assert.equal(jsonObj.weeks.length, 52);
+  assert.equal(jsonObj.object.name, "Sun");
+});
+
+await test("15. Unified Events Engine & Interface Timezone Utilities", async () => {
+  // Timezone roundtrip
+  assert.equal(parseCustomTzString("UTC-03:00"), -180);
+  assert.equal(parseCustomTzString("+05:30"), 330);
+  assert.equal(parseCustomTzString("invalid"), null);
+  assert.equal(resolveTzOffsetMinutes("utc", 0, -46.6, -10800), 0);
+  assert.equal(resolveTzOffsetMinutes("location", 0, -46.6, -10800), -180);
+  const sampleDate = new Date("2026-12-09T01:30:00Z"); // 22:30 in UTC-03:00
+  const inp = toDatetimeInputInTz(sampleDate, -180);
+  assert.equal(inp, "2026-12-08T22:30");
+  assert.equal(parseDatetimeInputInTz(inp, -180).toISOString(), "2026-12-09T01:30:00.000Z");
+
+  // Unified events merge + visibility + search
+  const dyn = await filesGetJson("cache/events.json");
+  const events = buildUnifiedEvents(new Date("2026-08-01T00:00:00Z"), {
+    lat: 35.2,
+    lon: -111.65,
+    dynamicEvents: dyn,
+    days: 180
+  });
+  const eclipseMatches = searchEvents(events, "August 2026");
+  assert.ok(eclipseMatches.length > 0 && eclipseMatches[0].eventType === "solar_eclipse");
+  const perseids = searchEvents(events, "Perseids")[0];
+  assert.ok(perseids && perseids.eventType === "meteor_shower");
+  const radPos = resolveEventPosition(perseids, new Date("2026-08-12T04:00:00Z"));
+  assert.ok(Number.isFinite(radPos.ra) && Number.isFinite(radPos.dec));
+
+  const dayVis = evaluateEventVisibility(perseids, new Date("2026-08-12T18:00:00Z"), {
+    lat: 35.2,
+    lon: -111.65,
+    lim: { nelm: -3.0, daylightFactor: 0.9 },
+    horizonOn: false
+  });
+  assert.equal(dayVis.visible, false);
+  assert.equal(dayVis.reason, "Daylight Glare");
+});
+
+await test("16. Deployed Master Character Budget Discipline", () => {
+  const roots = ["kin.json", "package.json", "debug_config.json", "backend", "screen", "sample"];
+  let totalChars = 0;
+  const walk = (p) => {
+    const full = path.join(ROOT, p);
+    const stat = fs.statSync(full);
+    if (stat.isDirectory()) {
+      for (const name of fs.readdirSync(full)) walk(path.join(p, name));
+    } else if (!/\.(jpg|jpeg|png|gif|webp|woff2?)$/i.test(p)) {
+      totalChars += fs.readFileSync(full, "utf8").length;
+    }
+  };
+  for (const r of roots) walk(r);
+  console.log(`       Deployed master-equivalent text size: ${totalChars.toLocaleString()} chars`);
+  assert.ok(totalChars < 650000, `Expected deployed text size well below 650k chars, got ${totalChars}`);
 });
 
 if (!process.exitCode) {

@@ -16,6 +16,7 @@ import {
   bvToRgb,
   effectiveLimitingMag
 } from "./astro.js";
+import { resolveEventPosition } from "./events_engine.js";
 
 const DEG = Math.PI / 180;
 const RAD = 180 / Math.PI;
@@ -413,20 +414,59 @@ export class SkyRenderer {
     ];
   }
 
+  _resolveObjEq(obj, snapshot) {
+    if (!obj) return null;
+    if (obj.kind === "sun" && snapshot?.sun) return snapshot.sun;
+    if (obj.kind === "moon" && snapshot?.moon) return snapshot.moon;
+    if (obj.kind === "planet" && snapshot?.planets) {
+      return snapshot.planets.find((p) => p.name === obj.name || p.id === obj.id) || obj;
+    }
+    if (obj.kind === "event") {
+      return resolveEventPosition(obj, snapshot?.date || new Date()) || obj;
+    }
+    return obj;
+  }
+
+  projectObjectToScreen(obj, snapshot) {
+    const resolved = this._resolveObjEq(obj, snapshot);
+    if (!resolved || !Number.isFinite(resolved.ra) || !Number.isFinite(resolved.dec)) return null;
+    const st = this.state;
+    const jd = julianDate(snapshot.date);
+    const lstHours = lmst(jd, st.location.lon);
+    const eqToEnu = buildEqToEnuMatrix(lstHours, st.location.lat);
+    const camBasis = buildEnuToCamMatrix(st.camera.az, st.camera.alt);
+    const scale = this._stereographicScale();
+    const enu = this._eqToEnuVec(resolved.ra, resolved.dec, eqToEnu);
+    const pt = this._projectVecEnu(enu, camBasis, scale);
+    if (!pt) return null;
+    const h = equatorialToHorizontal(resolved.ra, resolved.dec, st.location.lat, st.location.lon, snapshot.date);
+    return {
+      x: pt.x,
+      y: pt.y,
+      cz: pt.cz,
+      alt: h.alt,
+      az: h.az,
+      onScreen: pt.x >= 0 && pt.x <= this.width && pt.y >= 0 && pt.y <= this.height
+    };
+  }
+
   renderFrame(nowMs, snapshot) {
     const st = this.state;
 
-    // Advance camera slew or object tracking
-    if (st.trackedObject && !st.compassActive) {
-      const h = equatorialToHorizontal(
-        st.trackedObject.ra,
-        st.trackedObject.dec,
-        st.location.lat,
-        st.location.lon,
-        snapshot.date
-      );
-      st.camera.az = h.az;
-      st.camera.alt = Math.max(-88, Math.min(88, h.alt));
+    // Advance camera slew or object following
+    if (st.followObject) {
+      const targetPos = this._resolveObjEq(st.followObject, snapshot);
+      if (targetPos && Number.isFinite(targetPos.ra) && Number.isFinite(targetPos.dec)) {
+        const h = equatorialToHorizontal(
+          targetPos.ra,
+          targetPos.dec,
+          st.location.lat,
+          st.location.lon,
+          snapshot.date
+        );
+        st.camera.az = h.az;
+        st.camera.alt = Math.max(-88, Math.min(88, h.alt));
+      }
     } else if (this._slewAnim) {
       const t = Math.min(1, (nowMs - this._slewAnim.startMs) / this._slewAnim.durationMs);
       const ease = 1 - Math.pow(1 - t, 3);
@@ -728,6 +768,16 @@ export class SkyRenderer {
     // Horizon Line & Cardinal Markers
     this._drawHorizon(ctx, camBasis, scale, st.toggles.horizon, redTint);
 
+    // Map Celestial Events & Optional Animations
+    if (st.toggles.events && snapshot.mapEvents?.length) {
+      this._drawMapEvents(ctx, snapshot, eqToEnu, camBasis, scale, daylightNorm, bortleNorm, cloudNorm, nowMs, redTint);
+    }
+
+    // Persistent Pinned Object Markers (always shown when toggle is ON, ignoring visibility/horizon)
+    if (st.toggles.pinnedMarkers && st.pinnedObjects?.length) {
+      this._drawPinnedMarkers(ctx, snapshot, eqToEnu, camBasis, scale, redTint);
+    }
+
     // Binocular / Telescope Eyepiece Reticle
     if (st.fovReticleDeg > 0) {
       const rPx = Math.tan((st.fovReticleDeg * DEG) * 0.25) * scale;
@@ -744,7 +794,10 @@ export class SkyRenderer {
 
     // Selected Object & Kin Highlight Brackets
     if (st.selectedObject) {
-      this._drawBracket(ctx, st.selectedObject, eqToEnu, camBasis, scale, nv ? "#ff5544" : "#38bdf8", false);
+      const selEq = this._resolveObjEq(st.selectedObject, snapshot);
+      if (selEq && Number.isFinite(selEq.ra)) {
+        this._drawBracket(ctx, selEq, eqToEnu, camBasis, scale, nv ? "#ff5544" : "#38bdf8", false);
+      }
     }
     if (st.kinHighlight) {
       this._drawBracket(ctx, st.kinHighlight, eqToEnu, camBasis, scale, nv ? "#ff8866" : "#facc15", true, nowMs);
@@ -991,6 +1044,152 @@ export class SkyRenderer {
     ctx.restore();
   }
 
+  _drawPinnedMarkers(ctx, snapshot, eqToEnu, camBasis, scale, redTint) {
+    const pins = this.state.pinnedObjects || [];
+    ctx.save();
+    ctx.font = "600 10px system-ui, sans-serif";
+    ctx.textAlign = "left";
+    for (const pin of pins) {
+      const pos = this._resolveObjEq(pin, snapshot) || pin;
+      if (!Number.isFinite(pos.ra) || !Number.isFinite(pos.dec)) continue;
+      const enu = this._eqToEnuVec(pos.ra, pos.dec, eqToEnu);
+      const pt = this._projectVecEnu(enu, camBasis, scale);
+      if (!pt || pt.x < -30 || pt.x > this.width + 30 || pt.y < -30 || pt.y > this.height + 30) continue;
+
+      const below = this.state.toggles.horizon && enu[2] < 0;
+      const col = redTint(34, 211, 238, below ? 0.65 : 0.95);
+      ctx.strokeStyle = col;
+      ctx.fillStyle = col;
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash(below ? [3, 3] : []);
+
+      // Diamond pin reticle
+      const r = 8;
+      ctx.beginPath();
+      ctx.moveTo(pt.x, pt.y - r);
+      ctx.lineTo(pt.x + r, pt.y);
+      ctx.lineTo(pt.x, pt.y + r);
+      ctx.lineTo(pt.x - r, pt.y);
+      ctx.closePath();
+      ctx.stroke();
+
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 2, 0, Math.PI * 2);
+      ctx.fill();
+
+      const label = below ? `${pin.name} (below)` : pin.name;
+      ctx.fillText(label, pt.x + r + 5, pt.y + 3);
+    }
+    ctx.restore();
+  }
+
+  _drawMapEvents(ctx, snapshot, eqToEnu, camBasis, scale, daylightNorm, bortleNorm, cloudNorm, nowMs, redTint) {
+    const events = snapshot.mapEvents || [];
+    const animate = Boolean(this.state.toggles.eventAnimations);
+    const selectedId = this.state.selectedObject?.kind === "event" ? this.state.selectedObject.id : null;
+
+    ctx.save();
+    for (const ev of events) {
+      const isSelected = selectedId && selectedId === ev.id;
+      if (!ev.visible && !isSelected) continue;
+      if (!ev.activeNow && !isSelected) continue;
+      const pos = this._resolveObjEq(ev, snapshot);
+      if (!pos || !Number.isFinite(pos.ra) || !Number.isFinite(pos.dec)) continue;
+
+      const enu = this._eqToEnuVec(pos.ra, pos.dec, eqToEnu);
+      if (this.state.toggles.horizon && enu[2] < -0.04 && !isSelected) continue;
+      const pt = this._projectVecEnu(enu, camBasis, scale);
+      if (!pt || pt.x < -80 || pt.x > this.width + 80 || pt.y < -80 || pt.y > this.height + 80) continue;
+
+      if (ev.eventType === "meteor_shower") {
+        const fade = Math.max(0.25, (1 - daylightNorm * 0.8) * (1 - cloudNorm * 0.8) * (1 - bortleNorm * 0.35));
+        const pulse = animate ? 0.85 + 0.15 * Math.sin(nowMs * 0.004) : 1;
+        ctx.strokeStyle = redTint(250, 204, 21, 0.85 * fade * pulse);
+        ctx.lineWidth = 1.4;
+        // Radiant starburst
+        for (let a = 0; a < 8; a++) {
+          const ang = (a * Math.PI) / 4;
+          const r1 = 4;
+          const r2 = a % 2 === 0 ? 11 : 7;
+          ctx.beginPath();
+          ctx.moveTo(pt.x + Math.cos(ang) * r1, pt.y + Math.sin(ang) * r1);
+          ctx.lineTo(pt.x + Math.cos(ang) * r2, pt.y + Math.sin(ang) * r2);
+          ctx.stroke();
+        }
+        ctx.font = "600 10px system-ui, sans-serif";
+        ctx.fillStyle = redTint(253, 224, 71, 0.92 * fade);
+        ctx.textAlign = "left";
+        ctx.fillText(`☄ ${ev.shortName || ev.name} (ZHR ${ev.zhr || "?"})`, pt.x + 14, pt.y + 3);
+
+        // Animated shooting streaks radiating outward from radiant
+        if (animate && daylightNorm < 0.45 && cloudNorm <= 0.85) {
+          const streakCount = Math.max(4, Math.min(12, Math.round((ev.zhr || 30) / 10)));
+          const tSec = nowMs * 0.001;
+          for (let i = 0; i < streakCount; i++) {
+            const period = 2.6 + (i % 4) * 0.65;
+            const phase = ((tSec + i * 1.37) % period) / period;
+            if (phase > 0.72) continue;
+            const normP = phase / 0.72;
+            const ang = ((i * 137.5 + Math.floor((tSec + i * 1.37) / period) * 53) * DEG);
+            const startR = 16 + normP * 110;
+            const tailR = Math.max(12, startR - (24 + normP * 26));
+            const alpha = Math.sin(normP * Math.PI) * 0.85 * fade;
+            ctx.strokeStyle = redTint(255, 245, 200, alpha);
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(pt.x + Math.cos(ang) * tailR, pt.y + Math.sin(ang) * tailR);
+            ctx.lineTo(pt.x + Math.cos(ang) * startR, pt.y + Math.sin(ang) * startR);
+            ctx.stroke();
+          }
+        }
+      } else if (ev.eventType === "solar_eclipse") {
+        const sunR = Math.max(12, Math.min(30, 0.27 * DEG * scale * 1.4));
+        const hoursOff = ev.date ? (snapshot.date.getTime() - ev.date.getTime()) / 3600000 : 0;
+        const frac = Math.max(-1.5, Math.min(1.5, hoursOff / 2));
+        const dx = animate ? frac * sunR * 1.6 + Math.sin(nowMs * 0.0015) * sunR * 0.15 : frac * sunR * 1.6;
+        if (animate) {
+          ctx.strokeStyle = redTint(251, 146, 60, 0.45 + 0.25 * Math.sin(nowMs * 0.004));
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, sunR * 1.45, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.fillStyle = redTint(10, 12, 22, 0.92);
+        ctx.beginPath();
+        ctx.arc(pt.x + dx, pt.y, sunR * 0.96, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.font = "600 10px system-ui, sans-serif";
+        ctx.fillStyle = redTint(253, 186, 116, 0.95);
+        ctx.textAlign = "left";
+        ctx.fillText(`🌑 ${ev.name}`, pt.x + sunR + 10, pt.y - 10);
+      } else if (ev.eventType === "moon_phase") {
+        const pulseR = animate ? 19 + Math.sin(nowMs * 0.004) * 3 : 19;
+        ctx.strokeStyle = redTint(147, 197, 253, 0.72);
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, pulseR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.font = "600 10px system-ui, sans-serif";
+        ctx.fillStyle = redTint(191, 219, 254, 0.92);
+        ctx.textAlign = "left";
+        ctx.fillText(ev.name, pt.x + pulseR + 4, pt.y - 8);
+      } else {
+        const pulseR = animate ? 15 + Math.sin(nowMs * 0.0035) * 2.5 : 15;
+        ctx.strokeStyle = redTint(250, 204, 21, 0.72);
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, pulseR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.font = "600 10px system-ui, sans-serif";
+        ctx.fillStyle = redTint(253, 224, 71, 0.92);
+        ctx.textAlign = "left";
+        ctx.fillText(ev.name, pt.x + pulseR + 4, pt.y - 6);
+      }
+    }
+    ctx.restore();
+  }
+
   _drawBracket(ctx, obj, eqToEnu, camBasis, scale, color, pulse, nowMs = 0) {
     const pt = this._projectVecEnu(this._eqToEnuVec(obj.ra, obj.dec, eqToEnu), camBasis, scale);
     if (!pt) return;
@@ -1022,6 +1221,39 @@ export class SkyRenderer {
 
     let best = null;
     let bestDist = 28; // tap tolerance in CSS px
+
+    // Always allow hitting pinned markers (even through filters/horizon when toggle is ON)
+    if (st.toggles.pinnedMarkers && st.pinnedObjects?.length) {
+      for (const pin of st.pinnedObjects) {
+        const pos = this._resolveObjEq(pin, snapshot) || pin;
+        if (!Number.isFinite(pos.ra) || !Number.isFinite(pos.dec)) continue;
+        const pt = this._projectVecEnu(this._eqToEnuVec(pos.ra, pos.dec, eqToEnu), camBasis, scale);
+        if (!pt) continue;
+        const dist = Math.hypot(pt.x - px, pt.y - py);
+        if (dist <= 28 && dist - 10 < bestDist) {
+          bestDist = dist - 10;
+          best = pin;
+        }
+      }
+    }
+
+    // Check active/visible map events
+    if (st.toggles.events && snapshot.mapEvents?.length) {
+      for (const ev of snapshot.mapEvents) {
+        if (!ev.visible || !ev.activeNow) continue;
+        const pos = this._resolveObjEq(ev, snapshot);
+        if (!pos || !Number.isFinite(pos.ra) || !Number.isFinite(pos.dec)) continue;
+        const enu = this._eqToEnuVec(pos.ra, pos.dec, eqToEnu);
+        if (st.toggles.horizon && enu[2] < -0.02) continue;
+        const pt = this._projectVecEnu(enu, camBasis, scale);
+        if (!pt) continue;
+        const dist = Math.hypot(pt.x - px, pt.y - py);
+        if (dist <= 28 && dist - 6 < bestDist) {
+          bestDist = dist - 6;
+          best = ev;
+        }
+      }
+    }
 
     const checkList = [];
     if (st.toggles.sun && snapshot.sun) checkList.push({ ...snapshot.sun, kind: "sun" });

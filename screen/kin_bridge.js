@@ -102,6 +102,36 @@ export async function openExternalUrl(url) {
   return true;
 }
 
+export async function saveKinFile(name, body) {
+  if (!isIframe) {
+    try {
+      const mime = String(name).endsWith(".json")
+        ? "application/json;charset=utf-8"
+        : String(name).endsWith(".csv")
+        ? "text/csv;charset=utf-8"
+        : "application/octet-stream";
+      const blob = body instanceof Blob ? body : new Blob([String(body)], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      return { ok: true, mode: "browser" };
+    } catch {
+      return { ok: false, mode: "browser" };
+    }
+  }
+  const res = await sendKinRequest({ kin: "save", name, body }, 60000);
+  return {
+    ok: Boolean(res.ok),
+    mode: "kindroid",
+    timeout: Boolean(res.timeout)
+  };
+}
+
 async function maybeWakeOrchestrator() {
   const now = Date.now();
   if (actionInFlight) return;
