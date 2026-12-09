@@ -1,0 +1,465 @@
+/**
+ * Unified Celestial Events Engine & Interface Timezone Utilities (v1.3.0).
+ * Shared by Screen UI, SkyRenderer, and tests.
+ */
+
+import {
+  equatorialToHorizontal,
+  sunPosition,
+  moonPosition,
+  planetPositions,
+  upcomingEvents
+} from "./astro.js";
+import { normalizeSearchText, damerauLevenshtein } from "./search_utils.js";
+
+const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+export function resolveTzOffsetMinutes(mode = "user", customOffsetMin = 0, locationLon = 0, weatherUtcOffsetSec = null) {
+  const m = String(mode || "user").toLowerCase();
+  if (m === "utc") return 0;
+  if (m === "location") {
+    if (Number.isFinite(weatherUtcOffsetSec)) {
+      return Math.round(weatherUtcOffsetSec / 60);
+    }
+    return Math.round((Number(locationLon) || 0) / 15) * 60;
+  }
+  if (m === "custom") {
+    const val = Math.round(Number(customOffsetMin) || 0);
+    return Math.max(-720, Math.min(840, val));
+  }
+  return -new Date().getTimezoneOffset();
+}
+
+export function formatUtcOffset(offsetMin) {
+  const mins = Math.round(Number(offsetMin) || 0);
+  if (mins === 0) return "UTC";
+  const sign = mins < 0 ? "-" : "+";
+  const abs = Math.abs(mins);
+  const h = String(Math.floor(abs / 60)).padStart(2, "0");
+  const m = String(abs % 60).padStart(2, "0");
+  return `UTC${sign}${h}:${m}`;
+}
+
+export function formatTzLabel(offsetMin, mode = "user") {
+  if (mode === "utc") return "UTC";
+  return formatUtcOffset(offsetMin);
+}
+
+export function parseCustomTzString(str) {
+  const raw = String(str || "").trim().toUpperCase();
+  if (!raw) return null;
+  if (raw === "UTC" || raw === "GMT" || raw === "Z") return 0;
+  const m = raw.match(/^(?:UTC|GMT)?\s*([+-])?\s*(\d{1,2})(?::?(\d{2}))?$/);
+  if (!m) return null;
+  if (!m[1] && Number(m[2]) !== 0) return null;
+  const sign = m[1] === "-" ? -1 : 1;
+  const hrs = parseInt(m[2], 10);
+  const mins = parseInt(m[3] || "0", 10);
+  if (hrs > 14 || mins >= 60) return null;
+  const total = sign * (hrs * 60 + mins);
+  if (total < -720 || total > 840) return null;
+  return total;
+}
+
+function shiftedUtcParts(date, offsetMin) {
+  const d = new Date(date.getTime() + (Number(offsetMin) || 0) * 60000);
+  return {
+    y: d.getUTCFullYear(),
+    mon: d.getUTCMonth(),
+    day: d.getUTCDate(),
+    h: d.getUTCHours(),
+    min: d.getUTCMinutes(),
+    s: d.getUTCSeconds()
+  };
+}
+
+export function formatDateTimeInTz(
+  date,
+  offsetMin = 0,
+  { includeDate = true, includeTime = true, includeYear = false } = {}
+) {
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) return "—";
+  const p = shiftedUtcParts(date, offsetMin);
+  const pad = (n) => String(n).padStart(2, "0");
+  const datePart = includeYear
+    ? `${SHORT_MONTHS[p.mon]} ${p.day}, ${p.y}`
+    : `${SHORT_MONTHS[p.mon]} ${p.day}`;
+  const timePart = `${pad(p.h)}:${pad(p.min)}`;
+  if (includeDate && includeTime) return `${datePart}, ${timePart}`;
+  if (includeDate) return datePart;
+  return timePart;
+}
+
+export function toDatetimeInputInTz(date, offsetMin = 0) {
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) return "";
+  const p = shiftedUtcParts(date, offsetMin);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${String(p.y).padStart(4, "0")}-${pad(p.mon + 1)}-${pad(p.day)}T${pad(p.h)}:${pad(p.min)}`;
+}
+
+export function parseDatetimeInputInTz(valStr, offsetMin = 0) {
+  const m = String(valStr || "")
+    .trim()
+    .match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/);
+  if (!m) return null;
+  const [, yr, mo, dy, hr, mi, sc = "0"] = m;
+  const utcMs =
+    Date.UTC(Number(yr), Number(mo) - 1, Number(dy), Number(hr), Number(mi), Number(sc)) -
+    (Number(offsetMin) || 0) * 60000;
+  const d = new Date(utcMs);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function slugify(str) {
+  return normalizeSearchText(str).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "item";
+}
+
+/**
+ * Merge local ephemeris `upcomingEvents()` with USNO & COBS `dynamicEvents`.
+ */
+export function buildUnifiedEvents(
+  refDate = new Date(),
+  { lat = 0, lon = 0, dynamicEvents = null, days = 180 } = {}
+) {
+  const base = upcomingEvents(refDate, days, lat, lon);
+  const events = [];
+  const seenKeys = [];
+
+  const pushUniqueTimed = (ev) => {
+    const t = ev.date ? ev.date.getTime() : null;
+    if (t != null && (ev.eventType === "moon_phase" || ev.eventType === "season")) {
+      const dup = seenKeys.find(
+        (x) => x.eventType === ev.eventType && Math.abs(x.timeMs - t) < 18 * 3600 * 1000
+      );
+      if (dup) return;
+      seenKeys.push({ eventType: ev.eventType, timeMs: t });
+    }
+    events.push(ev);
+  };
+
+  // Prefer USNO eclipses, seasons, and moon phases first so timestamps win dedup
+  const refMs = refDate.getTime();
+  const minMs = refMs - 7 * 86400000;
+  const maxMs = refMs + days * 86400000;
+
+  if (dynamicEvents) {
+    for (const ec of dynamicEvents.eclipses || []) {
+      const dt = new Date(ec.dateIso);
+      const ms = dt.getTime();
+      if (Number.isNaN(ms) || ms < minMs || ms > maxMs) continue;
+      const pos = sunPosition(dt);
+      pushUniqueTimed({
+        kind: "event",
+        eventType: "solar_eclipse",
+        id: `event:eclipse:${ec.dateIso.slice(0, 10)}`,
+        name: ec.name,
+        date: dt,
+        dateIso: ec.dateIso,
+        windowHours: 6,
+        ra: pos.ra,
+        dec: pos.dec,
+        hasPosition: true,
+        mag: -26.7,
+        summary: `${ec.name} on ${ec.dateIso.slice(0, 10)} UTC (USNO ephemeris).`,
+        source: "U.S. Naval Observatory (aa.usno.navy.mil)"
+      });
+    }
+
+    for (const mp of dynamicEvents.moonPhases || []) {
+      const dt = new Date(mp.dateIso);
+      const ms = dt.getTime();
+      if (Number.isNaN(ms) || ms < minMs || ms > maxMs) continue;
+      const pos = moonPosition(dt);
+      pushUniqueTimed({
+        kind: "event",
+        eventType: "moon_phase",
+        id: `event:moon:${slugify(mp.name)}:${mp.dateIso.slice(0, 10)}`,
+        name: mp.name,
+        date: dt,
+        dateIso: mp.dateIso,
+        windowHours: 24,
+        ra: pos.ra,
+        dec: pos.dec,
+        hasPosition: true,
+        mag: -12.0,
+        summary: `Lunar phase (${mp.name}) peaking ${mp.dateIso.slice(0, 16).replace("T", " ")} UTC.`,
+        source: "U.S. Naval Observatory (aa.usno.navy.mil)"
+      });
+    }
+
+    for (const sea of dynamicEvents.seasons || []) {
+      const dt = new Date(sea.dateIso);
+      const ms = dt.getTime();
+      if (Number.isNaN(ms) || ms < minMs || ms > maxMs) continue;
+      const pos = sunPosition(dt);
+      pushUniqueTimed({
+        kind: "event",
+        eventType: "season",
+        id: `event:season:${slugify(sea.name)}:${sea.dateIso.slice(0, 10)}`,
+        name: sea.name,
+        date: dt,
+        dateIso: sea.dateIso,
+        windowHours: 24,
+        ra: pos.ra,
+        dec: pos.dec,
+        hasPosition: true,
+        mag: -26.7,
+        summary: `Astronomical ${sea.name} at ${sea.dateIso.slice(0, 16).replace("T", " ")} UTC.`,
+        source: "U.S. Naval Observatory (aa.usno.navy.mil)"
+      });
+    }
+
+    for (const cm of dynamicEvents.comets || []) {
+      events.push({
+        kind: "event",
+        eventType: "comet",
+        id: `event:comet:${slugify(cm.name)}`,
+        name: `Comet ${cm.name}`,
+        date: cm.perihelion ? new Date(cm.perihelion) : null,
+        dateIso: cm.perihelion || "",
+        windowHours: 720,
+        ra: Number.isFinite(cm.ra) ? cm.ra : null,
+        dec: Number.isFinite(cm.dec) ? cm.dec : null,
+        hasPosition: Number.isFinite(cm.ra) && Number.isFinite(cm.dec),
+        mag: cm.mag,
+        summary: `Active observed comet at ~mag ${cm.mag}${cm.perihelion ? `, perihelion ${cm.perihelion.slice(0, 10)}` : ""}.`,
+        source: "COBS Comet Observation Database (cobs.si)"
+      });
+    }
+  }
+
+  for (const mp of base.moonPhases) {
+    const pos = moonPosition(mp.date);
+    const iso = mp.date.toISOString();
+    pushUniqueTimed({
+      kind: "event",
+      eventType: "moon_phase",
+      id: `event:moon:${slugify(mp.name)}:${iso.slice(0, 10)}`,
+      name: mp.name,
+      date: mp.date,
+      dateIso: iso,
+      windowHours: 24,
+      ra: pos.ra,
+      dec: pos.dec,
+      hasPosition: true,
+      mag: -12.0,
+      summary: `Lunar phase (${mp.name}) computed from Meeus lunar ephemeris.`,
+      source: "Built-in Meeus Ephemeris"
+    });
+  }
+
+  for (const sh of base.showers) {
+    const iso = sh.date.toISOString();
+    pushUniqueTimed({
+      kind: "event",
+      eventType: "meteor_shower",
+      id: `event:meteor:${slugify(sh.name)}:${iso.slice(0, 4)}`,
+      name: `${sh.name} Meteor Shower`,
+      shortName: sh.name,
+      date: sh.date,
+      dateIso: iso,
+      windowHours: 96,
+      ra: sh.radiantRa,
+      dec: sh.radiantDec,
+      hasPosition: true,
+      zhr: sh.zhr,
+      speedKms: sh.speedKms,
+      parent: sh.parent,
+      mag: 1.5,
+      summary: `Annual meteor shower peaking around ${iso.slice(0, 10)} (ZHR ~${sh.zhr}, entry velocity ${sh.speedKms} km/s, parent ${sh.parent}).`,
+      source: "Built-in IMO Meteor Shower Calendar"
+    });
+  }
+
+  for (const s of base.seasons) {
+    const pos = sunPosition(s.date);
+    const iso = s.date.toISOString();
+    pushUniqueTimed({
+      kind: "event",
+      eventType: "season",
+      id: `event:season:${slugify(s.name)}:${iso.slice(0, 10)}`,
+      name: s.name,
+      date: s.date,
+      dateIso: iso,
+      windowHours: 24,
+      ra: pos.ra,
+      dec: pos.dec,
+      hasPosition: true,
+      mag: -26.7,
+      summary: `Solar equinox/solstice marker (${s.name}).`,
+      source: "Built-in Solar Ephemeris"
+    });
+  }
+
+  for (const pl of base.planets) {
+    if (pl.elongationDeg < 18 && pl.note === `Too close to Sun (${pl.elongationDeg}°)`) continue;
+    if (pl.note === "Normal visibility") continue;
+    events.push({
+      kind: "event",
+      eventType: "planet_highlight",
+      id: `event:planet:${slugify(pl.name)}`,
+      name: `${pl.name}: ${pl.note}`,
+      planetName: pl.name,
+      date: new Date(refDate.getTime()),
+      dateIso: refDate.toISOString(),
+      windowHours: 72,
+      ra: pl.ra,
+      dec: pl.dec,
+      hasPosition: true,
+      mag: pl.mag,
+      elongationDeg: pl.elongationDeg,
+      summary: `${pl.name} highlight — ${pl.note}, mag ${pl.mag}.`,
+      source: "Built-in Planetary Ephemeris"
+    });
+  }
+
+  events.sort((a, b) => {
+    const ta = a.date ? a.date.getTime() : refMs + 60 * 86400000;
+    const tb = b.date ? b.date.getTime() : refMs + 60 * 86400000;
+    return ta - tb;
+  });
+
+  return events;
+}
+
+export function resolveEventPosition(ev, atDate = new Date()) {
+  if (!ev) return null;
+  if (ev.eventType === "meteor_shower" && Number.isFinite(ev.ra) && Number.isFinite(ev.dec)) {
+    return { ra: ev.ra, dec: ev.dec };
+  }
+  if (ev.eventType === "moon_phase") {
+    const m = moonPosition(atDate);
+    return { ra: m.ra, dec: m.dec };
+  }
+  if (ev.eventType === "solar_eclipse" || ev.eventType === "season") {
+    const s = sunPosition(atDate);
+    return { ra: s.ra, dec: s.dec };
+  }
+  if (ev.eventType === "planet_highlight") {
+    const p = planetPositions(atDate).find(
+      (x) => x.name === ev.planetName || ev.name?.startsWith(x.name)
+    );
+    if (p) return { ra: p.ra, dec: p.dec, mag: p.mag };
+  }
+  if (Number.isFinite(ev.ra) && Number.isFinite(ev.dec)) {
+    return { ra: ev.ra, dec: ev.dec };
+  }
+  return null;
+}
+
+export function evaluateEventVisibility(
+  ev,
+  atDate = new Date(),
+  { lat = 0, lon = 0, lim = { nelm: 6.2, daylightFactor: 0 }, horizonOn = true, weatherOn = false, cloudCoverPct = 0 } = {}
+) {
+  const pos = resolveEventPosition(ev, atDate);
+  const deltaHours = ev.date ? Math.abs(atDate.getTime() - ev.date.getTime()) / 3600000 : 0;
+  const activeNow =
+    ev.eventType === "comet" ||
+    ev.eventType === "planet_highlight" ||
+    (ev.date != null && deltaHours <= (ev.windowHours ?? 24));
+
+  let alt = null;
+  let az = null;
+  let compass = "";
+  if (pos) {
+    const h = equatorialToHorizontal(pos.ra, pos.dec, lat, lon, atDate);
+    alt = h.alt;
+    az = h.az;
+    compass = h.compass;
+  }
+
+  if (ev.eventType !== "solar_eclipse" && weatherOn && cloudCoverPct > 85) {
+    return { visible: false, activeNow, reason: "Overcast", alt, az, compass, pos };
+  }
+
+  if (pos && horizonOn && alt <= 0) {
+    return { visible: false, activeNow, reason: "Below Horizon", alt, az, compass, pos };
+  }
+
+  if (ev.eventType === "meteor_shower") {
+    if ((lim?.daylightFactor ?? 0) >= 0.35) {
+      return { visible: false, activeNow, reason: "Daylight Glare", alt, az, compass, pos };
+    }
+    return { visible: true, activeNow, reason: activeNow ? "Active Radiant" : "Radiant Up", alt, az, compass, pos };
+  }
+
+  if (ev.eventType === "solar_eclipse" || ev.eventType === "season") {
+    return { visible: true, activeNow, reason: "Above Horizon", alt, az, compass, pos };
+  }
+
+  if (ev.eventType === "moon_phase") {
+    return { visible: true, activeNow, reason: "Moon Above Horizon", alt, az, compass, pos };
+  }
+
+  if (ev.eventType === "planet_highlight" || ev.eventType === "comet") {
+    const mag = pos?.mag ?? ev.mag;
+    const margin = ev.eventType === "planet_highlight" ? 0.4 : 0.3;
+    if (Number.isFinite(mag) && mag > (lim?.nelm ?? 6.2) + margin) {
+      return {
+        visible: false,
+        activeNow,
+        reason: (lim?.daylightFactor ?? 0) > 0.35 ? "Daylight Glare" : "Too Faint for Filter",
+        alt,
+        az,
+        compass,
+        pos
+      };
+    }
+    return { visible: true, activeNow, reason: "Visible", alt, az, compass, pos };
+  }
+
+  return { visible: true, activeNow, reason: "Available", alt, az, compass, pos };
+}
+
+export function eventTypeLabel(eventType) {
+  switch (eventType) {
+    case "meteor_shower": return "Meteor Shower";
+    case "solar_eclipse": return "Solar Eclipse";
+    case "moon_phase": return "Lunar Phase";
+    case "planet_highlight": return "Planet Highlight";
+    case "season": return "Season";
+    case "comet": return "Active Comet";
+    default: return "Celestial Event";
+  }
+}
+
+export function searchEvents(events, query = "", { limit = 50 } = {}) {
+  const qNorm = normalizeSearchText(query);
+  if (!qNorm) return events.slice(0, limit);
+
+  const exactMatches = [];
+  const fuzzyMatches = [];
+
+  for (const ev of events) {
+    const hay = normalizeSearchText(
+      [ev.name, eventTypeLabel(ev.eventType), ev.parent || "", ev.summary || "", ev.dateIso || ""].join(" ")
+    );
+    if (hay.includes(qNorm)) {
+      const nameNorm = normalizeSearchText(ev.name);
+      const score = nameNorm.startsWith(qNorm) ? 0 : nameNorm.includes(qNorm) ? 1 : 2;
+      exactMatches.push({ ev, score, fuzzy: false });
+      continue;
+    }
+
+    if (qNorm.length >= 3) {
+      const words = hay.split(/\s+/);
+      let bestDist = Infinity;
+      const maxD = qNorm.length >= 6 ? 2 : 1;
+      for (const w of words) {
+        if (Math.abs(w.length - qNorm.length) > maxD + 1) continue;
+        const d = damerauLevenshtein(qNorm, w, maxD);
+        if (d <= maxD && d < bestDist) bestDist = d;
+      }
+      if (bestDist <= maxD) {
+        fuzzyMatches.push({ ev, score: 10 + bestDist, fuzzy: true });
+      }
+    }
+  }
+
+  exactMatches.sort((a, b) => a.score - b.score);
+  fuzzyMatches.sort((a, b) => a.score - b.score);
+  return [...exactMatches, ...(exactMatches.length ? fuzzyMatches.slice(0, 3) : fuzzyMatches)]
+    .slice(0, limit)
+    .map((x) => ({ ...x.ev, fuzzy: x.fuzzy }));
+}
