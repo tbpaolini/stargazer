@@ -12,6 +12,7 @@ import {
   upcomingEvents,
   findLocalSolarEclipse,
   findGreatestSolarEclipsePoint,
+  findLocalLunarEclipse,
   gmst,
   julianDate,
   PERIODIC_COMETS
@@ -167,6 +168,16 @@ function slugify(str) {
 /**
  * Merge local ephemeris `upcomingEvents()` with USNO & COBS `dynamicEvents`.
  */
+function lunarEclipseReason(ev, fallback = "Moon Above Horizon") {
+  return ev.lunarPhase === "total"
+    ? "Total (Blood Moon)"
+    : ev.lunarPhase === "partial"
+    ? `Partial (${Math.round((ev.maxUmbralObs || 0) * 100)}% umbra)`
+    : ev.lunarPhase === "penumbral"
+    ? `Penumbral (${Math.round((ev.maxPenumbralObs || 0) * 100)}%)`
+    : fallback;
+}
+
 export function buildUnifiedEvents(
   refDate = new Date(),
   { lat = 0, lon = 0, dynamicEvents = null, days = 180, startDate = null } = {}
@@ -314,8 +325,28 @@ export function buildUnifiedEvents(
 
   for (const ec of base.eclipses || []) {
     const isLunar = ec.kind === "lunar_eclipse";
-    let evDate = ec.date, extra = {}, sum = `${ec.name} on ${ec.date.toISOString().slice(0, 10)} UTC (computed from lunar node geometry).`;
-    if (!isLunar) {
+    let evDate = ec.date, evName = ec.name, extra = {}, sum = `${ec.name} on ${ec.date.toISOString().slice(0, 10)} UTC (computed from lunar node geometry).`;
+    if (isLunar) {
+      const locEc = findLocalLunarEclipse(ec.date, lat, lon);
+      if (locEc.maxPhase === "none") continue;
+      evDate = locEc.visibleLocally ? locEc.localPeakDate : locEc.geocentricPeakDate;
+      evName = locEc.maxPhase === "total" ? "Total Lunar Eclipse" : locEc.maxPhase === "partial" ? "Partial Lunar Eclipse" : "Penumbral Lunar Eclipse";
+      extra = {
+        visibleLocally: locEc.visibleLocally,
+        lunarPhase: locEc.maxPhase,
+        localLunarPhase: locEc.localMaxPhase,
+        maxUmbralObs: locEc.maxUmbralObs,
+        maxUmbralMag: locEc.maxUmbralMag,
+        maxPenumbralObs: locEc.maxPenumbralObs,
+        geocentricDate: locEc.geocentricPeakDate
+      };
+      const depthTxt = locEc.maxPhase === "total"
+        ? `total Blood Moon (umbral mag ${locEc.maxUmbralMag.toFixed(2)})`
+        : locEc.maxPhase === "partial"
+        ? `${Math.round(locEc.maxUmbralObs * 100)}% partial umbra`
+        : `${Math.round(locEc.maxPenumbralObs * 100)}% penumbral`;
+      sum = `${evName} (${depthTxt}) — ${locEc.visibleLocally ? "visible from your location" : "below horizon during eclipse"}.`;
+    } else {
       const locEc = findLocalSolarEclipse(ec.date, lat, lon);
       evDate = locEc.visibleLocally ? locEc.localPeakDate : locEc.geocentricPeakDate;
       const pct = Math.round(locEc.maxObscuration * 100);
@@ -334,7 +365,7 @@ export function buildUnifiedEvents(
       kind: "event",
       eventType: ec.kind,
       id: `event:eclipse:${ec.kind}:${iso.slice(0, 10)}`,
-      name: ec.name,
+      name: evName,
       date: evDate,
       dateIso: iso,
       windowHours: 6,
@@ -581,7 +612,14 @@ export function evaluateEventVisibility(
     return { visible: true, activeNow, peakProximity, reason: "Above Horizon", alt, az, compass, pos };
   }
 
-  if (ev.eventType === "moon_phase" || ev.eventType === "lunar_eclipse") {
+  if (ev.eventType === "lunar_eclipse") {
+    if (horizonOn && ev.visibleLocally === false) {
+      return { visible: false, activeNow, peakProximity, reason: "Below horizon during eclipse", alt, az, compass, pos };
+    }
+    return { visible: true, activeNow, peakProximity, reason: lunarEclipseReason(ev), alt, az, compass, pos };
+  }
+
+  if (ev.eventType === "moon_phase") {
     return { visible: true, activeNow, peakProximity, reason: "Moon Above Horizon", alt, az, compass, pos };
   }
 
@@ -621,13 +659,18 @@ export function evaluateEventForLocation(ev, { lat = 0, lon = 0, lim = { nelm: 6
     return { visible: vis, activeNow: vis, reason, alt, az, compass, pos };
   }
   if (ev.eventType === "lunar_eclipse") {
-    let maxAlt = alt ?? -90;
-    for (const dh of [-2.5, -1, 0, 1, 2.5]) {
-      const m = moonPosition(new Date(dt.getTime() + dh * 3600000));
-      maxAlt = Math.max(maxAlt, equatorialToHorizontal(m.ra, m.dec, lat, lon, new Date(dt.getTime() + dh * 3600000)).alt);
+    let baseVis = ev.visibleLocally;
+    if (typeof baseVis !== "boolean") {
+      let maxAlt = alt ?? -90;
+      for (const dh of [-2.5, -1, 0, 1, 2.5]) {
+        const t = new Date(dt.getTime() + dh * 3600000);
+        const m = moonPosition(t);
+        maxAlt = Math.max(maxAlt, equatorialToHorizontal(m.ra, m.dec, lat, lon, t).alt);
+      }
+      baseVis = maxAlt > 0;
     }
-    const vis = !horizonOn || maxAlt > 0;
-    return { visible: vis, activeNow: vis, reason: vis ? "Visible at Moonrise/Night" : "Below horizon during eclipse", alt, az, compass, pos };
+    const vis = !horizonOn || baseVis;
+    return { visible: vis, activeNow: vis, reason: vis ? lunarEclipseReason(ev, "Visible at Moonrise/Night") : "Below horizon during eclipse", alt, az, compass, pos };
   }
   if (ev.eventType === "meteor_shower") {
     const maxAlt = pos ? 90 - Math.abs(lat - pos.dec) : 0;
@@ -660,6 +703,7 @@ export function findBestViewingLocationAndTime(ev, cities = []) {
     lat = g.lat; lon = g.lon; date = loc.localPeakDate;
     fallback = `Greatest Eclipse (${lat.toFixed(1)}°, ${lon.toFixed(1)}°)`;
   } else if (ev.eventType === "lunar_eclipse" || ev.eventType === "moon_phase") {
+    date = ev.geocentricDate || date;
     const m = moonPosition(date);
     lat = Math.max(-75, Math.min(75, m.dec));
     lon = normLon(m.ra * 15 - gmst(julianDate(date)) * 15);

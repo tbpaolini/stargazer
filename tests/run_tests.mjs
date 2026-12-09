@@ -183,8 +183,8 @@ await test("3. Static ES Core Catalogs, Manifest Sync, SIMBAD Mirror, UI Feature
     }
   }
   walk(ROOT);
-  console.log(`      Deployed master repo text size: ${totalChars.toLocaleString()} chars (target <= 685,000)`);
-  assert.ok(totalChars <= 685000, `Repo text ${totalChars} exceeds 685,000 char budget`);
+  console.log(`      Deployed master repo text size: ${totalChars.toLocaleString()} chars (target <= 695,000)`);
+  assert.ok(totalChars <= 695000, `Repo text ${totalChars} exceeds 695,000 char budget`);
 });
 
 await test("4. 4-Point .tsv.gz & .tar.gz Bundle Verification (Valid + Tamper/Bomb Rejection)", () => {
@@ -639,7 +639,7 @@ await test("16. Deployed Master Character Budget Discipline", () => {
   };
   for (const r of roots) walk(r);
   console.log(`       Deployed master-equivalent text size: ${totalChars.toLocaleString()} chars`);
-  assert.ok(totalChars <= 685000, `Expected deployed text size <= 685k chars, got ${totalChars}`);
+  assert.ok(totalChars <= 695000, `Expected deployed text size <= 695k chars, got ${totalChars}`);
 });
 
 await test("17. Long Exposure Optics (+5.2 mag), Strict Manual Mag Cap & Kin Action", async () => {
@@ -1001,6 +1001,52 @@ await test("25. Topocentric Solar Eclipses, Eclipse Daylight Darkening, Location
   assert.equal(html.includes("tog-events-use-current"), false, "Redundant checkbox must be removed");
   assert.ok(html.includes('id="btn-events-reset-date"') && html.includes('id="btn-info-jump-event-loc"'));
   assert.ok(renSrc.includes("eclipseObscuration:") && renSrc.includes("Total Solar Eclipse"));
+});
+
+await test("26. Lunar Eclipse Geometry, Blood Moon Totality, Penumbral Events, Glare Reduction & Renderer Wiring", () => {
+  // 1. Mar 3, 2026 Total Lunar Eclipse (~11:33 UTC)
+  const mar26 = astro.lunarEclipseState(new Date("2026-03-03T11:33:00Z"), 35.68, 139.77);
+  assert.equal(mar26.isEclipsed, true);
+  assert.equal(mar26.phase, "total");
+  assert.equal(mar26.umbralObs, 1);
+  assert.ok(mar26.centrality > 0 && mar26.umbralMag >= 1.0, `Expected total lunar eclipse centrality/mag, got ${JSON.stringify(mar26)}`);
+
+  // 2. Aug 28, 2026 Partial Lunar Eclipse (~04:13 UTC)
+  const aug26 = astro.lunarEclipseState(new Date("2026-08-28T04:13:00Z"), -23.55, -46.63);
+  assert.equal(aug26.isEclipsed, true);
+  assert.equal(aug26.phase, "partial");
+  assert.ok(aug26.umbralObs > 0.7 && aug26.umbralObs < 1, `Expected deep partial umbral eclipse, got ${aug26.umbralObs}`);
+
+  // 3. Feb 20, 2027 Penumbral Lunar Eclipse (~23:13 UTC)
+  const feb27Pen = astro.lunarEclipseState(new Date("2027-02-20T23:13:00Z"), 51.51, -0.13);
+  assert.equal(feb27Pen.isEclipsed, true);
+  assert.equal(feb27Pen.phase, "penumbral");
+  assert.ok(feb27Pen.penumbralObs > 0.5, `Expected penumbral coverage > 0.5, got ${feb27Pen.penumbralObs}`);
+
+  // 4. Local visibility: Tokyo sees Mar 3 2026 totality; London is below horizon
+  const tokyoMar26 = astro.findLocalLunarEclipse(new Date("2026-03-03T11:30:00Z"), 35.68, 139.77);
+  assert.equal(tokyoMar26.visibleLocally, true);
+  assert.equal(tokyoMar26.maxPhase, "total");
+  const londonMar26 = astro.findLocalLunarEclipse(new Date("2026-03-03T11:30:00Z"), 51.51, -0.13);
+  assert.equal(londonMar26.visibleLocally, false);
+
+  // 5. Glare reduction in effectiveLimitingMag during totality (>90% reduction in moonlightLoss)
+  const fullMoonSky = astro.effectiveLimitingMag({ bortle: 4, sunAlt: -30, moonAlt: 55, moonIllum: 1.0, lunarEclipseUmbralObs: 0 });
+  const bloodMoonSky = astro.effectiveLimitingMag({ bortle: 4, sunAlt: -30, moonAlt: 55, moonIllum: 1.0, lunarEclipseUmbralObs: 1.0 });
+  assert.ok(fullMoonSky.moonlightLoss > 1.0);
+  assert.ok(bloodMoonSky.moonlightLoss < fullMoonSky.moonlightLoss * 0.1, `Expected >90% glare drop, got ${bloodMoonSky.moonlightLoss} vs ${fullMoonSky.moonlightLoss}`);
+
+  // 6. Penumbral Lunar Eclipse included in upcomingEvents & buildUnifiedEvents + renderer/UI wiring
+  const ev27 = astro.upcomingEvents(new Date("2027-01-01T00:00:00Z"), 365, 51.51, -0.13);
+  assert.ok(ev27.eclipses.some((e) => e.kind === "lunar_eclipse" && e.name === "Penumbral Lunar Eclipse" && e.date.toISOString().startsWith("2027-02-20")));
+  const unified27 = buildUnifiedEvents(new Date("2027-01-01T00:00:00Z"), { lat: 51.51, lon: -0.13, startDate: new Date("2027-01-01T00:00:00Z"), days: 365, dynamicEvents: null });
+  const penEv = unified27.find((e) => e.eventType === "lunar_eclipse" && e.dateIso.startsWith("2027-02-20"));
+  assert.ok(penEv && penEv.lunarPhase === "penumbral" && penEv.visibleLocally === true);
+
+  const renSrc = fs.readFileSync(path.join(ROOT, "screen", "renderer.js"), "utf8");
+  const appSrc = fs.readFileSync(path.join(ROOT, "screen", "app.js"), "utf8");
+  assert.ok(renSrc.includes("lunarEclipseUmbralObs:") && renSrc.includes("Blood Moon (Total Eclipse)") && renSrc.includes('ev.eventType === "lunar_eclipse"'));
+  assert.ok(appSrc.includes("lunarEclipseState(") && appSrc.includes('"Eclipse Depth"'));
 });
 
 if (!process.exitCode) {

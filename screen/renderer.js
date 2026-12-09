@@ -521,6 +521,8 @@ export class SkyRenderer {
       moonIllum: snapshot.moon.illumination,
       cloudCoverPct: cloudPct,
       eclipseObscuration: snapshot.solarEclipse?.obscuration ?? 0,
+      lunarEclipseUmbralObs: snapshot.lunarEclipse?.umbralObs ?? 0,
+      lunarEclipsePenumbralObs: snapshot.lunarEclipse?.penumbralObs ?? 0,
       equipmentMode: st.equipmentMode,
       useLightPollution: st.toggles.lightPollution,
       useDaylight: st.toggles.daylight,
@@ -766,7 +768,7 @@ export class SkyRenderer {
       if (!st.toggles.horizon || enu[2] >= -0.02) {
         const pt = this._projectVecEnu(enu, camBasis, scale);
         if (pt) {
-          this._drawMoonDisc(ctx, pt.x, pt.y, snapshot.moon, scale, nv, cloudNorm);
+          this._drawMoonDisc(ctx, pt.x, pt.y, snapshot.moon, scale, nv, cloudNorm, snapshot.lunarEclipse, eqToEnu, camBasis);
         }
       }
     }
@@ -996,13 +998,27 @@ export class SkyRenderer {
     ctx.restore();
   }
 
-  _drawMoonDisc(ctx, x, y, moon, scale, nv, cloudNorm = 0) {
+  _drawMoonDisc(ctx, x, y, moon, scale, nv, cloudNorm = 0, le = null, eqToEnu = null, camBasis = null) {
     const mFade = (1 - smoothstep(0.80, 0.98, cloudNorm)) * (1 - Math.pow(cloudNorm, 1.5) * 0.55);
     if (mFade < 0.01) return;
     const r = Math.max(9, Math.min(26, ((moon.angDiamArcsec / 3600) * 0.5 * DEG) * scale * 1.4));
+    const eclipsed = Boolean(le?.isEclipsed && le.phase !== "none");
+    const uObs = eclipsed ? le.umbralObs || 0 : 0;
+    const pObs = eclipsed ? le.penumbralObs || 0 : 0;
+    const haloScale = Math.max(0.06, 1 - uObs * 0.90 - pObs * 0.14);
     ctx.save(); ctx.globalAlpha = mFade;
-    ctx.fillStyle = radGrad(ctx, x, y, r * 0.5, x, y, r * 3.2, [[0, nv ? "rgba(255,100,80,0.35)" : "rgba(235,240,255,0.35)"], [1, "rgba(0,0,0,0)"]]);
+    ctx.fillStyle = radGrad(ctx, x, y, r * 0.5, x, y, r * 3.2, [
+      [0, nv ? `rgba(255,100,80,${(0.35 * haloScale).toFixed(3)})` : `rgba(235,240,255,${(0.35 * haloScale).toFixed(3)})`],
+      [1, "rgba(0,0,0,0)"]
+    ]);
     fillArc(ctx, x, y, r * 3.2);
+    if (uObs > 0.35) {
+      ctx.fillStyle = radGrad(ctx, x, y, r * 0.7, x, y, r * 2.5, [
+        [0, nv ? `rgba(255,65,45,${(0.18 * uObs).toFixed(3)})` : `rgba(210,75,40,${(0.24 * uObs).toFixed(3)})`],
+        [1, "rgba(0,0,0,0)"]
+      ]);
+      fillArc(ctx, x, y, r * 2.5);
+    }
     ctx.fillStyle = nv ? "#331010" : "#222836";
     fillArc(ctx, x, y, r);
     const illum = moon.illumination, waxing = moon.elongLon <= 180;
@@ -1011,8 +1027,47 @@ export class SkyRenderer {
     ctx.arc(x, y, r, -Math.PI / 2, Math.PI / 2, !waxing);
     ctx.ellipse(x, y, Math.abs(2 * illum - 1) * r, r, 0, Math.PI / 2, -Math.PI / 2, illum < 0.5 ? !waxing : waxing);
     ctx.closePath(); ctx.fill();
-    ctx.font = "600 11px system-ui, sans-serif"; ctx.fillStyle = nv ? "#ff9988" : "#f1f5f9"; ctx.textAlign = "left";
-    ctx.fillText(`Moon (${Math.round(illum * 100)}%)`, x + r + 6, y + 4);
+
+    if (eclipsed) {
+      const antiPt = eqToEnu && camBasis ? this._projectVecEnu(this._eqToEnuVec(le.antiRa, le.antiDec, eqToEnu), camBasis, scale) : null;
+      const ang = antiPt ? Math.atan2(antiPt.y - y, antiPt.x - x) : 0;
+      const rM = Math.max(0.01, le.rMoon || 0.26);
+      const offPx = ((le.sepDeg || 0) / rM) * r;
+      const px = x + Math.cos(ang) * offPx, py = y + Math.sin(ang) * offPx;
+      const rU = r * ((le.rUmbra || 0.72) / rM), rP = r * ((le.rPenumbra || 1.25) / rM);
+      ctx.save(); ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.clip();
+      if (pObs > 0.001) {
+        ctx.fillStyle = radGrad(ctx, px, py, rU * 0.85, px, py, rP, [
+          [0, nv ? "rgba(35,8,8,0.58)" : "rgba(24,18,16,0.62)"],
+          [0.65, nv ? "rgba(35,8,8,0.28)" : "rgba(24,20,18,0.28)"],
+          [1, "rgba(0,0,0,0)"]
+        ]);
+        ctx.fillRect(x - r, y - r, r * 2, r * 2);
+      }
+      if (uObs > 0.001) {
+        const c = le.centrality || 0;
+        const darkCore = nv ? "rgba(60,10,8,0.92)" : `rgba(${Math.round(88 - c * 38)},${Math.round(22 - c * 10)},14,0.90)`;
+        const midCopper = nv ? "rgba(135,28,22,0.84)" : `rgba(${Math.round(188 - c * 42)},${Math.round(64 - c * 22)},26,0.84)`;
+        const rimAmber = nv ? "rgba(180,45,35,0.60)" : "rgba(224,112,56,0.56)";
+        ctx.fillStyle = radGrad(ctx, px, py, rU * 0.15, px, py, rU * 1.05, [[0, darkCore], [0.68, midCopper], [0.92, rimAmber], [1, "rgba(0,0,0,0)"]]);
+        ctx.fillRect(x - r, y - r, r * 2, r * 2);
+        if (uObs > 0.35) {
+          ctx.fillStyle = nv ? `rgba(30,4,4,${(0.26 * uObs).toFixed(2)})` : `rgba(32,12,8,${(0.26 * uObs).toFixed(2)})`;
+          for (const [mx, my, mr] of [[-0.28, -0.22, 0.28], [0.22, -0.15, 0.24], [-0.08, 0.22, 0.22], [0.35, 0.26, 0.16]]) {
+            fillArc(ctx, x + mx * r, y + my * r, mr * r);
+          }
+        }
+      }
+      ctx.restore();
+    }
+
+    ctx.font = "600 11px system-ui, sans-serif";
+    ctx.fillStyle = eclipsed && le.phase === "total" ? (nv ? "#ff7766" : "#fca5a5") : (nv ? "#ff9988" : "#f1f5f9");
+    ctx.textAlign = "left";
+    const moonLbl = eclipsed
+      ? (le.phase === "total" ? "Blood Moon (Total Eclipse)" : le.phase === "partial" ? `Moon (${Math.round(uObs * 100)}% eclipsed)` : "Moon (Penumbral Eclipse)")
+      : `Moon (${Math.round(illum * 100)}%)`;
+    ctx.fillText(moonLbl, x + r + 6, y + 4);
     ctx.restore();
   }
 
@@ -1291,6 +1346,20 @@ export class SkyRenderer {
           strokeArc(ctx, pt.x, pt.y, sunR * 1.35);
           ctx.font = "600 10px system-ui, sans-serif"; ctx.fillStyle = redTint(253, 186, 116, 0.95); ctx.textAlign = "left";
           ctx.fillText(`🌑 ${ev.name}`, pt.x + sunR + 10, pt.y - 10);
+        }
+      } else if (ev.eventType === "lunar_eclipse") {
+        if (ev.visibleLocally !== false) {
+          const moonR = Math.max(12, Math.min(30, ((snapshot.moon?.angDiamArcsec || 1860) / 3600) * 0.5 * DEG * scale * 1.4));
+          const isPen = ev.lunarPhase === "penumbral";
+          ctx.strokeStyle = isPen
+            ? redTint(203, 213, 225, animate ? 0.45 + 0.2 * Math.sin(nowMs * 0.004) : 0.55)
+            : redTint(239, 68, 68, animate ? 0.55 + 0.25 * Math.sin(nowMs * 0.004) : 0.72);
+          ctx.lineWidth = 1.6;
+          strokeArc(ctx, pt.x, pt.y, moonR * 1.4);
+          ctx.font = "600 10px system-ui, sans-serif";
+          ctx.fillStyle = isPen ? redTint(226, 232, 240, 0.92) : redTint(252, 165, 165, 0.95);
+          ctx.textAlign = "left";
+          ctx.fillText(`${isPen ? "🌕" : "🩸"} ${ev.name}`, pt.x + moonR * 1.4 + 6, pt.y - 10);
         }
       } else if (ev.eventType === "moon_phase") {
         const pulseR = animate ? 19 + Math.sin(nowMs * 0.004) * 3 : 19;
