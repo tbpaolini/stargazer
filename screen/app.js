@@ -31,6 +31,8 @@ import {
   searchObjectsWithFuzzy
 } from "./search_utils.js";
 import {
+  isReliableIanaTz,
+  resolveTzInfo,
   resolveTzOffsetMinutes,
   formatTzLabel,
   parseCustomTzString,
@@ -66,8 +68,9 @@ import { SkyRenderer } from "./renderer.js";
 const FAVORITES_PAGE_SIZE = 15;
 const HISTORY_MIN_MS = Date.UTC(1940, 0, 1, 0, 0, 0);
 
+const defLight = (bortle) => ({ bortle, lightPollution: true, daylight: true, weather: false, manualMagLimit: null });
 const DEFAULT_SETTINGS = {
-  location: { name: "Flagstaff Dark Sky, US", lat: 35.2, lon: -111.65 },
+  location: { name: "Flagstaff Dark Sky, US", lat: 35.2, lon: -111.65, tz: "America/Phoenix" },
   defaultLocation: null,
   alwaysOpenDefaultLocation: false,
   eventsMaxAgeDays: 7,
@@ -75,27 +78,9 @@ const DEFAULT_SETTINGS = {
   customTzOffsetMin: 0,
   maxPinnedObjects: 10,
   presets: [
-    {
-      name: "Flagstaff Dark Sky, US",
-      lat: 35.2,
-      lon: -111.65,
-      bortle: 3,
-      lightSettings: { bortle: 3, lightPollution: true, daylight: true, weather: false, manualMagLimit: null }
-    },
-    {
-      name: "San Pedro de Atacama, CL",
-      lat: -22.91,
-      lon: -68.2,
-      bortle: 1,
-      lightSettings: { bortle: 1, lightPollution: true, daylight: true, weather: false, manualMagLimit: null }
-    },
-    {
-      name: "Tokyo, JP",
-      lat: 35.69,
-      lon: 139.69,
-      bortle: 9,
-      lightSettings: { bortle: 9, lightPollution: true, daylight: true, weather: false, manualMagLimit: null }
-    }
+    { name: "Flagstaff Dark Sky, US", lat: 35.2, lon: -111.65, tz: "America/Phoenix", bortle: 3, lightSettings: defLight(3) },
+    { name: "San Pedro de Atacama, CL", lat: -22.91, lon: -68.2, tz: "America/Santiago", bortle: 1, lightSettings: defLight(1) },
+    { name: "Tokyo, JP", lat: 35.69, lon: 139.69, tz: "Asia/Tokyo", bortle: 9, lightSettings: defLight(9) }
   ],
   bortle: 3,
   equipmentMode: "naked_eye",
@@ -217,13 +202,72 @@ function compassFromAz(az) {
   return dirs[Math.round(((az % 360) + 360) % 360 / 45) % 8];
 }
 
-function getDisplayTzOffsetMinutes() {
-  return resolveTzOffsetMinutes(
-    state.timezoneMode,
-    state.customTzOffsetMin,
-    state.location.lon,
-    state.weatherPayload?.utcOffsetSeconds
-  );
+function getDisplayTzInfo(refDate = snapshot.date) {
+  return resolveTzInfo(state.timezoneMode, state.customTzOffsetMin, state.location?.tz, refDate);
+}
+const getDisplayTzOffsetMinutes = (refDate = snapshot.date) => getDisplayTzInfo(refDate).offsetMin;
+
+const TZ_FALLBACK_MSG = "Location timezone unavailable — showing UTC";
+let tzLookupKey = "", tzLookupInFlight = false;
+const nearLoc = (a, lat, lon, eps) => a && Math.abs(a.lat - lat) < eps && Math.abs(a.lon - lon) < eps;
+
+function findNearestCityTz(lat, lon) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || !catalogs.cities?.length) return null;
+  let best = null, bestD = Infinity;
+  for (const c of catalogs.cities) {
+    if (!isReliableIanaTz(c.tz) || !nearLoc(c, lat, lon, 0.05)) continue;
+    const d = Math.abs(c.lat - lat) + Math.abs(c.lon - lon);
+    if (d < bestD) { bestD = d; best = c.tz; }
+  }
+  return best;
+}
+
+function backfillLocationTimezones() {
+  let changed = false;
+  for (const loc of [state.location, state.defaultLocation, ...(state.presets || [])]) {
+    if (loc && !isReliableIanaTz(loc.tz)) {
+      const tz = findNearestCityTz(loc.lat, loc.lon);
+      if (tz) { loc.tz = tz; changed = true; }
+    }
+  }
+  if (changed) scheduleSaveSettings();
+}
+
+function applyResolvedTz(lat, lon, tz) {
+  for (const x of [state.location, state.defaultLocation, ...(state.presets || [])]) {
+    if (nearLoc(x, lat, lon, 0.01)) x.tz = tz;
+  }
+  scheduleSaveSettings();
+  syncUiControls();
+  if (state.selectedObject) updateInfoSheet();
+}
+
+async function ensureLocationTimezone(force = false) {
+  const loc = state.location;
+  if (!loc || !Number.isFinite(loc.lat) || !Number.isFinite(loc.lon) || isReliableIanaTz(loc.tz)) return;
+  const localTz = findNearestCityTz(loc.lat, loc.lon);
+  if (localTz) { applyResolvedTz(loc.lat, loc.lon, localTz); return; }
+  const key = `${loc.lat.toFixed(3)},${loc.lon.toFixed(3)}`;
+  if (!force && (tzLookupInFlight || tzLookupKey === key)) return;
+  tzLookupKey = key;
+  tzLookupInFlight = true;
+  try {
+    const res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${loc.lat.toFixed(3)}&longitude=${loc.lon.toFixed(3)}&timezone=auto&forecast_days=1`);
+    if (!res.ok) return;
+    const json = await res.json();
+    const tz = isReliableIanaTz(json?.timezone) ? json.timezone.trim() : null;
+    if (tz && nearLoc(state.location, loc.lat, loc.lon, 0.01)) applyResolvedTz(loc.lat, loc.lon, tz);
+  } catch {} finally { tzLookupInFlight = false; }
+}
+
+function onLocationChanged() {
+  state.weatherPayload = null;
+  state.weather = null;
+  tzLookupKey = "";
+  scheduleSaveSettings();
+  syncUiControls();
+  refreshWeatherDirect();
+  ensureLocationTimezone();
 }
 
 function makeKeyboardActivatable(el) {
@@ -240,11 +284,12 @@ function makeKeyboardActivatable(el) {
 
 function setStatusStrip(text) {
   const el = $("hud-status-strip");
-  if (!text) {
+  const effective = text || (state.tzFallbackWarn ? TZ_FALLBACK_MSG : "");
+  if (!effective) {
     el.textContent = "";
     el.classList.add("hidden");
   } else {
-    el.textContent = text;
+    el.textContent = effective;
     el.classList.remove("hidden");
   }
 }
@@ -369,7 +414,7 @@ function parseCitiesTsv(tsvText) {
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i];
     if (!line) continue;
-    const [name, ascii, admin1, country, cc, lat, lon, bortle, pop] = line.split("\t");
+    const [name, ascii, admin1, country, cc, lat, lon, bortle, pop, tz] = line.split("\t");
     const latNum = parseFloat(lat);
     const lonNum = parseFloat(lon);
     if (!name || !Number.isFinite(latNum) || !Number.isFinite(lonNum)) continue;
@@ -382,7 +427,8 @@ function parseCitiesTsv(tsvText) {
       lat: latNum,
       lon: lonNum,
       b: parseInt(bortle, 10) || 6,
-      p: parseInt(pop, 10) || 0
+      p: parseInt(pop, 10) || 0,
+      tz: tz || ""
     });
   }
   return cities;
@@ -493,6 +539,7 @@ function applyVerifiedPackTexts(validTexts) {
     const parsedCities = parseCitiesTsv(validTexts.cities);
     if (parsedCities.length > 0) catalogs.cities = parsedCities;
   }
+  backfillLocationTimezones();
   snapshot.dsos = catalogs.dsos;
   if (renderer) renderer.uploadStars(catalogs.stars);
 }
@@ -713,24 +760,16 @@ async function loadSavedOrSampleState() {
   }
 
   if (savedSettings) {
-    if (savedSettings.location) state.location = savedSettings.location;
-    if (savedSettings.defaultLocation) state.defaultLocation = savedSettings.defaultLocation;
-    if (typeof savedSettings.alwaysOpenDefaultLocation === "boolean") {
-      state.alwaysOpenDefaultLocation = savedSettings.alwaysOpenDefaultLocation;
+    for (const k of ["location", "defaultLocation", "timezoneMode", "equipmentMode"]) {
+      if (savedSettings[k]) state[k] = savedSettings[k];
     }
-    if (Number.isFinite(savedSettings.eventsMaxAgeDays)) {
-      state.eventsMaxAgeDays = savedSettings.eventsMaxAgeDays;
+    if (typeof savedSettings.alwaysOpenDefaultLocation === "boolean") state.alwaysOpenDefaultLocation = savedSettings.alwaysOpenDefaultLocation;
+    for (const k of ["eventsMaxAgeDays", "customTzOffsetMin", "bortle", "fovReticleDeg"]) {
+      if (Number.isFinite(savedSettings[k])) state[k] = savedSettings[k];
     }
-    if (savedSettings.timezoneMode) state.timezoneMode = savedSettings.timezoneMode;
-    if (Number.isFinite(savedSettings.customTzOffsetMin)) state.customTzOffsetMin = savedSettings.customTzOffsetMin;
-    if (Number.isFinite(savedSettings.maxPinnedObjects)) {
-      state.maxPinnedObjects = Math.max(1, Math.min(50, Math.round(savedSettings.maxPinnedObjects)));
-    }
+    if (Number.isFinite(savedSettings.maxPinnedObjects)) state.maxPinnedObjects = Math.max(1, Math.min(50, Math.round(savedSettings.maxPinnedObjects)));
     if (Array.isArray(savedSettings.presets)) state.presets = savedSettings.presets;
-    if (Number.isFinite(savedSettings.bortle)) state.bortle = savedSettings.bortle;
-    if (savedSettings.equipmentMode) state.equipmentMode = savedSettings.equipmentMode;
     if (savedSettings.manualMagLimit !== undefined) state.manualMagLimit = savedSettings.manualMagLimit;
-    if (Number.isFinite(savedSettings.fovReticleDeg)) state.fovReticleDeg = savedSettings.fovReticleDeg;
     if (savedSettings.toggles) state.toggles = { ...state.toggles, ...savedSettings.toggles };
 
     if (savedSettings.packSource && typeof savedSettings.packSource === "object") {
@@ -760,7 +799,8 @@ async function loadSavedOrSampleState() {
       state.location = {
         name: state.defaultLocation.name,
         lat: state.defaultLocation.lat,
-        lon: state.defaultLocation.lon
+        lon: state.defaultLocation.lon,
+        tz: state.defaultLocation.tz || null
       };
       if (state.defaultLocation.lightSettings) {
         applyLightSettings(state.defaultLocation.lightSettings);
@@ -839,35 +879,26 @@ function estimateVisKmBrowser(precipMm, humidityPct) {
 }
 
 function pickHourlyWeather(hourly, targetMs, isHistorical, isForecast) {
-  if (!hourly || !Array.isArray(hourly.time) || !hourly.time.length) return null;
-  let bestIdx = -1;
-  let bestDiff = Infinity;
+  if (!Array.isArray(hourly?.time) || !hourly.time.length) return null;
+  let bestIdx = -1, bestDiff = Infinity;
   for (let i = 0; i < hourly.time.length; i++) {
-    const tStr = hourly.time[i];
-    const tMs = Date.parse(tStr.endsWith("Z") ? tStr : `${tStr}:00Z`);
-    if (Number.isNaN(tMs)) continue;
+    const r = hourly.time[i];
+    const tMs = typeof r === "number" ? r * 1000 : typeof r === "string" ? Date.parse(r.endsWith("Z") ? r : `${r}:00Z`) : NaN;
     const d = Math.abs(tMs - targetMs);
-    if (d < bestDiff) {
-      bestDiff = d;
-      bestIdx = i;
-    }
+    if (d < bestDiff) { bestDiff = d; bestIdx = i; }
   }
   if (bestIdx < 0 || bestDiff > 3 * 3600 * 1000) return null;
   const precipMm = Number(hourly.precipitation?.[bestIdx] ?? 0);
   const humidityPct = Number(hourly.relative_humidity_2m?.[bestIdx] ?? 60);
-  const rawVis = hourly.visibility?.[bestIdx];
-  const visibilityKm = Number.isFinite(rawVis)
-    ? Number((rawVis / 1000).toFixed(1))
-    : estimateVisKmBrowser(precipMm, humidityPct);
-
+  const rawVis = hourly.visibility?.[bestIdx], rawBest = hourly.time[bestIdx];
   return {
     cloudCoverPct: Number(hourly.cloud_cover?.[bestIdx] ?? 0),
-    visibilityKm,
+    visibilityKm: Number.isFinite(rawVis) ? Number((rawVis / 1000).toFixed(1)) : estimateVisKmBrowser(precipMm, humidityPct),
     humidityPct,
     tempC: Number(hourly.temperature_2m?.[bestIdx] ?? 0),
     isForecast,
     isHistorical,
-    forecastTimeIso: hourly.time[bestIdx]
+    forecastTimeIso: typeof rawBest === "number" ? new Date(rawBest * 1000).toISOString() : rawBest
   };
 }
 
@@ -1022,14 +1053,19 @@ async function refreshWeatherDirect() {
     const url =
       `https://api.open-meteo.com/v1/forecast?latitude=${state.location.lat.toFixed(3)}&longitude=${state.location.lon.toFixed(3)}` +
       `&current=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,visibility,relative_humidity_2m,temperature_2m,precipitation` +
-      `&hourly=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,visibility,relative_humidity_2m,temperature_2m,precipitation&forecast_days=16&past_days=7&timezone=UTC`;
+      `&hourly=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,visibility,relative_humidity_2m,temperature_2m,precipitation&forecast_days=16&past_days=7&timezone=auto&timeformat=unixtime`;
     const res = await fetch(url);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = await res.json();
     const cur = json.current || {};
+    const resolvedTz = isReliableIanaTz(json.timezone) ? json.timezone.trim() : null;
+    if (resolvedTz && !isReliableIanaTz(state.location?.tz)) {
+      applyResolvedTz(state.location.lat, state.location.lon, resolvedTz);
+    }
     state.weatherPayload = {
       lat: state.location.lat,
       lon: state.location.lon,
+      timezone: resolvedTz,
       utcOffsetSeconds: json.utc_offset_seconds ?? null,
       cloudCoverPct: Number(cur.cloud_cover ?? 0),
       visibilityKm: Number(((cur.visibility ?? 24000) / 1000).toFixed(1)),
@@ -1220,8 +1256,11 @@ function updateInfoSheet() {
   if (!obj || $("info-sheet").classList.contains("hidden")) return;
 
   const date = snapshot.date;
-  const tzOff = getDisplayTzOffsetMinutes();
-  const tzLbl = formatTzLabel(tzOff, state.timezoneMode);
+  const tzInfo = getDisplayTzInfo(snapshot.date);
+  const tzOff = tzInfo.offsetMin;
+  const tzLbl = formatTzLabel(tzOff, tzInfo.fallbackToUtc ? "utc" : state.timezoneMode);
+  state.tzFallbackWarn = state.timezoneMode === "location" && tzInfo.fallbackToUtc;
+  if (!packSyncInFlight) setStatusStrip("");
   const key = objectKey(obj);
   const isEvent = obj.kind === "event";
   const isPinned = state.pinnedObjects.some((p) => objectKey(p) === key);
@@ -1758,8 +1797,11 @@ function renderFavoritesSearchResults(q) {
 
 function renderEventSearchResults(q) {
   const box = $("search-results");
-  const tzOff = getDisplayTzOffsetMinutes();
-  const tzLbl = formatTzLabel(tzOff, state.timezoneMode);
+  const tzInfo = getDisplayTzInfo(snapshot.date);
+  const tzOff = tzInfo.offsetMin;
+  const tzLbl = formatTzLabel(tzOff, tzInfo.fallbackToUtc ? "utc" : state.timezoneMode);
+  state.tzFallbackWarn = state.timezoneMode === "location" && tzInfo.fallbackToUtc;
+  if (!packSyncInFlight) setStatusStrip("");
   const allEvents = getUnifiedEvents(snapshot.date);
   const candidates = searchEvents(allEvents, q, { limit: 60 });
 
@@ -1844,11 +1886,9 @@ function renderCityResults(query = "") {
     makeKeyboardActivatable(item);
     item.addEventListener("click", () => {
       const label = [c.n, c.s, c.c].filter(Boolean).join(", ");
-      state.location = { name: label, lat: c.lat, lon: c.lon };
+      state.location = { name: label, lat: c.lat, lon: c.lon, tz: c.tz || null };
       state.bortle = c.b;
-      scheduleSaveSettings();
-      syncUiControls();
-      refreshWeatherDirect();
+      onLocationChanged();
       showToast(`Location: ${state.location.name}`);
     });
     list.appendChild(item);
@@ -2055,12 +2095,10 @@ function renderPresets() {
     row.append(left, actions);
     makeKeyboardActivatable(row);
     row.addEventListener("click", () => {
-      state.location = { name: p.name, lat: p.lat, lon: p.lon };
+      state.location = { name: p.name, lat: p.lat, lon: p.lon, tz: p.tz || null };
       if (p.lightSettings) applyLightSettings(p.lightSettings);
       else if (Number.isFinite(p.bortle)) state.bortle = p.bortle;
-      scheduleSaveSettings();
-      syncUiControls();
-      refreshWeatherDirect();
+      onLocationChanged();
       showToast(`Switched to ${p.name}`);
     });
     list.appendChild(row);
@@ -2129,8 +2167,11 @@ function renderPinnedTab() {
 function renderTonightAndLog() {
   const tc = $("tonight-content");
   tc.replaceChildren();
-  const tzOff = getDisplayTzOffsetMinutes();
-  const tzLbl = formatTzLabel(tzOff, state.timezoneMode);
+  const tzInfo = getDisplayTzInfo(snapshot.date);
+  const tzOff = tzInfo.offsetMin;
+  const tzLbl = formatTzLabel(tzOff, tzInfo.fallbackToUtc ? "utc" : state.timezoneMode);
+  state.tzFallbackWarn = state.timezoneMode === "location" && tzInfo.fallbackToUtc;
+  if (!packSyncInFlight) setStatusStrip("");
 
   const addSection = (title) => {
     const h = document.createElement("h3");
@@ -2306,8 +2347,11 @@ function syncUiControls() {
   $("tog-always-default").checked = Boolean(state.alwaysOpenDefaultLocation);
   renderDefaultLocationUi();
 
-  const tzOff = getDisplayTzOffsetMinutes();
-  const tzLbl = formatTzLabel(tzOff, state.timezoneMode);
+  const tzInfo = getDisplayTzInfo(snapshot.date);
+  const tzOff = tzInfo.offsetMin;
+  const tzLbl = formatTzLabel(tzOff, tzInfo.fallbackToUtc ? "utc" : state.timezoneMode);
+  state.tzFallbackWarn = state.timezoneMode === "location" && tzInfo.fallbackToUtc;
+  if (!packSyncInFlight) setStatusStrip("");
   $("tz-mode-select").value = state.timezoneMode;
   $("tm-tz-select").value = state.timezoneMode;
   $("tm-tz-badge").textContent = tzLbl;
@@ -2665,12 +2709,10 @@ function bindEvents() {
       return;
     }
     const def = state.defaultLocation;
-    state.location = { name: def.name, lat: def.lat, lon: def.lon };
+    state.location = { name: def.name, lat: def.lat, lon: def.lon, tz: def.tz || null };
     if (def.lightSettings) applyLightSettings(def.lightSettings);
     else if (Number.isFinite(def.bortle)) state.bortle = def.bortle;
-    scheduleSaveSettings();
-    syncUiControls();
-    refreshWeatherDirect();
+    onLocationChanged();
     showToast(`Snapped to Home: ${def.name}`);
   });
 
@@ -2760,6 +2802,7 @@ function bindEvents() {
 
   const handleTzModeChange = (mode) => {
     state.timezoneMode = mode;
+    if (mode === "location" && !isReliableIanaTz(state.location?.tz)) ensureLocationTimezone(true);
     scheduleSaveSettings();
     syncUiControls();
     if (!$("time-machine").classList.contains("hidden")) {
@@ -3056,10 +3099,8 @@ function bindEvents() {
       return;
     }
     const customLabel = $("preset-name-input").value.trim() || `Custom (${lat.toFixed(2)}, ${lon.toFixed(2)})`;
-    state.location = { name: customLabel, lat, lon };
-    scheduleSaveSettings();
-    syncUiControls();
-    refreshWeatherDirect();
+    state.location = { name: customLabel, lat, lon, tz: null };
+    onLocationChanged();
   });
 
   $("btn-set-default-loc").addEventListener("click", () => {
@@ -3067,6 +3108,7 @@ function bindEvents() {
       name: state.location.name,
       lat: state.location.lat,
       lon: state.location.lon,
+      tz: state.location.tz || null,
       bortle: state.bortle,
       lightSettings: currentLightSettingsSnapshot()
     };
@@ -3126,6 +3168,7 @@ function bindEvents() {
       name: customName,
       lat: state.location.lat,
       lon: state.location.lon,
+      tz: state.location.tz || null,
       bortle: state.bortle,
       lightSettings: currentLightSettingsSnapshot()
     };
@@ -3279,11 +3322,18 @@ function tick(nowMs) {
     snapshot.planets = planetPositions(simDate);
     selectWeatherForScreenDate(simDate);
 
-    const tzOff = getDisplayTzOffsetMinutes();
-    const tzLbl = formatTzLabel(tzOff, state.timezoneMode);
+    const tzInfo = getDisplayTzInfo(simDate);
+    const tzOff = tzInfo.offsetMin;
+    const tzLbl = formatTzLabel(tzOff, tzInfo.fallbackToUtc ? "utc" : state.timezoneMode);
+    const needWarn = state.timezoneMode === "location" && tzInfo.fallbackToUtc;
+    if (needWarn !== state.tzFallbackWarn) {
+      state.tzFallbackWarn = needWarn;
+      if (!packSyncInFlight) setStatusStrip("");
+    }
+    const liveClock = formatDateTimeInTz(simDate, tzOff, { includeDate: false, includeTime: true });
     $("hud-time-text").textContent = state.timeLive
-      ? (state.timezoneMode === "user" ? "LIVE" : `LIVE (${tzLbl})`)
-      : `${formatDateTimeInTz(simDate, tzOff)} ${state.timezoneMode === "user" ? "" : tzLbl}`.trim();
+      ? (state.timezoneMode === "user" ? `LIVE • ${liveClock}` : `LIVE • ${liveClock} ${tzLbl}`)
+      : `${formatDateTimeInTz(simDate, tzOff)}${state.timezoneMode === "user" ? "" : ` ${tzLbl}`}`;
 
     if (
       !$("time-machine").classList.contains("hidden") &&
@@ -3341,9 +3391,11 @@ async function boot() {
   loadCoreCatalogsSync();
   bindEvents();
   await loadSavedOrSampleState();
+  backfillLocationTimezones();
   renderer.uploadStars(catalogs.stars);
   syncUiControls();
   if (state.toggles.weather) refreshWeatherDirect();
+  if (!isReliableIanaTz(state.location?.tz)) ensureLocationTimezone();
   requestAnimationFrame(tick);
   // Non-blocking boot integrity check & auto-download, then auto-upgrade events cache
   verifyAndSyncPackFiles({ autoDownload: true, silent: true }).finally(() => ensureEventsUpToDateOnBoot());

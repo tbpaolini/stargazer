@@ -4,8 +4,8 @@
  * these bundled byte sizes and SHA-256 hashes (preventing remote manifest tampering).
  */
 export const PACK_CONFIG = {
-  version: "1.4.0",
-  baseUrl: "https://raw.githubusercontent.com/tbpaolini/stargazer_dist_pack/cacb16016ea9718c11b9526e4278a176b2a86436",
+  version: "1.4.2",
+  baseUrl: "https://raw.githubusercontent.com/tbpaolini/stargazer_dist_pack/75995b95b37ab58205d84e3addfbe563d6dcec5d",
   credits: {
     stars: "HYG Database v4 (Astronexus — Hipparcos, Yale Bright Star Catalog, Gliese)",
     dso: "OpenNGC (Mattia Verga — Messier, NGC, IC)",
@@ -14,10 +14,10 @@ export const PACK_CONFIG = {
   },
   bundle: {
     "gzName": "stargazer_pack.tar.gz",
-    "gzBytes": 2299383,
-    "gzSha256": "d063cd6601b42ef3f8a50c11b9371a3f18e62b62188b002f0bcfeb3200767db8",
-    "rawBytes": 6157312,
-    "rawSha256": "c4b5157f89293ba3b969b29c59c4dd011beb7ff48cb0636f82ccf7c9eb9a6eb2",
+    "gzBytes": 2338859,
+    "gzSha256": "f1f61c9fa033ae5c383bbe562a4147e203593325982bb6d2202b92f49b6787bc",
+    "rawBytes": 6342144,
+    "rawSha256": "4649ce84beddb92b625ce6cbf024b791807e22db79c568dee70518326542e8d4",
     "entries": [
       "amateur_stars.tsv",
       "amateur_dso.tsv",
@@ -49,10 +49,10 @@ export const PACK_CONFIG = {
       "name": "cities.tsv",
       "gzName": "cities.tsv.gz",
       "targetPath": "packs/cities.tsv",
-      "gzBytes": 294408,
-      "gzSha256": "45bb9d53a4fe32f3d3e78a4a30b46c2ba197847385d69f3d87dfe4ddd7069502",
-      "rawBytes": 785676,
-      "rawSha256": "eb837ed8f8f38853656b0118883308aa6260fed844e2b1df1bd29a245b4882a8",
+      "gzBytes": 333887,
+      "gzSha256": "e83c16952cc7707efaacd0de72a36eff14d6df29b5e8ba30bd82bbcfc07b1673",
+      "rawBytes": 970423,
+      "rawSha256": "1aef10d71b3ef8cc3a89890873d85e09bb26ce3e3dd351db91944b1726a2d199",
       "description": "Global cities (pop >= 50k), national capitals & dark-sky reserves"
     }
   }

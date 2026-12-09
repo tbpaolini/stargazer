@@ -5,6 +5,33 @@
  */
 
 import { filesGetJson, filesPut } from "./kin_cli.js";
+import { isReliableIanaTz } from "../screen/events_engine.js";
+
+function parseHourlyTimeMs(t) {
+  if (typeof t === "number" && Number.isFinite(t)) return t * 1000;
+  if (typeof t === "string") return Date.parse(t.endsWith("Z") ? t : `${t}:00Z`);
+  return NaN;
+}
+
+function formatSlotIso(rawT) {
+  return typeof rawT === "number" && Number.isFinite(rawT) ? new Date(rawT * 1000).toISOString() : (rawT ?? null);
+}
+
+function findNearestHourlySlot(hourly, targetMs) {
+  if (!Array.isArray(hourly?.time) || !hourly.time.length) return -1;
+  let bestIdx = -1;
+  let bestDiff = Infinity;
+  for (let i = 0; i < hourly.time.length; i++) {
+    const tMs = parseHourlyTimeMs(hourly.time[i]);
+    if (Number.isNaN(tMs)) continue;
+    const diff = Math.abs(tMs - targetMs);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      bestIdx = i;
+    }
+  }
+  return bestIdx >= 0 && bestDiff <= 3 * 3600 * 1000 ? bestIdx : -1;
+}
 
 const CACHE_PATH = "cache/weather.json";
 const HISTORY_CACHE_PATH = "cache/weather_history.json";
@@ -58,6 +85,7 @@ export function selectWeatherFromPayload(payload, targetDate = new Date(), nowMs
       lon: payload.lon,
       fetchedAtMs: payload.fetchedAtMs,
       fetchedAtIso: payload.fetchedAtIso,
+      timezone: payload.timezone ?? null,
       utcOffsetSeconds: payload.utcOffsetSeconds ?? null,
       cloudCoverPct,
       cloudLowPct: Number(payload.cloudLowPct ?? 0),
@@ -75,25 +103,9 @@ export function selectWeatherFromPayload(payload, targetDate = new Date(), nowMs
     };
   }
 
-  // Recent past or future hourly slot
   const hourly = payload.hourly;
-  if (!hourly || !Array.isArray(hourly.time) || hourly.time.length === 0) {
-    return null;
-  }
-
-  let bestIdx = -1;
-  let bestDiff = Infinity;
-  for (let i = 0; i < hourly.time.length; i++) {
-    const tStr = hourly.time[i];
-    const tMs = Date.parse(tStr.endsWith("Z") ? tStr : `${tStr}:00Z`);
-    if (Number.isNaN(tMs)) continue;
-    const diff = Math.abs(tMs - targetMs);
-    if (diff < bestDiff) {
-      bestDiff = diff;
-      bestIdx = i;
-    }
-  }
-  if (bestIdx < 0 || bestDiff > 3 * 3600 * 1000) return null;
+  const bestIdx = findNearestHourlySlot(hourly, targetMs);
+  if (bestIdx < 0) return null;
 
   const cloudCoverPct = Number(hourly.cloud_cover?.[bestIdx] ?? 0);
   const precipMm = Number(hourly.precipitation?.[bestIdx] ?? 0);
@@ -107,6 +119,7 @@ export function selectWeatherFromPayload(payload, targetDate = new Date(), nowMs
     lon: payload.lon,
     fetchedAtMs: payload.fetchedAtMs,
     fetchedAtIso: payload.fetchedAtIso,
+    timezone: payload.timezone ?? null,
     utcOffsetSeconds: payload.utcOffsetSeconds ?? null,
     cloudCoverPct,
     cloudLowPct: Number(hourly.cloud_cover_low?.[bestIdx] ?? 0),
@@ -119,9 +132,23 @@ export function selectWeatherFromPayload(payload, targetDate = new Date(), nowMs
     rating: rateObservingConditions(cloudCoverPct, visibilityM, precipMm),
     isForecast: !pastSlot,
     isHistorical: pastSlot,
-    forecastTimeIso: hourly.time[bestIdx],
+    forecastTimeIso: formatSlotIso(hourly.time[bestIdx]),
     source: pastSlot ? "Open-Meteo Recent Past (open-meteo.com)" : "Open-Meteo 16-day Forecast (open-meteo.com)"
   };
+}
+
+export async function lookupTimezoneForCoords(lat, lon, { fetchFn = fetch } = {}) {
+  try {
+    const url =
+      `https://api.open-meteo.com/v1/forecast?latitude=${Number(lat).toFixed(3)}&longitude=${Number(lon).toFixed(3)}` +
+      `&timezone=auto&forecast_days=1`;
+    const res = await fetchFn(url, { headers: { "User-Agent": "Stargazer-Kindroid/1.4" } });
+    if (!res.ok) return null;
+    const json = await res.json();
+    return isReliableIanaTz(json?.timezone) ? json.timezone.trim() : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function fetchAndCacheWeather(lat, lon, { forceRefresh = false, fetchFn = fetch } = {}) {
@@ -142,7 +169,7 @@ export async function fetchAndCacheWeather(lat, lon, { forceRefresh = false, fet
     `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}` +
     `&current=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,visibility,relative_humidity_2m,temperature_2m,precipitation` +
     `&hourly=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,visibility,relative_humidity_2m,temperature_2m,precipitation` +
-    `&forecast_days=16&past_days=${RECENT_PAST_DAYS}&timezone=UTC`;
+    `&forecast_days=16&past_days=${RECENT_PAST_DAYS}&timezone=auto&timeformat=unixtime`;
 
   const res = await fetchFn(url, {
     headers: { "User-Agent": "Stargazer-Kindroid/1.2" }
@@ -161,6 +188,7 @@ export async function fetchAndCacheWeather(lat, lon, { forceRefresh = false, fet
     lon: Number(lon.toFixed(3)),
     fetchedAtMs: Date.now(),
     fetchedAtIso: new Date().toISOString(),
+    timezone: isReliableIanaTz(json.timezone) ? json.timezone.trim() : null,
     utcOffsetSeconds: Number.isFinite(json.utc_offset_seconds) ? json.utc_offset_seconds : null,
     cloudCoverPct,
     cloudLowPct: Number(cur.cloud_cover_low ?? 0),
@@ -187,21 +215,8 @@ export async function getWeather(lat, lon, opts = {}) {
 
 function selectHourlyFromArchive(archivePayload, targetDate, lat, lon) {
   const hourly = archivePayload?.hourly;
-  if (!hourly || !Array.isArray(hourly.time) || !hourly.time.length) return null;
-  const targetMs = targetDate.getTime();
-  let bestIdx = -1;
-  let bestDiff = Infinity;
-  for (let i = 0; i < hourly.time.length; i++) {
-    const tStr = hourly.time[i];
-    const tMs = Date.parse(tStr.endsWith("Z") ? tStr : `${tStr}:00Z`);
-    if (Number.isNaN(tMs)) continue;
-    const diff = Math.abs(tMs - targetMs);
-    if (diff < bestDiff) {
-      bestDiff = diff;
-      bestIdx = i;
-    }
-  }
-  if (bestIdx < 0 || bestDiff > 3 * 3600 * 1000) return null;
+  const bestIdx = findNearestHourlySlot(hourly, targetDate.getTime());
+  if (bestIdx < 0) return null;
   const cloudCoverPct = Number(hourly.cloud_cover?.[bestIdx] ?? 0);
   const precipMm = Number(hourly.precipitation?.[bestIdx] ?? 0);
   const humidityPct = Number(hourly.relative_humidity_2m?.[bestIdx] ?? 60);
@@ -222,7 +237,7 @@ function selectHourlyFromArchive(archivePayload, targetDate, lat, lon) {
     rating: rateObservingConditions(cloudCoverPct, visibilityM, precipMm),
     isForecast: false,
     isHistorical: true,
-    forecastTimeIso: hourly.time[bestIdx],
+    forecastTimeIso: formatSlotIso(hourly.time[bestIdx]),
     source: "Open-Meteo ERA5 Historical Archive (open-meteo.com)"
   };
 }

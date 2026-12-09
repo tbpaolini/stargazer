@@ -4,9 +4,10 @@
 
 import { filesGetJson, filesPut } from "./kin_cli.js";
 import { loadAllCatalogs, resolveLocation, searchCelestialObjects } from "./catalog_loader.js";
-import { getWeatherForDate } from "./weather.js";
+import { getWeatherForDate, lookupTimezoneForCoords } from "./weather.js";
 import { getCachedEvents } from "./events_updater.js";
 import { PACK_CONFIG } from "../screen/pack_config.js";
+import { resolveIanaOffsetMinutes } from "../screen/events_engine.js";
 import { getObjectAliases } from "../screen/search_utils.js";
 import {
   equatorialToHorizontal,
@@ -37,34 +38,33 @@ const TZ_ABBR_MINUTES = {
   BRT: -180, ART: -180, UYT: -180, CLT: -240, CLST: -180, PET: -300, COT: -300
 };
 
-export function parseTimezoneOffsetMinutes(tzStr, settings = null, loc = null, weather = null) {
+export function parseTimezoneOffsetMinutes(tzStr, settings = null, loc = null, weather = null, refDate = new Date()) {
   if (!tzStr) {
-    return { offsetMin: 0, label: "UTC", explicit: false };
+    return { offsetMin: 0, label: "UTC", explicit: false, fallbackToUtc: false };
   }
   const raw = String(tzStr).trim();
   const low = raw.toLowerCase();
 
   if (low === "utc" || low === "gmt") {
-    return { offsetMin: 0, label: "UTC", explicit: true };
+    return { offsetMin: 0, label: "UTC", explicit: true, fallbackToUtc: false };
   }
   if (low === "user") {
     const min = Number.isFinite(settings?.userTzOffsetMin) ? settings.userTzOffsetMin : 0;
-    return { offsetMin: min, label: formatUtcOffset(min), explicit: true };
+    return { offsetMin: min, label: formatUtcOffset(min), explicit: true, fallbackToUtc: false };
   }
   if (low === "location") {
-    if (Number.isFinite(weather?.utcOffsetSeconds)) {
-      const min = Math.round(weather.utcOffsetSeconds / 60);
-      return { offsetMin: min, label: formatUtcOffset(min), explicit: true };
+    const iana = loc?.tz || weather?.timezone || null;
+    const min = resolveIanaOffsetMinutes(iana, refDate);
+    if (min !== null) {
+      return { offsetMin: min, label: formatUtcOffset(min), explicit: true, fallbackToUtc: false };
     }
-    const lon = Number.isFinite(loc?.lon) ? loc.lon : 0;
-    const min = Math.round(lon / 15) * 60;
-    return { offsetMin: min, label: formatUtcOffset(min), explicit: true };
+    return { offsetMin: 0, label: "UTC", explicit: true, fallbackToUtc: true };
   }
 
   const upper = raw.toUpperCase();
   if (Object.prototype.hasOwnProperty.call(TZ_ABBR_MINUTES, upper)) {
     const min = TZ_ABBR_MINUTES[upper];
-    return { offsetMin: min, label: upper, explicit: true };
+    return { offsetMin: min, label: upper, explicit: true, fallbackToUtc: false };
   }
 
   const m = raw.match(/^(?:UTC|GMT)?\s*([+-])\s*(\d{1,2})(?::?(\d{2}))?$/i);
@@ -74,7 +74,7 @@ export function parseTimezoneOffsetMinutes(tzStr, settings = null, loc = null, w
     const mins = parseInt(m[3] || "0", 10);
     if (hrs <= 14 && mins < 60) {
       const total = sign * (hrs * 60 + mins);
-      return { offsetMin: total, label: formatUtcOffset(total), explicit: true };
+      return { offsetMin: total, label: formatUtcOffset(total), explicit: true, fallbackToUtc: false };
     }
   }
 
@@ -94,7 +94,7 @@ function formatUtcOffset(offsetMin) {
 
 export function resolveActionDateTime(input = {}, settings = null, loc = null, nowDate = new Date(), weather = null) {
   const defaultTzMode = input.timezone || (settings?.userTzOffsetMin !== undefined ? "user" : "utc");
-  const tzInfo = parseTimezoneOffsetMinutes(defaultTzMode, settings, loc, weather);
+  const tzInfo = parseTimezoneOffsetMinutes(defaultTzMode, settings, loc, weather, nowDate);
   const hasIntFields = ["year", "month", "day", "hour", "minute"].some((k) => Number.isFinite(input[k]));
 
   const dtRaw = typeof input.datetime === "string" ? input.datetime.trim() : "";
@@ -116,9 +116,11 @@ export function resolveActionDateTime(input = {}, settings = null, loc = null, n
         0,
         0
       );
+      const targetInfo = parseTimezoneOffsetMinutes(defaultTzMode, settings, loc, weather, new Date(wallUtcMs));
       return {
-        date: new Date(wallUtcMs - tzInfo.offsetMin * 60000),
-        tzLabel: tzInfo.label
+        date: new Date(wallUtcMs - targetInfo.offsetMin * 60000),
+        tzLabel: targetInfo.label,
+        tzFallbackUtc: Boolean(targetInfo.fallbackToUtc)
       };
     }
 
@@ -127,7 +129,7 @@ export function resolveActionDateTime(input = {}, settings = null, loc = null, n
     if (hasExplicitTz) {
       const parsed = new Date(dtRaw);
       if (!Number.isNaN(parsed.getTime())) {
-        return { date: parsed, tzLabel: "explicit ISO" };
+        return { date: parsed, tzLabel: "explicit ISO", tzFallbackUtc: false };
       }
     }
 
@@ -140,9 +142,15 @@ export function resolveActionDateTime(input = {}, settings = null, loc = null, n
       const hr = isoMatch[4] !== undefined ? parseInt(isoMatch[4], 10) : 21;
       const mn = isoMatch[5] !== undefined ? parseInt(isoMatch[5], 10) : 0;
       const sc = isoMatch[6] !== undefined ? parseInt(isoMatch[6], 10) : 0;
-      const tz = input.timezone ? tzInfo : { offsetMin: 0, label: "UTC" };
       const wallMs = Date.UTC(yr, mo - 1, dy, hr, mn, sc);
-      return { date: new Date(wallMs - tz.offsetMin * 60000), tzLabel: tz.label };
+      const tz = input.timezone
+        ? parseTimezoneOffsetMinutes(input.timezone, settings, loc, weather, new Date(wallMs))
+        : { offsetMin: 0, label: "UTC", fallbackToUtc: false };
+      return {
+        date: new Date(wallMs - tz.offsetMin * 60000),
+        tzLabel: tz.label,
+        tzFallbackUtc: Boolean(tz.fallbackToUtc)
+      };
     }
 
     throw new Error(
@@ -151,8 +159,7 @@ export function resolveActionDateTime(input = {}, settings = null, loc = null, n
   }
 
   if (hasIntFields) {
-    const tz = input.timezone ? tzInfo : { offsetMin: 0, label: "UTC" };
-    const shiftedNow = new Date(nowDate.getTime() + tz.offsetMin * 60000);
+    const shiftedNow = new Date(nowDate.getTime() + tzInfo.offsetMin * 60000);
     const yr = Number.isFinite(input.year) ? Math.trunc(input.year) : shiftedNow.getUTCFullYear();
     const mo = Number.isFinite(input.month) ? Math.trunc(input.month) : shiftedNow.getUTCMonth() + 1;
     const dy = Number.isFinite(input.day) ? Math.trunc(input.day) : shiftedNow.getUTCDate();
@@ -163,10 +170,17 @@ export function resolveActionDateTime(input = {}, settings = null, loc = null, n
       throw new Error(`Out-of-range integer date fields: year=${yr}, month=${mo}, day=${dy}, hour=${hr}, minute=${mn}.`);
     }
     const wallMs = Date.UTC(yr, mo - 1, dy, hr, mn, 0);
-    return { date: new Date(wallMs - tz.offsetMin * 60000), tzLabel: tz.label };
+    const tz = input.timezone
+      ? parseTimezoneOffsetMinutes(input.timezone, settings, loc, weather, new Date(wallMs))
+      : { offsetMin: 0, label: "UTC", fallbackToUtc: false };
+    return {
+      date: new Date(wallMs - tz.offsetMin * 60000),
+      tzLabel: tz.label,
+      tzFallbackUtc: Boolean(tz.fallbackToUtc)
+    };
   }
 
-  return { date: nowDate, tzLabel: tzInfo.label };
+  return { date: nowDate, tzLabel: tzInfo.label, tzFallbackUtc: Boolean(tzInfo.fallbackToUtc) };
 }
 
 function fmtUtcTime(d) {
@@ -188,7 +202,11 @@ async function loadContext(input, deps = {}) {
     fetchFn: deps.fetchFn || fetch
   });
   const loc = resolveLocation(input, settings, catalogs.cities);
-  const { date, tzLabel } = resolveActionDateTime(input, settings, loc, deps.nowDate || new Date());
+  if (String(input.timezone || "").trim().toLowerCase() === "location" && !loc.tz) {
+    const resolvedTz = await lookupTimezoneForCoords(loc.lat, loc.lon, { fetchFn: deps.fetchFn || fetch });
+    if (resolvedTz) loc.tz = resolvedTz;
+  }
+  const { date, tzLabel, tzFallbackUtc } = resolveActionDateTime(input, settings, loc, deps.nowDate || new Date());
 
   const toggles = settings.toggles || {};
   const locLight = loc.lightSettings || {};
@@ -245,11 +263,11 @@ async function loadContext(input, deps = {}) {
       .filter(Boolean);
   }
 
-  return { settings, catalogs, date, tzLabel, loc, equipmentMode, useLightPollution, useDaylight, useWeather, weather };
+  return { settings, catalogs, date, tzLabel, tzFallbackUtc, loc, equipmentMode, useLightPollution, useDaylight, useWeather, weather };
 }
 
 export async function handleSkyReport(input = {}, deps = {}) {
-  const { catalogs, date, loc, equipmentMode, useLightPollution, useDaylight, useWeather, weather } =
+  const { catalogs, date, tzFallbackUtc, loc, equipmentMode, useLightPollution, useDaylight, useWeather, weather } =
     await loadContext(input, deps);
 
   const sun = sunPosition(date);
@@ -336,6 +354,7 @@ export async function handleSkyReport(input = {}, deps = {}) {
 
   const lines = [
     `SKY REPORT — ${loc.name} (${loc.lat.toFixed(2)}°, ${loc.lon.toFixed(2)}°) at ${fmtDateShort(date)}`,
+    ...(tzFallbackUtc ? ["Timezone Note: Location timezone unavailable — using UTC."] : []),
     `Conditions: ${skyState} | Bortle ${loc.bortle} (LP ${useLightPollution ? "ON" : "OFF"}) | Mode: ${modeLabel} | Est. Limiting Mag: ${lim.nelm}`,
     weatherLine,
     `Sun: Rise ${fmtUtcTime(sTimes.sunrise)} | Set ${fmtUtcTime(sTimes.sunset)} | Astro Dusk ${fmtUtcTime(sTimes.astroDusk)} | Astro Dawn ${fmtUtcTime(sTimes.astroDawn)}`,
@@ -379,7 +398,7 @@ export async function handleLookupObject(input = {}, deps = {}) {
     throw new Error("Missing required 'query' parameter.");
   }
 
-  const { catalogs, date, loc, equipmentMode, useLightPollution, useDaylight, weather } =
+  const { catalogs, date, tzFallbackUtc, loc, equipmentMode, useLightPollution, useDaylight, weather } =
     await loadContext(input, deps);
 
   const sun = sunPosition(date);
@@ -440,6 +459,7 @@ export async function handleLookupObject(input = {}, deps = {}) {
     `OBJECT: ${label}${codes ? ` [${codes}]` : ""} — ${obj.type || (obj.kind === "star" ? "Star" : obj.kind)}`,
     ...(aliases.length ? [`Also known as: ${aliases.join(", ")}`] : []),
     `Location & Time: ${loc.name} @ ${fmtDateShort(date)}`,
+    ...(tzFallbackUtc ? ["Timezone Note: Location timezone unavailable — using UTC."] : []),
     `Status: ${verdict}`,
     `Position: Alt ${horiz.alt.toFixed(1)}°, Az ${horiz.az.toFixed(1)}° (${horiz.compass}) | RA ${formatRa(obj.ra)}, Dec ${formatDec(obj.dec)}`,
     `Rise/Transit/Set: ${
@@ -519,7 +539,7 @@ export async function handleLookupObject(input = {}, deps = {}) {
 }
 
 export async function handleSkyEvents(input = {}, deps = {}) {
-  const { catalogs, date, loc } = await loadContext(input, deps);
+  const { catalogs, date, tzFallbackUtc, loc } = await loadContext(input, deps);
   const days = Math.max(1, Math.min(180, Number(input.days) || 30));
 
   if (input.target) {
@@ -551,7 +571,10 @@ export async function handleSkyEvents(input = {}, deps = {}) {
   const startMs = date.getTime();
   const endMs = startMs + days * 86400000;
 
-  const lines = [`UPCOMING SKY EVENTS — ${loc.name} (Next ${days} days from ${date.toISOString().slice(0, 10)})`];
+  const lines = [
+    `UPCOMING SKY EVENTS — ${loc.name} (Next ${days} days from ${date.toISOString().slice(0, 10)})`,
+    ...(tzFallbackUtc ? ["Timezone Note: Location timezone unavailable — using UTC."] : [])
+  ];
 
   if (ev.moonPhases.length) {
     lines.push(
