@@ -3320,6 +3320,22 @@ function tick(nowMs) {
   requestAnimationFrame(tick);
 }
 
+async function ensureEventsUpToDateOnBoot() {
+  if (!isEmbeddedInKindroid()) return;
+  const ver = Number(state.dynamicEvents?.version || 0);
+  const ageMs = Date.now() - Number(state.dynamicEvents?.updatedAtMs || 0);
+  const maxAgeMs = Math.max(1, Number(state.eventsMaxAgeDays || 7)) * 86400000;
+  if (ver >= 2 && Number.isFinite(ageMs) && ageMs < maxAgeMs) return;
+  try {
+    const res = await submitMailboxJob("refresh_events", { force: ver < 2, maxAgeDays: state.eventsMaxAgeDays });
+    if (res && typeof res === "object") {
+      state.dynamicEvents = res;
+      unifiedEventsKey = "";
+      syncUiControls();
+    }
+  } catch {}
+}
+
 async function boot() {
   renderer = new SkyRenderer($("gl-canvas"), $("hud-canvas"), state);
   loadCoreCatalogsSync();
@@ -3329,8 +3345,8 @@ async function boot() {
   syncUiControls();
   if (state.toggles.weather) refreshWeatherDirect();
   requestAnimationFrame(tick);
-  // Non-blocking boot integrity check & auto-download when embedded in Kindroid
-  verifyAndSyncPackFiles({ autoDownload: true, silent: true });
+  // Non-blocking boot integrity check & auto-download, then auto-upgrade events cache
+  verifyAndSyncPackFiles({ autoDownload: true, silent: true }).finally(() => ensureEventsUpToDateOnBoot());
 }
 
 boot();

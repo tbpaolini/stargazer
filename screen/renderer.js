@@ -20,6 +20,14 @@ import { resolveEventPosition } from "./events_engine.js";
 
 const DEG = Math.PI / 180;
 const RAD = 180 / Math.PI;
+const TAU = Math.PI * 2;
+const fillArc = (ctx, x, y, r) => { ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill(); };
+const strokeArc = (ctx, x, y, r) => { ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.stroke(); };
+const radGrad = (ctx, x0, y0, r0, x1, y1, r1, stops) => {
+  const g = ctx.createRadialGradient(x0, y0, r0, x1, y1, r1);
+  for (const [o, c] of stops) g.addColorStop(o, c);
+  return g;
+};
 
 function eqToVec3(raHours, decDeg) {
   const ra = raHours * 15 * DEG;
@@ -536,15 +544,16 @@ export class SkyRenderer {
         m[2], m[5], m[8]
       ]);
 
-      gl.uniform2f(gl.getUniformLocation(this.skyProg, "u_res"), this.width, this.height);
-      gl.uniform1f(gl.getUniformLocation(this.skyProg, "u_scale"), scale);
-      gl.uniformMatrix3fv(gl.getUniformLocation(this.skyProg, "u_camToEnu"), false, camToEnu);
-      gl.uniform1f(gl.getUniformLocation(this.skyProg, "u_daylight"), daylightNorm);
-      gl.uniform1f(gl.getUniformLocation(this.skyProg, "u_bortleNorm"), bortleNorm);
-      gl.uniform1f(gl.getUniformLocation(this.skyProg, "u_cloud"), cloudNorm);
-      gl.uniform1f(gl.getUniformLocation(this.skyProg, "u_horizonOn"), st.toggles.horizon ? 1 : 0);
-      gl.uniform1f(gl.getUniformLocation(this.skyProg, "u_nightVision"), st.toggles.nightVision ? 1 : 0);
-      gl.uniform3f(gl.getUniformLocation(this.skyProg, "u_sunDir"), sunEnu[0], sunEnu[1], sunEnu[2]);
+      const loc = (p, n) => gl.getUniformLocation(p, n);
+      gl.uniform2f(loc(this.skyProg, "u_res"), this.width, this.height);
+      gl.uniform1f(loc(this.skyProg, "u_scale"), scale);
+      gl.uniformMatrix3fv(loc(this.skyProg, "u_camToEnu"), false, camToEnu);
+      gl.uniform1f(loc(this.skyProg, "u_daylight"), daylightNorm);
+      gl.uniform1f(loc(this.skyProg, "u_bortleNorm"), bortleNorm);
+      gl.uniform1f(loc(this.skyProg, "u_cloud"), cloudNorm);
+      gl.uniform1f(loc(this.skyProg, "u_horizonOn"), st.toggles.horizon ? 1 : 0);
+      gl.uniform1f(loc(this.skyProg, "u_nightVision"), st.toggles.nightVision ? 1 : 0);
+      gl.uniform3f(loc(this.skyProg, "u_sunDir"), sunEnu[0], sunEnu[1], sunEnu[2]);
 
       gl.disable(gl.BLEND);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -552,18 +561,18 @@ export class SkyRenderer {
       if (this.starCount > 0) {
         gl.useProgram(this.starProg);
         gl.bindVertexArray(this.starVao);
-        gl.uniformMatrix3fv(gl.getUniformLocation(this.starProg, "u_eqToEnu"), false, eqToEnu);
-        gl.uniformMatrix3fv(gl.getUniformLocation(this.starProg, "u_enuToCam"), false, camBasis.mat3);
-        gl.uniform2f(gl.getUniformLocation(this.starProg, "u_res"), this.width, this.height);
-        gl.uniform1f(gl.getUniformLocation(this.starProg, "u_scale"), scale);
-        gl.uniform1f(gl.getUniformLocation(this.starProg, "u_nelm"), lim.nelm);
-        gl.uniform1f(gl.getUniformLocation(this.starProg, "u_fovDeg"), st.camera.fov);
-        gl.uniform1f(gl.getUniformLocation(this.starProg, "u_dpr"), this.dpr);
-        gl.uniform1f(gl.getUniformLocation(this.starProg, "u_horizonOn"), st.toggles.horizon ? 1 : 0);
-        gl.uniform1f(gl.getUniformLocation(this.starProg, "u_timeSec"), nowMs * 0.001);
-        gl.uniform1f(gl.getUniformLocation(this.starProg, "u_nightVision"), st.toggles.nightVision ? 1 : 0);
-        gl.uniform1f(gl.getUniformLocation(this.starProg, "u_cloud"), cloudNorm);
-        gl.uniform1f(gl.getUniformLocation(this.starProg, "u_longExposure"), isLongExp ? 1 : 0);
+        gl.uniformMatrix3fv(loc(this.starProg, "u_eqToEnu"), false, eqToEnu);
+        gl.uniformMatrix3fv(loc(this.starProg, "u_enuToCam"), false, camBasis.mat3);
+        gl.uniform2f(loc(this.starProg, "u_res"), this.width, this.height);
+        gl.uniform1f(loc(this.starProg, "u_scale"), scale);
+        gl.uniform1f(loc(this.starProg, "u_nelm"), lim.nelm);
+        gl.uniform1f(loc(this.starProg, "u_fovDeg"), st.camera.fov);
+        gl.uniform1f(loc(this.starProg, "u_dpr"), this.dpr);
+        gl.uniform1f(loc(this.starProg, "u_horizonOn"), st.toggles.horizon ? 1 : 0);
+        gl.uniform1f(loc(this.starProg, "u_timeSec"), nowMs * 0.001);
+        gl.uniform1f(loc(this.starProg, "u_nightVision"), st.toggles.nightVision ? 1 : 0);
+        gl.uniform1f(loc(this.starProg, "u_cloud"), cloudNorm);
+        gl.uniform1f(loc(this.starProg, "u_longExposure"), isLongExp ? 1 : 0);
 
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
@@ -722,8 +731,9 @@ export class SkyRenderer {
       }
     }
 
-    // Planets (obey Bortle LP, Daylight, and Cloud visibility filters)
+    // Planets (realistic dual-scale sky appearance obeying visibility & atmospheric conditions)
     if (st.toggles.planets && snapshot.planets?.length && cloudNorm <= 0.85) {
+      const sunPt = this._projectVecEnu(sunEnu, camBasis, scale);
       ctx.font = "600 11px system-ui, sans-serif";
       ctx.textAlign = "left";
       for (const p of snapshot.planets) {
@@ -731,23 +741,8 @@ export class SkyRenderer {
         const enu = this._eqToEnuVec(p.ra, p.dec, eqToEnu);
         if (st.toggles.horizon && enu[2] < 0) continue;
         const pt = this._projectVecEnu(enu, camBasis, scale);
-        if (!pt || pt.x < -20 || pt.x > this.width + 20 || pt.y < -20 || pt.y > this.height + 20) continue;
-
-        const rad = Math.max(3.2, 6.2 - p.mag * 0.45);
-        ctx.fillStyle = nv ? "#ff6655" : p.color;
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, rad, 0, Math.PI * 2);
-        ctx.fill();
-
-        if (p.name === "Saturn") {
-          ctx.strokeStyle = nv ? "rgba(255,95,80,0.75)" : "rgba(238,215,156,0.85)";
-          ctx.lineWidth = 1.3;
-          ctx.beginPath();
-          ctx.ellipse(pt.x, pt.y, rad * 2.2, rad * 0.65, -0.35, 0, Math.PI * 2);
-          ctx.stroke();
-        }
-        ctx.fillStyle = redTint(255, 232, 175, 0.92);
-        ctx.fillText(p.name, pt.x + rad + 5, pt.y + 4);
+        if (!pt || pt.x < -30 || pt.x > this.width + 30 || pt.y < -30 || pt.y > this.height + 30) continue;
+        this._drawPlanet(ctx, p, pt, scale, lim, daylightNorm, cloudNorm, isLongExp, nv, jd, sunPt, redTint);
       }
     }
 
@@ -777,7 +772,7 @@ export class SkyRenderer {
 
     // Map Celestial Events & Optional Animations
     if (st.toggles.events && snapshot.mapEvents?.length) {
-      this._drawMapEvents(ctx, snapshot, eqToEnu, camBasis, scale, daylightNorm, bortleNorm, cloudNorm, nowMs, redTint);
+      this._drawMapEvents(ctx, snapshot, eqToEnu, camBasis, scale, lim, daylightNorm, bortleNorm, cloudNorm, nowMs, redTint);
     }
 
     // Persistent Pinned Object Markers (always shown when toggle is ON, ignoring visibility/horizon)
@@ -905,124 +900,80 @@ export class SkyRenderer {
     ctx.save();
     ctx.translate(pt.x, pt.y);
     if (t.includes("Galaxy")) {
-      const rx = Math.max(6, r * 1.35);
-      const ry = Math.max(3, rx * axisRatio);
+      const rx = Math.max(6, r * 1.35), ry = Math.max(3, rx * axisRatio);
       ctx.rotate(angleRad);
       ctx.save();
       ctx.scale(1, ry / rx);
-      const disk = ctx.createRadialGradient(0, 0, rx * 0.06, 0, 0, rx);
-      disk.addColorStop(0, redTint(255, 232, 185, a));
-      disk.addColorStop(0.28, redTint(225, 215, 240, a * 0.65));
-      disk.addColorStop(0.7, redTint(125, 165, 245, a * 0.28));
-      disk.addColorStop(1, redTint(90, 130, 220, 0));
-      ctx.fillStyle = disk;
-      ctx.beginPath();
-      ctx.arc(0, 0, rx, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillStyle = radGrad(ctx, 0, 0, rx * 0.06, 0, 0, rx, [
+        [0, redTint(255, 232, 185, a)], [0.28, redTint(225, 215, 240, a * 0.65)],
+        [0.7, redTint(125, 165, 245, a * 0.28)], [1, redTint(90, 130, 220, 0)]
+      ]);
+      fillArc(ctx, 0, 0, rx);
       if (/^S/i.test(d.hubble || "") && axisRatio > 0.35 && rx > 9) {
         ctx.strokeStyle = redTint(155, 195, 255, a * 0.32);
         ctx.lineWidth = Math.max(1.2, rx * 0.14);
         for (let arm = 0; arm < 2; arm++) {
           ctx.beginPath();
           for (let s = 0; s <= 14; s++) {
-            const th = arm * Math.PI + s * 0.24;
-            const sr = (0.22 + (s / 14) * 0.72) * rx;
-            const px = Math.cos(th) * sr, py = Math.sin(th) * sr;
-            if (s === 0) ctx.moveTo(px, py);
-            else ctx.lineTo(px, py);
+            const th = arm * Math.PI + s * 0.24, sr = (0.22 + (s / 14) * 0.72) * rx;
+            if (s === 0) ctx.moveTo(Math.cos(th) * sr, Math.sin(th) * sr);
+            else ctx.lineTo(Math.cos(th) * sr, Math.sin(th) * sr);
           }
           ctx.stroke();
         }
       } else if (axisRatio <= 0.35 && rx > 8) {
         ctx.strokeStyle = redTint(28, 18, 14, a * 0.55);
         ctx.lineWidth = Math.max(1.2, rx * 0.12);
-        ctx.beginPath();
-        ctx.moveTo(-rx * 0.85, 0);
-        ctx.lineTo(rx * 0.85, 0);
-        ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(-rx * 0.85, 0); ctx.lineTo(rx * 0.85, 0); ctx.stroke();
       }
       ctx.restore();
     } else if (t.includes("Planetary")) {
       const pr = Math.max(5, r);
-      const ring = ctx.createRadialGradient(0, 0, pr * 0.12, 0, 0, pr);
-      ring.addColorStop(0, redTint(220, 255, 255, a * 0.3));
-      ring.addColorStop(0.62, redTint(70, 235, 220, a * 0.78));
-      ring.addColorStop(0.85, redTint(240, 105, 145, a * 0.38));
-      ring.addColorStop(1, redTint(60, 180, 190, 0));
-      ctx.fillStyle = ring;
-      ctx.beginPath();
-      ctx.arc(0, 0, pr, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillStyle = radGrad(ctx, 0, 0, pr * 0.12, 0, 0, pr, [
+        [0, redTint(220, 255, 255, a * 0.3)], [0.62, redTint(70, 235, 220, a * 0.78)],
+        [0.85, redTint(240, 105, 145, a * 0.38)], [1, redTint(60, 180, 190, 0)]
+      ]);
+      fillArc(ctx, 0, 0, pr);
       ctx.fillStyle = redTint(255, 255, 255, a);
-      ctx.beginPath();
-      ctx.arc(0, 0, 1.3, 0, Math.PI * 2);
-      ctx.fill();
+      fillArc(ctx, 0, 0, 1.3);
     } else if (t.includes("Globular")) {
       const gr = Math.max(5, r);
-      const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, gr);
-      glow.addColorStop(0, redTint(255, 238, 195, a * 0.92));
-      glow.addColorStop(0.45, redTint(250, 210, 150, a * 0.38));
-      glow.addColorStop(1, redTint(220, 175, 120, 0));
-      ctx.fillStyle = glow;
-      ctx.beginPath();
-      ctx.arc(0, 0, gr, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillStyle = radGrad(ctx, 0, 0, 0, 0, 0, gr, [
+        [0, redTint(255, 238, 195, a * 0.92)], [0.45, redTint(250, 210, 150, a * 0.38)], [1, redTint(220, 175, 120, 0)]
+      ]);
+      fillArc(ctx, 0, 0, gr);
       ctx.fillStyle = redTint(255, 240, 200, a * 0.85);
       for (let i = 0; i < 20; i++) {
-        const ang = hash(i) * Math.PI * 2;
-        const rad = Math.pow(hash(i + 30), 1.5) * gr;
+        const ang = hash(i) * TAU, rad = Math.pow(hash(i + 30), 1.5) * gr;
         ctx.fillRect(Math.cos(ang) * rad, Math.sin(ang) * rad, 1.2, 1.2);
       }
     } else if (t.includes("Cluster") && !t.includes("Nebula")) {
       const cr = Math.max(5, r);
       ctx.fillStyle = redTint(185, 220, 255, a * 0.92);
       for (let i = 0; i < 14; i++) {
-        const ang = hash(i) * Math.PI * 2;
-        const rad = Math.sqrt(hash(i + 40)) * cr;
-        const sz = hash(i + 80) > 0.65 ? 1.8 : 1.1;
-        ctx.beginPath();
-        ctx.arc(Math.cos(ang) * rad, Math.sin(ang) * rad, sz, 0, Math.PI * 2);
-        ctx.fill();
+        const ang = hash(i) * TAU, rad = Math.sqrt(hash(i + 40)) * cr;
+        fillArc(ctx, Math.cos(ang) * rad, Math.sin(ang) * rad, hash(i + 80) > 0.65 ? 1.8 : 1.1);
       }
     } else if (t.includes("Dark")) {
       const dr = Math.max(6, r);
       ctx.rotate(angleRad);
-      const dk = ctx.createRadialGradient(0, 0, dr * 0.1, 0, 0, dr);
-      dk.addColorStop(0, "rgba(4,6,14,0.72)");
-      dk.addColorStop(1, "rgba(4,6,14,0)");
-      ctx.fillStyle = dk;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, dr, dr * axisRatio, 0, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillStyle = radGrad(ctx, 0, 0, dr * 0.1, 0, 0, dr, [[0, "rgba(4,6,14,0.72)"], [1, "rgba(4,6,14,0)"]]);
+      ctx.beginPath(); ctx.ellipse(0, 0, dr, dr * axisRatio, 0, 0, TAU); ctx.fill();
     } else {
-      // Emission, Reflection, SNR, Cluster + Nebula
-      const nr = Math.max(6, r * 1.15);
-      const isRefl = t.includes("Reflection");
+      const nr = Math.max(6, r * 1.15), isRefl = t.includes("Reflection");
       ctx.rotate(angleRad);
-      const puffs = 4;
-      for (let i = 0; i < puffs; i++) {
-        const ox = (hash(i) - 0.5) * nr * 0.65;
-        const oy = (hash(i + 10) - 0.5) * nr * axisRatio * 0.65;
-        const pr = nr * (0.55 + hash(i + 20) * 0.45);
-        const neb = ctx.createRadialGradient(ox, oy, pr * 0.08, ox, oy, pr);
-        if (isRefl) {
-          neb.addColorStop(0, redTint(110, 175, 255, a * 0.52));
-          neb.addColorStop(1, redTint(70, 130, 235, 0));
-        } else {
-          const teal = i % 2 === 1;
-          neb.addColorStop(0, teal ? redTint(75, 210, 210, a * 0.36) : redTint(240, 88, 132, a * 0.52));
-          neb.addColorStop(1, teal ? redTint(60, 165, 190, 0) : redTint(190, 60, 115, 0));
-        }
-        ctx.fillStyle = neb;
-        ctx.beginPath();
-        ctx.arc(ox, oy, pr, 0, Math.PI * 2);
-        ctx.fill();
+      for (let i = 0; i < 4; i++) {
+        const ox = (hash(i) - 0.5) * nr * 0.65, oy = (hash(i + 10) - 0.5) * nr * axisRatio * 0.65;
+        const pr = nr * (0.55 + hash(i + 20) * 0.45), teal = i % 2 === 1;
+        ctx.fillStyle = radGrad(ctx, ox, oy, pr * 0.08, ox, oy, pr, isRefl
+          ? [[0, redTint(110, 175, 255, a * 0.52)], [1, redTint(70, 130, 235, 0)]]
+          : [[0, teal ? redTint(75, 210, 210, a * 0.36) : redTint(240, 88, 132, a * 0.52)],
+             [1, teal ? redTint(60, 165, 190, 0) : redTint(190, 60, 115, 0)]]);
+        fillArc(ctx, ox, oy, pr);
       }
       if (t.includes("Cluster")) {
         ctx.fillStyle = redTint(220, 238, 255, a * 0.9);
-        for (let i = 0; i < 6; i++) {
-          ctx.fillRect((hash(i + 50) - 0.5) * nr * 0.6, (hash(i + 60) - 0.5) * nr * 0.6, 1.4, 1.4);
-        }
+        for (let i = 0; i < 6; i++) ctx.fillRect((hash(i + 50) - 0.5) * nr * 0.6, (hash(i + 60) - 0.5) * nr * 0.6, 1.4, 1.4);
       }
     }
     ctx.restore();
@@ -1031,71 +982,130 @@ export class SkyRenderer {
   _drawMoonDisc(ctx, x, y, moon, scale, nv, cloudNorm = 0) {
     if (cloudNorm > 0.85) return;
     const r = Math.max(9, Math.min(26, ((moon.angDiamArcsec / 3600) * 0.5 * DEG) * scale * 1.4));
-    const vis = Math.max(0.18, 1 - cloudNorm * 0.78);
-    ctx.save();
-    ctx.globalAlpha = vis;
-    // Soft glow
-    const glow = ctx.createRadialGradient(x, y, r * 0.5, x, y, r * 3.2);
-    glow.addColorStop(0, nv ? "rgba(255,100,80,0.35)" : "rgba(235,240,255,0.35)");
-    glow.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = glow;
-    ctx.beginPath();
-    ctx.arc(x, y, r * 3.2, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Dark side base
+    ctx.save(); ctx.globalAlpha = Math.max(0.18, 1 - cloudNorm * 0.78);
+    ctx.fillStyle = radGrad(ctx, x, y, r * 0.5, x, y, r * 3.2, [[0, nv ? "rgba(255,100,80,0.35)" : "rgba(235,240,255,0.35)"], [1, "rgba(0,0,0,0)"]]);
+    fillArc(ctx, x, y, r * 3.2);
     ctx.fillStyle = nv ? "#331010" : "#222836";
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Lit portion using elongation phase
-    const illum = moon.illumination;
-    const waxing = moon.elongLon <= 180;
+    fillArc(ctx, x, y, r);
+    const illum = moon.illumination, waxing = moon.elongLon <= 180;
     ctx.fillStyle = nv ? "#ff8877" : "#f4f6fa";
     ctx.beginPath();
     ctx.arc(x, y, r, -Math.PI / 2, Math.PI / 2, !waxing);
-    const termX = Math.abs(2 * illum - 1) * r;
-    const crescent = illum < 0.5;
-    ctx.ellipse(x, y, termX, r, 0, Math.PI / 2, -Math.PI / 2, crescent ? !waxing : waxing);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.font = "600 11px system-ui, sans-serif";
-    ctx.fillStyle = nv ? "#ff9988" : "#f1f5f9";
-    ctx.textAlign = "left";
+    ctx.ellipse(x, y, Math.abs(2 * illum - 1) * r, r, 0, Math.PI / 2, -Math.PI / 2, illum < 0.5 ? !waxing : waxing);
+    ctx.closePath(); ctx.fill();
+    ctx.font = "600 11px system-ui, sans-serif"; ctx.fillStyle = nv ? "#ff9988" : "#f1f5f9"; ctx.textAlign = "left";
     ctx.fillText(`Moon (${Math.round(illum * 100)}%)`, x + r + 6, y + 4);
     ctx.restore();
   }
 
   _drawSunDisc(ctx, x, y, scale, nv, cloudNorm = 0) {
-    const overcast = cloudNorm > 0.85;
-    const r = Math.max(12, Math.min(30, (0.27 * DEG) * scale * 1.4));
-    const vis = overcast ? 0.28 : Math.max(0.32, 1 - cloudNorm * 0.65);
-    ctx.save();
-    ctx.globalAlpha = vis;
+    const overcast = cloudNorm > 0.85, r = Math.max(12, Math.min(30, 0.27 * DEG * scale * 1.4));
+    ctx.save(); ctx.globalAlpha = overcast ? 0.28 : Math.max(0.32, 1 - cloudNorm * 0.65);
     const glowR = r * (overcast ? 5.2 : 4.5);
-    const glow = ctx.createRadialGradient(x, y, r * (overcast ? 0.2 : 0.6), x, y, glowR);
-    glow.addColorStop(0, nv ? "rgba(255,100,70,0.95)" : "rgba(255,245,190,0.95)");
-    glow.addColorStop(0.35, nv ? "rgba(255,70,50,0.45)" : "rgba(255,210,110,0.42)");
-    glow.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = glow;
-    ctx.beginPath();
-    ctx.arc(x, y, glowR, 0, Math.PI * 2);
-    ctx.fill();
-
-    if (!overcast) {
-      ctx.fillStyle = nv ? "#ff7755" : "#fff7d6";
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    ctx.font = "600 11px system-ui, sans-serif";
-    ctx.fillStyle = nv ? "#ff8866" : "#fde68a";
-    ctx.textAlign = "left";
+    ctx.fillStyle = radGrad(ctx, x, y, r * (overcast ? 0.2 : 0.6), x, y, glowR, [
+      [0, nv ? "rgba(255,100,70,0.95)" : "rgba(255,245,190,0.95)"],
+      [0.35, nv ? "rgba(255,70,50,0.45)" : "rgba(255,210,110,0.42)"],
+      [1, "rgba(0,0,0,0)"]
+    ]);
+    fillArc(ctx, x, y, glowR);
+    if (!overcast) { ctx.fillStyle = nv ? "#ff7755" : "#fff7d6"; fillArc(ctx, x, y, r); }
+    ctx.font = "600 11px system-ui, sans-serif"; ctx.fillStyle = nv ? "#ff8866" : "#fde68a"; ctx.textAlign = "left";
     ctx.fillText(overcast ? "Sun (overcast)" : "Sun", x + r + 6, y + 4);
     ctx.restore();
+  }
+
+  _drawPlanet(ctx, p, pt, scale, lim, daylightNorm, cloudNorm, isLongExp, nv, jd, sunPt, redTint) {
+    const n = parseInt((p.color || "#ffffff").slice(1), 16), pr = (n >> 16) & 255, pg = (n >> 8) & 255, pb = n & 255;
+    const col = (a = 1) => redTint(pr, pg, pb, a);
+    const vis = Math.max(0.16, Math.min(1, 0.28 + Math.max(0, (lim?.nelm ?? 6.2) + 0.4 - p.mag) * 0.16)) *
+      Math.max(0.15, 1 - cloudNorm * 0.82) * Math.max(0.28, 1 - daylightNorm * 0.65);
+
+    const trueR = ((p.angDiamArcsec || 4) / 3600) * 0.5 * DEG * scale;
+    const eqB = isLongExp ? 1 : this.state.equipmentMode === "amateur" ? 0.65 : 0;
+    const zmB = Math.max(0, Math.min(1, (30 - this.state.camera.fov) / 22));
+    const resolve = Math.max(0, Math.min(1, eqB * 0.55 + zmB * 0.85));
+    const pointR = Math.max(2.2, Math.min(8.5, 4.4 - p.mag * 0.42));
+    const discR = Math.max(2.8, Math.min(22, Math.max(trueR * 12, (2.2 + (p.angDiamArcsec || 5) * 0.12) * (0.4 + resolve * 1.15))));
+
+    ctx.save();
+    const haloR = (resolve < 0.25 ? pointR * 3.1 : discR * 2.4) * (1 - daylightNorm * 0.35);
+    ctx.fillStyle = radGrad(ctx, pt.x, pt.y, 0.5, pt.x, pt.y, haloR, [[0, col(0.65 * vis)], [0.38, col(0.22 * vis)], [1, col(0)]]);
+    fillArc(ctx, pt.x, pt.y, haloR);
+
+    if (isLongExp && p.mag < 1.2) {
+      const spLen = haloR * 1.45;
+      ctx.strokeStyle = col(0.42 * vis); ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(pt.x - spLen, pt.y); ctx.lineTo(pt.x + spLen, pt.y);
+      ctx.moveTo(pt.x, pt.y - spLen); ctx.lineTo(pt.x, pt.y + spLen); ctx.stroke();
+    }
+
+    if (resolve < 0.25) {
+      ctx.fillStyle = radGrad(ctx, pt.x, pt.y, 0, pt.x, pt.y, pointR, [[0, redTint(255, 250, 240, vis)], [0.55, col(vis * 0.92)], [1, col(0)]]);
+      fillArc(ctx, pt.x, pt.y, pointR);
+    } else {
+      const sunAng = sunPt ? Math.atan2(sunPt.y - pt.y, sunPt.x - pt.x) : -0.5;
+      const drawRings = (front) => {
+        if (p.name !== "Saturn" || resolve < 0.35) return;
+        const a0 = front ? 0 : Math.PI, a1 = front ? Math.PI : TAU;
+        ctx.save(); ctx.globalAlpha = vis * resolve;
+        ctx.strokeStyle = nv ? "rgba(255,115,95,0.75)" : "rgba(232,208,148,0.82)"; ctx.lineWidth = Math.max(1.1, discR * 0.28);
+        ctx.beginPath(); ctx.ellipse(pt.x, pt.y, discR * 2.25, discR * 0.62, -0.35, a0, a1); ctx.stroke();
+        ctx.strokeStyle = nv ? "rgba(90,20,20,0.45)" : "rgba(18,20,30,0.45)"; ctx.lineWidth = Math.max(0.6, discR * 0.06);
+        ctx.beginPath(); ctx.ellipse(pt.x, pt.y, discR * 1.92, discR * 0.52, -0.35, a0, a1); ctx.stroke();
+        ctx.restore();
+      };
+      drawRings(false);
+      ctx.save(); ctx.beginPath(); ctx.arc(pt.x, pt.y, discR, 0, TAU); ctx.clip();
+      ctx.fillStyle = radGrad(ctx, pt.x + Math.cos(sunAng) * discR * 0.28, pt.y + Math.sin(sunAng) * discR * 0.28, discR * 0.08, pt.x, pt.y, discR, [
+        [0, col(vis)], [0.75, col(vis * 0.82)], [1, redTint(Math.round(pr * 0.45), Math.round(pg * 0.45), Math.round(pb * 0.45), vis * 0.9)]
+      ]);
+      ctx.fillRect(pt.x - discR, pt.y - discR, discR * 2, discR * 2);
+
+      if (p.name === "Jupiter" && resolve >= 0.4) {
+        ctx.fillStyle = redTint(175, 118, 82, vis * 0.48 * resolve);
+        for (const off of [-0.32, 0.14, 0.48]) ctx.fillRect(pt.x - discR, pt.y + discR * off - discR * 0.08, discR * 2, discR * 0.14);
+      } else if (p.name === "Mars" && resolve >= 0.55) {
+        ctx.fillStyle = redTint(245, 248, 255, vis * 0.65 * resolve);
+        ctx.beginPath(); ctx.ellipse(pt.x, pt.y - discR * 0.78, discR * 0.3, discR * 0.14, 0, 0, TAU); ctx.fill();
+      }
+      if (Number.isFinite(p.phaseDeg) && p.phaseDeg > 18) {
+        const illum = Math.max(0.04, Math.min(0.98, (1 + Math.cos(p.phaseDeg * DEG)) * 0.5));
+        ctx.save(); ctx.translate(pt.x, pt.y); ctx.rotate(sunAng);
+        ctx.fillStyle = `rgba(6,10,20,${(0.86 * vis * resolve).toFixed(2)})`;
+        ctx.beginPath(); ctx.arc(0, 0, discR + 1, Math.PI * 0.5, -Math.PI * 0.5, false);
+        ctx.ellipse(0, 0, Math.abs(2 * illum - 1) * discR, discR + 1, 0, -Math.PI * 0.5, Math.PI * 0.5, illum < 0.5);
+        ctx.closePath(); ctx.fill(); ctx.restore();
+      }
+      ctx.restore();
+      drawRings(true);
+
+      if (p.name === "Jupiter" && resolve >= 0.45) {
+        const days = (jd || 2461000) - 2451545.0;
+        ctx.fillStyle = redTint(245, 240, 215, vis * 0.78 * resolve);
+        for (const [rj, per, ph0] of [[5.9, 1.769, 0.4], [9.4, 3.551, 1.9], [15.0, 7.155, 3.6], [26.3, 16.689, 5.1]]) {
+          const xOff = Math.sin((days / per) * TAU + ph0) * discR * (rj / 6.5);
+          fillArc(ctx, pt.x + Math.cos(-0.22) * xOff, pt.y + Math.sin(-0.22) * xOff, 1.15);
+        }
+      }
+    }
+    const lblOff = Math.max(pointR, resolve >= 0.25 ? discR : pointR) + 5;
+    ctx.fillStyle = redTint(255, 232, 175, Math.max(0.28, vis * 0.94));
+    ctx.fillText(p.name, pt.x + lblOff, pt.y + 4);
+    ctx.restore();
+  }
+
+  _strokeCurve(ctx, start, end, step, ptFn, maxJumpRatio = 0.4) {
+    ctx.beginPath();
+    let prev = null;
+    for (let v = start; v <= end + 1e-6; v += step) {
+      const pt = ptFn(v);
+      if (!pt || (prev && Math.hypot(pt.x - prev.x, pt.y - prev.y) > this.width * maxJumpRatio)) {
+        prev = pt; if (pt) ctx.moveTo(pt.x, pt.y); continue;
+      }
+      if (!prev) ctx.moveTo(pt.x, pt.y); else ctx.lineTo(pt.x, pt.y);
+      prev = pt;
+    }
+    ctx.stroke();
   }
 
   _drawHorizon(ctx, camBasis, scale, horizonOn, redTint) {
@@ -1103,36 +1113,10 @@ export class SkyRenderer {
     ctx.strokeStyle = horizonOn ? redTint(90, 165, 255, 0.55) : redTint(120, 160, 210, 0.25);
     ctx.lineWidth = horizonOn ? 1.5 : 1.0;
     if (!horizonOn) ctx.setLineDash([5, 6]);
-
-    ctx.beginPath();
-    let started = false;
-    let prev = null;
-    for (let az = 0; az <= 360; az += 3) {
-      const pt = this._projectAltAz(0, az, camBasis, scale);
-      if (!pt || (prev && Math.hypot(pt.x - prev.x, pt.y - prev.y) > this.width * 0.5)) {
-        started = false;
-        prev = pt;
-        continue;
-      }
-      if (!started) {
-        ctx.moveTo(pt.x, pt.y);
-        started = true;
-      } else {
-        ctx.lineTo(pt.x, pt.y);
-      }
-      prev = pt;
-    }
-    ctx.stroke();
+    this._strokeCurve(ctx, 0, 360, 3, (az) => this._projectAltAz(0, az, camBasis, scale), 0.5);
     ctx.setLineDash([]);
-
-    // Cardinal & Intercardinal compass labels
-    const cardinals = [
-      [0, "N"], [45, "NE"], [90, "E"], [135, "SE"],
-      [180, "S"], [225, "SW"], [270, "W"], [315, "NW"]
-    ];
-    ctx.font = "700 11px system-ui, sans-serif";
-    ctx.textAlign = "center";
-    for (const [az, label] of cardinals) {
+    ctx.font = "700 11px system-ui, sans-serif"; ctx.textAlign = "center";
+    for (const [az, label] of [[0, "N"], [45, "NE"], [90, "E"], [135, "SE"], [180, "S"], [225, "SW"], [270, "W"], [315, "NW"]]) {
       const pt = this._projectAltAz(1.8, az, camBasis, scale);
       if (!pt || pt.x < 12 || pt.x > this.width - 12 || pt.y < 12 || pt.y > this.height - 12) continue;
       ctx.fillStyle = label.length === 1 ? redTint(125, 211, 252, 0.9) : redTint(148, 163, 184, 0.72);
@@ -1142,103 +1126,26 @@ export class SkyRenderer {
   }
 
   _drawAltAzGrid(ctx, camBasis, scale, redTint) {
-    ctx.save();
-    ctx.strokeStyle = redTint(100, 190, 255, 0.16);
-    ctx.lineWidth = 0.8;
-    for (let alt = -60; alt <= 75; alt += 15) {
-      ctx.beginPath();
-      let prev = null;
-      for (let az = 0; az <= 360; az += 5) {
-        const pt = this._projectAltAz(alt, az, camBasis, scale);
-        if (!pt || (prev && Math.hypot(pt.x - prev.x, pt.y - prev.y) > this.width * 0.4)) {
-          prev = pt;
-          if (pt) ctx.moveTo(pt.x, pt.y);
-          continue;
-        }
-        if (!prev) ctx.moveTo(pt.x, pt.y);
-        else ctx.lineTo(pt.x, pt.y);
-        prev = pt;
-      }
-      ctx.stroke();
-    }
-    for (let az = 0; az < 360; az += 30) {
-      ctx.beginPath();
-      let prev = null;
-      for (let alt = -75; alt <= 90; alt += 5) {
-        const pt = this._projectAltAz(alt, az, camBasis, scale);
-        if (!pt || (prev && Math.hypot(pt.x - prev.x, pt.y - prev.y) > this.width * 0.4)) {
-          prev = pt;
-          if (pt) ctx.moveTo(pt.x, pt.y);
-          continue;
-        }
-        if (!prev) ctx.moveTo(pt.x, pt.y);
-        else ctx.lineTo(pt.x, pt.y);
-        prev = pt;
-      }
-      ctx.stroke();
-    }
+    ctx.save(); ctx.strokeStyle = redTint(100, 190, 255, 0.16); ctx.lineWidth = 0.8;
+    for (let alt = -60; alt <= 75; alt += 15) this._strokeCurve(ctx, 0, 360, 5, (az) => this._projectAltAz(alt, az, camBasis, scale));
+    for (let az = 0; az < 360; az += 30) this._strokeCurve(ctx, -75, 90, 5, (alt) => this._projectAltAz(alt, az, camBasis, scale));
     ctx.restore();
   }
 
   _drawEqGrid(ctx, eqToEnu, camBasis, scale, redTint) {
-    ctx.save();
-    ctx.strokeStyle = redTint(180, 140, 255, 0.14);
-    ctx.lineWidth = 0.8;
-    for (let dec = -60; dec <= 60; dec += 30) {
-      ctx.beginPath();
-      let prev = null;
-      for (let ra = 0; ra <= 24; ra += 0.4) {
-        const pt = this._projectVecEnu(this._eqToEnuVec(ra, dec, eqToEnu), camBasis, scale);
-        if (!pt || (prev && Math.hypot(pt.x - prev.x, pt.y - prev.y) > this.width * 0.4)) {
-          prev = pt;
-          if (pt) ctx.moveTo(pt.x, pt.y);
-          continue;
-        }
-        if (!prev) ctx.moveTo(pt.x, pt.y);
-        else ctx.lineTo(pt.x, pt.y);
-        prev = pt;
-      }
-      ctx.stroke();
-    }
-    for (let ra = 0; ra < 24; ra += 2) {
-      ctx.beginPath();
-      let prev = null;
-      for (let dec = -80; dec <= 80; dec += 5) {
-        const pt = this._projectVecEnu(this._eqToEnuVec(ra, dec, eqToEnu), camBasis, scale);
-        if (!pt || (prev && Math.hypot(pt.x - prev.x, pt.y - prev.y) > this.width * 0.4)) {
-          prev = pt;
-          if (pt) ctx.moveTo(pt.x, pt.y);
-          continue;
-        }
-        if (!prev) ctx.moveTo(pt.x, pt.y);
-        else ctx.lineTo(pt.x, pt.y);
-        prev = pt;
-      }
-      ctx.stroke();
-    }
+    ctx.save(); ctx.strokeStyle = redTint(180, 140, 255, 0.14); ctx.lineWidth = 0.8;
+    const pEq = (ra, dec) => this._projectVecEnu(this._eqToEnuVec(ra, dec, eqToEnu), camBasis, scale);
+    for (let dec = -60; dec <= 60; dec += 30) this._strokeCurve(ctx, 0, 24, 0.4, (ra) => pEq(ra, dec));
+    for (let ra = 0; ra < 24; ra += 2) this._strokeCurve(ctx, -80, 80, 5, (dec) => pEq(ra, dec));
     ctx.restore();
   }
 
   _drawGreatCircle(ctx, eqToEnu, camBasis, scale, fn, strokeStyle, dash) {
-    ctx.save();
-    ctx.strokeStyle = strokeStyle;
-    ctx.lineWidth = 1.1;
-    ctx.setLineDash(dash);
-    ctx.beginPath();
-    let prev = null;
-    for (let i = 0; i <= 90; i++) {
+    ctx.save(); ctx.strokeStyle = strokeStyle; ctx.lineWidth = 1.1; ctx.setLineDash(dash);
+    this._strokeCurve(ctx, 0, 90, 1, (i) => {
       const { ra, dec } = fn(i / 90);
-      const pt = this._projectVecEnu(this._eqToEnuVec(ra, dec, eqToEnu), camBasis, scale);
-      if (!pt || (prev && Math.hypot(pt.x - prev.x, pt.y - prev.y) > this.width * 0.4)) {
-        prev = pt;
-        if (pt) ctx.moveTo(pt.x, pt.y);
-        continue;
-      }
-      if (!prev) ctx.moveTo(pt.x, pt.y);
-      else ctx.lineTo(pt.x, pt.y);
-      prev = pt;
-    }
-    ctx.stroke();
+      return this._projectVecEnu(this._eqToEnuVec(ra, dec, eqToEnu), camBasis, scale);
+    });
     ctx.restore();
   }
 
@@ -1282,7 +1189,7 @@ export class SkyRenderer {
     ctx.restore();
   }
 
-  _drawMapEvents(ctx, snapshot, eqToEnu, camBasis, scale, daylightNorm, bortleNorm, cloudNorm, nowMs, redTint) {
+  _drawMapEvents(ctx, snapshot, eqToEnu, camBasis, scale, lim, daylightNorm, bortleNorm, cloudNorm, nowMs, redTint) {
     const events = snapshot.mapEvents || [];
     const animate = Boolean(this.state.toggles.eventAnimations);
     const selectedId = this.state.selectedObject?.kind === "event" ? this.state.selectedObject.id : null;
@@ -1303,136 +1210,77 @@ export class SkyRenderer {
       if (ev.eventType === "meteor_shower") {
         const fade = Math.max(0.25, (1 - daylightNorm * 0.8) * (1 - cloudNorm * 0.8) * (1 - bortleNorm * 0.35));
         const pulse = animate ? 0.85 + 0.15 * Math.sin(nowMs * 0.004) : 1;
-        ctx.strokeStyle = redTint(250, 204, 21, 0.85 * fade * pulse);
-        ctx.lineWidth = 1.4;
-        // Radiant starburst
+        ctx.strokeStyle = redTint(250, 204, 21, 0.85 * fade * pulse); ctx.lineWidth = 1.4;
         for (let a = 0; a < 8; a++) {
-          const ang = (a * Math.PI) / 4;
-          const r1 = 4;
-          const r2 = a % 2 === 0 ? 11 : 7;
-          ctx.beginPath();
-          ctx.moveTo(pt.x + Math.cos(ang) * r1, pt.y + Math.sin(ang) * r1);
-          ctx.lineTo(pt.x + Math.cos(ang) * r2, pt.y + Math.sin(ang) * r2);
-          ctx.stroke();
+          const ang = (a * Math.PI) / 4, r2 = a % 2 === 0 ? 11 : 7;
+          ctx.beginPath(); ctx.moveTo(pt.x + Math.cos(ang) * 4, pt.y + Math.sin(ang) * 4); ctx.lineTo(pt.x + Math.cos(ang) * r2, pt.y + Math.sin(ang) * r2); ctx.stroke();
         }
-        ctx.font = "600 10px system-ui, sans-serif";
-        ctx.fillStyle = redTint(253, 224, 71, 0.92 * fade);
-        ctx.textAlign = "left";
+        ctx.font = "600 10px system-ui, sans-serif"; ctx.fillStyle = redTint(253, 224, 71, 0.92 * fade); ctx.textAlign = "left";
         ctx.fillText(`☄ ${ev.shortName || ev.name} (ZHR ${ev.zhr || "?"})`, pt.x + 14, pt.y + 3);
-
-        // Animated shooting streaks radiating outward from radiant
         if (animate && daylightNorm < 0.45 && cloudNorm <= 0.85) {
-          const streakCount = Math.max(4, Math.min(12, Math.round((ev.zhr || 30) / 10)));
-          const tSec = nowMs * 0.001;
+          const pProx = ev.peakProximity ?? 1, streakCount = Math.max(2, Math.min(12, Math.round(((ev.zhr || 30) / 10) * pProx))), tSec = nowMs * 0.001;
           for (let i = 0; i < streakCount; i++) {
-            const period = 2.6 + (i % 4) * 0.65;
-            const phase = ((tSec + i * 1.37) % period) / period;
+            const period = 2.6 + (i % 4) * 0.65, phase = ((tSec + i * 1.37) % period) / period;
             if (phase > 0.72) continue;
-            const normP = phase / 0.72;
-            const ang = ((i * 137.5 + Math.floor((tSec + i * 1.37) / period) * 53) * DEG);
-            const startR = 16 + normP * 110;
-            const tailR = Math.max(12, startR - (24 + normP * 26));
-            const alpha = Math.sin(normP * Math.PI) * 0.85 * fade;
-            ctx.strokeStyle = redTint(255, 245, 200, alpha);
-            ctx.lineWidth = 1.5;
-            ctx.beginPath();
-            ctx.moveTo(pt.x + Math.cos(ang) * tailR, pt.y + Math.sin(ang) * tailR);
-            ctx.lineTo(pt.x + Math.cos(ang) * startR, pt.y + Math.sin(ang) * startR);
-            ctx.stroke();
+            const normP = phase / 0.72, ang = (i * 137.5 + Math.floor((tSec + i * 1.37) / period) * 53) * DEG;
+            const startR = 16 + normP * 110, tailR = Math.max(12, startR - (24 + normP * 26));
+            ctx.strokeStyle = redTint(255, 245, 200, Math.sin(normP * Math.PI) * 0.85 * fade * (0.45 + 0.55 * pProx)); ctx.lineWidth = 1.5;
+            ctx.beginPath(); ctx.moveTo(pt.x + Math.cos(ang) * tailR, pt.y + Math.sin(ang) * tailR); ctx.lineTo(pt.x + Math.cos(ang) * startR, pt.y + Math.sin(ang) * startR); ctx.stroke();
           }
         }
       } else if (ev.eventType === "solar_eclipse") {
-        const sunR = Math.max(12, Math.min(30, 0.27 * DEG * scale * 1.4));
-        const hoursOff = ev.date ? (snapshot.date.getTime() - ev.date.getTime()) / 3600000 : 0;
-        const frac = Math.max(-1.5, Math.min(1.5, hoursOff / 2));
+        const sunR = Math.max(12, Math.min(30, 0.27 * DEG * scale * 1.4)), frac = Math.max(-1.5, Math.min(1.5, (ev.date ? (snapshot.date.getTime() - ev.date.getTime()) / 3600000 : 0) / 2));
         const dx = animate ? frac * sunR * 1.6 + Math.sin(nowMs * 0.0015) * sunR * 0.15 : frac * sunR * 1.6;
-        if (animate) {
-          ctx.strokeStyle = redTint(251, 146, 60, 0.45 + 0.25 * Math.sin(nowMs * 0.004));
-          ctx.lineWidth = 2.2;
-          ctx.beginPath();
-          ctx.arc(pt.x, pt.y, sunR * 1.45, 0, Math.PI * 2);
-          ctx.stroke();
-        }
-        ctx.fillStyle = redTint(10, 12, 22, 0.92);
-        ctx.beginPath();
-        ctx.arc(pt.x + dx, pt.y, sunR * 0.96, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.font = "600 10px system-ui, sans-serif";
-        ctx.fillStyle = redTint(253, 186, 116, 0.95);
-        ctx.textAlign = "left";
+        if (animate) { ctx.strokeStyle = redTint(251, 146, 60, 0.45 + 0.25 * Math.sin(nowMs * 0.004)); ctx.lineWidth = 2.2; strokeArc(ctx, pt.x, pt.y, sunR * 1.45); }
+        ctx.fillStyle = redTint(10, 12, 22, 0.92); fillArc(ctx, pt.x + dx, pt.y, sunR * 0.96);
+        ctx.font = "600 10px system-ui, sans-serif"; ctx.fillStyle = redTint(253, 186, 116, 0.95); ctx.textAlign = "left";
         ctx.fillText(`🌑 ${ev.name}`, pt.x + sunR + 10, pt.y - 10);
       } else if (ev.eventType === "moon_phase") {
         const pulseR = animate ? 19 + Math.sin(nowMs * 0.004) * 3 : 19;
-        ctx.strokeStyle = redTint(147, 197, 253, 0.72);
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, pulseR, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.font = "600 10px system-ui, sans-serif";
-        ctx.fillStyle = redTint(191, 219, 254, 0.92);
-        ctx.textAlign = "left";
+        ctx.strokeStyle = redTint(147, 197, 253, 0.72); ctx.lineWidth = 1.4; strokeArc(ctx, pt.x, pt.y, pulseR);
+        ctx.font = "600 10px system-ui, sans-serif"; ctx.fillStyle = redTint(191, 219, 254, 0.92); ctx.textAlign = "left";
         ctx.fillText(ev.name, pt.x + pulseR + 4, pt.y - 8);
       } else if (ev.eventType === "comet") {
-        const isLE = this.state.equipmentMode === "long_exposure";
-        const tailPa = Number.isFinite(pos.tailPaDeg) ? pos.tailPaDeg : 45;
-        const tailAng = this._skyPaToScreenRad(pos.ra, pos.dec, tailPa, eqToEnu, camBasis, scale, pt);
-        const fade = Math.max(0.25, (1 - daylightNorm * 0.85) * (1 - cloudNorm * 0.85) * (1 - bortleNorm * 0.25));
-        const shimmer = animate ? 0.88 + 0.12 * Math.sin(nowMs * 0.004 + pos.ra) : 1;
-        const tailLen = (isLE ? 56 : 34) * shimmer;
+        const isLE = this.state.equipmentMode === "long_exposure", eqScale = isLE ? 1.7 : this.state.equipmentMode === "amateur" ? 1 : 0.55;
+        const cMag = Number.isFinite(ev.mag) ? ev.mag : pos.mag ?? 10;
+        const contrast = Math.max(0.28, Math.min(1.2, 0.35 + ((lim?.nelm ?? 8) + 0.4 - cMag) * 0.18));
+        const tailAng = this._skyPaToScreenRad(pos.ra, pos.dec, Number.isFinite(pos.tailPaDeg) ? pos.tailPaDeg : 45, eqToEnu, camBasis, scale, pt);
+        const fade = Math.max(0.24, (1 - daylightNorm * 0.85) * (1 - cloudNorm * 0.85) * (1 - bortleNorm * 0.25)) * contrast;
+        const tailLen = Math.max(18, 36 * eqScale * (animate ? 0.88 + 0.12 * Math.sin(nowMs * 0.004 + pos.ra) : 1));
+        const markR = animate ? 13 + Math.sin(nowMs * 0.004) * 1.6 : 13;
 
-        // Ion & Dust Tails oriented away from Sun
-        ctx.save();
-        ctx.translate(pt.x, pt.y);
-        ctx.rotate(tailAng);
+        ctx.save(); ctx.strokeStyle = redTint(94, 234, 212, Math.min(0.95, 0.55 + fade * 0.35)); ctx.lineWidth = 1.25; ctx.setLineDash([4, 3]);
+        strokeArc(ctx, pt.x, pt.y, markR); ctx.setLineDash([]); ctx.restore();
+
+        ctx.save(); ctx.translate(pt.x, pt.y); ctx.rotate(tailAng);
         const ion = ctx.createLinearGradient(0, 0, tailLen, 0);
-        ion.addColorStop(0, redTint(110, 235, 255, 0.72 * fade * (isLE ? 1.2 : 1)));
-        ion.addColorStop(1, redTint(90, 180, 255, 0));
-        ctx.fillStyle = ion;
-        ctx.beginPath();
-        ctx.moveTo(0, -2.5);
-        ctx.lineTo(tailLen, -5.5);
-        ctx.lineTo(tailLen, 3.5);
-        ctx.lineTo(0, 2.5);
-        ctx.closePath();
-        ctx.fill();
-
+        ion.addColorStop(0, redTint(110, 235, 255, Math.min(0.85, 0.65 * fade))); ion.addColorStop(1, redTint(90, 180, 255, 0));
+        ctx.fillStyle = ion; ctx.beginPath(); ctx.moveTo(0, -2.5 * eqScale); ctx.lineTo(tailLen, -5.2 * eqScale); ctx.lineTo(tailLen, 3.2 * eqScale); ctx.lineTo(0, 2.5 * eqScale); ctx.closePath(); ctx.fill();
         const dust = ctx.createLinearGradient(0, 0, tailLen * 0.78, tailLen * 0.16);
-        dust.addColorStop(0, redTint(255, 228, 175, 0.45 * fade * (isLE ? 1.25 : 1)));
-        dust.addColorStop(1, redTint(255, 210, 140, 0));
-        ctx.fillStyle = dust;
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.quadraticCurveTo(tailLen * 0.45, tailLen * 0.05, tailLen * 0.78, tailLen * 0.22);
-        ctx.lineTo(tailLen * 0.68, tailLen * 0.04);
-        ctx.closePath();
-        ctx.fill();
+        dust.addColorStop(0, redTint(255, 228, 175, Math.min(0.7, 0.42 * fade))); dust.addColorStop(1, redTint(255, 210, 140, 0));
+        ctx.fillStyle = dust; ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(tailLen * 0.45, tailLen * 0.05, tailLen * 0.78, tailLen * 0.22); ctx.lineTo(tailLen * 0.68, tailLen * 0.04); ctx.closePath(); ctx.fill();
+        if (animate && daylightNorm < 0.45 && cloudNorm <= 0.85) {
+          for (let i = 0; i < 6; i++) {
+            const pPhase = (nowMs * 0.00055 + i * 0.17) % 1;
+            ctx.fillStyle = redTint(180, 250, 255, Math.sin(pPhase * Math.PI) * 0.75 * fade);
+            ctx.fillRect(pPhase * tailLen * 0.92, Math.sin(i * 2.1 + pPhase * 4) * (2.5 * pPhase * eqScale), 1.6, 1.6);
+          }
+        }
         ctx.restore();
 
-        // Coma & pseudo-nucleus
-        const comaR = isLE ? 13 : 8;
-        const coma = ctx.createRadialGradient(pt.x, pt.y, 1, pt.x, pt.y, comaR);
-        coma.addColorStop(0, redTint(235, 255, 250, 0.95 * fade));
-        coma.addColorStop(0.45, redTint(95, 240, 200, 0.52 * fade));
-        coma.addColorStop(1, redTint(70, 210, 190, 0));
-        ctx.fillStyle = coma;
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, comaR, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.font = "600 10px system-ui, sans-serif";
-        ctx.fillStyle = redTint(165, 243, 252, 0.94 * fade);
-        ctx.textAlign = "left";
-        ctx.fillText(`☄ ${ev.designation || ev.name}`, pt.x + 12, pt.y - 6);
+        const comaR = Math.max(5, 7.5 * eqScale);
+        ctx.fillStyle = radGrad(ctx, pt.x, pt.y, 1, pt.x, pt.y, comaR, [
+          [0, redTint(235, 255, 250, Math.min(1, 0.95 * fade))],
+          [0.45, redTint(95, 240, 200, Math.min(0.75, 0.52 * fade))],
+          [1, redTint(70, 210, 190, 0)]
+        ]);
+        fillArc(ctx, pt.x, pt.y, comaR);
+        ctx.font = "600 10px system-ui, sans-serif"; ctx.fillStyle = redTint(165, 243, 252, Math.max(0.45, Math.min(0.95, 0.75 * fade))); ctx.textAlign = "left";
+        ctx.fillText(`☄ ${ev.designation || ev.name}`, pt.x + markR + 4, pt.y - 6);
       } else {
         const pulseR = animate ? 15 + Math.sin(nowMs * 0.0035) * 2.5 : 15;
-        ctx.strokeStyle = redTint(250, 204, 21, 0.72);
-        ctx.lineWidth = 1.3;
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, pulseR, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.font = "600 10px system-ui, sans-serif";
-        ctx.fillStyle = redTint(253, 224, 71, 0.92);
-        ctx.textAlign = "left";
+        ctx.strokeStyle = redTint(250, 204, 21, 0.72); ctx.lineWidth = 1.3; strokeArc(ctx, pt.x, pt.y, pulseR);
+        ctx.font = "600 10px system-ui, sans-serif"; ctx.fillStyle = redTint(253, 224, 71, 0.92); ctx.textAlign = "left";
         ctx.fillText(ev.name, pt.x + pulseR + 4, pt.y - 6);
       }
     }

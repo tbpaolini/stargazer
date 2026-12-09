@@ -274,6 +274,8 @@ export function buildUnifiedEvents(
       shortName: sh.name,
       date: sh.date,
       dateIso: iso,
+      activeBeforeHours: (sh.activeBeforeDays || 4) * 24,
+      activeAfterHours: (sh.activeAfterDays || 4) * 24,
       windowHours: 96,
       ra: sh.radiantRa,
       dec: sh.radiantDec,
@@ -373,11 +375,21 @@ export function evaluateEventVisibility(
   { lat = 0, lon = 0, lim = { nelm: 6.2, daylightFactor: 0 }, horizonOn = true, weatherOn = false, cloudCoverPct = 0 } = {}
 ) {
   const pos = resolveEventPosition(ev, atDate);
-  const deltaHours = ev.date ? Math.abs(atDate.getTime() - ev.date.getTime()) / 3600000 : 0;
-  const activeNow =
-    ev.eventType === "comet" ||
-    ev.eventType === "planet_highlight" ||
-    (ev.date != null && deltaHours <= (ev.windowHours ?? 24));
+  const diffHours = ev.date ? (atDate.getTime() - ev.date.getTime()) / 3600000 : 0;
+
+  let activeNow = false;
+  let peakProximity = 1;
+  if (ev.eventType === "comet" || ev.eventType === "planet_highlight") {
+    activeNow = Boolean(pos);
+  } else if (ev.date != null && (ev.activeBeforeHours != null || ev.activeAfterHours != null)) {
+    const bH = ev.activeBeforeHours ?? 96;
+    const aH = ev.activeAfterHours ?? 96;
+    activeNow = diffHours >= -bH && diffHours <= aH;
+    const span = Math.max(24, diffHours < 0 ? bH : aH);
+    peakProximity = activeNow ? Math.max(0.25, 1 - Math.abs(diffHours) / span) : 0;
+  } else {
+    activeNow = ev.date != null && Math.abs(diffHours) <= (ev.windowHours ?? 24);
+  }
 
   let alt = null;
   let az = null;
@@ -387,38 +399,54 @@ export function evaluateEventVisibility(
     alt = h.alt;
     az = h.az;
     compass = h.compass;
+  } else if (ev.eventType === "comet") {
+    return { visible: false, activeNow: false, peakProximity: 0, reason: "No Orbital Coords", alt: null, az: null, compass: "", pos: null };
+  }
+
+  if (!activeNow) {
+    return {
+      visible: false,
+      activeNow: false,
+      peakProximity: 0,
+      reason: diffHours < 0 ? "Upcoming" : "Past",
+      alt,
+      az,
+      compass,
+      pos
+    };
   }
 
   if (ev.eventType !== "solar_eclipse" && weatherOn && cloudCoverPct > 85) {
-    return { visible: false, activeNow, reason: "Overcast", alt, az, compass, pos };
+    return { visible: false, activeNow, peakProximity, reason: "Overcast", alt, az, compass, pos };
   }
 
   if (pos && horizonOn && alt <= 0) {
-    return { visible: false, activeNow, reason: "Below Horizon", alt, az, compass, pos };
+    return { visible: false, activeNow, peakProximity, reason: "Below Horizon", alt, az, compass, pos };
   }
 
   if (ev.eventType === "meteor_shower") {
     if ((lim?.daylightFactor ?? 0) >= 0.35) {
-      return { visible: false, activeNow, reason: "Daylight Glare", alt, az, compass, pos };
+      return { visible: false, activeNow, peakProximity, reason: "Daylight Glare", alt, az, compass, pos };
     }
-    return { visible: true, activeNow, reason: activeNow ? "Active Radiant" : "Radiant Up", alt, az, compass, pos };
+    return { visible: true, activeNow, peakProximity, reason: "Active Radiant", alt, az, compass, pos };
   }
 
   if (ev.eventType === "solar_eclipse" || ev.eventType === "season") {
-    return { visible: true, activeNow, reason: "Above Horizon", alt, az, compass, pos };
+    return { visible: true, activeNow, peakProximity, reason: "Above Horizon", alt, az, compass, pos };
   }
 
   if (ev.eventType === "moon_phase") {
-    return { visible: true, activeNow, reason: "Moon Above Horizon", alt, az, compass, pos };
+    return { visible: true, activeNow, peakProximity, reason: "Moon Above Horizon", alt, az, compass, pos };
   }
 
   if (ev.eventType === "planet_highlight" || ev.eventType === "comet") {
     const mag = pos?.mag ?? ev.mag;
-    const margin = ev.eventType === "planet_highlight" ? 0.4 : 0.3;
+    const margin = 0.4;
     if (Number.isFinite(mag) && mag > (lim?.nelm ?? 6.2) + margin) {
       return {
         visible: false,
         activeNow,
+        peakProximity,
         reason: (lim?.daylightFactor ?? 0) > 0.35 ? "Daylight Glare" : "Too Faint for Filter",
         alt,
         az,
@@ -426,10 +454,10 @@ export function evaluateEventVisibility(
         pos
       };
     }
-    return { visible: true, activeNow, reason: "Visible", alt, az, compass, pos };
+    return { visible: true, activeNow, peakProximity, reason: "Visible", alt, az, compass, pos };
   }
 
-  return { visible: true, activeNow, reason: "Available", alt, az, compass, pos };
+  return { visible: true, activeNow, peakProximity, reason: "Available", alt, az, compass, pos };
 }
 
 export function eventTypeLabel(eventType) {
