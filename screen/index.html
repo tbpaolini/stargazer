@@ -55,7 +55,7 @@
         <select id="tm-tz-select" class="input-dark input-compact">
           <option value="user">User Local</option>
           <option value="utc">UTC</option>
-          <option value="location">Location</option>
+          <option value="location">Active Location's Time</option>
           <option value="custom">Custom</option>
         </select>
         <span id="tm-tz-badge" class="muted-small"></span>
@@ -123,6 +123,24 @@
           <input id="tog-search-hidden" type="checkbox" />
           Show objects / events not currently visible
         </label>
+        <div id="events-time-filter" class="events-filter-box hidden">
+          <label class="toggle">
+            <input id="tog-events-use-current" type="checkbox" checked />
+            Use currently displayed time
+          </label>
+          <div class="coord-row">
+            <select id="events-filter-span" class="input-dark input-compact">
+              <option value="1d">1 day</option>
+              <option value="30d" selected>±30 days</option>
+              <option value="90d">±90 days</option>
+              <option value="365d">1 year</option>
+              <option value="custom">Custom range</option>
+            </select>
+            <input id="events-filter-date" type="date" class="input-dark input-compact" title="Anchor / From date" disabled />
+            <input id="events-filter-end" type="date" class="input-dark input-compact hidden" title="To date" />
+          </div>
+          <div id="events-range-summary" class="muted-small"></div>
+        </div>
         <div id="search-results" class="list-stack"></div>
         <div id="favorites-pagination" class="pagination-bar hidden"></div>
       </div>
@@ -165,12 +183,14 @@
             </div>
           </div>
           <div class="vis-legend">
-            <span><span class="vis-dot" style="background:#38bdf8;"></span><span id="vis-legend-lp-label">Visible (Current LP)</span></span>
-            <span><span class="vis-dot" style="background:#facc15;"></span>Visible Only Without LP (Dark Sky)</span>
+            <span><span class="vis-dot" style="background:#facc15;"></span><span id="vis-legend-lp-label">Visible (Current LP)</span></span>
+            <span><span class="vis-dot" style="background:#3b82f6;opacity:0.75;"></span>Visible Only Without LP (Dark Sky)</span>
+            <span><span class="vis-dot" style="background:#475569;"></span>Above Horizon, Not Visible (Daylight / Too Faint)</span>
           </div>
           <div id="vis-chart-export-row" class="btn-row mt-6 hidden">
             <button id="btn-vis-csv" class="mini-btn">⬇ Export CSV</button>
             <button id="btn-vis-json" class="mini-btn">⬇ Export JSON</button>
+            <button id="btn-vis-png" class="mini-btn">⬇ Export PNG</button>
           </div>
           <div id="vis-chart-footnote" class="muted-small mt-6">Centered on local midnight (12h–00h–12h). Models continuous daylight/twilight intensity, solar glare, and your active location's light settings; weather may affect actual visibility. Hover or tap the chart to inspect windows (right-click / long-tap to save image).</div>
         </details>
@@ -244,7 +264,7 @@
             <select id="tz-mode-select" class="input-dark">
               <option value="user">User Local (Default)</option>
               <option value="utc">UTC</option>
-              <option value="location">Active Location Time</option>
+              <option value="location">Active Location's Time</option>
               <option value="custom">Custom (UTC±HH:MM)</option>
             </select>
           </div>
@@ -304,6 +324,13 @@
           <div class="btn-row">
             <button id="btn-download-pack" class="mini-btn accent">Verify / Download Pack</button>
             <button id="btn-remove-pack" class="mini-btn hidden">Remove Pack</button>
+          </div>
+          <div id="pack-delete-confirm" class="confirm-bar hidden">
+            <div class="muted-small">Delete all cached offline star, DSO &amp; city packs?</div>
+            <div class="btn-row mt-6">
+              <button id="btn-confirm-remove-pack" class="mini-btn danger">Confirm Delete</button>
+              <button id="btn-cancel-remove-pack" class="mini-btn">Cancel</button>
+            </div>
           </div>
         </section>
       </div>

@@ -294,6 +294,7 @@ export function moonPosition(date = new Date()) {
     ra,
     dec,
     eclLon,
+    eclLat,
     distKm,
     distAU: distKm / 149597870.7,
     phaseAngle: phaseAngleDeg,
@@ -780,12 +781,12 @@ export function effectiveLimitingMag({
     nelm -= moonlightLoss;
   }
 
-  // Cloud attenuation when weather is active
+  // Cloud attenuation (convex power curve: moderate partly-cloudy loss, full overcast -6.5 mag)
   let cloudLoss = 0;
   let cloudFactor = 0;
   if (useWeather && Number.isFinite(cloudCoverPct) && cloudCoverPct > 0) {
     cloudFactor = Math.max(0, Math.min(1, cloudCoverPct / 100));
-    cloudLoss = cloudFactor * 6.5;
+    cloudLoss = Math.pow(cloudFactor, 1.6) * 6.5;
     nelm -= cloudLoss;
   }
 
@@ -814,6 +815,13 @@ const METEOR_SHOWERS = [
   { name: "Leonids", month: 11, day: 17, before: 11, after: 13, zhr: 15, ra: 10.13, dec: 22, speed: 71, parent: "55P/Tempel-Tuttle" },
   { name: "Geminids", month: 12, day: 14, before: 10, after: 3, zhr: 120, ra: 7.47, dec: 33, speed: 35, parent: "3200 Phaethon" },
   { name: "Ursids", month: 12, day: 22, before: 5, after: 4, zhr: 10, ra: 14.47, dec: 76, speed: 33, parent: "8P/Tuttle" }
+];
+
+export const PERIODIC_COMETS = [
+  { name: "1P/Halley", designation: "1P/Halley", orbit: { tpJd: 2446470.95, q: 0.58598, e: 0.96714, omegaDeg: 111.332, nodeDeg: 58.42, inclDeg: 162.263, H: 5.5, k: 4.0 } },
+  { name: "2P/Encke", designation: "2P/Encke", orbit: { tpJd: 2461445.0, q: 0.336, e: 0.8482, omegaDeg: 186.55, nodeDeg: 334.57, inclDeg: 11.78, H: 10.8, k: 4.0 } },
+  { name: "12P/Pons-Brooks", designation: "12P/Pons-Brooks", orbit: { tpJd: 2460421.6, q: 0.781, e: 0.9545, omegaDeg: 199.0, nodeDeg: 255.9, inclDeg: 74.19, H: 5.0, k: 4.0 } },
+  { name: "67P/Churyumov-Gerasimenko", designation: "67P/Churyumov-Gerasimenko", orbit: { tpJd: 2459521.0, q: 1.211, e: 0.6499, omegaDeg: 22.1, nodeDeg: 36.3, inclDeg: 3.87, H: 13.5, k: 4.0 } }
 ];
 
 function findMoonPhaseDate(startDate, targetDeg, maxDays = 32) {
@@ -846,12 +854,13 @@ function findMoonPhaseDate(startDate, targetDeg, maxDays = 32) {
   return null;
 }
 
-/** Upcoming lunar quarters, meteor showers, planetary highlights, and solstices/equinoxes. */
+/** Upcoming lunar quarters, eclipses, meteor showers, planetary highlights, and solstices/equinoxes. */
 export function upcomingEvents(startDate = new Date(), days = 30, latDeg = 0, lonDeg = 0) {
-  const clampedDays = Math.max(1, Math.min(180, days));
-  const endMs = startDate.getTime() + clampedDays * 86400000;
+  const clampedDays = Math.max(1, Math.min(732, days));
+  const startMs = startDate.getTime();
+  const endMs = startMs + clampedDays * 86400000;
 
-  // 1. Lunar quarters
+  // 1. All lunar quarters & deterministic eclipses across window
   const quarterDefs = [
     { name: "New Moon", deg: 0 },
     { name: "First Quarter", deg: 90 },
@@ -859,24 +868,50 @@ export function upcomingEvents(startDate = new Date(), days = 30, latDeg = 0, lo
     { name: "Last Quarter", deg: 270 }
   ];
   const moonPhases = [];
+  const eclipses = [];
   for (const q of quarterDefs) {
-    const dt = findMoonPhaseDate(startDate, q.deg, Math.min(35, clampedDays + 2));
-    if (dt && dt.getTime() <= endMs) {
+    let cursor = startDate;
+    while (cursor.getTime() < endMs) {
+      const remDays = Math.min(35, (endMs - cursor.getTime()) / 86400000 + 2);
+      const dt = findMoonPhaseDate(cursor, q.deg, remDays);
+      if (!dt || dt.getTime() > endMs) break;
       moonPhases.push({ kind: "moon_phase", name: q.name, date: dt });
+      if (q.deg === 0 || q.deg === 180) {
+        const m = moonPosition(dt);
+        const absLat = Math.abs(m.eclLat);
+        if (q.deg === 0 && absLat < 1.55) {
+          eclipses.push({
+            kind: "solar_eclipse",
+            name: absLat < 0.99 ? "Solar Eclipse (Total/Annular)" : "Partial Solar Eclipse",
+            date: dt,
+            eclLat: Number(m.eclLat.toFixed(2))
+          });
+        } else if (q.deg === 180 && absLat < 1.02) {
+          eclipses.push({
+            kind: "lunar_eclipse",
+            name: absLat < 0.45 ? "Total Lunar Eclipse" : "Partial Lunar Eclipse",
+            date: dt,
+            eclLat: Number(m.eclLat.toFixed(2))
+          });
+        }
+      }
+      cursor = new Date(dt.getTime() + 25 * 86400000);
     }
   }
   moonPhases.sort((a, b) => a.date.getTime() - b.date.getTime());
+  eclipses.sort((a, b) => a.date.getTime() - b.date.getTime());
 
   // 2. Meteor showers intersecting window (using real IMO active spans)
   const showers = [];
   const startYear = startDate.getUTCFullYear();
-  for (const yr of [startYear, startYear + 1]) {
+  const endYear = new Date(endMs).getUTCFullYear() + 1;
+  for (let yr = startYear; yr <= endYear; yr++) {
     for (const sh of METEOR_SHOWERS) {
       const peakDate = new Date(Date.UTC(yr, sh.month - 1, sh.day, 4, 0, 0));
       const ms = peakDate.getTime();
       const bDays = sh.before || 4;
       const aDays = sh.after || 4;
-      if (ms + aDays * 86400000 >= startDate.getTime() && ms - bDays * 86400000 <= endMs) {
+      if (ms + aDays * 86400000 >= startMs && ms - bDays * 86400000 <= endMs) {
         const radHoriz = equatorialToHorizontal(sh.ra, sh.dec, latDeg, lonDeg, peakDate);
         const moonAtPeak = moonPosition(peakDate);
         showers.push({
@@ -922,7 +957,7 @@ export function upcomingEvents(startDate = new Date(), days = 30, latDeg = 0, lo
   const seasons = [];
   let prevLon = sunPosition(startDate).eclLon;
   for (let d = 1; d <= clampedDays; d++) {
-    const dt = new Date(startDate.getTime() + d * 86400000);
+    const dt = new Date(startMs + d * 86400000);
     const lon = sunPosition(dt).eclLon;
     for (const s of seasonTargets) {
       const crossed =
@@ -936,7 +971,7 @@ export function upcomingEvents(startDate = new Date(), days = 30, latDeg = 0, lo
     prevLon = lon;
   }
 
-  return { moonPhases, showers, planets, seasons };
+  return { moonPhases, showers, planets, seasons, eclipses };
 }
 
 export function formatRa(raHours) {

@@ -9,7 +9,8 @@ import {
   moonPosition,
   planetPositions,
   cometPosition,
-  upcomingEvents
+  upcomingEvents,
+  PERIODIC_COMETS
 } from "./astro.js";
 import { normalizeSearchText, damerauLevenshtein } from "./search_utils.js";
 
@@ -164,38 +165,40 @@ function slugify(str) {
  */
 export function buildUnifiedEvents(
   refDate = new Date(),
-  { lat = 0, lon = 0, dynamicEvents = null, days = 180 } = {}
+  { lat = 0, lon = 0, dynamicEvents = null, days = 180, startDate = null } = {}
 ) {
-  const base = upcomingEvents(refDate, days, lat, lon);
+  const refMs = refDate.getTime();
+  const minMs = startDate instanceof Date && !Number.isNaN(startDate.getTime()) ? startDate.getTime() : refMs - 7 * 86400000;
+  const maxMs = startDate instanceof Date && !Number.isNaN(startDate.getTime()) ? minMs + days * 86400000 : refMs + days * 86400000;
+  const spanDays = Math.max(1, Math.min(732, Math.ceil((maxMs - minMs) / 86400000)));
+  const base = upcomingEvents(new Date(minMs), spanDays, lat, lon);
   const events = [];
-  const seenKeys = [];
+  const seenTimed = [];
+  const seenComets = new Set();
+
+  const isDupTimed = (type, tMs) =>
+    seenTimed.some((x) => x.eventType === type && Math.abs(x.timeMs - tMs) < (type.includes("eclipse") ? 24 : 18) * 3600000);
 
   const pushUniqueTimed = (ev) => {
     const t = ev.date ? ev.date.getTime() : null;
-    if (t != null && (ev.eventType === "moon_phase" || ev.eventType === "season")) {
-      const dup = seenKeys.find(
-        (x) => x.eventType === ev.eventType && Math.abs(x.timeMs - t) < 18 * 3600 * 1000
-      );
-      if (dup) return;
-      seenKeys.push({ eventType: ev.eventType, timeMs: t });
+    if (t != null && ["moon_phase", "season", "solar_eclipse", "lunar_eclipse"].includes(ev.eventType)) {
+      if (isDupTimed(ev.eventType, t)) return;
+      seenTimed.push({ eventType: ev.eventType, timeMs: t });
     }
     events.push(ev);
   };
 
-  // Prefer USNO eclipses, seasons, and moon phases first so timestamps win dedup
-  const refMs = refDate.getTime();
-  const minMs = refMs - 7 * 86400000;
-  const maxMs = refMs + days * 86400000;
-
+  // Prefer USNO eclipses, seasons, moon phases & COBS comets first so DB records win dedup
   if (dynamicEvents) {
     for (const ec of dynamicEvents.eclipses || []) {
       const dt = new Date(ec.dateIso);
       const ms = dt.getTime();
       if (Number.isNaN(ms) || ms < minMs || ms > maxMs) continue;
-      const pos = sunPosition(dt);
+      const isLunar = /lunar/i.test(ec.name || "");
+      const pos = isLunar ? moonPosition(dt) : sunPosition(dt);
       pushUniqueTimed({
         kind: "event",
-        eventType: "solar_eclipse",
+        eventType: isLunar ? "lunar_eclipse" : "solar_eclipse",
         id: `event:eclipse:${ec.dateIso.slice(0, 10)}`,
         name: ec.name,
         date: dt,
@@ -204,7 +207,7 @@ export function buildUnifiedEvents(
         ra: pos.ra,
         dec: pos.dec,
         hasPosition: true,
-        mag: -26.7,
+        mag: isLunar ? -12.0 : -26.7,
         summary: `${ec.name} on ${ec.dateIso.slice(0, 10)} UTC (USNO ephemeris).`,
         source: "U.S. Naval Observatory (aa.usno.navy.mil)"
       });
@@ -255,6 +258,8 @@ export function buildUnifiedEvents(
     }
 
     for (const cm of dynamicEvents.comets || []) {
+      seenComets.add(slugify(cm.designation || cm.name));
+      seenComets.add(slugify(cm.name));
       const pos = cm.orbit ? cometPosition(cm.orbit, refDate) : null;
       const ra = pos ? pos.ra : Number.isFinite(cm.ra) ? cm.ra : null;
       const dec = pos ? pos.dec : Number.isFinite(cm.dec) ? cm.dec : null;
@@ -286,6 +291,61 @@ export function buildUnifiedEvents(
         source: "COBS Comet Observation Database (cobs.si)"
       });
     }
+  }
+
+  for (const ec of base.eclipses || []) {
+    const pos = ec.kind === "lunar_eclipse" ? moonPosition(ec.date) : sunPosition(ec.date);
+    const iso = ec.date.toISOString();
+    pushUniqueTimed({
+      kind: "event",
+      eventType: ec.kind,
+      id: `event:eclipse:${ec.kind}:${iso.slice(0, 10)}`,
+      name: ec.name,
+      date: ec.date,
+      dateIso: iso,
+      windowHours: 6,
+      ra: pos.ra,
+      dec: pos.dec,
+      hasPosition: true,
+      mag: ec.kind === "lunar_eclipse" ? -12.0 : -26.7,
+      summary: `${ec.name} on ${iso.slice(0, 10)} UTC (computed from lunar node geometry).`,
+      source: "Built-in Meeus Eclipse Ephemeris"
+    });
+  }
+
+  for (const pc of PERIODIC_COMETS) {
+    const desigKey = slugify(pc.designation);
+    const shortDesig = desigKey.split("-")[0];
+    if (seenComets.has(desigKey) || [...seenComets].some((k) => k === shortDesig || k.startsWith(`${shortDesig}-`))) continue;
+    const pos = cometPosition(pc.orbit, refDate);
+    if (!pos || pos.mag > 16.5) continue;
+    const periodDays = 365.256898 * Math.pow(pc.orbit.q / (1 - pc.orbit.e), 1.5);
+    const cycles = Math.round((refMs / 86400000 + 2440587.5 - pc.orbit.tpJd) / periodDays);
+    const nearestPerihMs = ((pc.orbit.tpJd + cycles * periodDays) - 2440587.5) * 86400000;
+    const perihDate = new Date(nearestPerihMs);
+    events.push({
+      kind: "event",
+      eventType: "comet",
+      id: `event:comet:${desigKey}`,
+      name: `Comet ${pc.name}`,
+      designation: pc.designation,
+      alts: pc.name,
+      orbit: pc.orbit,
+      date: perihDate,
+      dateIso: perihDate.toISOString(),
+      windowHours: 720,
+      ra: pos.ra,
+      dec: pos.dec,
+      distAU: pos.distAU,
+      helioAU: pos.helioAU,
+      elongationDeg: pos.elongationDeg,
+      phaseDeg: pos.phaseDeg,
+      tailPaDeg: pos.tailPaDeg,
+      hasPosition: true,
+      mag: pos.mag,
+      summary: `Periodic comet (${pc.designation}) computed from orbital elements (~mag ${pos.mag}, nearest perihelion ${perihDate.toISOString().slice(0, 10)}).`,
+      source: "Built-in Periodic Comet Ephemeris"
+    });
   }
 
   for (const mp of base.moonPhases) {
@@ -389,7 +449,7 @@ export function resolveEventPosition(ev, atDate = new Date()) {
   if (ev.eventType === "meteor_shower" && Number.isFinite(ev.ra) && Number.isFinite(ev.dec)) {
     return { ra: ev.ra, dec: ev.dec };
   }
-  if (ev.eventType === "moon_phase") {
+  if (ev.eventType === "moon_phase" || ev.eventType === "lunar_eclipse") {
     const m = moonPosition(atDate);
     return { ra: m.ra, dec: m.dec };
   }
@@ -479,7 +539,7 @@ export function evaluateEventVisibility(
     return { visible: true, activeNow, peakProximity, reason: "Above Horizon", alt, az, compass, pos };
   }
 
-  if (ev.eventType === "moon_phase") {
+  if (ev.eventType === "moon_phase" || ev.eventType === "lunar_eclipse") {
     return { visible: true, activeNow, peakProximity, reason: "Moon Above Horizon", alt, az, compass, pos };
   }
 
@@ -508,6 +568,7 @@ export function eventTypeLabel(eventType) {
   switch (eventType) {
     case "meteor_shower": return "Meteor Shower";
     case "solar_eclipse": return "Solar Eclipse";
+    case "lunar_eclipse": return "Lunar Eclipse";
     case "moon_phase": return "Lunar Phase";
     case "planet_highlight": return "Planet Highlight";
     case "season": return "Season";

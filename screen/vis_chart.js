@@ -453,13 +453,13 @@ export function renderVisibilityChart(
       const code = str.charCodeAt(wk * chartData.slots + s) - 48;
       if (code <= 0) continue;
       if (code === 1) {
-        ctx.fillStyle = nightVision ? "rgba(120, 30, 30, 0.25)" : "rgba(30, 41, 59, 0.45)";
+        ctx.fillStyle = nightVision ? "rgba(120, 30, 30, 0.28)" : "rgba(71, 85, 105, 0.50)";
       } else if (code === 2) {
-        // Visible only WITHOUT light pollution
-        ctx.fillStyle = nightVision ? "rgba(255, 110, 60, 0.55)" : "rgba(250, 204, 21, 0.65)";
+        // Visible only WITHOUT light pollution (dimmer cool blue)
+        ctx.fillStyle = nightVision ? "rgba(180, 60, 45, 0.48)" : "rgba(59, 130, 246, 0.55)";
       } else {
-        // Visible WITH light pollution / active light settings
-        ctx.fillStyle = nightVision ? "rgba(255, 68, 51, 0.88)" : "rgba(56, 189, 248, 0.88)";
+        // Visible WITH light pollution / active light settings (bright gold)
+        ctx.fillStyle = nightVision ? "rgba(255, 85, 51, 0.90)" : "rgba(250, 204, 21, 0.90)";
       }
       ctx.fillRect(padL + wk * cellW, padT + s * cellH, Math.ceil(cellW), Math.ceil(cellH));
     }

@@ -143,6 +143,10 @@ const state = {
   },
   showHiddenInSearch: false,
   searchTab: "objects",
+  eventsFilterUseCurrent: true,
+  eventsFilterSpan: "30d",
+  eventsFilterDate: "",
+  eventsFilterEnd: "",
   favoritesPage: 1,
   configTab: "settings",
   pinnedObjects: [],
@@ -180,6 +184,29 @@ const snapshot = {
 };
 
 const $ = (id) => document.getElementById(id);
+const mk = (tag, cls, txt) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (txt !== undefined) e.textContent = txt;
+  return e;
+};
+const mkItem = (titleTxt, subTxt, onClick, rightTxt = null, cls = "list-item") => {
+  const row = mk("div", cls), left = mk("div");
+  left.append(mk("strong", null, titleTxt), mk("div", "muted-small", subTxt));
+  if (rightTxt !== null) row.append(left, mk("span", "muted-small", rightTxt));
+  else row.appendChild(left);
+  makeKeyboardActivatable(row);
+  row.addEventListener("click", onClick);
+  return row;
+};
+const TOGGLE_UI_MAP = [
+  ["tog-lp", "lightPollution"], ["tog-daylight", "daylight"], ["tog-weather", "weather"],
+  ["tog-const", "constellations"], ["tog-const-lbl", "constellationLabels"], ["tog-star-lbl", "starLabels"],
+  ["tog-dsos", "dsos"], ["tog-mw", "milkyWay"], ["tog-horizon", "horizon"],
+  ["tog-sun", "sun"], ["tog-moon", "moon"], ["tog-planets", "planets"],
+  ["tog-events", "events"], ["tog-event-anim", "eventAnimations"], ["tog-pinned", "pinnedMarkers"],
+  ["tog-altaz", "altAzGrid"], ["tog-eq", "eqGrid"], ["tog-ecliptic", "ecliptic"]
+];
 
 let renderer;
 let toastTimer;
@@ -196,6 +223,14 @@ let popoverPinned = false;
 let activeHighlightCell = null;
 let unifiedEventsCache = [];
 let unifiedEventsKey = "";
+let lastHudCloudPct = null;
+
+function syncHudLocationLabel() {
+  const pct = state.toggles.weather && state.weather ? Math.round(state.weather.cloudCoverPct) : null;
+  lastHudCloudPct = pct;
+  const wTxt = pct !== null ? ` • ${pct}% clouds` : "";
+  $("hud-loc-text").textContent = `${state.location.name} • B${state.bortle}${wTxt}`;
+}
 
 function compassFromAz(az) {
   const dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
@@ -880,22 +915,38 @@ function estimateVisKmBrowser(precipMm, humidityPct) {
 
 function pickHourlyWeather(hourly, targetMs, isHistorical, isForecast) {
   if (!Array.isArray(hourly?.time) || !hourly.time.length) return null;
-  let bestIdx = -1, bestDiff = Infinity;
+  let i0 = -1, t0 = -Infinity, i1 = -1, t1 = Infinity;
   for (let i = 0; i < hourly.time.length; i++) {
     const r = hourly.time[i];
     const tMs = typeof r === "number" ? r * 1000 : typeof r === "string" ? Date.parse(r.endsWith("Z") ? r : `${r}:00Z`) : NaN;
-    const d = Math.abs(tMs - targetMs);
-    if (d < bestDiff) { bestDiff = d; bestIdx = i; }
+    if (Number.isNaN(tMs)) continue;
+    if (tMs <= targetMs && tMs > t0) { t0 = tMs; i0 = i; }
+    if (tMs >= targetMs && tMs < t1) { t1 = tMs; i1 = i; }
   }
-  if (bestIdx < 0 || bestDiff > 3 * 3600 * 1000) return null;
-  const precipMm = Number(hourly.precipitation?.[bestIdx] ?? 0);
-  const humidityPct = Number(hourly.relative_humidity_2m?.[bestIdx] ?? 60);
-  const rawVis = hourly.visibility?.[bestIdx], rawBest = hourly.time[bestIdx];
+  const has0 = i0 >= 0 && targetMs - t0 <= 3 * 3600 * 1000;
+  const has1 = i1 >= 0 && t1 - targetMs <= 3 * 3600 * 1000;
+  if (!has0 && !has1) return null;
+  const idx = has0 ? i0 : i1;
+  const f = has0 && has1 && t1 > t0 ? (targetMs - t0) / (t1 - t0) : 0;
+  const lerp = (arr, def = 0) => {
+    const v0 = Number(arr?.[has0 ? i0 : i1] ?? def);
+    if (!has0 || !has1 || i0 === i1) return v0;
+    return Number((v0 + (Number(arr?.[i1] ?? v0) - v0) * f).toFixed(1));
+  };
+  const precipMm = lerp(hourly.precipitation, 0);
+  const humidityPct = Math.round(lerp(hourly.relative_humidity_2m, 60));
+  const v0 = hourly.visibility?.[has0 ? i0 : i1], v1 = hourly.visibility?.[has1 ? i1 : i0];
+  const visibilityKm = Number.isFinite(v0) && Number.isFinite(v1)
+    ? Number(((v0 + (v1 - v0) * f) / 1000).toFixed(1))
+    : Number.isFinite(hourly.visibility?.[idx])
+    ? Number((hourly.visibility[idx] / 1000).toFixed(1))
+    : estimateVisKmBrowser(precipMm, humidityPct);
+  const rawBest = hourly.time[idx];
   return {
-    cloudCoverPct: Number(hourly.cloud_cover?.[bestIdx] ?? 0),
-    visibilityKm: Number.isFinite(rawVis) ? Number((rawVis / 1000).toFixed(1)) : estimateVisKmBrowser(precipMm, humidityPct),
+    cloudCoverPct: Math.round(lerp(hourly.cloud_cover, 0)),
+    visibilityKm,
     humidityPct,
-    tempC: Number(hourly.temperature_2m?.[bestIdx] ?? 0),
+    tempC: lerp(hourly.temperature_2m, 0),
     isForecast,
     isHistorical,
     forecastTimeIso: typeof rawBest === "number" ? new Date(rawBest * 1000).toISOString() : rawBest
@@ -1273,15 +1324,8 @@ function updateInfoSheet() {
   const grid = $("info-grid");
   grid.replaceChildren();
   const addCell = (lbl, val) => {
-    const cell = document.createElement("div");
-    cell.className = "spec-cell";
-    const l = document.createElement("div");
-    l.className = "spec-label";
-    l.textContent = lbl;
-    const v = document.createElement("div");
-    v.className = "spec-val";
-    v.textContent = val;
-    cell.append(l, v);
+    const cell = mk("div", "spec-cell");
+    cell.append(mk("div", "spec-label", lbl), mk("div", "spec-val", val));
     grid.appendChild(cell);
   };
 
@@ -1623,6 +1667,7 @@ function renderSearchPanel() {
   pag.classList.add("hidden");
 
   $("search-hidden-wrap").classList.toggle("hidden", tab === "favorites");
+  $("events-time-filter").classList.toggle("hidden", tab !== "events");
   if (tab === "objects") {
     $("search-input").placeholder = "Sirius, Dog Star, M31, Orion, Big Dipper...";
     renderObjectSearchResults(q);
@@ -1652,48 +1697,27 @@ function renderObjectSearchResults(q) {
   });
 
   if (matches.length === 0) {
-    const empty = document.createElement("div");
-    empty.className = "muted-small";
-    empty.style.padding = "8px";
-    empty.textContent = state.showHiddenInSearch
+    const empty = mk("div", "muted-small", state.showHiddenInSearch
       ? `No celestial objects found matching "${q}".`
-      : `No currently visible objects matching "${q}". Try enabling "Show objects / events not currently visible".`;
+      : `No currently visible objects matching "${q}". Try enabling "Show objects / events not currently visible".`);
+    empty.style.padding = "8px";
     box.appendChild(empty);
     return;
   }
 
   for (const item of matches) {
-    const o = item.obj;
-    const row = document.createElement("div");
-    row.className = "list-item";
-    if (!item.visible) row.classList.add("search-item-hidden");
-    else if (item.intense) row.classList.add("search-item-intense");
-
-    const left = document.createElement("div");
-    const title = document.createElement("strong");
-    const nameStr = objectDisplayName(o);
-    title.textContent = item.fuzzy ? `${nameStr} (closest match)` : nameStr;
-
-    const sub = document.createElement("div");
-    sub.className = "muted-small";
+    const o = item.obj, nameStr = objectDisplayName(o);
     const aliasHint = item.aliases?.length ? ` • aka ${item.aliases.slice(0, 2).join(", ")}` : "";
     const magStr = Number.isFinite(o.mag) ? ` • mag ${o.mag.toFixed(1)}` : "";
     const visTag = item.visible ? "" : ` • ${item.reason}`;
-    sub.textContent = `${o.type || o.kind}${magStr}${aliasHint}${visTag}`;
-    left.append(title, sub);
-
-    const right = document.createElement("span");
-    right.className = "muted-small";
-    right.textContent = `${item.alt.toFixed(0)}° ${item.compass}`;
-
-    row.append(left, right);
-    makeKeyboardActivatable(row);
-    row.addEventListener("click", () => {
-      $("search-panel").classList.add("hidden");
-      renderer.slewTo(item.az, Math.max(-80, item.alt));
-      openInfoSheet(o, { targetAz: item.az, targetAlt: Math.max(-80, item.alt) });
-    });
-    box.appendChild(row);
+    const cls = `list-item${!item.visible ? " search-item-hidden" : item.intense ? " search-item-intense" : ""}`;
+    box.appendChild(mkItem(
+      item.fuzzy ? `${nameStr} (closest match)` : nameStr,
+      `${o.type || o.kind}${magStr}${aliasHint}${visTag}`,
+      () => { $("search-panel").classList.add("hidden"); renderer.slewTo(item.az, Math.max(-80, item.alt)); openInfoSheet(o, { targetAz: item.az, targetAlt: Math.max(-80, item.alt) }); },
+      `${item.alt.toFixed(0)}° ${item.compass}`,
+      cls
+    ));
   }
 }
 
@@ -1747,25 +1771,10 @@ function renderFavoritesSearchResults(q) {
   const pageItems = filtered.slice(startIdx, startIdx + FAVORITES_PAGE_SIZE);
 
   for (const fav of pageItems) {
-    const full = findFullObjectForEntry(fav);
-    const h = equatorialToHorizontal(full.ra, full.dec, state.location.lat, state.location.lon, snapshot.date);
-    const row = document.createElement("div");
-    row.className = "list-item";
-    const left = document.createElement("div");
-    const title = document.createElement("strong");
-    title.textContent = `★ ${fav.name}`;
-    const sub = document.createElement("div");
-    sub.className = "muted-small";
-    sub.textContent = `${full.type || full.kind || "Favorite"} • Alt ${h.alt.toFixed(0)}° ${h.compass}`;
-    left.append(title, sub);
-    row.appendChild(left);
-    makeKeyboardActivatable(row);
-    row.addEventListener("click", () => {
-      $("search-panel").classList.add("hidden");
-      renderer.slewTo(h.az, Math.max(-80, h.alt));
-      openInfoSheet(full, { targetAz: h.az, targetAlt: Math.max(-80, h.alt) });
-    });
-    box.appendChild(row);
+    const full = findFullObjectForEntry(fav), h = equatorialToHorizontal(full.ra, full.dec, state.location.lat, state.location.lon, snapshot.date);
+    box.appendChild(mkItem(`★ ${fav.name}`, `${full.type || full.kind || "Favorite"} • Alt ${h.alt.toFixed(0)}° ${h.compass}`, () => {
+      $("search-panel").classList.add("hidden"); renderer.slewTo(h.az, Math.max(-80, h.alt)); openInfoSheet(full, { targetAz: h.az, targetAlt: Math.max(-80, h.alt) });
+    }));
   }
 
   if (totalPages > 1) {
@@ -1795,6 +1804,39 @@ function renderFavoritesSearchResults(q) {
   }
 }
 
+function getEventsSearchWindow(tzOff) {
+  const isoDay = (d) => toDatetimeInputInTz(d, tzOff).slice(0, 10);
+  const parseDay = (s) => parseDatetimeInputInTz(`${s}T12:00`, tzOff);
+  const dispIso = isoDay(snapshot.date);
+  if (state.eventsFilterUseCurrent || !state.eventsFilterDate) $("events-filter-date").value = dispIso;
+  $("events-filter-date").disabled = state.eventsFilterUseCurrent && state.eventsFilterSpan !== "custom";
+  $("events-filter-end").classList.toggle("hidden", state.eventsFilterSpan !== "custom");
+
+  let startDate, endDate, refDate, basisLabel;
+  if (state.eventsFilterSpan === "custom") {
+    const d0 = parseDay($("events-filter-date").value || state.eventsFilterDate) || snapshot.date;
+    const d1 = parseDay($("events-filter-end").value || state.eventsFilterEnd) || new Date(d0.getTime() + 30 * 86400000);
+    const sMs = Math.min(d0.getTime(), d1.getTime()), eMs = Math.min(sMs + 730 * 86400000, Math.max(d0.getTime(), d1.getTime()) + 86400000);
+    startDate = new Date(sMs - 43200000);
+    endDate = new Date(eMs - 43200000);
+    refDate = snapshot.date.getTime() >= startDate.getTime() && snapshot.date.getTime() <= endDate.getTime()
+      ? snapshot.date : new Date((startDate.getTime() + endDate.getTime()) / 2);
+    basisLabel = "custom range";
+  } else {
+    const anchor = state.eventsFilterUseCurrent ? snapshot.date : (parseDay($("events-filter-date").value) || snapshot.date);
+    refDate = anchor;
+    const span = state.eventsFilterSpan;
+    if (span === "1d") { startDate = new Date(anchor.getTime() - 43200000); endDate = new Date(anchor.getTime() + 43200000); }
+    else if (span === "90d") { startDate = new Date(anchor.getTime() - 90 * 86400000); endDate = new Date(anchor.getTime() + 90 * 86400000); }
+    else if (span === "365d") { startDate = anchor; endDate = new Date(anchor.getTime() + 365 * 86400000); }
+    else { startDate = new Date(anchor.getTime() - 30 * 86400000); endDate = new Date(anchor.getTime() + 30 * 86400000); }
+    basisLabel = state.eventsFilterUseCurrent ? "displayed time" : `anchor ${isoDay(anchor)}`;
+  }
+  const days = Math.max(1, Math.min(732, Math.ceil((endDate.getTime() - startDate.getTime()) / 86400000)));
+  const fmt = (d) => formatDateTimeInTz(d, tzOff, { includeDate: true, includeTime: false, includeYear: true });
+  return { refDate, startDate, endDate, days, summary: `Range: ${fmt(startDate)} – ${fmt(endDate)} (${basisLabel})` };
+}
+
 function renderEventSearchResults(q) {
   const box = $("search-results");
   const tzInfo = getDisplayTzInfo(snapshot.date);
@@ -1802,12 +1844,21 @@ function renderEventSearchResults(q) {
   const tzLbl = formatTzLabel(tzOff, tzInfo.fallbackToUtc ? "utc" : state.timezoneMode);
   state.tzFallbackWarn = state.timezoneMode === "location" && tzInfo.fallbackToUtc;
   if (!packSyncInFlight) setStatusStrip("");
-  const allEvents = getUnifiedEvents(snapshot.date);
-  const candidates = searchEvents(allEvents, q, { limit: 60 });
+  const win = getEventsSearchWindow(tzOff);
+  const allEvents = buildUnifiedEvents(win.refDate, {
+    lat: state.location.lat,
+    lon: state.location.lon,
+    dynamicEvents: state.dynamicEvents,
+    startDate: win.startDate,
+    days: win.days
+  });
+  const candidates = searchEvents(allEvents, q, { limit: 80 });
+  const customWindow = state.eventsFilterSpan === "custom" || !state.eventsFilterUseCurrent;
 
   const evaluated = [];
   for (const ev of candidates) {
-    const vis = evaluateEventVisibility(ev, snapshot.date, {
+    const evalDate = customWindow && ev.date ? ev.date : win.refDate;
+    const vis = evaluateEventVisibility(ev, evalDate, {
       lat: state.location.lat,
       lon: state.location.lon,
       lim: snapshot.limiting,
@@ -1820,40 +1871,27 @@ function renderEventSearchResults(q) {
   }
 
   evaluated.sort((a, b) => Number(b.vis.visible) - Number(a.vis.visible));
+  $("events-range-summary").textContent = `${win.summary} • ${evaluated.length} match${evaluated.length === 1 ? "" : "es"}`;
 
   if (!evaluated.length) {
-    const empty = document.createElement("div");
-    empty.className = "muted-small";
+    const empty = mk("div", "muted-small", state.showHiddenInSearch
+      ? `No celestial events matching "${q}" in selected range.`
+      : "No visible events in this time/visibility filter. Toggle 'Show objects / events not currently visible' or widen the range.");
     empty.style.padding = "8px";
-    empty.textContent = state.showHiddenInSearch
-      ? `No celestial events matching "${q}".`
-      : "No currently visible events right now. Toggle 'Show objects / events not currently visible' to see upcoming events.";
     box.appendChild(empty);
     return;
   }
 
   for (const { ev, vis } of evaluated) {
-    const row = document.createElement("div");
-    row.className = "list-item";
-    if (!vis.visible) row.classList.add("search-item-hidden");
-    else if (vis.activeNow) row.classList.add("search-item-intense");
-
-    const left = document.createElement("div");
-    const title = document.createElement("strong");
-    title.textContent = ev.fuzzy ? `${ev.name} (closest match)` : ev.name;
-    const sub = document.createElement("div");
-    sub.className = "muted-small";
-    const datePart = ev.date ? `${formatDateTimeInTz(ev.date, tzOff)} ${tzLbl}` : "Active now";
-    sub.textContent = `${eventTypeLabel(ev.eventType)} • ${datePart}${vis.visible ? "" : " • " + vis.reason}`;
-    left.append(title, sub);
-
-    const right = document.createElement("span");
-    right.className = "muted-small";
-    right.textContent = vis.alt != null ? `${vis.alt.toFixed(0)}° ${vis.compass}` : "Info";
-    row.append(left, right);
-    makeKeyboardActivatable(row);
-    row.addEventListener("click", () => selectEvent(ev, { fromPanelId: "search-panel" }));
-    box.appendChild(row);
+    const datePart = ev.date ? `${formatDateTimeInTz(ev.date, tzOff, { includeYear: true })} ${tzLbl}` : "Active now";
+    const cls = `list-item${!vis.visible ? " search-item-hidden" : vis.activeNow ? " search-item-intense" : ""}`;
+    box.appendChild(mkItem(
+      ev.fuzzy ? `${ev.name} (closest match)` : ev.name,
+      `${eventTypeLabel(ev.eventType)} • ${datePart}${vis.visible ? "" : " • " + vis.reason}`,
+      () => selectEvent(ev, { fromPanelId: "search-panel" }),
+      vis.alt != null ? `${vis.alt.toFixed(0)}° ${vis.compass}` : "Info",
+      cls
+    ));
   }
 }
 
@@ -1863,30 +1901,21 @@ function renderCityResults(query = "") {
 
   const { results, hint } = searchCitiesWithFuzzy(catalogs.cities, query, { limit: 15 });
   if (results.length === 0) {
-    const empty = document.createElement("div");
-    empty.className = "muted-small";
+    const empty = mk("div", "muted-small", hint || "Type at least 3 characters to search cities.");
     empty.style.padding = "6px 8px";
-    empty.textContent = hint || "Type at least 3 characters to search cities.";
     list.appendChild(empty);
     return;
   }
 
   for (const c of results) {
-    const item = document.createElement("div");
-    item.className = "list-item";
-    const left = document.createElement("span");
+    const item = mk("div", "list-item");
     const regionPart = [c.s, c.cn || c.c].filter(Boolean).join(", ");
     const isoPart = c.c ? ` (${c.c})` : "";
-    const fuzzyTag = c.fuzzy ? " [fuzzy]" : "";
-    left.textContent = (regionPart ? `${c.n}, ${regionPart}${isoPart}` : `${c.n}${isoPart}`) + fuzzyTag;
-    const right = document.createElement("span");
-    right.className = "muted-small";
-    right.textContent = `Bortle ${c.b}`;
-    item.append(left, right);
+    const labelTxt = (regionPart ? `${c.n}, ${regionPart}${isoPart}` : `${c.n}${isoPart}`) + (c.fuzzy ? " [fuzzy]" : "");
+    item.append(mk("span", null, labelTxt), mk("span", "muted-small", `Bortle ${c.b}`));
     makeKeyboardActivatable(item);
     item.addEventListener("click", () => {
-      const label = [c.n, c.s, c.c].filter(Boolean).join(", ");
-      state.location = { name: label, lat: c.lat, lon: c.lon, tz: c.tz || null };
+      state.location = { name: [c.n, c.s, c.c].filter(Boolean).join(", "), lat: c.lat, lon: c.lon, tz: c.tz || null };
       state.bortle = c.b;
       onLocationChanged();
       showToast(`Location: ${state.location.name}`);
@@ -1934,75 +1963,43 @@ function renderPresets() {
   const list = $("presets-list");
   list.replaceChildren();
   if (state.presets.length === 0) {
-    const empty = document.createElement("div");
-    empty.className = "muted-small";
+    const empty = mk("div", "muted-small", "No saved presets yet.");
     empty.style.padding = "6px 8px";
-    empty.textContent = "No saved presets yet.";
     list.appendChild(empty);
     return;
   }
 
   for (let i = 0; i < state.presets.length; i++) {
-    const p = state.presets[i];
-    const row = document.createElement("div");
-    row.className = "list-item";
+    const p = state.presets[i], row = mk("div", "list-item");
 
     if (editingPresetIndex === i) {
       row.style.flexDirection = "column";
       row.style.alignItems = "stretch";
       row.addEventListener("click", (ev) => ev.stopPropagation());
 
-      const ls = p.lightSettings || {
-        bortle: p.bortle ?? 4,
-        lightPollution: true,
-        daylight: true,
-        weather: false,
-        manualMagLimit: null
-      };
+      const ls = p.lightSettings || defLight(p.bortle ?? 4);
+      const nameIn = mk("input", "input-dark");
+      nameIn.type = "text"; nameIn.value = p.name;
 
-      const nameIn = document.createElement("input");
-      nameIn.type = "text";
-      nameIn.className = "input-dark";
-      nameIn.value = p.name;
-
-      const bortleWrap = document.createElement("label");
-      bortleWrap.className = "muted-small";
-      bortleWrap.textContent = `Bortle: ${ls.bortle ?? 4}`;
-      const bortleIn = document.createElement("input");
-      bortleIn.type = "range";
-      bortleIn.min = "1";
-      bortleIn.max = "9";
-      bortleIn.step = "1";
+      const bortleWrap = mk("label", "muted-small", `Bortle: ${ls.bortle ?? 4}`);
+      const bortleIn = mk("input", "slider");
+      bortleIn.type = "range"; bortleIn.min = "1"; bortleIn.max = "9"; bortleIn.step = "1";
       bortleIn.value = String(ls.bortle ?? p.bortle ?? 4);
-      bortleIn.className = "slider";
-      bortleIn.addEventListener("input", () => {
-        bortleWrap.textContent = `Bortle: ${bortleIn.value}`;
-      });
+      bortleIn.addEventListener("input", () => { bortleWrap.textContent = `Bortle: ${bortleIn.value}`; });
 
-      const magWrap = document.createElement("label");
-      magWrap.className = "muted-small";
       const curMag = ls.manualMagLimit == null ? 14 : Math.min(14, ls.manualMagLimit);
-      magWrap.textContent = `Mag Filter: ${curMag >= 14 ? "Auto" : curMag.toFixed(1) + "m"}`;
-      const magIn = document.createElement("input");
-      magIn.type = "range";
-      magIn.min = "1";
-      magIn.max = "14";
-      magIn.step = "0.5";
-      magIn.value = String(curMag);
-      magIn.className = "slider";
+      const magWrap = mk("label", "muted-small", `Mag Filter: ${curMag >= 14 ? "Auto" : curMag.toFixed(1) + "m"}`);
+      const magIn = mk("input", "slider");
+      magIn.type = "range"; magIn.min = "1"; magIn.max = "14"; magIn.step = "0.5"; magIn.value = String(curMag);
       magIn.addEventListener("input", () => {
         const v = Number(magIn.value);
         magWrap.textContent = `Mag Filter: ${v >= 14 ? "Auto" : v.toFixed(1) + "m"}`;
       });
 
-      const togglesRow = document.createElement("div");
-      togglesRow.className = "toggle-grid";
+      const togglesRow = mk("div", "toggle-grid");
       const mkCheck = (labelTxt, checkedVal) => {
-        const lbl = document.createElement("label");
-        lbl.className = "toggle";
-        const cb = document.createElement("input");
-        cb.type = "checkbox";
-        cb.checked = checkedVal;
+        const lbl = mk("label", "toggle"), cb = mk("input");
+        cb.type = "checkbox"; cb.checked = checkedVal;
         lbl.append(cb, document.createTextNode(" " + labelTxt));
         return { lbl, cb };
       };
@@ -2011,44 +2008,24 @@ function renderPresets() {
       const wxCb = mkCheck("Weather", Boolean(ls.weather));
       togglesRow.append(lpCb.lbl, dlCb.lbl, wxCb.lbl);
 
-      const btnRow = document.createElement("div");
-      btnRow.className = "btn-row";
-      const saveBtn = document.createElement("button");
-      saveBtn.className = "mini-btn accent";
-      saveBtn.textContent = "Save Preset";
+      const btnRow = mk("div", "btn-row");
+      const saveBtn = mk("button", "mini-btn accent", "Save Preset");
       saveBtn.addEventListener("click", (ev) => {
         ev.stopPropagation();
         const nextName = nameIn.value.trim();
-        if (!nextName) {
-          showToast("Preset name cannot be empty.");
-          return;
-        }
-        const bVal = Number(bortleIn.value);
-        const mVal = Number(magIn.value);
+        if (!nextName) { showToast("Preset name cannot be empty."); return; }
+        const bVal = Number(bortleIn.value), mVal = Number(magIn.value);
         p.name = nextName;
         p.bortle = bVal;
-        p.lightSettings = {
-          bortle: bVal,
-          lightPollution: lpCb.cb.checked,
-          daylight: dlCb.cb.checked,
-          weather: wxCb.cb.checked,
-          manualMagLimit: mVal >= 14 ? null : mVal
-        };
+        p.lightSettings = { bortle: bVal, lightPollution: lpCb.cb.checked, daylight: dlCb.cb.checked, weather: wxCb.cb.checked, manualMagLimit: mVal >= 14 ? null : mVal };
         editingPresetIndex = -1;
         scheduleSaveSettings();
         syncUiControls();
         renderPresets();
         showToast(`Updated preset "${nextName}"`);
       });
-
-      const cancelBtn = document.createElement("button");
-      cancelBtn.className = "mini-btn";
-      cancelBtn.textContent = "Cancel";
-      cancelBtn.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        editingPresetIndex = -1;
-        renderPresets();
-      });
+      const cancelBtn = mk("button", "mini-btn", "Cancel");
+      cancelBtn.addEventListener("click", (ev) => { ev.stopPropagation(); editingPresetIndex = -1; renderPresets(); });
 
       btnRow.append(saveBtn, cancelBtn);
       row.append(nameIn, bortleWrap, bortleIn, magWrap, magIn, togglesRow, btnRow);
@@ -2057,32 +2034,15 @@ function renderPresets() {
       continue;
     }
 
-    const left = document.createElement("div");
-    const title = document.createElement("strong");
-    title.textContent = p.name;
-    const sub = document.createElement("div");
-    sub.className = "muted-small";
-    sub.textContent = formatLightSummary(p.lightSettings, p.bortle ?? 4);
-    left.append(title, sub);
-
-    const actions = document.createElement("div");
-    actions.style.display = "flex";
-    actions.style.gap = "4px";
-
-    const editBtn = document.createElement("button");
-    editBtn.className = "mini-btn";
+    const left = mk("div");
+    left.append(mk("strong", null, p.name), mk("div", "muted-small", formatLightSummary(p.lightSettings, p.bortle ?? 4)));
+    const actions = mk("div");
+    actions.style.display = "flex"; actions.style.gap = "4px";
+    const editBtn = mk("button", "mini-btn", "✎");
     editBtn.title = "Edit preset name & light settings";
-    editBtn.textContent = "✎";
-    editBtn.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      editingPresetIndex = i;
-      renderPresets();
-    });
-
-    const del = document.createElement("button");
-    del.className = "mini-btn";
+    editBtn.addEventListener("click", (ev) => { ev.stopPropagation(); editingPresetIndex = i; renderPresets(); });
+    const del = mk("button", "mini-btn", "✕");
     del.title = "Delete preset";
-    del.textContent = "✕";
     del.addEventListener("click", (ev) => {
       ev.stopPropagation();
       state.presets.splice(i, 1);
@@ -2090,7 +2050,6 @@ function renderPresets() {
       scheduleSaveSettings();
       renderPresets();
     });
-
     actions.append(editBtn, del);
     row.append(left, actions);
     makeKeyboardActivatable(row);
@@ -2109,56 +2068,32 @@ function renderPinnedTab() {
   $("guide-max-pinned").value = String(state.maxPinnedObjects);
   const list = $("pinned-list");
   list.replaceChildren();
-
   if (!state.pinnedObjects.length) {
-    const empty = document.createElement("div");
-    empty.className = "muted-small";
+    const empty = mk("div", "muted-small", "No pinned objects yet. Open any object or event and tap 📌 Pin Object.");
     empty.style.padding = "8px";
-    empty.textContent = "No pinned objects yet. Open any object or event and tap 📌 Pin Object.";
     list.appendChild(empty);
     return;
   }
-
   for (let i = 0; i < state.pinnedObjects.length; i++) {
-    const pin = state.pinnedObjects[i];
-    const resolved = renderer._resolveObjEq(pin, snapshot) || pin;
-    const h = Number.isFinite(resolved.ra)
-      ? equatorialToHorizontal(resolved.ra, resolved.dec, state.location.lat, state.location.lon, snapshot.date)
-      : null;
-
-    const row = document.createElement("div");
-    row.className = "list-item";
-    const left = document.createElement("div");
-    const t = document.createElement("strong");
-    t.textContent = `📌 ${pin.name}`;
-    const sub = document.createElement("div");
-    sub.className = "muted-small";
-    sub.textContent = h ? `Alt ${h.alt.toFixed(0)}° ${h.compass}${h.alt <= 0 ? " (below horizon)" : ""}` : "Event marker";
-    left.append(t, sub);
-
-    const rmBtn = document.createElement("button");
-    rmBtn.className = "mini-btn danger";
+    const pin = state.pinnedObjects[i], resolved = renderer._resolveObjEq(pin, snapshot) || pin;
+    const h = Number.isFinite(resolved.ra) ? equatorialToHorizontal(resolved.ra, resolved.dec, state.location.lat, state.location.lon, snapshot.date) : null;
+    const row = mk("div", "list-item"), left = mk("div");
+    left.append(
+      mk("strong", null, `📌 ${pin.name}`),
+      mk("div", "muted-small", h ? `Alt ${h.alt.toFixed(0)}° ${h.compass}${h.alt <= 0 ? " (below horizon)" : ""}` : "Event marker")
+    );
+    const rmBtn = mk("button", "mini-btn danger", "✕");
     rmBtn.title = "Unpin object";
-    rmBtn.textContent = "✕";
     rmBtn.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      state.pinnedObjects.splice(i, 1);
-      saveObservingLog();
-      renderPinnedTab();
-      updateInfoSheet();
+      ev.stopPropagation(); state.pinnedObjects.splice(i, 1); saveObservingLog(); renderPinnedTab(); updateInfoSheet();
     });
-
     row.append(left, rmBtn);
     makeKeyboardActivatable(row);
     row.addEventListener("click", () => {
       const full = findFullObjectForEntry({ key: pin.key || objectKey(pin), ...pin });
       $("tonight-panel").classList.add("hidden");
-      if (h) {
-        renderer.slewTo(h.az, Math.max(-80, h.alt));
-        openInfoSheet(full, { targetAz: h.az, targetAlt: Math.max(-80, h.alt) });
-      } else {
-        openInfoSheet(full);
-      }
+      if (h) { renderer.slewTo(h.az, Math.max(-80, h.alt)); openInfoSheet(full, { targetAz: h.az, targetAlt: Math.max(-80, h.alt) }); }
+      else openInfoSheet(full);
     });
     list.appendChild(row);
   }
@@ -2184,23 +2119,11 @@ function renderTonightAndLog() {
 
   if (snapshot.moon && snapshot.moonHoriz) {
     addSection("Moon & Solar System");
-    const moonRow = document.createElement("div");
-    moonRow.className = "list-item";
-    const left = document.createElement("div");
-    const t = document.createElement("strong");
-    t.textContent = `Moon (${snapshot.moon.phaseName})`;
-    const sub = document.createElement("div");
-    sub.className = "muted-small";
-    sub.textContent = `${Math.round(snapshot.moon.illumination * 100)}% lit • Alt ${snapshot.moonHoriz.alt.toFixed(0)}° ${snapshot.moonHoriz.compass}`;
-    left.append(t, sub);
-    moonRow.appendChild(left);
-    makeKeyboardActivatable(moonRow);
-    moonRow.addEventListener("click", () => {
-      $("tonight-panel").classList.add("hidden");
-      renderer.slewTo(snapshot.moonHoriz.az, Math.max(-80, snapshot.moonHoriz.alt));
-      openInfoSheet({ ...snapshot.moon, kind: "moon" }, { targetAz: snapshot.moonHoriz.az, targetAlt: Math.max(-80, snapshot.moonHoriz.alt) });
-    });
-    tc.appendChild(moonRow);
+    tc.appendChild(mkItem(
+      `Moon (${snapshot.moon.phaseName})`,
+      `${Math.round(snapshot.moon.illumination * 100)}% lit • Alt ${snapshot.moonHoriz.alt.toFixed(0)}° ${snapshot.moonHoriz.compass}`,
+      () => { $("tonight-panel").classList.add("hidden"); renderer.slewTo(snapshot.moonHoriz.az, Math.max(-80, snapshot.moonHoriz.alt)); openInfoSheet({ ...snapshot.moon, kind: "moon" }, { targetAz: snapshot.moonHoriz.az, targetAlt: Math.max(-80, snapshot.moonHoriz.alt) }); }
+    ));
   }
 
   const visPlanets = snapshot.planets
@@ -2209,23 +2132,9 @@ function renderTonightAndLog() {
     .sort((a, b) => a.p.mag - b.p.mag);
 
   for (const { p, h } of visPlanets) {
-    const row = document.createElement("div");
-    row.className = "list-item";
-    const left = document.createElement("div");
-    const t = document.createElement("strong");
-    t.textContent = `${p.name} (mag ${p.mag})`;
-    const sub = document.createElement("div");
-    sub.className = "muted-small";
-    sub.textContent = `Planet • Alt ${h.alt.toFixed(0)}° ${h.compass}`;
-    left.append(t, sub);
-    row.appendChild(left);
-    makeKeyboardActivatable(row);
-    row.addEventListener("click", () => {
-      $("tonight-panel").classList.add("hidden");
-      renderer.slewTo(h.az, h.alt);
-      openInfoSheet({ ...p, kind: "planet" }, { targetAz: h.az, targetAlt: h.alt });
-    });
-    tc.appendChild(row);
+    tc.appendChild(mkItem(`${p.name} (mag ${p.mag})`, `Planet • Alt ${h.alt.toFixed(0)}° ${h.compass}`, () => {
+      $("tonight-panel").classList.add("hidden"); renderer.slewTo(h.az, h.alt); openInfoSheet({ ...p, kind: "planet" }, { targetAz: h.az, targetAlt: h.alt });
+    }));
   }
 
   addSection("Top Deep-Sky Targets Right Now");
@@ -2237,51 +2146,19 @@ function renderTonightAndLog() {
     .slice(0, 8);
 
   if (!topDsos.length) {
-    const empty = document.createElement("div");
-    empty.className = "muted-small";
-    empty.textContent = "Wait for darker skies or raise Bortle / Binoculars & Scope filter to reveal DSOs.";
-    tc.appendChild(empty);
+    tc.appendChild(mk("div", "muted-small", "Wait for darker skies or raise Bortle / Binoculars & Scope filter to reveal DSOs."));
   }
   for (const { d, h } of topDsos) {
-    const row = document.createElement("div");
-    row.className = "list-item";
-    const left = document.createElement("div");
-    const t = document.createElement("strong");
-    t.textContent = `${d.messier || d.id}${d.name ? " — " + d.name : ""}`;
-    const sub = document.createElement("div");
-    sub.className = "muted-small";
-    sub.textContent = `${d.type} • mag ${d.mag ?? "?"} • Alt ${h.alt.toFixed(0)}° ${h.compass}`;
-    left.append(t, sub);
-    row.appendChild(left);
-    makeKeyboardActivatable(row);
-    row.addEventListener("click", () => {
-      $("tonight-panel").classList.add("hidden");
-      renderer.slewTo(h.az, h.alt);
-      openInfoSheet(d, { targetAz: h.az, targetAlt: h.alt });
-    });
-    tc.appendChild(row);
+    tc.appendChild(mkItem(`${d.messier || d.id}${d.name ? " — " + d.name : ""}`, `${d.type} • mag ${d.mag ?? "?"} • Alt ${h.alt.toFixed(0)}° ${h.compass}`, () => {
+      $("tonight-panel").classList.add("hidden"); renderer.slewTo(h.az, h.alt); openInfoSheet(d, { targetAz: h.az, targetAlt: h.alt });
+    }));
   }
 
   addSection(`Upcoming Celestial Events (${tzLbl})`);
   const endMs = snapshot.date.getTime() + 45 * 86400000;
-  const upcoming = getUnifiedEvents(snapshot.date)
-    .filter((ev) => !ev.date || ev.date.getTime() <= endMs)
-    .slice(0, 20);
-
+  const upcoming = getUnifiedEvents(snapshot.date).filter((ev) => !ev.date || ev.date.getTime() <= endMs).slice(0, 20);
   for (const ev of upcoming) {
-    const row = document.createElement("div");
-    row.className = "list-item";
-    const left = document.createElement("div");
-    const t = document.createElement("strong");
-    t.textContent = ev.name;
-    const sub = document.createElement("div");
-    sub.className = "muted-small";
-    sub.textContent = `${eventTypeLabel(ev.eventType)}${ev.date ? " • " + formatDateTimeInTz(ev.date, tzOff) : " • Active now"}`;
-    left.append(t, sub);
-    row.appendChild(left);
-    makeKeyboardActivatable(row);
-    row.addEventListener("click", () => selectEvent(ev, { fromPanelId: "tonight-panel" }));
-    tc.appendChild(row);
+    tc.appendChild(mkItem(ev.name, `${eventTypeLabel(ev.eventType)}${ev.date ? " • " + formatDateTimeInTz(ev.date, tzOff) : " • Active now"}`, () => selectEvent(ev, { fromPanelId: "tonight-panel" })));
   }
 
   renderPinnedTab();
@@ -2293,39 +2170,20 @@ function renderTonightAndLog() {
     ...state.log.observed.map((o) => ({ ...o, badge: "✓ Observed" }))
   ];
   if (!entries.length) {
-    const empty = document.createElement("div");
-    empty.className = "muted-small";
-    empty.textContent = "Tap any star, planet, or nebula to add Favorites or log Observations.";
-    lc.appendChild(empty);
+    lc.appendChild(mk("div", "muted-small", "Tap any star, planet, or nebula to add Favorites or log Observations."));
     return;
   }
   for (const ent of entries) {
-    const item = document.createElement("div");
-    item.className = "list-item";
-    const left = document.createElement("div");
-    const t = document.createElement("strong");
-    t.textContent = ent.name;
-    const sub = document.createElement("div");
-    sub.className = "muted-small";
-    sub.textContent = `${ent.badge}${ent.date ? " • " + ent.date.slice(0, 10) : ""}`;
-    left.append(t, sub);
-    item.appendChild(left);
-    makeKeyboardActivatable(item);
-    item.addEventListener("click", () => {
-      const full = findFullObjectForEntry(ent);
-      const h = equatorialToHorizontal(full.ra, full.dec, state.location.lat, state.location.lon, snapshot.date);
-      $("tonight-panel").classList.add("hidden");
-      renderer.slewTo(h.az, Math.max(-80, h.alt));
-      openInfoSheet(full, { targetAz: h.az, targetAlt: Math.max(-80, h.alt) });
-    });
-    lc.appendChild(item);
+    lc.appendChild(mkItem(ent.name, `${ent.badge}${ent.date ? " • " + ent.date.slice(0, 10) : ""}`, () => {
+      const full = findFullObjectForEntry(ent), h = equatorialToHorizontal(full.ra, full.dec, state.location.lat, state.location.lon, snapshot.date);
+      $("tonight-panel").classList.add("hidden"); renderer.slewTo(h.az, Math.max(-80, h.alt)); openInfoSheet(full, { targetAz: h.az, targetAlt: Math.max(-80, h.alt) });
+    }));
   }
 }
 
 function syncUiControls() {
   $("app").classList.toggle("night-vision", state.toggles.nightVision);
-  const weatherTxt = state.toggles.weather && state.weather ? ` • ${state.weather.cloudCoverPct}% clouds` : "";
-  $("hud-loc-text").textContent = `${state.location.name} • B${state.bortle}${weatherTxt}`;
+  syncHudLocationLabel();
   $("loc-current-label").textContent = `Active: ${state.location.name} (${state.location.lat.toFixed(2)}°, ${state.location.lon.toFixed(2)}°)`;
   const tierLabel =
     state.equipmentMode === "long_exposure"
@@ -2368,24 +2226,7 @@ function syncUiControls() {
   $("mag-val").textContent = magDisp >= 14 ? "Auto" : `${magDisp.toFixed(1)}m`;
   $("reticle-select").value = String(state.fovReticleDeg);
 
-  $("tog-lp").checked = state.toggles.lightPollution;
-  $("tog-daylight").checked = state.toggles.daylight;
-  $("tog-weather").checked = state.toggles.weather;
-  $("tog-const").checked = state.toggles.constellations;
-  $("tog-const-lbl").checked = state.toggles.constellationLabels;
-  $("tog-star-lbl").checked = state.toggles.starLabels;
-  $("tog-dsos").checked = state.toggles.dsos;
-  $("tog-mw").checked = state.toggles.milkyWay;
-  $("tog-horizon").checked = state.toggles.horizon;
-  $("tog-sun").checked = state.toggles.sun;
-  $("tog-moon").checked = state.toggles.moon;
-  $("tog-planets").checked = state.toggles.planets;
-  $("tog-events").checked = state.toggles.events;
-  $("tog-event-anim").checked = state.toggles.eventAnimations;
-  $("tog-pinned").checked = state.toggles.pinnedMarkers;
-  $("tog-altaz").checked = state.toggles.altAzGrid;
-  $("tog-eq").checked = state.toggles.eqGrid;
-  $("tog-ecliptic").checked = state.toggles.ecliptic;
+  for (const [id, key] of TOGGLE_UI_MAP) $(id).checked = state.toggles[key];
   $("tog-search-hidden").checked = state.showHiddenInSearch;
   $("settings-max-pinned").value = String(state.maxPinnedObjects);
   $("guide-max-pinned").value = String(state.maxPinnedObjects);
@@ -2696,6 +2537,31 @@ function bindEvents() {
     state.showHiddenInSearch = e.target.checked;
     renderSearchPanel();
   });
+  $("tog-events-use-current").addEventListener("change", (e) => {
+    state.eventsFilterUseCurrent = e.target.checked;
+    if (e.target.checked && state.eventsFilterSpan === "custom") {
+      state.eventsFilterSpan = "30d";
+      $("events-filter-span").value = "30d";
+    }
+    renderSearchPanel();
+  });
+  $("events-filter-span").addEventListener("change", (e) => {
+    state.eventsFilterSpan = e.target.value;
+    if (state.eventsFilterSpan === "custom") {
+      state.eventsFilterUseCurrent = false;
+      $("tog-events-use-current").checked = false;
+      if (!$("events-filter-date").value) $("events-filter-date").value = toDatetimeInputInTz(snapshot.date, getDisplayTzOffsetMinutes()).slice(0, 10);
+      state.eventsFilterDate = $("events-filter-date").value;
+      if (!$("events-filter-end").value) {
+        const nextMo = new Date(snapshot.date.getTime() + 30 * 86400000);
+        $("events-filter-end").value = toDatetimeInputInTz(nextMo, getDisplayTzOffsetMinutes()).slice(0, 10);
+      }
+      state.eventsFilterEnd = $("events-filter-end").value;
+    }
+    renderSearchPanel();
+  });
+  $("events-filter-date").addEventListener("change", (e) => { state.eventsFilterDate = e.target.value; renderSearchPanel(); });
+  $("events-filter-end").addEventListener("change", (e) => { state.eventsFilterEnd = e.target.value; renderSearchPanel(); });
 
   $("btn-location").addEventListener("click", () => openConfigPanel("location"));
   $("btn-settings").addEventListener("click", () => openConfigPanel("settings"));
@@ -2784,18 +2650,16 @@ function bindEvents() {
   $("tm-fwd").addEventListener("click", () => {
     if (state.fixedTimeMs === null) state.fixedTimeMs = snapshot.date.getTime();
     state.timeLive = false;
-    const cur = Math.abs(state.playbackSpeed);
-    const nextIdx = Math.min(speeds.length - 1, speeds.indexOf(cur) + 1);
-    state.playbackSpeed = speeds[nextIdx];
-    $("tm-play").textContent = state.playbackSpeed ? "Pause" : "Play";
+    const nextIdx = state.playbackSpeed <= 0 ? 1 : Math.min(speeds.length - 1, speeds.indexOf(state.playbackSpeed) + 1);
+    state.playbackSpeed = speeds[nextIdx] || speeds[1];
+    $("tm-play").textContent = "Pause";
     $("tm-speed-label").textContent = speedLabels[nextIdx];
   });
   $("tm-rev").addEventListener("click", () => {
     if (state.fixedTimeMs === null) state.fixedTimeMs = snapshot.date.getTime();
     state.timeLive = false;
-    const cur = Math.abs(state.playbackSpeed);
-    const nextIdx = Math.min(speeds.length - 1, Math.max(1, speeds.indexOf(cur) + 1));
-    state.playbackSpeed = -speeds[nextIdx];
+    const nextIdx = state.playbackSpeed >= 0 ? 1 : Math.min(speeds.length - 1, speeds.indexOf(-state.playbackSpeed) + 1);
+    state.playbackSpeed = -(speeds[nextIdx] || speeds[1]);
     $("tm-play").textContent = "Pause";
     $("tm-speed-label").textContent = `-${speedLabels[nextIdx]}`;
   });
@@ -2962,29 +2826,47 @@ function bindEvents() {
     }
   });
 
-  // Visibility Chart Raw Data Downloads (CSV / JSON)
-  $("btn-vis-csv").addEventListener("click", async () => {
+  // Visibility Chart Downloads (CSV / JSON / PNG)
+  const downloadVisExport = async (ext, getBody) => {
     if (!lastVisChartData || !state.selectedObject) return;
     const slug = objectDisplayName(state.selectedObject).toLowerCase().replace(/[^a-z0-9]+/g, "_");
-    const tzLbl = formatTzLabel(getDisplayTzOffsetMinutes(), state.timezoneMode);
-    const csv = buildVisibilityChartCsv(state.selectedObject, lastVisChartData, {
+    const body = await getBody();
+    if (!body) { showToast("Could not export chart image."); return; }
+    const res = await saveKinFile(`stargazer_${slug}_${lastVisChartData.year}.${ext}`, body);
+    showToast(res.ok ? `Visibility ${ext.toUpperCase()} saved!` : "File save was cancelled or unavailable on this device.");
+  };
+  $("btn-vis-csv").addEventListener("click", () => downloadVisExport("csv", () =>
+    buildVisibilityChartCsv(state.selectedObject, lastVisChartData, {
       locationName: state.location.name,
-      tzLabel: tzLbl
-    });
-    const res = await saveKinFile(`stargazer_${slug}_${lastVisChartData.year}.csv`, csv);
-    showToast(res.ok ? "Visibility CSV saved!" : "File save was cancelled or unavailable on this device.");
-  });
-  $("btn-vis-json").addEventListener("click", async () => {
-    if (!lastVisChartData || !state.selectedObject) return;
-    const slug = objectDisplayName(state.selectedObject).toLowerCase().replace(/[^a-z0-9]+/g, "_");
-    const tzLbl = formatTzLabel(getDisplayTzOffsetMinutes(), state.timezoneMode);
-    const json = buildVisibilityChartJson(state.selectedObject, lastVisChartData, {
+      tzLabel: formatTzLabel(getDisplayTzOffsetMinutes(), state.timezoneMode)
+    })
+  ));
+  $("btn-vis-json").addEventListener("click", () => downloadVisExport("json", () =>
+    buildVisibilityChartJson(state.selectedObject, lastVisChartData, {
       locationName: state.location.name,
-      tzLabel: tzLbl
+      tzLabel: formatTzLabel(getDisplayTzOffsetMinutes(), state.timezoneMode)
+    })
+  ));
+  $("btn-vis-png").addEventListener("click", () => downloadVisExport("png", () => new Promise((resolve) => {
+    const src = $("vis-chart-canvas"), out = document.createElement("canvas");
+    out.width = src.width * 2;
+    out.height = src.height * 2 + 56;
+    const octx = out.getContext("2d");
+    octx.fillStyle = state.toggles.nightVision ? "#1a0404" : "#0b1224";
+    octx.fillRect(0, 0, out.width, out.height);
+    octx.fillStyle = state.toggles.nightVision ? "#ff9988" : "#f1f5f9";
+    octx.font = "600 13px system-ui, sans-serif";
+    octx.fillText(`${objectDisplayName(state.selectedObject)} — ${state.location.name} (${lastVisChartData.year})`, 14, 22);
+    octx.drawImage(src, 0, 30, out.width, src.height * 2);
+    octx.font = "11px system-ui, sans-serif";
+    const items = [["#facc15", "Visible (Current LP)"], ["#3b82f6", "No LP (Dark Sky)"], ["#475569", "Horizon / Daylight"]];
+    items.forEach(([col, lbl], i) => {
+      const lx = 14 + i * 205;
+      octx.fillStyle = col; octx.fillRect(lx, out.height - 18, 10, 10);
+      octx.fillStyle = "#94a3b8"; octx.fillText(lbl, lx + 15, out.height - 9);
     });
-    const res = await saveKinFile(`stargazer_${slug}_${lastVisChartData.year}.json`, json);
-    showToast(res.ok ? "Visibility JSON saved!" : "File save was cancelled or unavailable on this device.");
-  });
+    out.toBlob((blob) => resolve(blob), "image/png");
+  })));
 
   $("btn-info-jump-event").addEventListener("click", () => {
     const ev = state.selectedObject;
@@ -3203,27 +3085,7 @@ function bindEvents() {
     scheduleSaveSettings();
   });
 
-  const toggleMap = [
-    ["tog-lp", "lightPollution"],
-    ["tog-daylight", "daylight"],
-    ["tog-weather", "weather"],
-    ["tog-const", "constellations"],
-    ["tog-const-lbl", "constellationLabels"],
-    ["tog-star-lbl", "starLabels"],
-    ["tog-dsos", "dsos"],
-    ["tog-mw", "milkyWay"],
-    ["tog-horizon", "horizon"],
-    ["tog-sun", "sun"],
-    ["tog-moon", "moon"],
-    ["tog-planets", "planets"],
-    ["tog-events", "events"],
-    ["tog-event-anim", "eventAnimations"],
-    ["tog-pinned", "pinnedMarkers"],
-    ["tog-altaz", "altAzGrid"],
-    ["tog-eq", "eqGrid"],
-    ["tog-ecliptic", "ecliptic"]
-  ];
-  for (const [id, key] of toggleMap) {
+  for (const [id, key] of TOGGLE_UI_MAP) {
     $(id).addEventListener("change", (e) => {
       state.toggles[key] = e.target.checked;
       scheduleSaveSettings();
@@ -3280,16 +3142,33 @@ function bindEvents() {
       silent: false
     });
   });
-  $("btn-remove-pack").addEventListener("click", async () => {
+  $("btn-remove-pack").addEventListener("click", () => {
+    $("pack-delete-confirm").classList.remove("hidden");
+  });
+  $("btn-cancel-remove-pack").addEventListener("click", () => {
+    $("pack-delete-confirm").classList.add("hidden");
+  });
+  $("btn-confirm-remove-pack").addEventListener("click", async () => {
+    $("pack-delete-confirm").classList.add("hidden");
+    $("btn-remove-pack").disabled = true;
+    $("btn-download-pack").disabled = true;
+    $("pack-status-text").textContent = "Deleting offline data packs...";
+    setStatusStrip("Deleting offline data packs...");
     try {
       await submitMailboxJob("remove_amateur_pack", {});
       state.packStatus = { installed: false };
       applyVerifiedPackTexts({});
       syncUiControls();
       renderCityResults($("city-search-input").value);
-      showToast("Offline data pack removed.");
+      $("pack-status-text").textContent = "Offline data packs deleted.";
+      showToast("Offline data packs deleted.");
     } catch (err) {
+      $("pack-status-text").textContent = `Delete failed: ${err.message}`;
       showToast(err.message);
+    } finally {
+      $("btn-remove-pack").disabled = false;
+      $("btn-download-pack").disabled = false;
+      setStatusStrip("");
     }
   });
 }
@@ -3321,6 +3200,11 @@ function tick(nowMs) {
     snapshot.moonHoriz = equatorialToHorizontal(snapshot.moon.ra, snapshot.moon.dec, state.location.lat, state.location.lon, simDate);
     snapshot.planets = planetPositions(simDate);
     selectWeatherForScreenDate(simDate);
+    const curCloud = state.toggles.weather && state.weather ? Math.round(state.weather.cloudCoverPct) : null;
+    if (curCloud !== lastHudCloudPct) {
+      syncHudLocationLabel();
+      syncWeatherSummaryOnly();
+    }
 
     const tzInfo = getDisplayTzInfo(simDate);
     const tzOff = tzInfo.offsetMin;
