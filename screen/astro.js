@@ -805,15 +805,15 @@ export function effectiveLimitingMag({
 }
 
 const METEOR_SHOWERS = [
-  { name: "Quadrantids", month: 1, day: 3, zhr: 110, ra: 15.33, dec: 49, speed: 41, parent: "2003 EH1" },
-  { name: "Lyrids", month: 4, day: 22, zhr: 18, ra: 18.07, dec: 34, speed: 49, parent: "Comet Thatcher" },
-  { name: "Eta Aquariids", month: 5, day: 6, zhr: 50, ra: 22.53, dec: -1, speed: 66, parent: "1P/Halley" },
-  { name: "Southern Delta Aquariids", month: 7, day: 30, zhr: 25, ra: 22.67, dec: -16, speed: 41, parent: "96P/Machholz" },
-  { name: "Perseids", month: 8, day: 12, zhr: 100, ra: 3.20, dec: 58, speed: 59, parent: "109P/Swift-Tuttle" },
-  { name: "Orionids", month: 10, day: 21, zhr: 20, ra: 6.33, dec: 16, speed: 66, parent: "1P/Halley" },
-  { name: "Leonids", month: 11, day: 17, zhr: 15, ra: 10.13, dec: 22, speed: 71, parent: "55P/Tempel-Tuttle" },
-  { name: "Geminids", month: 12, day: 14, zhr: 120, ra: 7.47, dec: 33, speed: 35, parent: "3200 Phaethon" },
-  { name: "Ursids", month: 12, day: 22, zhr: 10, ra: 14.47, dec: 76, speed: 33, parent: "8P/Tuttle" }
+  { name: "Quadrantids", month: 1, day: 3, before: 6, after: 9, zhr: 110, ra: 15.33, dec: 49, speed: 41, parent: "2003 EH1" },
+  { name: "Lyrids", month: 4, day: 22, before: 8, after: 8, zhr: 18, ra: 18.07, dec: 34, speed: 49, parent: "Comet Thatcher" },
+  { name: "Eta Aquariids", month: 5, day: 6, before: 17, after: 22, zhr: 50, ra: 22.53, dec: -1, speed: 66, parent: "1P/Halley" },
+  { name: "Southern Delta Aquariids", month: 7, day: 30, before: 18, after: 24, zhr: 25, ra: 22.67, dec: -16, speed: 41, parent: "96P/Machholz" },
+  { name: "Perseids", month: 8, day: 12, before: 26, after: 12, zhr: 100, ra: 3.20, dec: 58, speed: 59, parent: "109P/Swift-Tuttle" },
+  { name: "Orionids", month: 10, day: 21, before: 19, after: 17, zhr: 20, ra: 6.33, dec: 16, speed: 66, parent: "1P/Halley" },
+  { name: "Leonids", month: 11, day: 17, before: 11, after: 13, zhr: 15, ra: 10.13, dec: 22, speed: 71, parent: "55P/Tempel-Tuttle" },
+  { name: "Geminids", month: 12, day: 14, before: 10, after: 3, zhr: 120, ra: 7.47, dec: 33, speed: 35, parent: "3200 Phaethon" },
+  { name: "Ursids", month: 12, day: 22, before: 5, after: 4, zhr: 10, ra: 14.47, dec: 76, speed: 33, parent: "8P/Tuttle" }
 ];
 
 function findMoonPhaseDate(startDate, targetDeg, maxDays = 32) {
@@ -867,20 +867,24 @@ export function upcomingEvents(startDate = new Date(), days = 30, latDeg = 0, lo
   }
   moonPhases.sort((a, b) => a.date.getTime() - b.date.getTime());
 
-  // 2. Meteor showers within window (including +/- 4 days activity window)
+  // 2. Meteor showers intersecting window (using real IMO active spans)
   const showers = [];
   const startYear = startDate.getUTCFullYear();
   for (const yr of [startYear, startYear + 1]) {
     for (const sh of METEOR_SHOWERS) {
       const peakDate = new Date(Date.UTC(yr, sh.month - 1, sh.day, 4, 0, 0));
       const ms = peakDate.getTime();
-      if (ms >= startDate.getTime() - 4 * 86400000 && ms <= endMs) {
+      const bDays = sh.before || 4;
+      const aDays = sh.after || 4;
+      if (ms + aDays * 86400000 >= startDate.getTime() && ms - bDays * 86400000 <= endMs) {
         const radHoriz = equatorialToHorizontal(sh.ra, sh.dec, latDeg, lonDeg, peakDate);
         const moonAtPeak = moonPosition(peakDate);
         showers.push({
           kind: "meteor_shower",
           name: sh.name,
           date: peakDate,
+          activeBeforeDays: bDays,
+          activeAfterDays: aDays,
           zhr: sh.zhr,
           speedKms: sh.speed,
           parent: sh.parent,

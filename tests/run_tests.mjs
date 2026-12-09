@@ -57,7 +57,7 @@ const { runOrchestrator, classifyJobPriority } = await import("../backend/orches
 const { TaskScheduler } = await import("../backend/scheduler.js");
 const { filesGet, filesGetJson, filesPut, parseFilesLsLines } = await import("../backend/kin_cli.js");
 const { getWeather, getWeatherForDate, fetchHistoricalWeather } = await import("../backend/weather.js");
-const { ensureFreshEvents, parseMpcCometElements, fetchDynamicEvents } = await import("../backend/events_updater.js");
+const { ensureFreshEvents, parseMpcCometElements, fetchDynamicEvents, EVENTS_CACHE_PATH, EVENTS_SCHEMA_VERSION } = await import("../backend/events_updater.js");
 const { resolveActionDateTime, parseTimezoneOffsetMinutes, handleSkyReport, handleSkyEvents, handleLookupObject } = await import("../backend/actions.js");
 
 function makeLocalDistFetch(requestedUrls = []) {
@@ -732,6 +732,72 @@ await test("20. Overcast Rendering Consistency & Procedural DSO / Comet Renderer
   assert.ok(renSrc.includes("_drawProceduralDso"), "SkyRenderer must implement procedural DSO rendering");
   assert.ok(renSrc.includes('ev.eventType === "comet"') && renSrc.includes("pos.tailPaDeg"), "SkyRenderer must draw comet anti-solar tails");
   assert.ok(renSrc.includes("cloudNorm <= 0.85") && renSrc.includes("Sun (overcast)"), "Moon hidden & Sun dimmed consistently above 85% clouds");
+});
+
+await test("21. Events Schema v2 Auto-Upgrade, Real IMO Shower Spans & 1:1 Search/Map Alignment", async () => {
+  assert.equal(EVENTS_SCHEMA_VERSION, 2);
+  // Write a v1 cache stamped "now" (still within TTL) -> ensureFreshEvents MUST upgrade it to v2
+  await filesPut(EVENTS_CACHE_PATH, {
+    version: 1,
+    updatedAtMs: Date.now(),
+    eclipses: [],
+    seasons: [],
+    moonPhases: [],
+    comets: [{ kind: "comet", name: "107P/Wilson-Harrington", mag: 8.7 }]
+  });
+  const upgradeFetch = async (url) => {
+    if (url.includes("comet_list.api")) {
+      return { ok: true, status: 200, json: async () => ({ objects: [{ name: "107P", fullname: "107P/Wilson-Harrington", current_mag: "8.7", perihelion_date: "2022-08-24" }] }) };
+    }
+    if (url.includes("elements.api")) {
+      return { ok: true, status: 200, text: async () => "0107P  2022 08 24.6500  0.992700  0.623800  91.1000  270.4000  2.7900  20261208  10.0  4.0  107P/Wilson-Harrington\n" };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+  const upgraded = await ensureFreshEvents({ maxAgeDays: 7, force: false, fetchFn: upgradeFetch });
+  assert.equal(upgraded.fromCache, false, "Stale version:1 cache must bypass TTL cache hit");
+  assert.equal(upgraded.version, 2);
+  assert.ok(upgraded.comets[0]?.orbit, "Upgraded cache must contain orbital elements");
+
+  // Geminids on Dec 9 (5 days before Dec 14 peak) uses real IMO span (-10/+3d) -> activeNow & visible at night
+  const dec9 = new Date("2026-12-09T05:00:00Z");
+  const eventsDec9 = buildUnifiedEvents(dec9, { lat: 35.2, lon: -111.65, dynamicEvents: upgraded, days: 45 });
+  const gem = eventsDec9.find((e) => e.shortName === "Geminids");
+  assert.ok(gem, "Geminids must appear in Dec 9 events list");
+  const gemVis = evaluateEventVisibility(gem, dec9, {
+    lat: 35.2, lon: -111.65, lim: { nelm: 6.2, daylightFactor: 0 }, horizonOn: false
+  });
+  assert.equal(gemVis.activeNow, true, "Geminids must be active 5 days before peak (IMO span Dec 4-17)");
+  assert.equal(gemVis.visible, true);
+  assert.ok(gemVis.peakProximity > 0 && gemVis.peakProximity < 1);
+
+  // 1:1 Search <-> Map alignment: future non-active Moon Phase must return visible:false ("Upcoming")
+  const futureMoon = eventsDec9.find((e) => e.eventType === "moon_phase" && e.date.getTime() - dec9.getTime() > 5 * 86400000);
+  assert.ok(futureMoon);
+  const fmVis = evaluateEventVisibility(futureMoon, dec9, { lat: 35.2, lon: -111.65, horizonOn: false });
+  assert.equal(fmVis.activeNow, false);
+  assert.equal(fmVis.visible, false);
+  assert.equal(fmVis.reason, "Upcoming");
+
+  // Coordinate-less comet must not report visible:true
+  const noPosComet = evaluateEventVisibility(
+    { kind: "event", eventType: "comet", id: "event:comet:none", name: "Comet Test", mag: 9.0, orbit: null },
+    dec9,
+    { lat: 35.2, lon: -111.65, horizonOn: false }
+  );
+  assert.equal(noPosComet.visible, false);
+  assert.equal(noPosComet.reason, "No Orbital Coords");
+});
+
+await test("22. Comet Event Marker, Boot Schema Upgrade & Dual-Scale Realistic Planet Renderer", () => {
+  const appSrc = fs.readFileSync(path.join(ROOT, "screen", "app.js"), "utf8");
+  assert.ok(appSrc.includes("ensureEventsUpToDateOnBoot") && appSrc.includes("ver >= 2"), "Boot must auto-upgrade events < v2");
+
+  const renSrc = fs.readFileSync(path.join(ROOT, "screen", "renderer.js"), "utf8");
+  assert.ok(renSrc.includes("_drawPlanet(") && renSrc.includes("16.689"), "Renderer must implement dual-scale planets & Galilean moons");
+  assert.ok(renSrc.includes("drawRings(false)") && renSrc.includes("drawRings(true)"), "Saturn rings must split behind/front of globe");
+  assert.ok(renSrc.includes("p.phaseDeg") && renSrc.includes("setLineDash([4, 3])"), "Planets must shade phase & comets draw event reticle");
+  assert.ok(renSrc.includes("ev.peakProximity") && renSrc.includes("pPhase * tailLen"), "Showers use peakProximity & comets animate tail particles");
 });
 
 if (!process.exitCode) {

@@ -11,6 +11,7 @@ import { filesGetJson, filesPut, debugLog } from "./kin_cli.js";
 import { julianDate } from "../screen/astro.js";
 
 export const EVENTS_CACHE_PATH = "cache/events.json";
+export const EVENTS_SCHEMA_VERSION = 2;
 export const DEFAULT_EVENTS_MAX_AGE_DAYS = 7;
 
 async function fetchJsonSafe(url, fetchFn) {
@@ -220,7 +221,7 @@ export async function fetchDynamicEvents({ nowDate = new Date(), fetchFn = fetch
   moonPhases.sort((a, b) => a.dateIso.localeCompare(b.dateIso));
 
   return {
-    version: 2,
+    version: EVENTS_SCHEMA_VERSION,
     updatedAtMs: Date.now(),
     updatedAtIso: new Date().toISOString(),
     eclipses,
@@ -249,7 +250,13 @@ export async function ensureFreshEvents({
   const ttlMs = days * 86400 * 1000;
   const cached = await filesGetJson(EVENTS_CACHE_PATH);
 
-  if (!force && cached && Number.isFinite(cached.updatedAtMs) && Date.now() - cached.updatedAtMs < ttlMs) {
+  if (
+    !force &&
+    cached &&
+    (cached.version || 1) >= EVENTS_SCHEMA_VERSION &&
+    Number.isFinite(cached.updatedAtMs) &&
+    Date.now() - cached.updatedAtMs < ttlMs
+  ) {
     return { ...cached, fromCache: true };
   }
 
