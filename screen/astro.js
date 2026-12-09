@@ -331,6 +331,16 @@ export function topocentricMoonPosition(date = new Date(), latDeg = 0, lonDeg = 
   };
 }
 
+function circleOverlapFraction(sep, rT, rO) {
+  if (sep >= rT + rO) return 0;
+  if (sep <= Math.abs(rO - rT)) return rO >= rT ? 1 : (rO * rO) / (rT * rT);
+  const s2 = sep * sep, rT2 = rT * rT, rO2 = rO * rO;
+  const a1 = Math.acos(Math.max(-1, Math.min(1, (s2 + rT2 - rO2) / (2 * sep * rT))));
+  const a2 = Math.acos(Math.max(-1, Math.min(1, (s2 + rO2 - rT2) / (2 * sep * rO))));
+  const tri = 0.5 * Math.sqrt(Math.max(0, (-sep + rT + rO) * (sep + rT - rO) * (sep - rT + rO) * (sep + rT + rO)));
+  return Math.max(0, Math.min(1, (rT2 * a1 + rO2 * a2 - tri) / (Math.PI * rT2)));
+}
+
 export function solarEclipseState(date = new Date(), latDeg = 0, lonDeg = 0) {
   const gm = moonPosition(date);
   if (Math.min(gm.elongLon, 360 - gm.elongLon) > 4.5) {
@@ -344,20 +354,7 @@ export function solarEclipseState(date = new Date(), latDeg = 0, lonDeg = 0) {
   const sep = Math.acos(Math.max(-1, Math.min(1, cosSep))) * RAD;
   const rS = Math.asin(696340 / (s.distAU * 149597870.7)) * RAD;
   const rM = tm.angRadiusDeg;
-
-  let obs = 0;
-  if (sep < rS + rM) {
-    if (sep <= Math.abs(rM - rS)) {
-      obs = rM >= rS ? 1 : (rM * rM) / (rS * rS);
-    } else {
-      const s2 = sep * sep, rS2 = rS * rS, rM2 = rM * rM;
-      const a1 = Math.acos(Math.max(-1, Math.min(1, (s2 + rS2 - rM2) / (2 * sep * rS))));
-      const a2 = Math.acos(Math.max(-1, Math.min(1, (s2 + rM2 - rS2) / (2 * sep * rM))));
-      const tri = 0.5 * Math.sqrt(Math.max(0, (-sep + rS + rM) * (sep + rS - rM) * (sep - rS + rM) * (sep + rS + rM)));
-      obs = (rS2 * a1 + rM2 * a2 - tri) / (Math.PI * rS2);
-    }
-  }
-  obs = Math.max(0, Math.min(1, obs));
+  const obs = circleOverlapFraction(sep, rS, rM);
   const isTotal = obs >= 0.999 && rM >= rS && sep <= rM - rS + 0.005;
   const isAnnular = !isTotal && rM < rS && sep <= rS - rM + 0.005;
   return {
@@ -422,6 +419,68 @@ export function findGreatestSolarEclipsePoint(approxDate) {
   const raP = normDeg(Math.atan2(py, px) * RAD);
   const lon = ((raP - gmst(julianDate(t0)) * 15) % 360 + 540) % 360 - 180;
   return { lat: Number(lat.toFixed(2)), lon: Number(lon.toFixed(2)), date: t0, central: disc >= 0 };
+}
+
+export function lunarEclipseState(date = new Date(), latDeg = 0, lonDeg = 0) {
+  const gm = moonPosition(date);
+  if (Math.abs(((gm.elongLon - 180 + 540) % 360) - 180) > 5.5) {
+    return { isEclipsed: false, phase: "none", umbralObs: 0, penumbralObs: 0, umbralMag: -1, penumbralMag: -1, centrality: 0, moonAlt: null };
+  }
+  const s = sunPosition(date);
+  const antiRa = (s.ra + 12) % 24, antiDec = -s.dec;
+  const mh = equatorialToHorizontal(gm.ra, gm.dec, latDeg, lonDeg, date);
+  const cosSep = Math.sin(gm.dec * DEG) * Math.sin(antiDec * DEG) +
+    Math.cos(gm.dec * DEG) * Math.cos(antiDec * DEG) * Math.cos((gm.ra - antiRa) * 15 * DEG);
+  const sep = Math.acos(Math.max(-1, Math.min(1, cosSep))) * RAD;
+  const ds = s.distAU * 149597870.7;
+  const piM = Math.asin(6378.14 / gm.distKm) * RAD;
+  const piS = Math.asin(6378.14 / ds) * RAD;
+  const s0 = Math.asin(696340 / ds) * RAD;
+  const rM = Math.asin(1737.4 / gm.distKm) * RAD;
+  const rUmbra = 1.02 * (piM + piS - s0);
+  const rPenumbra = 1.02 * (piM + piS + s0);
+  const umbralObs = circleOverlapFraction(sep, rM, rUmbra);
+  const penumbralObs = circleOverlapFraction(sep, rM, rPenumbra);
+  const umbralMag = (rUmbra + rM - sep) / (2 * rM);
+  const penumbralMag = (rPenumbra + rM - sep) / (2 * rM);
+  const phase = umbralMag >= 1.0 ? "total" : umbralObs > 0.001 ? "partial" : penumbralObs > 0.001 ? "penumbral" : "none";
+  const centrality = phase === "total" ? Math.max(0, Math.min(1, 1 - sep / Math.max(1e-4, rUmbra))) : 0;
+  return {
+    isEclipsed: phase !== "none", phase,
+    umbralObs: Number(umbralObs.toFixed(4)), penumbralObs: Number(penumbralObs.toFixed(4)),
+    umbralMag: Number(umbralMag.toFixed(3)), penumbralMag: Number(penumbralMag.toFixed(3)),
+    centrality: Number(centrality.toFixed(3)), sepDeg: sep, rMoon: rM, rUmbra, rPenumbra, antiRa, antiDec, moonAlt: mh.alt
+  };
+}
+
+export function findLocalLunarEclipse(approxDate, latDeg, lonDeg) {
+  const t0 = findMoonPhaseDate(new Date(approxDate.getTime() - 18 * 3600000), 180, 2) || approxDate;
+  const baseMs = t0.getTime();
+  let geoScore = -1, geoPeakMs = baseMs, maxPhase = "none", maxUObs = 0, maxUMag = -1, maxPObs = 0, maxPMag = -1;
+  let visibleLocally = false, locScore = -1, locPeakMs = baseMs, locPhase = "none", locUObs = 0, locPObs = 0, maxAlt = -90;
+  const testAt = (ms) => {
+    const st = lunarEclipseState(new Date(ms), latDeg, lonDeg);
+    if (!st.isEclipsed) return;
+    const score = st.umbralMag > 0 ? st.umbralMag + 2 : st.penumbralMag;
+    if (score > geoScore) {
+      geoScore = score; geoPeakMs = ms; maxPhase = st.phase;
+      maxUObs = st.umbralObs; maxUMag = st.umbralMag; maxPObs = st.penumbralObs; maxPMag = st.penumbralMag;
+    }
+    if (st.moonAlt > -0.5) {
+      visibleLocally = true; maxAlt = Math.max(maxAlt, st.moonAlt);
+      if (score > locScore) { locScore = score; locPeakMs = ms; locPhase = st.phase; locUObs = st.umbralObs; locPObs = st.penumbralObs; }
+    }
+  };
+  for (let dm = -300; dm <= 300; dm += 10) testAt(baseMs + dm * 60000);
+  for (const center of visibleLocally ? [geoPeakMs, locPeakMs] : [geoPeakMs]) {
+    for (let dm = -10; dm <= 10; dm += 2) testAt(center + dm * 60000);
+  }
+  return {
+    visibleLocally, maxPhase, localMaxPhase: locPhase,
+    maxUmbralObs: maxUObs, maxUmbralMag: maxUMag, maxPenumbralObs: maxPObs, maxPenumbralMag: maxPMag,
+    localMaxUmbralObs: locUObs, localMaxPenumbralObs: locPObs,
+    localPeakDate: new Date(visibleLocally ? locPeakMs : geoPeakMs), geocentricPeakDate: new Date(geoPeakMs), maxMoonAlt: maxAlt
+  };
 }
 
 /**
@@ -852,6 +911,8 @@ export function effectiveLimitingMag({
   moonIllum = 0,
   cloudCoverPct = 0,
   eclipseObscuration = 0,
+  lunarEclipseUmbralObs = 0,
+  lunarEclipsePenumbralObs = 0,
   equipmentMode = "naked_eye",
   useLightPollution = true,
   useDaylight = true,
@@ -898,11 +959,12 @@ export function effectiveLimitingMag({
     nelm -= daylightLoss;
   }
 
-  // Lunar glare (up to ~1.5 mag washout near Full Moon high in sky)
+  // Lunar glare (up to ~1.5 mag washout near Full Moon; sharply dims during lunar eclipse)
   let moonlightLoss = 0;
   if (moonAlt > 0 && moonIllum > 0.1) {
     const altFactor = Math.sin(Math.min(90, moonAlt) * DEG);
-    moonlightLoss = 1.45 * Math.pow(moonIllum, 1.4) * altFactor;
+    const ecDim = Math.max(Math.pow(Math.max(0, Math.min(1, lunarEclipseUmbralObs)), 1.35) * 0.96, Math.max(0, Math.min(1, lunarEclipsePenumbralObs)) * 0.18);
+    moonlightLoss = 1.45 * Math.pow(moonIllum, 1.4) * altFactor * (1 - ecDim);
     nelm -= moonlightLoss;
   }
 
@@ -1011,10 +1073,10 @@ export function upcomingEvents(startDate = new Date(), days = 30, latDeg = 0, lo
             date: dt,
             eclLat: Number(m.eclLat.toFixed(2))
           });
-        } else if (q.deg === 180 && absLat < 1.02) {
+        } else if (q.deg === 180 && absLat < 1.55) {
           eclipses.push({
             kind: "lunar_eclipse",
-            name: absLat < 0.45 ? "Total Lunar Eclipse" : "Partial Lunar Eclipse",
+            name: absLat < 0.45 ? "Total Lunar Eclipse" : absLat < 1.02 ? "Partial Lunar Eclipse" : "Penumbral Lunar Eclipse",
             date: dt,
             eclLat: Number(m.eclLat.toFixed(2))
           });

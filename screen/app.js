@@ -13,6 +13,7 @@ import {
   moonPosition,
   planetPositions,
   solarEclipseState,
+  lunarEclipseState,
   riseTransitSet,
   bvToKelvin,
   bvToRgb,
@@ -1346,7 +1347,7 @@ function updateInfoSheet() {
     const pos = vis.pos;
 
     $("info-swatch").style.background =
-      isComet ? "#5eead4" : obj.eventType === "solar_eclipse" ? "#fb923c" : obj.eventType === "meteor_shower" ? "#facc15" : "#60a5fa";
+      isComet ? "#5eead4" : obj.eventType === "solar_eclipse" ? "#fb923c" : obj.eventType === "lunar_eclipse" ? "#ef4444" : obj.eventType === "meteor_shower" ? "#facc15" : "#60a5fa";
     $("info-codes").textContent = isComet
       ? `${obj.designation || "Active Comet"}${obj.date ? " • Perihelion " + formatDateTimeInTz(obj.date, tzOff, { includeDate: true, includeTime: false, includeYear: true }) : ""}`
       : `${eventTypeLabel(obj.eventType)}${obj.date ? " • " + formatDateTimeInTz(obj.date, tzOff, { includeYear: true }) + " " + tzLbl : ""}`;
@@ -1367,6 +1368,13 @@ function updateInfoSheet() {
       addCell("Sky Position", vis.alt != null ? `Alt ${vis.alt.toFixed(1)}° / Az ${vis.az.toFixed(1)}° (${vis.compass})` : "All-sky / No fixed coords");
       if (obj.eventType === "solar_eclipse") {
         addCell("Local Obscuration", obj.visibleLocally ? `${Math.round((obj.maxObscuration || 0) * 100)}%${obj.isTotal ? " (Total)" : obj.isAnnular ? " (Annular)" : " (Partial)"}` : "Not visible here");
+      } else if (obj.eventType === "lunar_eclipse") {
+        const depth = obj.lunarPhase === "total"
+          ? `Total Blood Moon (mag ${Number(obj.maxUmbralMag || 1).toFixed(2)})`
+          : obj.lunarPhase === "partial"
+          ? `Partial (${Math.round((obj.maxUmbralObs || 0) * 100)}% umbra)`
+          : `Penumbral (${Math.round((obj.maxPenumbralObs || 0) * 100)}%)`;
+        addCell("Eclipse Depth", obj.visibleLocally === false ? `Below horizon (${depth})` : depth);
       } else if (obj.zhr != null) addCell("Peak Rate / Speed", `ZHR ~${obj.zhr} • ${obj.speedKms || "?"} km/s`);
       else if (obj.mag != null) addCell("Magnitude", obj.mag.toFixed(1));
       if (obj.parent) addCell("Parent Body", obj.parent);
@@ -1893,7 +1901,7 @@ function renderEventSearchResults(q) {
 
   for (const { ev, vis } of evaluated) {
     const datePart = ev.date ? `${formatDateTimeInTz(ev.date, tzOff, { includeYear: true })} ${tzLbl}` : "Active now";
-    const statusTxt = ev.eventType === "solar_eclipse" ? vis.reason : (vis.visible ? "" : vis.reason);
+    const statusTxt = (ev.eventType === "solar_eclipse" || ev.eventType === "lunar_eclipse") ? vis.reason : (vis.visible ? "" : vis.reason);
     const cls = `list-item${!vis.visible ? " search-item-hidden" : " search-item-intense"}`;
     box.appendChild(mkItem(
       ev.fuzzy ? `${ev.name} (closest match)` : ev.name,
@@ -2904,6 +2912,7 @@ function bindEvents() {
     snapshot.moon = moonPosition(dt);
     snapshot.moonHoriz = equatorialToHorizontal(snapshot.moon.ra, snapshot.moon.dec, state.location.lat, state.location.lon, dt);
     snapshot.solarEclipse = solarEclipseState(dt, state.location.lat, state.location.lon);
+    snapshot.lunarEclipse = lunarEclipseState(dt, state.location.lat, state.location.lon);
     unifiedEventsKey = "";
     const freshEv = getUnifiedEvents(dt).find((x) => x.id === ev.id) || ev;
     state.selectedObject = freshEv;
@@ -3240,6 +3249,7 @@ function tick(nowMs) {
     snapshot.moonHoriz = equatorialToHorizontal(snapshot.moon.ra, snapshot.moon.dec, state.location.lat, state.location.lon, simDate);
     snapshot.planets = planetPositions(simDate);
     snapshot.solarEclipse = solarEclipseState(simDate, state.location.lat, state.location.lon);
+    snapshot.lunarEclipse = lunarEclipseState(simDate, state.location.lat, state.location.lon);
     selectWeatherForScreenDate(simDate);
     const curCloud = state.toggles.weather && state.weather ? Math.round(state.weather.cloudCoverPct) : null;
     if (curCloud !== lastHudCloudPct) {
