@@ -646,6 +646,7 @@ function buildCities(citiesZipBuf, admin1Buf, countryInfoBuf) {
     const cc = sanitizeField(cols[8]);
     const admin1Code = sanitizeField(cols[10]);
     const pop = parseInt(cols[14], 10) || 0;
+    const tz = sanitizeField(cols[17] || "");
 
     if (!name || !cc || !Number.isFinite(lat) || !Number.isFinite(lon)) continue;
     if (pop < 50000 && fcode !== "PPLC") continue;
@@ -666,57 +667,59 @@ function buildCities(citiesZipBuf, admin1Buf, countryInfoBuf) {
       lat: Number(lat.toFixed(2)),
       lon: Number(lon.toFixed(2)),
       bortle,
-      pop
+      pop,
+      tz
     });
   }
 
   // Curated global dark-sky reserves & observatories (preserved with exact Bortle 1-3)
   const darkSkyReserves = [
-    ["Flagstaff (Dark Sky City)", "Flagstaff (Dark Sky City)", "Arizona", "United States", "US", 35.2, -111.65, 3, 76000],
-    ["Mauna Kea Summit", "Mauna Kea Summit", "Hawaii", "United States", "US", 19.82, -155.47, 1, 1000],
-    ["Big Bend Dark Sky Park", "Big Bend Dark Sky Park", "Texas", "United States", "US", 29.25, -103.25, 1, 500],
-    ["Banff", "Banff", "Alberta", "Canada", "CA", 51.18, -115.57, 3, 8300],
-    ["Yellowknife", "Yellowknife", "Northwest Territories", "Canada", "CA", 62.45, -114.37, 3, 20000],
-    ["Alto Paraíso de Goiás (Chapada)", "Alto Paraiso de Goias (Chapada)", "Goias", "Brazil", "BR", -14.13, -47.51, 2, 7700],
-    ["San Pedro de Atacama", "San Pedro de Atacama", "Antofagasta", "Chile", "CL", -22.91, -68.2, 1, 11000],
-    ["La Silla Observatory", "La Silla Observatory", "Coquimbo", "Chile", "CL", -29.26, -70.73, 1, 500],
-    ["Galloway Forest Park", "Galloway Forest Park", "Scotland", "United Kingdom", "GB", 55.08, -4.46, 2, 500],
-    ["Kerry Dark Sky Reserve", "Kerry Dark Sky Reserve", "Munster", "Ireland", "IE", 51.85, -10.22, 2, 1000],
-    ["Pic du Midi", "Pic du Midi", "Occitanie", "France", "FR", 42.94, 0.14, 2, 500],
-    ["La Palma (Roque de los Muchachos)", "La Palma (Roque de los Muchachos)", "Canary Islands", "Spain", "ES", 28.76, -17.89, 1, 2000],
-    ["Tenerife (Teide Observatory)", "Tenerife (Teide Observatory)", "Canary Islands", "Spain", "ES", 28.27, -16.64, 2, 2000],
-    ["Alqueva Dark Sky Reserve", "Alqueva Dark Sky Reserve", "Evora", "Portugal", "PT", 38.42, -7.49, 2, 1500],
-    ["Westhavelland Dark Sky Park", "Westhavelland Dark Sky Park", "Brandenburg", "Germany", "DE", 52.71, 12.35, 3, 2000],
-    ["Zermatt", "Zermatt", "Valais", "Switzerland", "CH", 46.02, 7.75, 3, 5800],
-    ["Tromsø", "Tromso", "Troms", "Norway", "NO", 69.65, 18.96, 4, 77000],
-    ["Sutherland (SALT)", "Sutherland (SALT)", "Northern Cape", "South Africa", "ZA", -32.38, 20.81, 1, 2800],
-    ["NamibRand Nature Reserve", "NamibRand Nature Reserve", "Hardap", "Namibia", "NA", -24.95, 16.06, 1, 500],
-    ["Hanle Dark Sky Reserve", "Hanle Dark Sky Reserve", "Ladakh", "India", "IN", 32.78, 78.96, 1, 1800],
-    ["Ishigaki Dark Sky Park", "Ishigaki Dark Sky Park", "Okinawa", "Japan", "JP", 24.41, 124.16, 2, 47000],
-    ["Coonabarabran (Siding Spring)", "Coonabarabran (Siding Spring)", "New South Wales", "Australia", "AU", -31.27, 149.06, 1, 3300],
-    ["Aoraki Mt John (Tekapo)", "Aoraki Mt John (Tekapo)", "Canterbury", "New Zealand", "NZ", -43.99, 170.46, 1, 600],
-    ["McMurdo Station", "McMurdo Station", "Ross Island", "Antarctica", "AQ", -77.85, 166.67, 2, 1000]
+    ["Flagstaff (Dark Sky City)", "Flagstaff (Dark Sky City)", "Arizona", "United States", "US", 35.2, -111.65, 3, 76000, "America/Phoenix"],
+    ["Mauna Kea Summit", "Mauna Kea Summit", "Hawaii", "United States", "US", 19.82, -155.47, 1, 1000, "Pacific/Honolulu"],
+    ["Big Bend Dark Sky Park", "Big Bend Dark Sky Park", "Texas", "United States", "US", 29.25, -103.25, 1, 500, "America/Chicago"],
+    ["Banff", "Banff", "Alberta", "Canada", "CA", 51.18, -115.57, 3, 8300, "America/Edmonton"],
+    ["Yellowknife", "Yellowknife", "Northwest Territories", "Canada", "CA", 62.45, -114.37, 3, 20000, "America/Yellowknife"],
+    ["Alto Paraíso de Goiás (Chapada)", "Alto Paraiso de Goias (Chapada)", "Goias", "Brazil", "BR", -14.13, -47.51, 2, 7700, "America/Sao_Paulo"],
+    ["San Pedro de Atacama", "San Pedro de Atacama", "Antofagasta", "Chile", "CL", -22.91, -68.2, 1, 11000, "America/Santiago"],
+    ["La Silla Observatory", "La Silla Observatory", "Coquimbo", "Chile", "CL", -29.26, -70.73, 1, 500, "America/Santiago"],
+    ["Galloway Forest Park", "Galloway Forest Park", "Scotland", "United Kingdom", "GB", 55.08, -4.46, 2, 500, "Europe/London"],
+    ["Kerry Dark Sky Reserve", "Kerry Dark Sky Reserve", "Munster", "Ireland", "IE", 51.85, -10.22, 2, 1000, "Europe/Dublin"],
+    ["Pic du Midi", "Pic du Midi", "Occitanie", "France", "FR", 42.94, 0.14, 2, 500, "Europe/Paris"],
+    ["La Palma (Roque de los Muchachos)", "La Palma (Roque de los Muchachos)", "Canary Islands", "Spain", "ES", 28.76, -17.89, 1, 2000, "Atlantic/Canary"],
+    ["Tenerife (Teide Observatory)", "Tenerife (Teide Observatory)", "Canary Islands", "Spain", "ES", 28.27, -16.64, 2, 2000, "Atlantic/Canary"],
+    ["Alqueva Dark Sky Reserve", "Alqueva Dark Sky Reserve", "Evora", "Portugal", "PT", 38.42, -7.49, 2, 1500, "Europe/Lisbon"],
+    ["Westhavelland Dark Sky Park", "Westhavelland Dark Sky Park", "Brandenburg", "Germany", "DE", 52.71, 12.35, 3, 2000, "Europe/Berlin"],
+    ["Zermatt", "Zermatt", "Valais", "Switzerland", "CH", 46.02, 7.75, 3, 5800, "Europe/Zurich"],
+    ["Tromsø", "Tromso", "Troms", "Norway", "NO", 69.65, 18.96, 4, 77000, "Europe/Oslo"],
+    ["Sutherland (SALT)", "Sutherland (SALT)", "Northern Cape", "South Africa", "ZA", -32.38, 20.81, 1, 2800, "Africa/Johannesburg"],
+    ["NamibRand Nature Reserve", "NamibRand Nature Reserve", "Hardap", "Namibia", "NA", -24.95, 16.06, 1, 500, "Africa/Windhoek"],
+    ["Hanle Dark Sky Reserve", "Hanle Dark Sky Reserve", "Ladakh", "India", "IN", 32.78, 78.96, 1, 1800, "Asia/Kolkata"],
+    ["Ishigaki Dark Sky Park", "Ishigaki Dark Sky Park", "Okinawa", "Japan", "JP", 24.41, 124.16, 2, 47000, "Asia/Tokyo"],
+    ["Coonabarabran (Siding Spring)", "Coonabarabran (Siding Spring)", "New South Wales", "Australia", "AU", -31.27, 149.06, 1, 3300, "Australia/Sydney"],
+    ["Aoraki Mt John (Tekapo)", "Aoraki Mt John (Tekapo)", "Canterbury", "New Zealand", "NZ", -43.99, 170.46, 1, 600, "Pacific/Auckland"],
+    ["McMurdo Station", "McMurdo Station", "Ross Island", "Antarctica", "AQ", -77.85, 166.67, 2, 1000, "Antarctica/McMurdo"]
   ];
 
-  for (const [name, ascii, admin1, country, cc, lat, lon, bortle, pop] of darkSkyReserves) {
+  for (const [name, ascii, admin1, country, cc, lat, lon, bortle, pop, tz] of darkSkyReserves) {
     const dedupKey = `${ascii.toLowerCase()}|${cc}|${lat.toFixed(1)}|${lon.toFixed(1)}`;
     if (!seenKeys.has(dedupKey)) {
       seenKeys.add(dedupKey);
-      allCities.push({ name, ascii, admin1, country, cc, lat, lon, bortle, pop });
+      allCities.push({ name, ascii, admin1, country, cc, lat, lon, bortle, pop, tz });
     }
   }
 
   allCities.sort((a, b) => b.pop - a.pop);
 
-  const headerLine = "name\tascii\tadmin1\tcountry\tcc\tlat\tlon\tbortle\tpop";
+  const headerLine = "name\tascii\tadmin1\tcountry\tcc\tlat\tlon\tbortle\tpop\ttz";
   const citiesTsv = [
     headerLine,
     ...allCities.map((c) =>
-      [c.name, c.ascii, c.admin1, c.country, c.cc, c.lat, c.lon, c.bortle, c.pop].join("\t")
+      [c.name, c.ascii, c.admin1, c.country, c.cc, c.lat, c.lon, c.bortle, c.pop, c.tz].join("\t")
     )
   ].join("\n");
 
-  console.log(`[ok] dist_pack/cities.tsv: ${allCities.length} global cities & reserves (${citiesTsv.length} chars)`);
+  const missingTzCount = allCities.filter((c) => !c.tz).length;
+  console.log(`[ok] dist_pack/cities.tsv: ${allCities.length} global cities & reserves (${citiesTsv.length} chars, missingTz=${missingTzCount})`);
 
   // Compact ~45-city fallback in screen/data/cities.json for instant offline boot before pack loads
   const fallbackNames = new Set([
@@ -742,7 +745,8 @@ function buildCities(citiesZipBuf, admin1Buf, countryInfoBuf) {
       lat: c.lat,
       lon: c.lon,
       b: c.bortle,
-      p: c.pop
+      p: c.pop,
+      tz: c.tz
     }));
 
   const src = `export const CITIES_CORE = ${JSON.stringify(fallbackCities)};\n`;
@@ -1085,7 +1089,7 @@ function writeAmateurPack(amateurStarsTsv, amateurDsoTsv, citiesTsv) {
 
   const tarEntries = [];
   const manifest = {
-    version: "1.4.0",
+    version: "1.4.2",
     generatedAt: new Date().toISOString(),
     bundle: null,
     files: {}
@@ -1138,7 +1142,7 @@ function writeAmateurPack(amateurStarsTsv, amateurDsoTsv, citiesTsv) {
 
   // Preserve existing baseUrl in screen/pack_config.js and rewrite with bundled manifest
   const packConfigPath = path.join(ROOT, "screen", "pack_config.js");
-  let existingBaseUrl = "https://raw.githubusercontent.com/tbpaolini/stargazer_dist_pack/cacb16016ea9718c11b9526e4278a176b2a86436";
+  let existingBaseUrl = "https://raw.githubusercontent.com/tbpaolini/stargazer_dist_pack/75995b95b37ab58205d84e3addfbe563d6dcec5d";
   if (fs.existsSync(packConfigPath)) {
     const m = fs.readFileSync(packConfigPath, "utf8").match(/baseUrl:\s*"([^"]+)"/);
     if (m) existingBaseUrl = m[1];

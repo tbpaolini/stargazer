@@ -15,20 +15,64 @@ import { normalizeSearchText, damerauLevenshtein } from "./search_utils.js";
 
 const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-export function resolveTzOffsetMinutes(mode = "user", customOffsetMin = 0, locationLon = 0, weatherUtcOffsetSec = null) {
+export function isReliableIanaTz(tz) {
+  if (typeof tz !== "string") return false;
+  const s = tz.trim();
+  if (!s || !s.includes("/")) return false;
+  if (/^(?:etc\/gmt|etc\/utc|etc\/uct|etc\/greenwich|etc\/universal|etc\/zulu)/i.test(s)) return false;
+  return true;
+}
+
+function clampRefDateForIntl(refDate) {
+  const d = refDate instanceof Date && !Number.isNaN(refDate.getTime()) ? refDate : new Date();
+  const yr = d.getUTCFullYear();
+  const curYr = new Date().getUTCFullYear();
+  if (yr >= 1970 && yr <= curYr + 5) return d;
+  const mon = d.getUTCMonth();
+  let day = d.getUTCDate();
+  const isLeap = curYr % 4 === 0 && (curYr % 100 !== 0 || curYr % 400 === 0);
+  if (mon === 1 && day === 29 && !isLeap) day = 28;
+  return new Date(Date.UTC(curYr, mon, day, d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds()));
+}
+
+export function resolveIanaOffsetMinutes(ianaTz, refDate = new Date()) {
+  if (!isReliableIanaTz(ianaTz)) return null;
+  try {
+    const safeDate = clampRefDateForIntl(refDate);
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: ianaTz.trim(),
+      timeZoneName: "shortOffset"
+    }).formatToParts(safeDate);
+    const tzPart = parts.find((p) => p.type === "timeZoneName")?.value;
+    if (!tzPart) return null;
+    if (tzPart === "GMT" || tzPart === "UTC") return 0;
+    const m = tzPart.match(/^(?:GMT|UTC)([+-])(\d{1,2})(?::(\d{2}))?$/);
+    if (!m) return null;
+    const sign = m[1] === "-" ? -1 : 1;
+    return sign * (parseInt(m[2], 10) * 60 + parseInt(m[3] || "0", 10));
+  } catch {
+    return null;
+  }
+}
+
+export function resolveTzInfo(mode = "user", customOffsetMin = 0, locationTz = null, refDate = new Date()) {
   const m = String(mode || "user").toLowerCase();
-  if (m === "utc") return 0;
+  if (m === "utc") return { offsetMin: 0, fallbackToUtc: false, ianaTz: "UTC" };
   if (m === "location") {
-    if (Number.isFinite(weatherUtcOffsetSec)) {
-      return Math.round(weatherUtcOffsetSec / 60);
-    }
-    return Math.round((Number(locationLon) || 0) / 15) * 60;
+    const off = resolveIanaOffsetMinutes(locationTz, refDate);
+    if (off !== null) return { offsetMin: off, fallbackToUtc: false, ianaTz: locationTz.trim() };
+    return { offsetMin: 0, fallbackToUtc: true, ianaTz: null };
   }
   if (m === "custom") {
     const val = Math.round(Number(customOffsetMin) || 0);
-    return Math.max(-720, Math.min(840, val));
+    return { offsetMin: Math.max(-720, Math.min(840, val)), fallbackToUtc: false, ianaTz: null };
   }
-  return -new Date().getTimezoneOffset();
+  const d = refDate instanceof Date && !Number.isNaN(refDate.getTime()) ? refDate : new Date();
+  return { offsetMin: -d.getTimezoneOffset(), fallbackToUtc: false, ianaTz: null };
+}
+
+export function resolveTzOffsetMinutes(mode = "user", customOffsetMin = 0, locationTz = null, refDate = new Date()) {
+  return resolveTzInfo(mode, customOffsetMin, locationTz, refDate).offsetMin;
 }
 
 export function formatUtcOffset(offsetMin) {

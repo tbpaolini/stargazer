@@ -27,7 +27,7 @@ export function parseCitiesTsv(tsvText) {
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i];
     if (!line) continue;
-    const [name, ascii, admin1, country, cc, lat, lon, bortle, pop] = line.split("\t");
+    const [name, ascii, admin1, country, cc, lat, lon, bortle, pop, tz] = line.split("\t");
     const latNum = parseFloat(lat);
     const lonNum = parseFloat(lon);
     if (!name || !Number.isFinite(latNum) || !Number.isFinite(lonNum)) continue;
@@ -40,7 +40,8 @@ export function parseCitiesTsv(tsvText) {
       lat: latNum,
       lon: lonNum,
       b: parseInt(bortle, 10) || 6,
-      p: parseInt(pop, 10) || 0
+      p: parseInt(pop, 10) || 0,
+      tz: tz || ""
     });
   }
   return cities;
@@ -183,12 +184,30 @@ export function searchCitiesList(cities, query = "", limit = 15) {
   return searchCitiesWithFuzzy(cities, query, { limit }).results;
 }
 
+function backfillCityTz(lat, lon, cities = []) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || !cities.length) return null;
+  let best = null;
+  let bestD = Infinity;
+  for (const c of cities) {
+    if (!c.tz) continue;
+    const d = Math.abs(c.lat - lat) + Math.abs(c.lon - lon);
+    if (Math.abs(c.lat - lat) < 0.05 && Math.abs(c.lon - lon) < 0.05 && d < bestD) {
+      bestD = d;
+      best = c.tz;
+    }
+  }
+  return best;
+}
+
 export function resolveLocation(input = {}, settings = null, cities = []) {
   if (Number.isFinite(input.lat) && Number.isFinite(input.lon)) {
+    const lat = Math.max(-90, Math.min(90, input.lat));
+    const lon = Math.max(-180, Math.min(180, input.lon));
     return {
       name: input.location || `${input.lat.toFixed(2)}, ${input.lon.toFixed(2)}`,
-      lat: Math.max(-90, Math.min(90, input.lat)),
-      lon: Math.max(-180, Math.min(180, input.lon)),
+      lat,
+      lon,
+      tz: backfillCityTz(lat, lon, cities),
       bortle: Number.isFinite(input.bortle) ? input.bortle : settings?.bortle ?? 5
     };
   }
@@ -206,6 +225,7 @@ export function resolveLocation(input = {}, settings = null, cities = []) {
         name: def.name || "Default Location",
         lat: def.lat,
         lon: def.lon,
+        tz: def.tz || backfillCityTz(def.lat, def.lon, cities),
         bortle: Number.isFinite(input.bortle) ? input.bortle : def.bortle ?? settings?.bortle ?? 4,
         lightSettings: def.lightSettings || null
       };
@@ -218,6 +238,7 @@ export function resolveLocation(input = {}, settings = null, cities = []) {
         name: presetMatch.name,
         lat: presetMatch.lat,
         lon: presetMatch.lon,
+        tz: presetMatch.tz || backfillCityTz(presetMatch.lat, presetMatch.lon, cities),
         bortle: Number.isFinite(input.bortle) ? input.bortle : presetMatch.bortle ?? settings?.bortle ?? 5,
         lightSettings: presetMatch.lightSettings || null
       };
@@ -231,6 +252,7 @@ export function resolveLocation(input = {}, settings = null, cities = []) {
         name: parts.join(", "),
         lat: m.lat,
         lon: m.lon,
+        tz: m.tz || null,
         bortle: Number.isFinite(input.bortle) ? input.bortle : m.b
       };
     }
@@ -241,6 +263,7 @@ export function resolveLocation(input = {}, settings = null, cities = []) {
       name: settings.location.name || "Saved Location",
       lat: settings.location.lat,
       lon: settings.location.lon,
+      tz: settings.location.tz || backfillCityTz(settings.location.lat, settings.location.lon, cities),
       bortle: Number.isFinite(input.bortle) ? input.bortle : settings.bortle ?? 4
     };
   }
@@ -249,6 +272,7 @@ export function resolveLocation(input = {}, settings = null, cities = []) {
     name: "Flagstaff Dark Sky (Default Fallback)",
     lat: 35.2,
     lon: -111.65,
+    tz: "America/Phoenix",
     bortle: Number.isFinite(input.bortle) ? input.bortle : 3
   };
 }

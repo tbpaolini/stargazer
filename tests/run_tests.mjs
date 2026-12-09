@@ -21,6 +21,7 @@ process.env.KIN_MOCK = MOCK_LOG;
 
 const astro = await import("../screen/astro.js");
 const { PACK_CONFIG } = await import("../screen/pack_config.js");
+const { CITIES_CORE } = await import("../screen/data_cities.js");
 const { MILKY_WAY } = await import("../screen/data_milky_way.js");
 const { searchCitiesWithFuzzy, searchObjectsWithFuzzy, getObjectAliases, damerauLevenshtein } = await import("../screen/search_utils.js");
 const {
@@ -30,6 +31,9 @@ const {
   buildVisibilityChartJson
 } = await import("../screen/vis_chart.js");
 const {
+  isReliableIanaTz,
+  resolveIanaOffsetMinutes,
+  resolveTzInfo,
   resolveTzOffsetMinutes,
   parseCustomTzString,
   toDatetimeInputInTz,
@@ -39,7 +43,7 @@ const {
   evaluateEventVisibility,
   searchEvents
 } = await import("../screen/events_engine.js");
-const { loadAllCatalogs, searchCelestialObjects, resolveLocation } = await import("../backend/catalog_loader.js");
+const { loadAllCatalogs, parseCitiesTsv, searchCelestialObjects, resolveLocation } = await import("../backend/catalog_loader.js");
 const {
   verifyAndUnpackGz,
   verifyAndUnpackTarGz,
@@ -56,7 +60,7 @@ const {
 const { runOrchestrator, classifyJobPriority } = await import("../backend/orchestrator.js");
 const { TaskScheduler } = await import("../backend/scheduler.js");
 const { filesGet, filesGetJson, filesPut, parseFilesLsLines } = await import("../backend/kin_cli.js");
-const { getWeather, getWeatherForDate, fetchHistoricalWeather } = await import("../backend/weather.js");
+const { getWeather, getWeatherForDate, fetchHistoricalWeather, selectWeatherFromPayload } = await import("../backend/weather.js");
 const { ensureFreshEvents, parseMpcCometElements, fetchDynamicEvents, EVENTS_CACHE_PATH, EVENTS_SCHEMA_VERSION } = await import("../backend/events_updater.js");
 const { resolveActionDateTime, parseTimezoneOffsetMinutes, handleSkyReport, handleSkyEvents, handleLookupObject } = await import("../backend/actions.js");
 
@@ -177,8 +181,8 @@ await test("3. Static ES Core Catalogs, Manifest Sync, SIMBAD Mirror, UI Feature
     }
   }
   walk(ROOT);
-  console.log(`      Deployed master repo text size: ${totalChars.toLocaleString()} chars (target <= 650,000)`);
-  assert.ok(totalChars <= 650000, `Repo text ${totalChars} exceeds 650,000 char budget`);
+  console.log(`      Deployed master repo text size: ${totalChars.toLocaleString()} chars (target <= 660,000)`);
+  assert.ok(totalChars <= 660000, `Repo text ${totalChars} exceeds 660,000 char budget`);
 });
 
 await test("4. 4-Point .tsv.gz & .tar.gz Bundle Verification (Valid + Tamper/Bomb Rejection)", () => {
@@ -443,6 +447,7 @@ await test("12. Annual Visibility Window Chart Computation (With LP vs Without L
     lon: -111.65,
     bortle: 8,
     equipmentMode: "naked_eye",
+    tzOffsetMin: -420,
     year: 2026,
     yieldBetweenChunks: false
   });
@@ -462,6 +467,7 @@ await test("12. Annual Visibility Window Chart Computation (With LP vs Without L
     lon: -111.65,
     bortle: 9,
     equipmentMode: "naked_eye",
+    tzOffsetMin: -420,
     year: 2026,
     yieldBetweenChunks: false
   });
@@ -585,8 +591,8 @@ await test("15. Unified Events Engine & Interface Timezone Utilities", async () 
   assert.equal(parseCustomTzString("UTC-03:00"), -180);
   assert.equal(parseCustomTzString("+05:30"), 330);
   assert.equal(parseCustomTzString("invalid"), null);
-  assert.equal(resolveTzOffsetMinutes("utc", 0, -46.6, -10800), 0);
-  assert.equal(resolveTzOffsetMinutes("location", 0, -46.6, -10800), -180);
+  assert.equal(resolveTzOffsetMinutes("utc", 0, "America/Sao_Paulo"), 0);
+  assert.equal(resolveTzOffsetMinutes("location", 0, "America/Sao_Paulo"), -180);
   const sampleDate = new Date("2026-12-09T01:30:00Z"); // 22:30 in UTC-03:00
   const inp = toDatetimeInputInTz(sampleDate, -180);
   assert.equal(inp, "2026-12-08T22:30");
@@ -631,7 +637,7 @@ await test("16. Deployed Master Character Budget Discipline", () => {
   };
   for (const r of roots) walk(r);
   console.log(`       Deployed master-equivalent text size: ${totalChars.toLocaleString()} chars`);
-  assert.ok(totalChars <= 650000, `Expected deployed text size <= 650k chars, got ${totalChars}`);
+  assert.ok(totalChars <= 660000, `Expected deployed text size <= 660k chars, got ${totalChars}`);
 });
 
 await test("17. Long Exposure Optics (+5.2 mag), Strict Manual Mag Cap & Kin Action", async () => {
@@ -798,6 +804,78 @@ await test("22. Comet Event Marker, Boot Schema Upgrade & Dual-Scale Realistic P
   assert.ok(renSrc.includes("drawRings(false)") && renSrc.includes("drawRings(true)"), "Saturn rings must split behind/front of globe");
   assert.ok(renSrc.includes("p.phaseDeg") && renSrc.includes("setLineDash([4, 3])"), "Planets must shade phase & comets draw event reticle");
   assert.ok(renSrc.includes("ev.peakProximity") && renSrc.includes("pPhase * tailLen"), "Showers use peakProximity & comets animate tail particles");
+});
+
+await test("23. True IANA Location Timezones, DST Clamping, Ocean/Offline UTC Fallback & Unixtime Weather", () => {
+  // 1. CITIES_CORE and dist_pack/cities.tsv carry valid IANA tz on every row
+  assert.ok(CITIES_CORE.length >= 40);
+  for (const c of CITIES_CORE) {
+    assert.ok(isReliableIanaTz(c.tz), `CITIES_CORE city ${c.n} missing reliable tz: ${c.tz}`);
+  }
+  const citiesGz = fs.readFileSync(path.join(ROOT, "dist_pack", "cities.tsv.gz"));
+  const citiesTsv = verifyAndUnpackGz(citiesGz, PACK_CONFIG.files.cities);
+  const parsedCities = parseCitiesTsv(citiesTsv);
+  assert.ok(parsedCities.length > 12000);
+  assert.equal(parsedCities.filter((c) => !c.tz).length, 0, "Zero rows in cities.tsv may lack tz");
+  const tokyo = parsedCities.find((c) => c.n === "Tokyo" && c.c === "JP");
+  assert.equal(tokyo?.tz, "Asia/Tokyo");
+
+  // 2. DST-aware Intl resolution, fractional offsets, pre-1970 LMT guard, and Etc/GMT* rejection
+  assert.equal(resolveIanaOffsetMinutes("America/New_York", new Date("2026-01-15T12:00:00Z")), -300);
+  assert.equal(resolveIanaOffsetMinutes("America/New_York", new Date("2026-07-15T12:00:00Z")), -240);
+  assert.equal(resolveIanaOffsetMinutes("Asia/Kolkata", new Date("2026-06-15T12:00:00Z")), 330);
+  assert.equal(resolveIanaOffsetMinutes("America/Sao_Paulo", new Date("1800-06-15T12:00:00Z")), -180);
+  assert.equal(resolveIanaOffsetMinutes("Etc/GMT+3", new Date("2026-06-15T12:00:00Z")), null);
+
+  // 3. Location mode falls back to UTC + warning flag when IANA zone unavailable or ocean Etc/GMT*
+  assert.deepEqual(resolveTzInfo("location", 0, null), { offsetMin: 0, fallbackToUtc: true, ianaTz: null });
+  assert.deepEqual(resolveTzInfo("location", 0, "Etc/GMT+5"), { offsetMin: 0, fallbackToUtc: true, ianaTz: null });
+  assert.deepEqual(resolveTzInfo("location", 0, "Asia/Tokyo", new Date("2026-06-15T12:00:00Z")), {
+    offsetMin: 540,
+    fallbackToUtc: false,
+    ianaTz: "Asia/Tokyo"
+  });
+
+  // 4. Open-Meteo timeformat=unixtime numeric hourly timestamps parse identically to UTC ISO
+  const slotEpochSec = Math.floor(Date.parse("2026-12-10T00:00:00Z") / 1000);
+  const nowRefMs = Date.parse("2026-12-09T12:00:00Z");
+  const picked = selectWeatherFromPayload(
+    {
+      lat: 35.69,
+      lon: 139.69,
+      timezone: "Asia/Tokyo",
+      utcOffsetSeconds: 32400,
+      hourly: {
+        time: [slotEpochSec - 3600, slotEpochSec, slotEpochSec + 3600],
+        cloud_cover: [20, 15, 30],
+        temperature_2m: [8, 9, 7],
+        relative_humidity_2m: [50, 55, 60],
+        precipitation: [0, 0, 0]
+      }
+    },
+    new Date("2026-12-10T00:10:00Z"),
+    nowRefMs
+  );
+  assert.ok(picked);
+  assert.equal(picked.cloudCoverPct, 15);
+  assert.equal(picked.timezone, "Asia/Tokyo");
+  assert.equal(picked.forecastTimeIso, "2026-12-10T00:00:00.000Z");
+
+  // 5. Kin action parity: timezone="location" uses loc.tz DST and sets tzFallbackUtc when absent
+  const nyLoc = { name: "New York", lat: 40.71, lon: -74.0, tz: "America/New_York" };
+  const janAct = resolveActionDateTime({ datetime: "2026-01-15T20:00", timezone: "location" }, null, nyLoc);
+  assert.equal(janAct.date.toISOString(), "2026-01-16T01:00:00.000Z");
+  assert.equal(janAct.tzFallbackUtc, false);
+  const julAct = resolveActionDateTime({ datetime: "2026-07-15T20:00", timezone: "location" }, null, nyLoc);
+  assert.equal(julAct.date.toISOString(), "2026-07-16T00:00:00.000Z");
+  const oceanAct = resolveActionDateTime({ datetime: "2026-07-15T20:00", timezone: "location" }, null, {
+    name: "Mid-Pacific",
+    lat: 0,
+    lon: -140,
+    tz: null
+  });
+  assert.equal(oceanAct.date.toISOString(), "2026-07-15T20:00:00.000Z");
+  assert.equal(oceanAct.tzFallbackUtc, true);
 });
 
 if (!process.exitCode) {

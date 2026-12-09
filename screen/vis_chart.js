@@ -79,7 +79,7 @@ export async function computeAnnualVisibilityGrid(
   } = {}
 ) {
   const grid = new Uint8Array(WEEKS * SLOTS);
-  const resolvedTzMin = Number.isFinite(tzOffsetMin) ? tzOffsetMin : Math.round((lon / 15) * 60);
+  const resolvedTzMin = Number.isFinite(tzOffsetMin) ? tzOffsetMin : 0;
   const offsetHours = resolvedTzMin / 60;
   const jan1Ms = Date.UTC(year, 0, 1, 0, 0, 0);
   const isMoving = obj.kind === "planet" || obj.kind === "sun" || obj.kind === "moon";
