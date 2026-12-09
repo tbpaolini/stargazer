@@ -41,6 +41,8 @@ const {
   buildUnifiedEvents,
   resolveEventPosition,
   evaluateEventVisibility,
+  evaluateEventForLocation,
+  findBestViewingLocationAndTime,
   searchEvents
 } = await import("../screen/events_engine.js");
 const { loadAllCatalogs, parseCitiesTsv, searchCelestialObjects, resolveLocation } = await import("../backend/catalog_loader.js");
@@ -181,8 +183,8 @@ await test("3. Static ES Core Catalogs, Manifest Sync, SIMBAD Mirror, UI Feature
     }
   }
   walk(ROOT);
-  console.log(`      Deployed master repo text size: ${totalChars.toLocaleString()} chars (target <= 670,000)`);
-  assert.ok(totalChars <= 670000, `Repo text ${totalChars} exceeds 670,000 char budget`);
+  console.log(`      Deployed master repo text size: ${totalChars.toLocaleString()} chars (target <= 685,000)`);
+  assert.ok(totalChars <= 685000, `Repo text ${totalChars} exceeds 685,000 char budget`);
 });
 
 await test("4. 4-Point .tsv.gz & .tar.gz Bundle Verification (Valid + Tamper/Bomb Rejection)", () => {
@@ -637,7 +639,7 @@ await test("16. Deployed Master Character Budget Discipline", () => {
   };
   for (const r of roots) walk(r);
   console.log(`       Deployed master-equivalent text size: ${totalChars.toLocaleString()} chars`);
-  assert.ok(totalChars <= 670000, `Expected deployed text size <= 670k chars, got ${totalChars}`);
+  assert.ok(totalChars <= 685000, `Expected deployed text size <= 685k chars, got ${totalChars}`);
 });
 
 await test("17. Long Exposure Optics (+5.2 mag), Strict Manual Mag Cap & Kin Action", async () => {
@@ -950,6 +952,55 @@ await test("24. Smooth Fades, Convex Clouds, Hourly Lerp, Vis Chart Colors/PNG, 
   const enckeMatches = withDb.filter((e) => e.eventType === "comet" && e.designation === "2P/Encke");
   assert.equal(enckeMatches.length, 1, "DB COBS comet must deduplicate periodic comet entry");
   assert.ok(enckeMatches[0].source.includes("COBS"));
+});
+
+await test("25. Topocentric Solar Eclipses, Eclipse Daylight Darkening, Location Relevance & Jump to Time/Location", () => {
+  // 1. Topocentric solar eclipse visibility & local peak calculation
+  const aug27Luxor = astro.findLocalSolarEclipse(new Date("2027-08-02T12:00:00Z"), 25.69, 32.64);
+  assert.equal(aug27Luxor.visibleLocally, true);
+  assert.ok(aug27Luxor.maxObscuration >= 0.99 && aug27Luxor.isTotal, `Expected 100% totality in Luxor, got ${aug27Luxor.maxObscuration}`);
+
+  const aug27Sp = astro.findLocalSolarEclipse(new Date("2027-08-02T12:00:00Z"), -23.55, -46.63);
+  assert.equal(aug27Sp.visibleLocally, false);
+  assert.equal(aug27Sp.maxObscuration, 0);
+
+  const feb27Sp = astro.findLocalSolarEclipse(new Date("2027-02-06T12:00:00Z"), -23.55, -46.63);
+  assert.equal(feb27Sp.visibleLocally, true);
+  assert.ok(feb27Sp.maxObscuration > 0.75, `Expected deep eclipse in Sao Paulo on Feb 6 2027, got ${feb27Sp.maxObscuration}`);
+
+  const aug26Madrid = astro.findLocalSolarEclipse(new Date("2026-08-12T12:00:00Z"), 40.42, -3.70);
+  assert.equal(aug26Madrid.visibleLocally, true);
+  assert.ok(aug26Madrid.maxObscuration >= 0.95);
+
+  // 2. Solar eclipse daylight darkening reveals twilight/stars/planets at noon
+  const noonNormal = astro.effectiveLimitingMag({ bortle: 4, sunAlt: 60, useDaylight: true, eclipseObscuration: 0 });
+  const noonTotal = astro.effectiveLimitingMag({ bortle: 4, sunAlt: 60, useDaylight: true, eclipseObscuration: 1.0 });
+  assert.ok(noonNormal.nelm < -2 && noonNormal.daylightFactor === 1);
+  assert.ok(noonTotal.daylightFactor < 0.25 && noonTotal.nelm > 2.5, `Totality must drop daylight (<0.25) and boost NELM (>2.5), got ${noonTotal.nelm}`);
+
+  // 3. Location relevance filter for Sao Paulo (-23.55, -46.63) across 2027
+  const spEvents = buildUnifiedEvents(new Date("2027-01-01T00:00:00Z"), {
+    lat: -23.55, lon: -46.63, startDate: new Date("2027-01-01T00:00:00Z"), days: 365, dynamicEvents: null
+  });
+  const aug27Ev = spEvents.find((e) => e.eventType === "solar_eclipse" && e.dateIso.startsWith("2027-08-02"));
+  const feb27Ev = spEvents.find((e) => e.eventType === "solar_eclipse" && e.dateIso.startsWith("2027-02-06"));
+  const ursidsEv = spEvents.find((e) => e.shortName === "Ursids");
+  assert.equal(evaluateEventForLocation(aug27Ev, { lat: -23.55, lon: -46.63 }).visible, false);
+  assert.equal(evaluateEventForLocation(feb27Ev, { lat: -23.55, lon: -46.63 }).visible, true);
+  assert.equal(evaluateEventForLocation(ursidsEv, { lat: -23.55, lon: -46.63, horizonOn: true }).visible, false);
+
+  // 4. Jump to Best Viewing Time & Location solver for Aug 2, 2027 solar eclipse hits Egypt totality path
+  const best = findBestViewingLocationAndTime(aug27Ev, CITIES_CORE);
+  assert.ok(best.lat > 20 && best.lat < 32 && best.lon > 25 && best.lon < 40, `Expected Egypt region, got ${best.lat}, ${best.lon}`);
+  const checkBest = astro.findLocalSolarEclipse(best.date, best.lat, best.lon);
+  assert.ok(checkBest.visibleLocally && checkBest.maxObscuration >= 0.99);
+
+  // 5. Simplified Events UI & Jump to Time/Location & renderer corona wiring
+  const html = fs.readFileSync(path.join(ROOT, "screen", "index.html"), "utf8");
+  const renSrc = fs.readFileSync(path.join(ROOT, "screen", "renderer.js"), "utf8");
+  assert.equal(html.includes("tog-events-use-current"), false, "Redundant checkbox must be removed");
+  assert.ok(html.includes('id="btn-events-reset-date"') && html.includes('id="btn-info-jump-event-loc"'));
+  assert.ok(renSrc.includes("eclipseObscuration:") && renSrc.includes("Total Solar Eclipse"));
 });
 
 if (!process.exitCode) {

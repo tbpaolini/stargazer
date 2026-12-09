@@ -12,6 +12,7 @@ import {
   sunPosition,
   moonPosition,
   planetPositions,
+  solarEclipseState,
   riseTransitSet,
   bvToKelvin,
   bvToRgb,
@@ -42,6 +43,8 @@ import {
   buildUnifiedEvents,
   resolveEventPosition,
   evaluateEventVisibility,
+  evaluateEventForLocation,
+  findBestViewingLocationAndTime,
   eventTypeLabel,
   searchEvents
 } from "./events_engine.js";
@@ -143,7 +146,7 @@ const state = {
   },
   showHiddenInSearch: false,
   searchTab: "objects",
-  eventsFilterUseCurrent: true,
+  eventsDateEdited: false,
   eventsFilterSpan: "30d",
   eventsFilterDate: "",
   eventsFilterEnd: "",
@@ -176,6 +179,7 @@ const snapshot = {
   moon: null,
   moonHoriz: null,
   planets: [],
+  solarEclipse: null,
   dsos: [],
   constellations: [],
   milkyWay: [],
@@ -1361,7 +1365,9 @@ function updateInfoSheet() {
       addCell("Event Time", obj.date ? `${formatDateTimeInTz(obj.date, tzOff, { includeYear: true })} (${tzLbl})` : "Ongoing");
       addCell("Timing", formatCountdown(obj.date, date));
       addCell("Sky Position", vis.alt != null ? `Alt ${vis.alt.toFixed(1)}° / Az ${vis.az.toFixed(1)}° (${vis.compass})` : "All-sky / No fixed coords");
-      if (obj.zhr != null) addCell("Peak Rate / Speed", `ZHR ~${obj.zhr} • ${obj.speedKms || "?"} km/s`);
+      if (obj.eventType === "solar_eclipse") {
+        addCell("Local Obscuration", obj.visibleLocally ? `${Math.round((obj.maxObscuration || 0) * 100)}%${obj.isTotal ? " (Total)" : obj.isAnnular ? " (Annular)" : " (Partial)"}` : "Not visible here");
+      } else if (obj.zhr != null) addCell("Peak Rate / Speed", `ZHR ~${obj.zhr} • ${obj.speedKms || "?"} km/s`);
       else if (obj.mag != null) addCell("Magnitude", obj.mag.toFixed(1));
       if (obj.parent) addCell("Parent Body", obj.parent);
       if (obj.elongationDeg != null) addCell("Solar Elongation", `${obj.elongationDeg}°`);
@@ -1373,6 +1379,7 @@ function updateInfoSheet() {
     $("vis-chart-details").classList.add("hidden");
     $("btn-info-jump-event").classList.toggle("hidden", !obj.date);
     $("btn-info-jump-event").textContent = isComet ? "⏱ Jump to Perihelion" : "⏱ Jump to Event Time";
+    $("btn-info-jump-event-loc").classList.remove("hidden");
     $("btn-info-follow").disabled = !pos;
     $("btn-info-pin").disabled = !pos;
     $("btn-info-fav").classList.add("hidden");
@@ -1386,6 +1393,7 @@ function updateInfoSheet() {
   // Standard celestial object (star, dso, planet, moon, sun, constellation)
   $("vis-chart-details").classList.remove("hidden");
   $("btn-info-jump-event").classList.add("hidden");
+  $("btn-info-jump-event-loc").classList.add("hidden");
   $("btn-info-follow").disabled = false;
   $("btn-info-pin").disabled = false;
   $("btn-info-fav").classList.remove("hidden");
@@ -1667,6 +1675,9 @@ function renderSearchPanel() {
   pag.classList.add("hidden");
 
   $("search-hidden-wrap").classList.toggle("hidden", tab === "favorites");
+  $("search-hidden-label").textContent = tab === "events"
+    ? "Show events not visible from active location"
+    : "Show objects not currently visible";
   $("events-time-filter").classList.toggle("hidden", tab !== "events");
   if (tab === "objects") {
     $("search-input").placeholder = "Sirius, Dog Star, M31, Orion, Big Dipper...";
@@ -1808,8 +1819,10 @@ function getEventsSearchWindow(tzOff) {
   const isoDay = (d) => toDatetimeInputInTz(d, tzOff).slice(0, 10);
   const parseDay = (s) => parseDatetimeInputInTz(`${s}T12:00`, tzOff);
   const dispIso = isoDay(snapshot.date);
-  if (state.eventsFilterUseCurrent || !state.eventsFilterDate) $("events-filter-date").value = dispIso;
-  $("events-filter-date").disabled = state.eventsFilterUseCurrent && state.eventsFilterSpan !== "custom";
+  if (!state.eventsDateEdited || !state.eventsFilterDate) {
+    state.eventsFilterDate = dispIso;
+    $("events-filter-date").value = dispIso;
+  }
   $("events-filter-end").classList.toggle("hidden", state.eventsFilterSpan !== "custom");
 
   let startDate, endDate, refDate, basisLabel;
@@ -1823,14 +1836,14 @@ function getEventsSearchWindow(tzOff) {
       ? snapshot.date : new Date((startDate.getTime() + endDate.getTime()) / 2);
     basisLabel = "custom range";
   } else {
-    const anchor = state.eventsFilterUseCurrent ? snapshot.date : (parseDay($("events-filter-date").value) || snapshot.date);
+    const anchor = parseDay($("events-filter-date").value || state.eventsFilterDate) || snapshot.date;
     refDate = anchor;
     const span = state.eventsFilterSpan;
     if (span === "1d") { startDate = new Date(anchor.getTime() - 43200000); endDate = new Date(anchor.getTime() + 43200000); }
     else if (span === "90d") { startDate = new Date(anchor.getTime() - 90 * 86400000); endDate = new Date(anchor.getTime() + 90 * 86400000); }
     else if (span === "365d") { startDate = anchor; endDate = new Date(anchor.getTime() + 365 * 86400000); }
     else { startDate = new Date(anchor.getTime() - 30 * 86400000); endDate = new Date(anchor.getTime() + 30 * 86400000); }
-    basisLabel = state.eventsFilterUseCurrent ? "displayed time" : `anchor ${isoDay(anchor)}`;
+    basisLabel = state.eventsDateEdited ? `from ${isoDay(anchor)}` : "displayed time";
   }
   const days = Math.max(1, Math.min(732, Math.ceil((endDate.getTime() - startDate.getTime()) / 86400000)));
   const fmt = (d) => formatDateTimeInTz(d, tzOff, { includeDate: true, includeTime: false, includeYear: true });
@@ -1853,18 +1866,14 @@ function renderEventSearchResults(q) {
     days: win.days
   });
   const candidates = searchEvents(allEvents, q, { limit: 80 });
-  const customWindow = state.eventsFilterSpan === "custom" || !state.eventsFilterUseCurrent;
 
   const evaluated = [];
   for (const ev of candidates) {
-    const evalDate = customWindow && ev.date ? ev.date : win.refDate;
-    const vis = evaluateEventVisibility(ev, evalDate, {
+    const vis = evaluateEventForLocation(ev, {
       lat: state.location.lat,
       lon: state.location.lon,
       lim: snapshot.limiting,
-      horizonOn: state.toggles.horizon,
-      weatherOn: state.toggles.weather,
-      cloudCoverPct: state.weather?.cloudCoverPct ?? 0
+      horizonOn: state.toggles.horizon
     });
     if (!state.showHiddenInSearch && !vis.visible) continue;
     evaluated.push({ ev, vis });
@@ -1876,7 +1885,7 @@ function renderEventSearchResults(q) {
   if (!evaluated.length) {
     const empty = mk("div", "muted-small", state.showHiddenInSearch
       ? `No celestial events matching "${q}" in selected range.`
-      : "No visible events in this time/visibility filter. Toggle 'Show objects / events not currently visible' or widen the range.");
+      : "No events visible from your location in this range. Toggle 'Show events not visible from active location' or widen the range.");
     empty.style.padding = "8px";
     box.appendChild(empty);
     return;
@@ -1884,10 +1893,11 @@ function renderEventSearchResults(q) {
 
   for (const { ev, vis } of evaluated) {
     const datePart = ev.date ? `${formatDateTimeInTz(ev.date, tzOff, { includeYear: true })} ${tzLbl}` : "Active now";
-    const cls = `list-item${!vis.visible ? " search-item-hidden" : vis.activeNow ? " search-item-intense" : ""}`;
+    const statusTxt = ev.eventType === "solar_eclipse" ? vis.reason : (vis.visible ? "" : vis.reason);
+    const cls = `list-item${!vis.visible ? " search-item-hidden" : " search-item-intense"}`;
     box.appendChild(mkItem(
       ev.fuzzy ? `${ev.name} (closest match)` : ev.name,
-      `${eventTypeLabel(ev.eventType)} • ${datePart}${vis.visible ? "" : " • " + vis.reason}`,
+      `${eventTypeLabel(ev.eventType)} • ${datePart}${statusTxt ? " • " + statusTxt : ""}`,
       () => selectEvent(ev, { fromPanelId: "search-panel" }),
       vis.alt != null ? `${vis.alt.toFixed(0)}° ${vis.compass}` : "Info",
       cls
@@ -2537,19 +2547,9 @@ function bindEvents() {
     state.showHiddenInSearch = e.target.checked;
     renderSearchPanel();
   });
-  $("tog-events-use-current").addEventListener("change", (e) => {
-    state.eventsFilterUseCurrent = e.target.checked;
-    if (e.target.checked && state.eventsFilterSpan === "custom") {
-      state.eventsFilterSpan = "30d";
-      $("events-filter-span").value = "30d";
-    }
-    renderSearchPanel();
-  });
   $("events-filter-span").addEventListener("change", (e) => {
     state.eventsFilterSpan = e.target.value;
     if (state.eventsFilterSpan === "custom") {
-      state.eventsFilterUseCurrent = false;
-      $("tog-events-use-current").checked = false;
       if (!$("events-filter-date").value) $("events-filter-date").value = toDatetimeInputInTz(snapshot.date, getDisplayTzOffsetMinutes()).slice(0, 10);
       state.eventsFilterDate = $("events-filter-date").value;
       if (!$("events-filter-end").value) {
@@ -2560,8 +2560,21 @@ function bindEvents() {
     }
     renderSearchPanel();
   });
-  $("events-filter-date").addEventListener("change", (e) => { state.eventsFilterDate = e.target.value; renderSearchPanel(); });
+  $("events-filter-date").addEventListener("change", (e) => {
+    state.eventsDateEdited = true;
+    state.eventsFilterDate = e.target.value;
+    renderSearchPanel();
+  });
   $("events-filter-end").addEventListener("change", (e) => { state.eventsFilterEnd = e.target.value; renderSearchPanel(); });
+  $("btn-events-reset-date").addEventListener("click", () => {
+    state.eventsDateEdited = false;
+    state.eventsFilterDate = "";
+    if (state.eventsFilterSpan === "custom") {
+      state.eventsFilterSpan = "30d";
+      $("events-filter-span").value = "30d";
+    }
+    renderSearchPanel();
+  });
 
   $("btn-location").addEventListener("click", () => openConfigPanel("location"));
   $("btn-settings").addEventListener("click", () => openConfigPanel("settings"));
@@ -2868,27 +2881,54 @@ function bindEvents() {
     out.toBlob((blob) => resolve(blob), "image/png");
   })));
 
-  $("btn-info-jump-event").addEventListener("click", () => {
-    const ev = state.selectedObject;
-    if (!ev || ev.kind !== "event" || !ev.date) return;
-    state.timeLive = false;
-    state.playbackSpeed = 0;
-    state.fixedTimeMs = ev.date.getTime();
-    state.sliderBaseMs = ev.date.getTime();
-    lastEphemerisMs = 0;
-    snapshot.date = ev.date;
-    $("tm-slider").value = "0";
-    $("tm-play").textContent = "Play";
-    $("tm-speed-label").textContent = "1×";
-    selectWeatherForScreenDate(ev.date);
-    const pos = resolveEventPosition(ev, ev.date);
+  const jumpToEventState = (ev, targetDate, bestLoc = null) => {
+    if (bestLoc) {
+      state.location = { name: bestLoc.label, lat: bestLoc.lat, lon: bestLoc.lon, tz: bestLoc.tz || null };
+      onLocationChanged();
+    }
+    if (targetDate) {
+      state.timeLive = false;
+      state.playbackSpeed = 0;
+      state.fixedTimeMs = targetDate.getTime();
+      state.sliderBaseMs = targetDate.getTime();
+      lastEphemerisMs = 0;
+      snapshot.date = targetDate;
+      $("tm-slider").value = "0";
+      $("tm-play").textContent = "Play";
+      $("tm-speed-label").textContent = "1×";
+      selectWeatherForScreenDate(targetDate);
+    }
+    const dt = snapshot.date;
+    snapshot.sun = sunPosition(dt);
+    snapshot.sunHoriz = equatorialToHorizontal(snapshot.sun.ra, snapshot.sun.dec, state.location.lat, state.location.lon, dt);
+    snapshot.moon = moonPosition(dt);
+    snapshot.moonHoriz = equatorialToHorizontal(snapshot.moon.ra, snapshot.moon.dec, state.location.lat, state.location.lon, dt);
+    snapshot.solarEclipse = solarEclipseState(dt, state.location.lat, state.location.lon);
+    unifiedEventsKey = "";
+    const freshEv = getUnifiedEvents(dt).find((x) => x.id === ev.id) || ev;
+    state.selectedObject = freshEv;
+    const pos = resolveEventPosition(freshEv, dt);
     if (pos) {
-      const h = equatorialToHorizontal(pos.ra, pos.dec, state.location.lat, state.location.lon, ev.date);
+      const h = equatorialToHorizontal(pos.ra, pos.dec, state.location.lat, state.location.lon, dt);
       renderer.slewTo(h.az, Math.max(-80, h.alt));
     }
     syncUiControls();
     updateInfoSheet();
+  };
+
+  $("btn-info-jump-event").addEventListener("click", () => {
+    const ev = state.selectedObject;
+    if (!ev || ev.kind !== "event" || !ev.date) return;
+    jumpToEventState(ev, ev.date);
     showToast(`Jumped to ${ev.name}`);
+  });
+
+  $("btn-info-jump-event-loc").addEventListener("click", () => {
+    const ev = state.selectedObject;
+    if (!ev || ev.kind !== "event") return;
+    const best = findBestViewingLocationAndTime(ev, catalogs.cities);
+    jumpToEventState(ev, best.date, best);
+    showToast(`Jumped to ${best.label}`);
   });
 
   $("btn-info-follow").addEventListener("click", () => {
@@ -3199,6 +3239,7 @@ function tick(nowMs) {
     snapshot.moon = moonPosition(simDate);
     snapshot.moonHoriz = equatorialToHorizontal(snapshot.moon.ra, snapshot.moon.dec, state.location.lat, state.location.lon, simDate);
     snapshot.planets = planetPositions(simDate);
+    snapshot.solarEclipse = solarEclipseState(simDate, state.location.lat, state.location.lon);
     selectWeatherForScreenDate(simDate);
     const curCloud = state.toggles.weather && state.weather ? Math.round(state.weather.cloudCoverPct) : null;
     if (curCloud !== lastHudCloudPct) {
