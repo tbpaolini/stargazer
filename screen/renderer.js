@@ -520,6 +520,7 @@ export class SkyRenderer {
       moonAlt: moonHoriz.alt,
       moonIllum: snapshot.moon.illumination,
       cloudCoverPct: cloudPct,
+      eclipseObscuration: snapshot.solarEclipse?.obscuration ?? 0,
       equipmentMode: st.equipmentMode,
       useLightPollution: st.toggles.lightPollution,
       useDaylight: st.toggles.daylight,
@@ -770,12 +771,12 @@ export class SkyRenderer {
       }
     }
 
-    // Sun (soft cloud-veiled attenuation under overcast)
+    // Sun (with real topocentric eclipse disc, corona & diamond ring)
     if (st.toggles.sun && snapshot.sun) {
       if (!st.toggles.horizon || sunEnu[2] >= -0.02) {
         const pt = this._projectVecEnu(sunEnu, camBasis, scale);
         if (pt) {
-          this._drawSunDisc(ctx, pt.x, pt.y, scale, nv, cloudNorm);
+          this._drawSunDisc(ctx, pt.x, pt.y, scale, nv, cloudNorm, snapshot.solarEclipse, eqToEnu, camBasis, nowMs);
         }
       }
     }
@@ -1015,19 +1016,53 @@ export class SkyRenderer {
     ctx.restore();
   }
 
-  _drawSunDisc(ctx, x, y, scale, nv, cloudNorm = 0) {
+  _drawSunDisc(ctx, x, y, scale, nv, cloudNorm = 0, ec = null, eqToEnu = null, camBasis = null, nowMs = 0) {
     const overcast = cloudNorm > 0.85, r = Math.max(12, Math.min(30, 0.27 * DEG * scale * 1.4));
+    const eclipsed = Boolean(ec?.isEclipsed && ec.obscuration > 0.001);
+    const obs = eclipsed ? ec.obscuration : 0;
     ctx.save(); ctx.globalAlpha = overcast ? 0.28 : Math.max(0.32, 1 - cloudNorm * 0.65);
+
+    if (eclipsed && obs > 0.90 && !overcast) {
+      const corR = r * (2.6 + (obs - 0.9) * 18);
+      ctx.fillStyle = radGrad(ctx, x, y, r * 0.9, x, y, corR, [
+        [0, nv ? "rgba(255,150,120,0.85)" : "rgba(226,238,255,0.88)"],
+        [0.35, nv ? "rgba(255,100,80,0.28)" : "rgba(180,210,255,0.30)"],
+        [1, "rgba(0,0,0,0)"]
+      ]);
+      fillArc(ctx, x, y, corR);
+    }
+
     const glowR = r * (overcast ? 5.2 : 4.5);
+    const glowScale = Math.max(0.15, 1 - obs * 0.85);
     ctx.fillStyle = radGrad(ctx, x, y, r * (overcast ? 0.2 : 0.6), x, y, glowR, [
-      [0, nv ? "rgba(255,100,70,0.95)" : "rgba(255,245,190,0.95)"],
-      [0.35, nv ? "rgba(255,70,50,0.45)" : "rgba(255,210,110,0.42)"],
+      [0, nv ? `rgba(255,100,70,${0.95 * glowScale})` : `rgba(255,245,190,${0.95 * glowScale})`],
+      [0.35, nv ? `rgba(255,70,50,${0.45 * glowScale})` : `rgba(255,210,110,${0.42 * glowScale})`],
       [1, "rgba(0,0,0,0)"]
     ]);
     fillArc(ctx, x, y, glowR);
     if (!overcast) { ctx.fillStyle = nv ? "#ff7755" : "#fff7d6"; fillArc(ctx, x, y, r); }
+
+    if (eclipsed && eqToEnu && camBasis) {
+      const mPt = this._projectVecEnu(this._eqToEnuVec(ec.moonRa, ec.moonDec, eqToEnu), camBasis, scale);
+      const ang = mPt ? Math.atan2(mPt.y - y, mPt.x - x) : 0;
+      const offPx = (ec.sepDeg / Math.max(0.01, ec.rSun)) * r;
+      const rM = r * (ec.rMoon / Math.max(0.01, ec.rSun));
+      const mx = x + Math.cos(ang) * offPx, my = y + Math.sin(ang) * offPx;
+      ctx.fillStyle = nv ? "#160303" : "#070b14";
+      fillArc(ctx, mx, my, rM);
+      if (obs >= 0.965 && obs < 0.999 && !overcast) {
+        const dAng = ang + Math.PI, gx = x + Math.cos(dAng) * r, gy = y + Math.sin(dAng) * r;
+        const flareR = r * (0.45 + 0.1 * Math.sin(nowMs * 0.008));
+        ctx.fillStyle = radGrad(ctx, gx, gy, 0.5, gx, gy, flareR, [[0, "rgba(255,255,255,0.98)"], [0.35, "rgba(255,235,170,0.55)"], [1, "rgba(0,0,0,0)"]]);
+        fillArc(ctx, gx, gy, flareR);
+      }
+    }
+
     ctx.font = "600 11px system-ui, sans-serif"; ctx.fillStyle = nv ? "#ff8866" : "#fde68a"; ctx.textAlign = "left";
-    ctx.fillText(overcast ? "Sun (overcast)" : "Sun", x + r + 6, y + 4);
+    const sunLbl = eclipsed
+      ? `${ec.isTotal ? "Total Solar Eclipse" : ec.isAnnular ? "Annular Eclipse" : `Sun (${Math.round(obs * 100)}% eclipsed)`}${overcast ? " (overcast)" : ""}`
+      : (overcast ? "Sun (overcast)" : "Sun");
+    ctx.fillText(sunLbl, x + r + 6, y + 4);
     ctx.restore();
   }
 
@@ -1249,12 +1284,14 @@ export class SkyRenderer {
           }
         }
       } else if (ev.eventType === "solar_eclipse") {
-        const sunR = Math.max(12, Math.min(30, 0.27 * DEG * scale * 1.4)), frac = Math.max(-1.5, Math.min(1.5, (ev.date ? (snapshot.date.getTime() - ev.date.getTime()) / 3600000 : 0) / 2));
-        const dx = animate ? frac * sunR * 1.6 + Math.sin(nowMs * 0.0015) * sunR * 0.15 : frac * sunR * 1.6;
-        if (animate) { ctx.strokeStyle = redTint(251, 146, 60, 0.45 + 0.25 * Math.sin(nowMs * 0.004)); ctx.lineWidth = 2.2; strokeArc(ctx, pt.x, pt.y, sunR * 1.45); }
-        ctx.fillStyle = redTint(10, 12, 22, 0.92); fillArc(ctx, pt.x + dx, pt.y, sunR * 0.96);
-        ctx.font = "600 10px system-ui, sans-serif"; ctx.fillStyle = redTint(253, 186, 116, 0.95); ctx.textAlign = "left";
-        ctx.fillText(`🌑 ${ev.name}`, pt.x + sunR + 10, pt.y - 10);
+        if (ev.visibleLocally) {
+          const sunR = Math.max(14, Math.min(34, 0.27 * DEG * scale * 1.6));
+          ctx.strokeStyle = redTint(251, 146, 60, animate ? 0.5 + 0.25 * Math.sin(nowMs * 0.004) : 0.65);
+          ctx.lineWidth = 1.6;
+          strokeArc(ctx, pt.x, pt.y, sunR * 1.35);
+          ctx.font = "600 10px system-ui, sans-serif"; ctx.fillStyle = redTint(253, 186, 116, 0.95); ctx.textAlign = "left";
+          ctx.fillText(`🌑 ${ev.name}`, pt.x + sunR + 10, pt.y - 10);
+        }
       } else if (ev.eventType === "moon_phase") {
         const pulseR = animate ? 19 + Math.sin(nowMs * 0.004) * 3 : 19;
         ctx.strokeStyle = redTint(147, 197, 253, 0.72); ctx.lineWidth = 1.4; strokeArc(ctx, pt.x, pt.y, pulseR);

@@ -10,6 +10,10 @@ import {
   planetPositions,
   cometPosition,
   upcomingEvents,
+  findLocalSolarEclipse,
+  findGreatestSolarEclipsePoint,
+  gmst,
+  julianDate,
   PERIODIC_COMETS
 } from "./astro.js";
 import { normalizeSearchText, damerauLevenshtein } from "./search_utils.js";
@@ -195,20 +199,35 @@ export function buildUnifiedEvents(
       const ms = dt.getTime();
       if (Number.isNaN(ms) || ms < minMs || ms > maxMs) continue;
       const isLunar = /lunar/i.test(ec.name || "");
-      const pos = isLunar ? moonPosition(dt) : sunPosition(dt);
+      let evDate = dt, extra = {}, sumSuffix = `${ec.name} on ${ec.dateIso.slice(0, 10)} UTC (USNO ephemeris).`;
+      if (!isLunar) {
+        const locEc = findLocalSolarEclipse(dt, lat, lon);
+        evDate = locEc.visibleLocally ? locEc.localPeakDate : locEc.geocentricPeakDate;
+        const pct = Math.round(locEc.maxObscuration * 100);
+        extra = {
+          visibleLocally: locEc.visibleLocally,
+          maxObscuration: locEc.maxObscuration,
+          isTotal: locEc.isTotal,
+          isAnnular: locEc.isAnnular,
+          geocentricDate: locEc.geocentricPeakDate
+        };
+        sumSuffix = `${ec.name} — ${locEc.visibleLocally ? `${pct}% ${locEc.isTotal ? "total" : locEc.isAnnular ? "annular" : "partial"} from your location` : "not visible from active location"} (USNO ephemeris).`;
+      }
+      const pos = isLunar ? moonPosition(evDate) : sunPosition(evDate);
       pushUniqueTimed({
         kind: "event",
         eventType: isLunar ? "lunar_eclipse" : "solar_eclipse",
         id: `event:eclipse:${ec.dateIso.slice(0, 10)}`,
         name: ec.name,
-        date: dt,
-        dateIso: ec.dateIso,
+        date: evDate,
+        dateIso: evDate.toISOString(),
         windowHours: 6,
         ra: pos.ra,
         dec: pos.dec,
         hasPosition: true,
         mag: isLunar ? -12.0 : -26.7,
-        summary: `${ec.name} on ${ec.dateIso.slice(0, 10)} UTC (USNO ephemeris).`,
+        ...extra,
+        summary: sumSuffix,
         source: "U.S. Naval Observatory (aa.usno.navy.mil)"
       });
     }
@@ -294,21 +313,37 @@ export function buildUnifiedEvents(
   }
 
   for (const ec of base.eclipses || []) {
-    const pos = ec.kind === "lunar_eclipse" ? moonPosition(ec.date) : sunPosition(ec.date);
-    const iso = ec.date.toISOString();
+    const isLunar = ec.kind === "lunar_eclipse";
+    let evDate = ec.date, extra = {}, sum = `${ec.name} on ${ec.date.toISOString().slice(0, 10)} UTC (computed from lunar node geometry).`;
+    if (!isLunar) {
+      const locEc = findLocalSolarEclipse(ec.date, lat, lon);
+      evDate = locEc.visibleLocally ? locEc.localPeakDate : locEc.geocentricPeakDate;
+      const pct = Math.round(locEc.maxObscuration * 100);
+      extra = {
+        visibleLocally: locEc.visibleLocally,
+        maxObscuration: locEc.maxObscuration,
+        isTotal: locEc.isTotal,
+        isAnnular: locEc.isAnnular,
+        geocentricDate: locEc.geocentricPeakDate
+      };
+      sum = `${ec.name} — ${locEc.visibleLocally ? `${pct}% ${locEc.isTotal ? "total" : locEc.isAnnular ? "annular" : "partial"} from your location` : "not visible from active location"}.`;
+    }
+    const pos = isLunar ? moonPosition(evDate) : sunPosition(evDate);
+    const iso = evDate.toISOString();
     pushUniqueTimed({
       kind: "event",
       eventType: ec.kind,
       id: `event:eclipse:${ec.kind}:${iso.slice(0, 10)}`,
       name: ec.name,
-      date: ec.date,
+      date: evDate,
       dateIso: iso,
       windowHours: 6,
       ra: pos.ra,
       dec: pos.dec,
       hasPosition: true,
-      mag: ec.kind === "lunar_eclipse" ? -12.0 : -26.7,
-      summary: `${ec.name} on ${iso.slice(0, 10)} UTC (computed from lunar node geometry).`,
+      mag: isLunar ? -12.0 : -26.7,
+      ...extra,
+      summary: sum,
       source: "Built-in Meeus Eclipse Ephemeris"
     });
   }
@@ -535,7 +570,14 @@ export function evaluateEventVisibility(
     return { visible: true, activeNow, peakProximity, reason: "Active Radiant", alt, az, compass, pos };
   }
 
-  if (ev.eventType === "solar_eclipse" || ev.eventType === "season") {
+  if (ev.eventType === "solar_eclipse") {
+    if (ev.visibleLocally === false) {
+      return { visible: false, activeNow, peakProximity, reason: "Not visible from location", alt, az, compass, pos };
+    }
+    const pct = Number.isFinite(ev.maxObscuration) ? ` (${Math.round(ev.maxObscuration * 100)}%)` : "";
+    return { visible: true, activeNow, peakProximity, reason: `Above Horizon${pct}`, alt, az, compass, pos };
+  }
+  if (ev.eventType === "season") {
     return { visible: true, activeNow, peakProximity, reason: "Above Horizon", alt, az, compass, pos };
   }
 
@@ -562,6 +604,89 @@ export function evaluateEventVisibility(
   }
 
   return { visible: true, activeNow, peakProximity, reason: "Available", alt, az, compass, pos };
+}
+
+export function evaluateEventForLocation(ev, { lat = 0, lon = 0, lim = { nelm: 6.2 }, horizonOn = true } = {}) {
+  const dt = ev.date || new Date();
+  const pos = resolveEventPosition(ev, dt);
+  let alt = null, az = null, compass = "";
+  if (pos && Number.isFinite(pos.ra) && Number.isFinite(pos.dec)) {
+    const h = equatorialToHorizontal(pos.ra, pos.dec, lat, lon, dt);
+    alt = h.alt; az = h.az; compass = h.compass;
+  }
+  if (ev.eventType === "solar_eclipse") {
+    const vis = Boolean(ev.visibleLocally && (ev.maxObscuration ?? 0) > 0.005);
+    const pct = Math.round((ev.maxObscuration || 0) * 100);
+    const reason = vis ? (ev.isTotal ? `Totality (${pct}%)` : ev.isAnnular ? `Annular (${pct}%)` : `Partial (${pct}%)`) : "Not visible from location";
+    return { visible: vis, activeNow: vis, reason, alt, az, compass, pos };
+  }
+  if (ev.eventType === "lunar_eclipse") {
+    let maxAlt = alt ?? -90;
+    for (const dh of [-2.5, -1, 0, 1, 2.5]) {
+      const m = moonPosition(new Date(dt.getTime() + dh * 3600000));
+      maxAlt = Math.max(maxAlt, equatorialToHorizontal(m.ra, m.dec, lat, lon, new Date(dt.getTime() + dh * 3600000)).alt);
+    }
+    const vis = !horizonOn || maxAlt > 0;
+    return { visible: vis, activeNow: vis, reason: vis ? "Visible at Moonrise/Night" : "Below horizon during eclipse", alt, az, compass, pos };
+  }
+  if (ev.eventType === "meteor_shower") {
+    const maxAlt = pos ? 90 - Math.abs(lat - pos.dec) : 0;
+    const vis = !horizonOn || maxAlt >= 5;
+    return { visible: vis, activeNow: vis, reason: vis ? "Radiant Rises" : "Never rises at latitude", alt, az, compass, pos };
+  }
+  if (ev.eventType === "comet") {
+    if (!pos) return { visible: false, activeNow: false, reason: "No Orbital Coords", alt: null, az: null, compass: "", pos: null };
+    const maxAlt = 90 - Math.abs(lat - pos.dec);
+    if (horizonOn && maxAlt < 5) return { visible: false, activeNow: false, reason: "Never rises at latitude", alt, az, compass, pos };
+    const mag = pos?.mag ?? ev.mag;
+    const darkSkyLimit = 7.6 + ((lim?.nelm ?? 6.2) > 9 ? 5.2 : (lim?.nelm ?? 6.2) > 7.7 ? 3.2 : 0);
+    if (Number.isFinite(mag) && mag > darkSkyLimit + 0.4) {
+      return { visible: false, activeNow: false, reason: "Too faint for optics", alt, az, compass, pos };
+    }
+    return { visible: true, activeNow: true, reason: "Observable", alt, az, compass, pos };
+  }
+  if (pos && horizonOn && alt <= 0) {
+    return { visible: false, activeNow: false, reason: "Below Horizon", alt, az, compass, pos };
+  }
+  return { visible: true, activeNow: true, reason: "Visible", alt, az, compass, pos };
+}
+
+export function findBestViewingLocationAndTime(ev, cities = []) {
+  const normLon = (l) => (((l % 360) + 540) % 360) - 180;
+  let lat = 0, lon = 0, date = ev.date || new Date(), fallback = "Optimal Sky";
+  if (ev.eventType === "solar_eclipse") {
+    const g = findGreatestSolarEclipsePoint(ev.geocentricDate || date);
+    const loc = findLocalSolarEclipse(g.date, g.lat, g.lon);
+    lat = g.lat; lon = g.lon; date = loc.localPeakDate;
+    fallback = `Greatest Eclipse (${lat.toFixed(1)}°, ${lon.toFixed(1)}°)`;
+  } else if (ev.eventType === "lunar_eclipse" || ev.eventType === "moon_phase") {
+    const m = moonPosition(date);
+    lat = Math.max(-75, Math.min(75, m.dec));
+    lon = normLon(m.ra * 15 - gmst(julianDate(date)) * 15);
+    fallback = `${ev.eventType === "lunar_eclipse" ? "Greatest Lunar Eclipse" : "Sub-Lunar Zenith"} (${lat.toFixed(1)}°, ${lon.toFixed(1)}°)`;
+  } else if (ev.eventType === "meteor_shower") {
+    lat = Math.max(-60, Math.min(60, Number.isFinite(ev.dec) ? ev.dec : 30));
+    const utcH = date.getUTCHours() + date.getUTCMinutes() / 60;
+    lon = normLon((3 - utcH) * 15);
+    fallback = `Pre-Dawn Radiant Zenith (${lat.toFixed(1)}°, ${lon.toFixed(1)}°)`;
+  } else {
+    const pos = resolveEventPosition(ev, date) || sunPosition(date);
+    lat = Math.max(-65, Math.min(65, Number.isFinite(pos.dec) ? pos.dec : 20));
+    const gDeg = gmst(julianDate(date)) * 15;
+    lon = ev.eventType === "season"
+      ? normLon(sunPosition(date).ra * 15 - gDeg)
+      : normLon(pos.ra * 15 - gDeg);
+    fallback = `Optimal Sky (${lat.toFixed(1)}°, ${lon.toFixed(1)}°)`;
+  }
+  lat = Number(lat.toFixed(2));
+  lon = Number(lon.toFixed(2));
+  let bestCity = null, bestD = Infinity;
+  for (const c of cities || []) {
+    const d = Math.hypot(c.lat - lat, normLon(c.lon - lon));
+    if (d <= 4.0 && d < bestD) { bestD = d; bestCity = c; }
+  }
+  const label = bestCity ? [bestCity.n, bestCity.s, bestCity.c].filter(Boolean).join(", ") : fallback;
+  return { lat, lon, date, label, tz: bestCity?.tz || null };
 }
 
 export function eventTypeLabel(eventType) {

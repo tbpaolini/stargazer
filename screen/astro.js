@@ -310,6 +310,120 @@ export function moonPosition(date = new Date()) {
   };
 }
 
+export function topocentricMoonPosition(date = new Date(), latDeg = 0, lonDeg = 0) {
+  const m = moonPosition(date);
+  const lst = lmst(julianDate(date), lonDeg) * 15 * DEG;
+  const phi = latDeg * DEG;
+  const ox = 6378.14 * Math.cos(phi) * Math.cos(lst);
+  const oy = 6378.14 * Math.cos(phi) * Math.sin(lst);
+  const oz = 6356.75 * Math.sin(phi);
+  const mr = m.ra * 15 * DEG, md = m.dec * DEG;
+  const mx = m.distKm * Math.cos(md) * Math.cos(mr) - ox;
+  const my = m.distKm * Math.cos(md) * Math.sin(mr) - oy;
+  const mz = m.distKm * Math.sin(md) - oz;
+  const distKm = Math.hypot(mx, my, mz);
+  return {
+    ra: normDeg(Math.atan2(my, mx) * RAD) / 15,
+    dec: Math.asin(Math.max(-1, Math.min(1, mz / distKm))) * RAD,
+    distKm,
+    angRadiusDeg: Math.asin(1737.4 / distKm) * RAD,
+    elongLon: m.elongLon
+  };
+}
+
+export function solarEclipseState(date = new Date(), latDeg = 0, lonDeg = 0) {
+  const gm = moonPosition(date);
+  if (Math.min(gm.elongLon, 360 - gm.elongLon) > 4.5) {
+    return { isEclipsed: false, obscuration: 0, isTotal: false, isAnnular: false, sunAlt: null };
+  }
+  const s = sunPosition(date);
+  const tm = topocentricMoonPosition(date, latDeg, lonDeg);
+  const sh = equatorialToHorizontal(s.ra, s.dec, latDeg, lonDeg, date);
+  const cosSep = Math.sin(s.dec * DEG) * Math.sin(tm.dec * DEG) +
+    Math.cos(s.dec * DEG) * Math.cos(tm.dec * DEG) * Math.cos((s.ra - tm.ra) * 15 * DEG);
+  const sep = Math.acos(Math.max(-1, Math.min(1, cosSep))) * RAD;
+  const rS = Math.asin(696340 / (s.distAU * 149597870.7)) * RAD;
+  const rM = tm.angRadiusDeg;
+
+  let obs = 0;
+  if (sep < rS + rM) {
+    if (sep <= Math.abs(rM - rS)) {
+      obs = rM >= rS ? 1 : (rM * rM) / (rS * rS);
+    } else {
+      const s2 = sep * sep, rS2 = rS * rS, rM2 = rM * rM;
+      const a1 = Math.acos(Math.max(-1, Math.min(1, (s2 + rS2 - rM2) / (2 * sep * rS))));
+      const a2 = Math.acos(Math.max(-1, Math.min(1, (s2 + rM2 - rS2) / (2 * sep * rM))));
+      const tri = 0.5 * Math.sqrt(Math.max(0, (-sep + rS + rM) * (sep + rS - rM) * (sep - rS + rM) * (sep + rS + rM)));
+      obs = (rS2 * a1 + rM2 * a2 - tri) / (Math.PI * rS2);
+    }
+  }
+  obs = Math.max(0, Math.min(1, obs));
+  const isTotal = obs >= 0.999 && rM >= rS && sep <= rM - rS + 0.005;
+  const isAnnular = !isTotal && rM < rS && sep <= rS - rM + 0.005;
+  return {
+    isEclipsed: obs > 0.001 && sh.alt > -1.0,
+    obscuration: Number(obs.toFixed(4)),
+    isTotal,
+    isAnnular,
+    sepDeg: sep,
+    rSun: rS,
+    rMoon: rM,
+    sunAlt: sh.alt,
+    moonRa: tm.ra,
+    moonDec: tm.dec
+  };
+}
+
+export function findLocalSolarEclipse(approxDate, latDeg, lonDeg) {
+  const t0 = findMoonPhaseDate(new Date(approxDate.getTime() - 18 * 3600000), 0, 2) || approxDate;
+  const baseMs = t0.getTime();
+  let bestObs = 0, bestMs = baseMs, bestTotal = false, bestAnn = false, bestAlt = -90;
+  const testAt = (ms) => {
+    const st = solarEclipseState(new Date(ms), latDeg, lonDeg);
+    if (st.sunAlt > -0.5 && st.obscuration > bestObs) {
+      bestObs = st.obscuration; bestMs = ms; bestTotal = st.isTotal; bestAnn = st.isAnnular; bestAlt = st.sunAlt;
+    }
+  };
+  for (let dm = -210; dm <= 210; dm += 8) testAt(baseMs + dm * 60000);
+  if (bestObs > 0.001) {
+    const peakCenter = bestMs;
+    for (let dm = -10; dm <= 10; dm += 1) testAt(peakCenter + dm * 60000);
+  }
+  return {
+    visibleLocally: bestObs > 0.005,
+    maxObscuration: Number(bestObs.toFixed(3)),
+    localPeakDate: new Date(bestMs),
+    geocentricPeakDate: t0,
+    isTotal: bestTotal,
+    isAnnular: bestAnn,
+    maxSunAlt: bestAlt
+  };
+}
+
+export function findGreatestSolarEclipsePoint(approxDate) {
+  const t0 = findMoonPhaseDate(new Date(approxDate.getTime() - 18 * 3600000), 0, 2) || approxDate;
+  const s = sunPosition(t0), m = moonPosition(t0), RE = 6371;
+  const sr = s.ra * 15 * DEG, sd = s.dec * DEG;
+  const sx = Math.cos(sd) * Math.cos(sr), sy = Math.cos(sd) * Math.sin(sr), sz = Math.sin(sd);
+  const mr = m.ra * 15 * DEG, md = m.dec * DEG;
+  const mx = m.distKm * Math.cos(md) * Math.cos(mr), my = m.distKm * Math.cos(md) * Math.sin(mr), mz = m.distKm * Math.sin(md);
+  const dot = mx * sx + my * sy + mz * sz;
+  const disc = dot * dot - (m.distKm * m.distKm - RE * RE);
+  let px, py, pz;
+  if (disc >= 0) {
+    const t = dot - Math.sqrt(disc);
+    px = mx - t * sx; py = my - t * sy; pz = mz - t * sz;
+  } else {
+    const vx = mx - dot * sx, vy = my - dot * sy, vz = mz - dot * sz, vn = Math.hypot(vx, vy, vz) || 1;
+    px = (vx / vn) * RE; py = (vy / vn) * RE; pz = (vz / vn) * RE;
+  }
+  const pLen = Math.hypot(px, py, pz);
+  const lat = Math.asin(Math.max(-1, Math.min(1, pz / pLen))) * RAD;
+  const raP = normDeg(Math.atan2(py, px) * RAD);
+  const lon = ((raP - gmst(julianDate(t0)) * 15) % 360 + 540) % 360 - 180;
+  return { lat: Number(lat.toFixed(2)), lon: Number(lon.toFixed(2)), date: t0, central: disc >= 0 };
+}
+
 /**
  * Standish / Meeus J2000 Orbital Elements (1800-2050) for Mercury–Pluto.
  * [a0, aDot, e0, eDot, i0, iDot, L0, LDot, wBar0, wBarDot, O0, ODot]
@@ -737,6 +851,7 @@ export function effectiveLimitingMag({
   moonAlt = -30,
   moonIllum = 0,
   cloudCoverPct = 0,
+  eclipseObscuration = 0,
   equipmentMode = "naked_eye",
   useLightPollution = true,
   useDaylight = true,
@@ -750,7 +865,7 @@ export function effectiveLimitingMag({
   const equipBonus = equipmentMode === "long_exposure" ? 5.2 : equipmentMode === "amateur" ? 3.2 : 0.0;
   let nelm = bortleNelm + equipBonus;
 
-  // Daylight / twilight attenuation
+  // Daylight / twilight attenuation (attenuated nonlinearly during solar eclipse)
   let daylightFactor = 0; // 0 = astro night, 1 = full sun
   let daylightLoss = 0;
   if (useDaylight && sunAlt > -18) {
@@ -769,6 +884,16 @@ export function effectiveLimitingMag({
       const t = (sunAlt + 18) / 6;
       daylightFactor = 0.12 * t;
       daylightLoss = 1.6 * t;
+    }
+    if (eclipseObscuration > 0) {
+      const o = Math.max(0, Math.min(1, eclipseObscuration));
+      const ecDim = o <= 0.8
+        ? 0.15 * Math.pow(o / 0.8, 2)
+        : o <= 0.98
+        ? 0.15 + 0.40 * ((o - 0.8) / 0.18)
+        : 0.55 + 0.33 * ((o - 0.98) / 0.02);
+      daylightFactor *= (1 - ecDim);
+      daylightLoss *= (1 - ecDim * 0.88);
     }
     nelm -= daylightLoss;
   }
