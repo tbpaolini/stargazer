@@ -13,6 +13,7 @@ import {
   horizontalToEquatorial,
   eclipticToEquatorial,
   galacticToEquatorial,
+  EQ_TO_GAL,
   bvToRgb,
   effectiveLimitingMag
 } from "./astro.js";
@@ -55,6 +56,17 @@ function buildEqToEnuMatrix(lmstHours, latDeg) {
      cL, -sP * sL, cP * sL,
       0,       cP,      sP
   ]);
+}
+
+function buildEnuToGalMatrix(eqToEnu) {
+  const out = new Float32Array(9);
+  for (let i = 0; i < 3; i++) {
+    const g = EQ_TO_GAL[i];
+    for (let j = 0; j < 3; j++) {
+      out[j * 3 + i] = g[0] * eqToEnu[j] + g[1] * eqToEnu[3 + j] + g[2] * eqToEnu[6 + j];
+    }
+  }
+  return out;
 }
 
 function buildEnuToCamMatrix(camAzDeg, camAltDeg) {
@@ -101,6 +113,15 @@ uniform float u_cloud;
 uniform float u_horizonOn;
 uniform float u_nightVision;
 uniform vec3 u_sunDir;
+uniform mat3 u_enuToGal;
+uniform float u_mwOn;
+uniform float u_mwVis;
+uniform float u_mwLongExp;
+
+float hash3(vec3 p){p=fract(p*vec3(443.897,441.423,437.195));p+=dot(p,p.yzx+19.19);return fract((p.x+p.y)*p.z);}
+float noise3(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(mix(hash3(i),hash3(i+vec3(1,0,0)),f.x),mix(hash3(i+vec3(0,1,0)),hash3(i+vec3(1,1,0)),f.x),f.y),mix(mix(hash3(i+vec3(0,0,1)),hash3(i+vec3(1,0,1)),f.x),mix(hash3(i+vec3(0,1,1)),hash3(i+vec3(1,1,1)),f.x),f.y),f.z);}
+float fbm3(vec3 p){float v=0.0,a=0.5;for(int i=0;i<4;i++){v+=a*noise3(p);p=p*2.07+vec3(13.1,7.7,5.3);a*=0.5;}return v;}
+float angDiff(float a,float b){float d=abs(a-b);return min(d,6.2831853-d);}
 
 void main() {
   vec2 px = v_ndc * (u_res * 0.5);
@@ -121,6 +142,29 @@ void main() {
   // Urban light pollution skyglow dome
   float lpGlow = u_bortleNorm * pow(1.0 - up, 2.2);
   sky += vec3(0.24, 0.15, 0.07) * lpGlow * (1.0 - 0.7 * u_daylight);
+
+  // Procedural Galactic Milky Way (behind stars, obeying optics & environmental filters)
+  if(u_mwOn>0.5&&u_mwVis>0.004&&(u_horizonOn<0.5||alt>-0.02)){
+    vec3 g=normalize(u_enuToGal*dir);float b=asin(clamp(g.z,-1.0,1.0)),ab=abs(b);
+    if(ab<0.85){
+      float l=atan(g.y,g.x),bulge=exp(-(l*l*2.4+b*b*15.0));
+      float dS=angDiff(l,0.46),dCy=angDiff(l,1.32),dCa=angDiff(l,-1.18),dN=angDiff(l,-0.52);
+      float cld=0.35+0.55*pow(0.5+0.5*cos(l),1.3)+0.42*exp(-dS*dS*14.0)+0.38*exp(-dCy*dCy*10.0)+0.4*exp(-dCa*dCa*9.0)+0.25*exp(-dN*dN*16.0);
+      vec3 wp=vec3(fbm3(g*3.8),fbm3(g*3.8+5.2),fbm3(g*3.8+9.7))-0.5;
+      float n1=fbm3(g*5.2+wp*0.42),n2=fbm3(g*13.5+wp*0.75),fn=noise3(g*38.0);
+      float dsk=exp(-ab/(0.105+0.055*bulge)),halo=exp(-ab/0.29);
+      float ch=dsk*(0.55+0.45*n1)*cld+halo*0.28*(0.5+0.5*n1)+bulge*0.75;
+      float rb=exp(-pow((b-0.015*sin(l*2.0)-wp.z*0.05)/0.058,2.0));
+      float gr=smoothstep(-0.65,-0.1,l)*(1.0-smoothstep(1.35,1.75,l)),cs=exp(-angDiff(l,-1.03)*angDiff(l,-1.03)*28.0);
+      float rft=clamp(rb*(0.35+0.65*max(gr,cs))*smoothstep(0.36,0.74,fbm3(g*8.5+wp*0.95)),0.0,1.0);
+      float bnd=ch*mix(0.62,1.25,n2*0.75+fn*0.25)*(1.0-rft*mix(0.66,0.84,u_mwLongExp));
+      float am=smoothstep(0.08,0.65,bulge+0.35*exp(-dCa*dCa*8.0)+0.25*exp(-dS*dS*10.0));
+      vec3 nk=mix(vec3(0.55,0.66,0.84),vec3(0.86,0.81,0.72),am),lg=mix(vec3(0.52,0.64,0.86),vec3(1.0,0.71,0.42),clamp(am*1.15,0.0,1.0));
+      float kn=smoothstep(0.6,0.86,n2)*dsk*(exp(-dCa*dCa*16.0)+exp(-dCy*dCy*16.0)+bulge);
+      lg=mix(lg,vec3(0.88,0.34,0.48),clamp(kn*0.45,0.0,0.42));
+      sky+=mix(nk,lg,u_mwLongExp)*bnd*u_mwVis*mix(0.24,0.44,u_mwLongExp)*(u_horizonOn>0.5?smoothstep(-0.02,0.24,alt):1.0);
+    }
+  }
 
   // Twilight & daytime Rayleigh sky
   if (u_daylight > 0.005) {
@@ -536,6 +580,14 @@ export class SkyRenderer {
     const cloudNorm = st.toggles.weather ? Math.min(1, cloudPct / 100) : 0;
     const daylightNorm = st.toggles.daylight ? lim.daylightFactor : 0;
     const isLongExp = st.equipmentMode === "long_exposure";
+    const overcastFade = 1 - smoothstep(0.80, 0.98, cloudNorm);
+    const bortleFade = st.toggles.lightPollution
+      ? Math.pow(Math.max(0, 1 - (st.bortle - 1) / (isLongExp ? 8.2 : 6.8)), isLongExp ? 1.15 : 1.35)
+      : 1;
+    const dayFade = 1 - smoothstep(0.02, 0.34, daylightNorm);
+    const moonFade = 1 - smoothstep(0.0, 1.45, lim.moonlightLoss || 0) * 0.72;
+    const cloudFade = (1 - Math.pow(cloudNorm, 1.4) * 0.78) * overcastFade;
+    const mwVis = bortleFade * dayFade * moonFade * cloudFade;
 
     // 1. WebGL2 Sky & Starfield
     if (this.gl) {
@@ -550,17 +602,15 @@ export class SkyRenderer {
         m[1], m[4], m[7],
         m[2], m[5], m[8]
       ]);
+      const enuToGal = buildEnuToGalMatrix(eqToEnu);
 
       const loc = (p, n) => gl.getUniformLocation(p, n);
+      const u1f = (p, m) => { for (const [k, v] of Object.entries(m)) gl.uniform1f(loc(p, k), v); };
       gl.uniform2f(loc(this.skyProg, "u_res"), this.width, this.height);
-      gl.uniform1f(loc(this.skyProg, "u_scale"), scale);
       gl.uniformMatrix3fv(loc(this.skyProg, "u_camToEnu"), false, camToEnu);
-      gl.uniform1f(loc(this.skyProg, "u_daylight"), daylightNorm);
-      gl.uniform1f(loc(this.skyProg, "u_bortleNorm"), bortleNorm);
-      gl.uniform1f(loc(this.skyProg, "u_cloud"), cloudNorm);
-      gl.uniform1f(loc(this.skyProg, "u_horizonOn"), st.toggles.horizon ? 1 : 0);
-      gl.uniform1f(loc(this.skyProg, "u_nightVision"), st.toggles.nightVision ? 1 : 0);
       gl.uniform3f(loc(this.skyProg, "u_sunDir"), sunEnu[0], sunEnu[1], sunEnu[2]);
+      gl.uniformMatrix3fv(loc(this.skyProg, "u_enuToGal"), false, enuToGal);
+      u1f(this.skyProg, { u_scale: scale, u_daylight: daylightNorm, u_bortleNorm: bortleNorm, u_cloud: cloudNorm, u_horizonOn: st.toggles.horizon ? 1 : 0, u_nightVision: st.toggles.nightVision ? 1 : 0, u_mwOn: st.toggles.milkyWay ? 1 : 0, u_mwVis: mwVis, u_mwLongExp: isLongExp ? 1 : 0 });
 
       gl.disable(gl.BLEND);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -571,15 +621,7 @@ export class SkyRenderer {
         gl.uniformMatrix3fv(loc(this.starProg, "u_eqToEnu"), false, eqToEnu);
         gl.uniformMatrix3fv(loc(this.starProg, "u_enuToCam"), false, camBasis.mat3);
         gl.uniform2f(loc(this.starProg, "u_res"), this.width, this.height);
-        gl.uniform1f(loc(this.starProg, "u_scale"), scale);
-        gl.uniform1f(loc(this.starProg, "u_nelm"), lim.nelm);
-        gl.uniform1f(loc(this.starProg, "u_fovDeg"), st.camera.fov);
-        gl.uniform1f(loc(this.starProg, "u_dpr"), this.dpr);
-        gl.uniform1f(loc(this.starProg, "u_horizonOn"), st.toggles.horizon ? 1 : 0);
-        gl.uniform1f(loc(this.starProg, "u_timeSec"), nowMs * 0.001);
-        gl.uniform1f(loc(this.starProg, "u_nightVision"), st.toggles.nightVision ? 1 : 0);
-        gl.uniform1f(loc(this.starProg, "u_cloud"), cloudNorm);
-        gl.uniform1f(loc(this.starProg, "u_longExposure"), isLongExp ? 1 : 0);
+        u1f(this.starProg, { u_scale: scale, u_nelm: lim.nelm, u_fovDeg: st.camera.fov, u_dpr: this.dpr, u_horizonOn: st.toggles.horizon ? 1 : 0, u_timeSec: nowMs * 0.001, u_nightVision: st.toggles.nightVision ? 1 : 0, u_cloud: cloudNorm, u_longExposure: isLongExp ? 1 : 0 });
 
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
@@ -599,48 +641,7 @@ export class SkyRenderer {
       nv ? `rgba(${Math.min(255, Math.round(r * 0.9 + g * 0.35))}, ${Math.round(g * 0.14)}, ${Math.round(b * 0.08)}, ${a})` : `rgba(${r},${g},${b},${a})`;
 
     if (!this.gl) {
-      this._render2DFallback(ctx, eqToEnu, camBasis, scale, lim, daylightNorm, bortleNorm, cloudNorm, nv);
-    }
-
-    const overcastFade = 1 - smoothstep(0.80, 0.98, cloudNorm);
-
-    // Milky Way (obeys Light Pollution, Daylight, and smooth Cloud filters; richer contrast in Long Exposure)
-    const mwBaseVis =
-      (st.toggles.lightPollution ? Math.max(0, 1 - bortleNorm * 1.15) : 1) *
-      (1 - smoothstep(0.05, 0.42, daylightNorm)) *
-      (1 - Math.pow(cloudNorm, 1.4) * 0.72) *
-      overcastFade;
-    const mwVis = Math.min(1.6, mwBaseVis * (isLongExp ? 1.75 : 1.0));
-    if (st.toggles.milkyWay && snapshot.milkyWay?.length && mwVis > 0.005) {
-      for (const tier of snapshot.milkyWay) {
-        const alpha = Math.min(0.45, (tier.level === 1 ? 0.14 : 0.22) * mwVis);
-        ctx.fillStyle =
-          isLongExp && tier.level >= 2
-            ? redTint(215, 200, 175, alpha)
-            : redTint(175, 205, 255, alpha);
-        for (const poly of tier.polygons) {
-          ctx.beginPath();
-          let started = false;
-          let prevPt = null;
-          for (const [ra, dec] of poly) {
-            const enu = this._eqToEnuVec(ra, dec, eqToEnu);
-            const pt = this._projectVecEnu(enu, camBasis, scale);
-            if (!pt || pt.cz < -0.35) {
-              started = false;
-              prevPt = null;
-              continue;
-            }
-            if (!started || (prevPt && Math.hypot(pt.x - prevPt.x, pt.y - prevPt.y) > this.width * 0.45)) {
-              ctx.moveTo(pt.x, pt.y);
-              started = true;
-            } else {
-              ctx.lineTo(pt.x, pt.y);
-            }
-            prevPt = pt;
-          }
-          if (started) ctx.fill();
-        }
-      }
+      this._render2DFallback(ctx, eqToEnu, camBasis, scale, lim, daylightNorm, bortleNorm, cloudNorm, nv, mwVis, isLongExp);
     }
 
     // Grids (Alt/Az, Equatorial, Ecliptic, Galactic)
@@ -824,7 +825,7 @@ export class SkyRenderer {
     ctx.restore();
   }
 
-  _render2DFallback(ctx, eqToEnu, camBasis, scale, lim, daylightNorm, bortleNorm, cloudNorm, nv) {
+  _render2DFallback(ctx, eqToEnu, camBasis, scale, lim, daylightNorm, bortleNorm, cloudNorm, nv, mwVis = 0, isLongExp = false) {
     const grad = ctx.createLinearGradient(0, 0, 0, this.height);
     if (nv) {
       grad.addColorStop(0, "#120303");
@@ -838,6 +839,27 @@ export class SkyRenderer {
     }
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, this.width, this.height);
+
+    // Procedural Milky Way fallback (soft projected Galactic clouds behind stars)
+    if (this.state.toggles.milkyWay && mwVis > 0.01) {
+      for (let l = 0; l < 360; l += 6) {
+        const ls = l > 180 ? l - 360 : l, bg = Math.exp(-(ls * ls) / 900);
+        const cl = 0.42 + 0.45 * Math.pow(0.5 + 0.5 * Math.cos(l * DEG), 1.3) + bg * 0.7;
+        for (const [bOff, rDeg, w] of [[0, 7.5 + bg * 5, 1], [-4.5, 5, 0.45], [4.5, 5, 0.45]]) {
+          const { ra, dec } = galacticToEquatorial(l, bOff + 1.5 * Math.sin(l * 2 * DEG));
+          const enu = this._eqToEnuVec(ra, dec, eqToEnu);
+          if (this.state.toggles.horizon && enu[2] < -0.02) continue;
+          const pt = this._projectVecEnu(enu, camBasis, scale);
+          if (!pt || pt.x < -120 || pt.x > this.width + 120 || pt.y < -120 || pt.y > this.height + 120) continue;
+          const a = Math.min(0.28, (isLongExp ? 0.16 : 0.09) * mwVis * cl * w * (this.state.toggles.horizon ? smoothstep(-0.02, 0.24, enu[2]) : 1));
+          if (a < 0.004) continue;
+          const rPx = Math.max(18, rDeg * DEG * scale * 0.9);
+          const col = nv ? `rgba(220,45,35,${a.toFixed(3)})` : isLongExp && bg > 0.3 ? `rgba(245,180,115,${a.toFixed(3)})` : `rgba(165,195,245,${a.toFixed(3)})`;
+          ctx.fillStyle = radGrad(ctx, pt.x, pt.y, 0, pt.x, pt.y, rPx, [[0, col], [1, "rgba(0,0,0,0)"]]);
+          fillArc(ctx, pt.x, pt.y, rPx);
+        }
+      }
+    }
 
     const overcastFade = 1 - smoothstep(0.80, 0.98, cloudNorm);
     const dim = (1 - Math.pow(cloudNorm, 1.5) * 0.65) * overcastFade;

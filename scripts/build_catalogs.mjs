@@ -41,9 +41,6 @@ const SOURCES = {
   constMeta: [
     "https://raw.githubusercontent.com/ofrohn/d3-celestial/master/data/constellations.json"
   ],
-  milkyWay: [
-    "https://raw.githubusercontent.com/ofrohn/d3-celestial/master/data/mw.json"
-  ],
   cities15000: [
     "https://download.geonames.org/export/dump/cities15000.zip"
   ],
@@ -510,60 +507,6 @@ function buildConstellations(linesBuf, metaBuf) {
   const src = `export const CONSTELLATIONS = ${JSON.stringify(out)};\n`;
   fs.writeFileSync(path.join(SCREEN_DIR, "data_constellations.js"), src, "utf8");
   console.log(`[ok] data_constellations.js: ${out.length} constellations (${src.length} chars)`);
-}
-
-function buildMilkyWay(mwBuf) {
-  console.log("[build] Simplifying Milky Way contours...");
-  const mwGeo = JSON.parse(mwBuf.toString("utf8"));
-  const tiers = [];
-
-  for (const feat of mwGeo.features) {
-    const id = feat.id || feat.properties?.id || "";
-    // Keep outer band (ol1) and brighter inner galactic core band (ol2 / ol3)
-    if (id !== "ol1" && id !== "ol2" && id !== "ol3") continue;
-    const level = id === "ol1" ? 1 : id === "ol2" ? 2 : 3;
-    const polys = [];
-
-    const geomType = feat.geometry?.type;
-    const rawPolys =
-      geomType === "MultiPolygon"
-        ? feat.geometry.coordinates
-        : geomType === "Polygon"
-        ? [feat.geometry.coordinates]
-        : [];
-
-    for (const poly of rawPolys) {
-      const outerRing = poly[0];
-      if (!outerRing || outerRing.length < 4) continue;
-      const simplified = [];
-      let prevLon = null;
-      let prevLat = null;
-      for (const [lon, lat] of outerRing) {
-        if (
-          prevLon === null ||
-          Math.abs(lon - prevLon) >= 1.1 ||
-          Math.abs(lat - prevLat) >= 1.1
-        ) {
-          simplified.push([
-            Number(degLonToRaHours(lon).toFixed(2)),
-            Number(lat.toFixed(1))
-          ]);
-          prevLon = lon;
-          prevLat = lat;
-        }
-      }
-      if (simplified.length >= 4) {
-        polys.push(simplified);
-      }
-    }
-    if (polys.length > 0) {
-      tiers.push({ level, polygons: polys });
-    }
-  }
-
-  const src = `export const MILKY_WAY = ${JSON.stringify(tiers)};\n`;
-  fs.writeFileSync(path.join(SCREEN_DIR, "data_milky_way.js"), src, "utf8");
-  console.log(`[ok] data_milky_way.js: ${tiers.length} tiers (${src.length} chars)`);
 }
 
 function buildCities(citiesZipBuf, admin1Buf, countryInfoBuf) {
@@ -1187,12 +1130,11 @@ function reportCharBudget() {
 }
 
 async function main() {
-  const [hygBuf, ngcBuf, linesBuf, metaBuf, mwBuf, citiesZipBuf, admin1Buf, countryInfoBuf] = await Promise.all([
+  const [hygBuf, ngcBuf, linesBuf, metaBuf, citiesZipBuf, admin1Buf, countryInfoBuf] = await Promise.all([
     fetchWithFallback(SOURCES.hyg, "hyg.csv.gz"),
     fetchWithFallback(SOURCES.openNgc, "NGC.csv"),
     fetchWithFallback(SOURCES.constLines, "constellations.lines.json"),
     fetchWithFallback(SOURCES.constMeta, "constellations.json"),
-    fetchWithFallback(SOURCES.milkyWay, "mw.json"),
     fetchWithFallback(SOURCES.cities15000, "cities15000.zip"),
     fetchWithFallback(SOURCES.admin1, "admin1CodesASCII.txt"),
     fetchWithFallback(SOURCES.countryInfo, "countryInfo.txt")
@@ -1201,7 +1143,6 @@ async function main() {
   const amateurStarsTsv = buildStars(hygBuf);
   const amateurDsoTsv = buildDsos(ngcBuf);
   buildConstellations(linesBuf, metaBuf);
-  buildMilkyWay(mwBuf);
   const citiesTsv = buildCities(citiesZipBuf, admin1Buf, countryInfoBuf);
   buildTrivia();
   writeAmateurPack(amateurStarsTsv, amateurDsoTsv, citiesTsv);

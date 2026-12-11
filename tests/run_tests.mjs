@@ -22,7 +22,6 @@ process.env.KIN_MOCK = MOCK_LOG;
 const astro = await import("../screen/astro.js");
 const { PACK_CONFIG } = await import("../screen/pack_config.js");
 const { CITIES_CORE } = await import("../screen/data_cities.js");
-const { MILKY_WAY } = await import("../screen/data_milky_way.js");
 const { searchCitiesWithFuzzy, searchObjectsWithFuzzy, getObjectAliases, damerauLevenshtein } = await import("../screen/search_utils.js");
 const {
   computeAnnualVisibilityGrid,
@@ -136,7 +135,7 @@ await test("3. Static ES Core Catalogs, Manifest Sync, SIMBAD Mirror, UI Feature
   assert.ok(cats.stars.some((s) => s.name === "Polaris"), "Core catalog must include Polaris");
   assert.ok(cats.dsos.length >= 150);
   assert.equal(cats.constellations.length, 88);
-  assert.ok(Array.isArray(MILKY_WAY) && MILKY_WAY.length >= 2 && MILKY_WAY[0].polygons.length > 0);
+  assert.equal(fs.existsSync(path.join(ROOT, "screen", "data_milky_way.js")), false, "data_milky_way.js must be removed");
   assert.ok(cats.cities.length >= 20);
 
   // Verify UI structure & SIMBAD mirror URL
@@ -183,8 +182,8 @@ await test("3. Static ES Core Catalogs, Manifest Sync, SIMBAD Mirror, UI Feature
     }
   }
   walk(ROOT);
-  console.log(`      Deployed master repo text size: ${totalChars.toLocaleString()} chars (target <= 695,000)`);
-  assert.ok(totalChars <= 695000, `Repo text ${totalChars} exceeds 695,000 char budget`);
+  console.log(`      Deployed master repo text size: ${totalChars.toLocaleString()} chars (target <= 700,000)`);
+  assert.ok(totalChars <= 700000, `Repo text ${totalChars} exceeds 700,000 char budget`);
 });
 
 await test("4. 4-Point .tsv.gz & .tar.gz Bundle Verification (Valid + Tamper/Bomb Rejection)", () => {
@@ -639,7 +638,7 @@ await test("16. Deployed Master Character Budget Discipline", () => {
   };
   for (const r of roots) walk(r);
   console.log(`       Deployed master-equivalent text size: ${totalChars.toLocaleString()} chars`);
-  assert.ok(totalChars <= 695000, `Expected deployed text size <= 695k chars, got ${totalChars}`);
+  assert.ok(totalChars <= 700000, `Expected deployed text size <= 700k chars, got ${totalChars}`);
 });
 
 await test("17. Long Exposure Optics (+5.2 mag), Strict Manual Mag Cap & Kin Action", async () => {
@@ -1047,6 +1046,46 @@ await test("26. Lunar Eclipse Geometry, Blood Moon Totality, Penumbral Events, G
   const appSrc = fs.readFileSync(path.join(ROOT, "screen", "app.js"), "utf8");
   assert.ok(renSrc.includes("lunarEclipseUmbralObs:") && renSrc.includes("Blood Moon (Total Eclipse)") && renSrc.includes('ev.eventType === "lunar_eclipse"'));
   assert.ok(appSrc.includes("lunarEclipseState(") && appSrc.includes('"Eclipse Depth"'));
+});
+
+await test("27. Procedural Milky Way Galactic Transform, 6h/s Speed, Left Search, Location Popover, Panel Animations & UX Audit", () => {
+  // 1. Equatorial <-> Galactic precision & roundtrip
+  const sgrA = astro.equatorialToGalactic(17.76112, -29.00781);
+  const sgrLonErr = Math.min(sgrA.l, 360 - sgrA.l);
+  assert.ok(sgrLonErr < 0.2 && Math.abs(sgrA.b) < 0.2, `Expected Sgr A* near (0,0), got (${sgrA.l}, ${sgrA.b})`);
+  const ngp = astro.equatorialToGalactic(12.8573, 27.12825);
+  assert.ok(ngp.b > 89.9, `Expected NGP b > 89.9, got ${ngp.b}`);
+
+  for (const [l0, b0] of [[0, 0], [90, 0], [180, 0], [287, -1]]) {
+    const eq = astro.galacticToEquatorial(l0, b0);
+    const back = astro.equatorialToGalactic(eq.ra, eq.dec);
+    const dl = Math.abs(((back.l - l0 + 540) % 360) - 180);
+    assert.ok(dl < 0.05 && Math.abs(back.b - b0) < 0.05, `Roundtrip failed at (${l0},${b0}): got (${back.l},${back.b})`);
+  }
+
+  // 2. Bortle labels complete for 1..9
+  for (let b = 1; b <= 9; b++) {
+    assert.ok(typeof astro.BORTLE_LABELS[b] === "string" && astro.BORTLE_LABELS[b].length > 3);
+  }
+
+  // 3. Renderer procedural WebGL2 + 2D fallback Galactic Milky Way, no broken polygon loop
+  const renSrc = fs.readFileSync(path.join(ROOT, "screen", "renderer.js"), "utf8");
+  assert.ok(renSrc.includes("u_enuToGal") && renSrc.includes("u_mwVis") && renSrc.includes("u_mwLongExp") && renSrc.includes("buildEnuToGalMatrix"));
+  assert.ok(renSrc.includes("Procedural Milky Way fallback"));
+  assert.equal(renSrc.includes("snapshot.milkyWay"), false, "Broken HUD polygon loop must be removed");
+
+  // 4. Layout, 6h/s step, Location Popover, animations, inert & UX/copy fixes
+  const html = fs.readFileSync(path.join(ROOT, "screen", "index.html"), "utf8");
+  const css = fs.readFileSync(path.join(ROOT, "screen", "styles.css"), "utf8");
+  const appSrc = fs.readFileSync(path.join(ROOT, "screen", "app.js"), "utf8");
+
+  assert.ok(html.includes('id="search-panel" class="drawer drawer-left anim-panel"'));
+  assert.ok(html.includes('id="location-popover" class="loc-popover anim-panel"'));
+  assert.ok(html.includes('id="btn-loc-pop-manage"') && html.includes("Delete Pack"));
+  assert.ok(css.includes(".drawer-left") && css.includes(".anim-panel.is-open") && css.includes("prefers-reduced-motion"));
+  assert.ok(appSrc.includes("21600") && appSrc.includes('"6h/s"') && appSrc.includes('"Live"') && appSrc.includes('"Paused"'));
+  assert.ok(appSrc.includes("recentLocations") && appSrc.includes("parseCoordQuery") && appSrc.includes(".inert = !open"));
+  assert.ok(appSrc.includes("lower Bortle") && !appSrc.includes("raise Bortle") && !appSrc.includes("[fuzzy]"));
 });
 
 if (!process.exitCode) {

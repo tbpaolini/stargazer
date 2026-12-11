@@ -18,13 +18,13 @@ import {
   bvToKelvin,
   bvToRgb,
   formatRa,
-  formatDec
+  formatDec,
+  BORTLE_LABELS
 } from "./astro.js";
 import { PACK_CONFIG } from "./pack_config.js";
 import { STARS_CORE_TSV } from "./data_stars.js";
 import { DSO_CORE_TSV } from "./data_dso.js";
 import { CONSTELLATIONS } from "./data_constellations.js";
-import { MILKY_WAY } from "./data_milky_way.js";
 import { CITIES_CORE } from "./data_cities.js";
 import { TRIVIA } from "./data_trivia.js";
 import {
@@ -71,12 +71,15 @@ import { SkyRenderer } from "./renderer.js";
 
 const FAVORITES_PAGE_SIZE = 15;
 const HISTORY_MIN_MS = Date.UTC(1940, 0, 1, 0, 0, 0);
+const TM_SPEEDS = [0, 60, 900, 3600, 21600, 86400];
+const TM_SPEED_LABELS = ["Paused", "1m/s", "15m/s", "1h/s", "6h/s", "1d/s"];
 
 const defLight = (bortle) => ({ bortle, lightPollution: true, daylight: true, weather: false, manualMagLimit: null });
 const DEFAULT_SETTINGS = {
   location: { name: "Flagstaff Dark Sky, US", lat: 35.2, lon: -111.65, tz: "America/Phoenix" },
   defaultLocation: null,
   alwaysOpenDefaultLocation: false,
+  recentLocations: [],
   eventsMaxAgeDays: 7,
   timezoneMode: "user",
   customTzOffsetMin: 0,
@@ -117,6 +120,7 @@ const state = {
   location: { ...DEFAULT_SETTINGS.location },
   defaultLocation: null,
   alwaysOpenDefaultLocation: false,
+  recentLocations: [],
   eventsMaxAgeDays: 7,
   timezoneMode: "user",
   customTzOffsetMin: 0,
@@ -161,7 +165,6 @@ const catalogs = {
   stars: [],
   dsos: [],
   constellations: [],
-  milkyWay: [],
   cities: [],
   comets: [],
   trivia: {}
@@ -183,7 +186,6 @@ const snapshot = {
   solarEclipse: null,
   dsos: [],
   constellations: [],
-  milkyWay: [],
   mapEvents: [],
   limiting: null
 };
@@ -262,9 +264,11 @@ function findNearestCityTz(lat, lon) {
   return best;
 }
 
+const formatBortleLabel = (b) => `${b} — ${BORTLE_LABELS[Math.max(1, Math.min(9, Math.round(b || 3)))] || ""}`;
+
 function backfillLocationTimezones() {
   let changed = false;
-  for (const loc of [state.location, state.defaultLocation, ...(state.presets || [])]) {
+  for (const loc of [state.location, state.defaultLocation, ...(state.presets || []), ...(state.recentLocations || [])]) {
     if (loc && !isReliableIanaTz(loc.tz)) {
       const tz = findNearestCityTz(loc.lat, loc.lon);
       if (tz) { loc.tz = tz; changed = true; }
@@ -274,7 +278,7 @@ function backfillLocationTimezones() {
 }
 
 function applyResolvedTz(lat, lon, tz) {
-  for (const x of [state.location, state.defaultLocation, ...(state.presets || [])]) {
+  for (const x of [state.location, state.defaultLocation, ...(state.presets || []), ...(state.recentLocations || [])]) {
     if (nearLoc(x, lat, lon, 0.01)) x.tz = tz;
   }
   scheduleSaveSettings();
@@ -300,7 +304,27 @@ async function ensureLocationTimezone(force = false) {
   } catch {} finally { tzLookupInFlight = false; }
 }
 
+function recordRecentLocation() {
+  const loc = state.location;
+  if (!loc || !Number.isFinite(loc.lat) || !Number.isFinite(loc.lon)) return;
+  const entry = {
+    name: loc.name,
+    lat: Number(loc.lat.toFixed(4)),
+    lon: Number(loc.lon.toFixed(4)),
+    tz: loc.tz || null,
+    bortle: state.bortle,
+    lightSettings: currentLightSettingsSnapshot()
+  };
+  state.recentLocations = [
+    entry,
+    ...(state.recentLocations || []).filter(
+      (r) => !(r.name === entry.name || (Math.abs(r.lat - entry.lat) < 0.02 && Math.abs(r.lon - entry.lon) < 0.02))
+    )
+  ].slice(0, 5);
+}
+
 function onLocationChanged() {
+  recordRecentLocation();
   state.weatherPayload = null;
   state.weather = null;
   tzLookupKey = "";
@@ -334,12 +358,37 @@ function setStatusStrip(text) {
   }
 }
 
+const PANEL_TRIGGER_MAP = {
+  "search-panel": "btn-search",
+  "location-popover": "btn-location",
+  "time-machine": "btn-time",
+  "config-panel": "btn-settings",
+  "tonight-panel": "btn-tonight"
+};
+
+function isPanelOpen(el) {
+  return Boolean(el && el.classList.contains("is-open"));
+}
+
+function setPanelOpen(el, open) {
+  if (!el) return;
+  const isPassive = el.id === "toast" || el.id === "nav-telemetry";
+  if (!open && !isPassive && document.activeElement && el.contains(document.activeElement)) {
+    document.activeElement.blur();
+  }
+  el.classList.toggle("is-open", Boolean(open));
+  el.setAttribute("aria-hidden", open ? "false" : "true");
+  if (!isPassive) el.inert = !open;
+  const trigId = PANEL_TRIGGER_MAP[el.id];
+  if (trigId && $(trigId)) $(trigId).setAttribute("aria-expanded", open ? "true" : "false");
+}
+
 function showToast(msg) {
   const el = $("toast");
   el.textContent = msg;
-  el.classList.remove("hidden");
+  setPanelOpen(el, true);
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.add("hidden"), 3200);
+  toastTimer = setTimeout(() => setPanelOpen(el, false), 3200);
 }
 
 function showNavTelemetry() {
@@ -349,9 +398,9 @@ function showNavTelemetry() {
   const alt = state.camera.alt;
   const fov = state.camera.fov;
   el.textContent = `Az ${az.toFixed(1)}° (${compassFromAz(az)}) • Alt ${alt >= 0 ? "+" : ""}${alt.toFixed(1)}° • FoV ${fov.toFixed(1)}°`;
-  el.classList.remove("hidden");
+  setPanelOpen(el, true);
   clearTimeout(telemetryTimer);
-  telemetryTimer = setTimeout(() => el.classList.add("hidden"), 1800);
+  telemetryTimer = setTimeout(() => setPanelOpen(el, false), 1800);
 }
 
 function fovToSlider(fov) {
@@ -395,14 +444,21 @@ function refreshMarquees() {
   });
 }
 
+function closePopovers(exceptId = null) {
+  for (const id of ["time-machine", "location-popover"]) {
+    if (id !== exceptId) setPanelOpen($(id), false);
+  }
+}
+
 function closeAllDrawers(exceptId = null) {
   for (const id of ["search-panel", "config-panel", "tonight-panel"]) {
-    if (id !== exceptId) $(id).classList.add("hidden");
+    if (id !== exceptId) setPanelOpen($(id), false);
   }
 }
 
 function openConfigPanel(tab = "settings") {
   state.configTab = tab === "location" ? "location" : "settings";
+  closePopovers();
   closeAllDrawers("config-panel");
   const isLoc = state.configTab === "location";
   $("tab-cfg-settings").classList.toggle("active", !isLoc);
@@ -415,7 +471,7 @@ function openConfigPanel(tab = "settings") {
     renderPresets();
   }
   syncUiControls();
-  $("config-panel").classList.remove("hidden");
+  setPanelOpen($("config-panel"), true);
   refreshMarquees();
 }
 
@@ -551,7 +607,6 @@ function loadCoreCatalogsSync() {
     type: "IAU Constellation",
     credit: PACK_CONFIG.credits.constellations
   }));
-  catalogs.milkyWay = MILKY_WAY;
   catalogs.cities = CITIES_CORE;
   catalogs.trivia = TRIVIA;
 
@@ -561,7 +616,6 @@ function loadCoreCatalogsSync() {
 
   snapshot.dsos = catalogs.dsos;
   snapshot.constellations = catalogs.constellations;
-  snapshot.milkyWay = catalogs.milkyWay;
 }
 
 function applyVerifiedPackTexts(validTexts) {
@@ -809,6 +863,7 @@ async function loadSavedOrSampleState() {
     }
     if (Number.isFinite(savedSettings.maxPinnedObjects)) state.maxPinnedObjects = Math.max(1, Math.min(50, Math.round(savedSettings.maxPinnedObjects)));
     if (Array.isArray(savedSettings.presets)) state.presets = savedSettings.presets;
+    if (Array.isArray(savedSettings.recentLocations)) state.recentLocations = savedSettings.recentLocations.slice(0, 5);
     if (savedSettings.manualMagLimit !== undefined) state.manualMagLimit = savedSettings.manualMagLimit;
     if (savedSettings.toggles) state.toggles = { ...state.toggles, ...savedSettings.toggles };
 
@@ -889,6 +944,7 @@ function scheduleSaveSettings() {
       maxPinnedObjects: state.maxPinnedObjects,
       userTzOffsetMin: -new Date().getTimezoneOffset(),
       presets: state.presets,
+      recentLocations: state.recentLocations,
       bortle: state.bortle,
       equipmentMode: state.equipmentMode,
       manualMagLimit: state.manualMagLimit,
@@ -1165,7 +1221,7 @@ function objectDisplayName(obj) {
 
 function clampInfoSheetToViewport() {
   const sheet = $("info-sheet");
-  if (!sheet || sheet.classList.contains("hidden")) return;
+  if (!sheet || !isPanelOpen(sheet)) return;
   const vw = window.innerWidth || 390;
   const vh = window.innerHeight || 640;
   const maxW = Math.max(260, vw - 16);
@@ -1269,7 +1325,7 @@ function openInfoSheet(obj, placementOpts = {}) {
   $("vis-chart-popover").classList.add("hidden");
 
   const sheet = $("info-sheet");
-  sheet.classList.remove("hidden");
+  setPanelOpen(sheet, true);
 
   const details = $("vis-chart-details");
   details.open = false;
@@ -1309,7 +1365,7 @@ function formatDsoDistance(obj) {
 
 function updateInfoSheet() {
   const obj = state.selectedObject;
-  if (!obj || $("info-sheet").classList.contains("hidden")) return;
+  if (!obj || !isPanelOpen($("info-sheet"))) return;
 
   const date = snapshot.date;
   const tzInfo = getDisplayTzInfo(snapshot.date);
@@ -1618,22 +1674,11 @@ function showVisPopoverAt(week, slot) {
   body.replaceChildren();
   const tzLbl = formatTzLabel(getDisplayTzOffsetMinutes(), state.timezoneMode);
 
-  const hLine = document.createElement("div");
-  hLine.innerHTML = "";
-  const strong = document.createElement("strong");
-  strong.textContent = `${info.dateLabel} • ${info.slotTimeLabel} (${tzLbl})`;
-  hLine.appendChild(strong);
-
-  const stLine = document.createElement("div");
-  stLine.className = "muted-small";
-  stLine.textContent = info.statusLabel;
-
-  const wLp = document.createElement("div");
-  wLp.textContent = `With B${state.bortle}: ${info.withLpRanges.length ? info.withLpRanges.join(", ") : "Not visible"}`;
-
-  const woLp = document.createElement("div");
-  woLp.textContent = `Dark Sky (No LP): ${info.noLpRanges.length ? info.noLpRanges.join(", ") : "Not visible"}`;
-
+  const hLine = mk("div");
+  hLine.appendChild(mk("strong", null, `${info.dateLabel} • ${info.slotTimeLabel} (${tzLbl})`));
+  const stLine = mk("div", "muted-small", info.statusLabel);
+  const wLp = mk("div", null, `With B${state.bortle}: ${info.withLpRanges.length ? info.withLpRanges.join(", ") : "Not visible"}`);
+  const woLp = mk("div", null, `Dark Sky (No LP): ${info.noLpRanges.length ? info.noLpRanges.join(", ") : "Not visible"}`);
   body.append(hLine, stLine, wLp, woLp);
   $("vis-chart-popover").classList.remove("hidden");
 
@@ -1657,13 +1702,19 @@ function hideVisPopover() {
   }
 }
 
+function slewAndInspect(obj, az, alt, closeId = null) {
+  if (closeId) setPanelOpen($(closeId), false);
+  const cAlt = Math.max(-80, alt);
+  renderer.slewTo(az, cAlt);
+  openInfoSheet(obj, { targetAz: az, targetAlt: cAlt });
+}
+
 function selectEvent(ev, { fromPanelId = null } = {}) {
-  if (fromPanelId) $(fromPanelId).classList.add("hidden");
+  if (fromPanelId) setPanelOpen($(fromPanelId), false);
   const pos = resolveEventPosition(ev, snapshot.date);
   if (pos) {
     const h = equatorialToHorizontal(pos.ra, pos.dec, state.location.lat, state.location.lon, snapshot.date);
-    renderer.slewTo(h.az, Math.max(-80, h.alt));
-    openInfoSheet(ev, { targetAz: h.az, targetAlt: Math.max(-80, h.alt) });
+    slewAndInspect(ev, h.az, h.alt);
   } else {
     openInfoSheet(ev);
   }
@@ -1701,24 +1752,33 @@ function renderSearchPanel() {
 
 function renderObjectSearchResults(q) {
   const box = $("search-results");
-  if (!q) return;
+  if (!q) {
+    box.appendChild(mk("div", "muted-small", "Search stars, constellations, Messier/NGC objects, planets, or comets — or pick a popular target:"));
+    const findP = (n) => { const p = snapshot.planets?.find((x) => x.name === n); return p ? { ...p, kind: "planet" } : null; };
+    const quick = [
+      snapshot.moon ? { ...snapshot.moon, kind: "moon" } : null, findP("Jupiter"), findP("Saturn"),
+      catalogs.stars.find((s) => s.name === "Sirius"), catalogs.constellations.find((c) => c.id === "Ori" || c.name === "Orion"),
+      catalogs.dsos.find((d) => d.messier === "M31"), catalogs.dsos.find((d) => d.messier === "M42"), catalogs.dsos.find((d) => d.messier === "M45")
+    ].filter(Boolean);
+    for (const o of quick) {
+      const r = renderer._resolveObjEq(o, snapshot) || o, h = equatorialToHorizontal(r.ra, r.dec, state.location.lat, state.location.lon, snapshot.date);
+      const vis = h.alt > 0 || !state.toggles.horizon;
+      box.appendChild(mkItem(objectDisplayName(o), `${o.type || o.kind}${Number.isFinite(o.mag) ? ` • mag ${o.mag.toFixed(1)}` : ""}${vis ? "" : " • Below Horizon"}`, () => slewAndInspect(o, h.az, h.alt, "search-panel"), `${h.alt.toFixed(0)}° ${h.compass}`, `list-item${vis ? "" : " search-item-hidden"}`));
+    }
+    return;
+  }
   getUnifiedEvents(snapshot.date);
 
   const matches = searchObjectsWithFuzzy(q, catalogs, snapshot.date, {
-    lat: state.location.lat,
-    lon: state.location.lon,
-    lim: snapshot.limiting,
-    horizonOn: state.toggles.horizon,
-    weatherOn: state.toggles.weather,
-    cloudCoverPct: state.weather?.cloudCoverPct ?? 0,
-    showHidden: state.showHiddenInSearch,
-    limit: 30
+    lat: state.location.lat, lon: state.location.lon, lim: snapshot.limiting,
+    horizonOn: state.toggles.horizon, weatherOn: state.toggles.weather, cloudCoverPct: state.weather?.cloudCoverPct ?? 0,
+    showHidden: state.showHiddenInSearch, limit: 30
   });
 
   if (matches.length === 0) {
     const empty = mk("div", "muted-small", state.showHiddenInSearch
       ? `No celestial objects found matching "${q}".`
-      : `No currently visible objects matching "${q}". Try enabling "Show objects / events not currently visible".`);
+      : `No currently visible objects matching "${q}". Try enabling "Show objects not currently visible".`);
     empty.style.padding = "8px";
     box.appendChild(empty);
     return;
@@ -1733,7 +1793,7 @@ function renderObjectSearchResults(q) {
     box.appendChild(mkItem(
       item.fuzzy ? `${nameStr} (closest match)` : nameStr,
       `${o.type || o.kind}${magStr}${aliasHint}${visTag}`,
-      () => { $("search-panel").classList.add("hidden"); renderer.slewTo(item.az, Math.max(-80, item.alt)); openInfoSheet(o, { targetAz: item.az, targetAlt: Math.max(-80, item.alt) }); },
+      () => slewAndInspect(o, item.az, item.alt, "search-panel"),
       `${item.alt.toFixed(0)}° ${item.compass}`,
       cls
     ));
@@ -1791,35 +1851,18 @@ function renderFavoritesSearchResults(q) {
 
   for (const fav of pageItems) {
     const full = findFullObjectForEntry(fav), h = equatorialToHorizontal(full.ra, full.dec, state.location.lat, state.location.lon, snapshot.date);
-    box.appendChild(mkItem(`★ ${fav.name}`, `${full.type || full.kind || "Favorite"} • Alt ${h.alt.toFixed(0)}° ${h.compass}`, () => {
-      $("search-panel").classList.add("hidden"); renderer.slewTo(h.az, Math.max(-80, h.alt)); openInfoSheet(full, { targetAz: h.az, targetAlt: Math.max(-80, h.alt) });
-    }));
+    box.appendChild(mkItem(`★ ${fav.name}`, `${full.type || full.kind || "Favorite"} • Alt ${h.alt.toFixed(0)}° ${h.compass}`, () => slewAndInspect(full, h.az, h.alt, "search-panel")));
   }
 
   if (totalPages > 1) {
     pag.classList.remove("hidden");
-    const prev = document.createElement("button");
-    prev.className = "mini-btn";
-    prev.textContent = "◀ Prev";
+    const prev = mk("button", "mini-btn", "◀ Prev");
     prev.disabled = state.favoritesPage <= 1;
-    prev.addEventListener("click", () => {
-      state.favoritesPage = Math.max(1, state.favoritesPage - 1);
-      renderFavoritesSearchResults(q);
-    });
-
-    const lbl = document.createElement("span");
-    lbl.className = "muted-small";
-    lbl.textContent = `Page ${state.favoritesPage} / ${totalPages} (${filtered.length} favorites)`;
-
-    const next = document.createElement("button");
-    next.className = "mini-btn";
-    next.textContent = "Next ▶";
+    prev.addEventListener("click", () => { state.favoritesPage = Math.max(1, state.favoritesPage - 1); renderFavoritesSearchResults(q); });
+    const next = mk("button", "mini-btn", "Next ▶");
     next.disabled = state.favoritesPage >= totalPages;
-    next.addEventListener("click", () => {
-      state.favoritesPage = Math.min(totalPages, state.favoritesPage + 1);
-      renderFavoritesSearchResults(q);
-    });
-    pag.append(prev, lbl, next);
+    next.addEventListener("click", () => { state.favoritesPage = Math.min(totalPages, state.favoritesPage + 1); renderFavoritesSearchResults(q); });
+    pag.append(prev, mk("span", "muted-small", `Page ${state.favoritesPage} / ${totalPages} (${filtered.length} favorites)`), next);
   }
 }
 
@@ -1892,7 +1935,7 @@ function renderEventSearchResults(q) {
 
   if (!evaluated.length) {
     const empty = mk("div", "muted-small", state.showHiddenInSearch
-      ? `No celestial events matching "${q}" in selected range.`
+      ? (q ? `No celestial events matching "${q}" in selected range.` : "No celestial events found in selected range.")
       : "No events visible from your location in this range. Toggle 'Show events not visible from active location' or widen the range.");
     empty.style.padding = "8px";
     box.appendChild(empty);
@@ -1913,32 +1956,82 @@ function renderEventSearchResults(q) {
   }
 }
 
+const formatCityLabel = (c) => {
+  const reg = [c.s, c.cn || c.c].filter(Boolean).join(", "), iso = c.c ? ` (${c.c})` : "";
+  return (reg ? `${c.n}, ${reg}${iso}` : `${c.n}${iso}`) + (c.fuzzy ? " (closest match)" : "");
+};
+
 function renderCityResults(query = "") {
   const list = $("city-results");
   list.replaceChildren();
-
   const { results, hint } = searchCitiesWithFuzzy(catalogs.cities, query, { limit: 15 });
-  if (results.length === 0) {
+  if (!results.length) {
     const empty = mk("div", "muted-small", hint || "Type at least 3 characters to search cities.");
-    empty.style.padding = "6px 8px";
-    list.appendChild(empty);
-    return;
+    empty.style.padding = "6px 8px"; list.appendChild(empty); return;
   }
-
   for (const c of results) {
     const item = mk("div", "list-item");
-    const regionPart = [c.s, c.cn || c.c].filter(Boolean).join(", ");
-    const isoPart = c.c ? ` (${c.c})` : "";
-    const labelTxt = (regionPart ? `${c.n}, ${regionPart}${isoPart}` : `${c.n}${isoPart}`) + (c.fuzzy ? " [fuzzy]" : "");
-    item.append(mk("span", null, labelTxt), mk("span", "muted-small", `Bortle ${c.b}`));
+    item.append(mk("span", null, formatCityLabel(c)), mk("span", "muted-small", `Bortle ${c.b}`));
     makeKeyboardActivatable(item);
     item.addEventListener("click", () => {
       state.location = { name: [c.n, c.s, c.c].filter(Boolean).join(", "), lat: c.lat, lon: c.lon, tz: c.tz || null };
-      state.bortle = c.b;
-      onLocationChanged();
-      showToast(`Location: ${state.location.name}`);
+      state.bortle = c.b; onLocationChanged(); showToast(`Location: ${state.location.name}`);
     });
     list.appendChild(item);
+  }
+}
+
+function parseCoordQuery(raw) {
+  const m = String(raw || "").trim().match(/^(-?\d+(?:\.\d+)?)\s*(?:,\s*|\s+)(-?\d+(?:\.\d+)?)$/);
+  if (!m) return null;
+  const lat = parseFloat(m[1]), lon = parseFloat(m[2]);
+  return Number.isFinite(lat) && Number.isFinite(lon) && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180 ? { lat, lon } : null;
+}
+
+function applyLocationEntry(entry, toastPrefix = "Location") {
+  state.location = { name: entry.name, lat: entry.lat, lon: entry.lon, tz: entry.tz || null };
+  if (entry.lightSettings) applyLightSettings(entry.lightSettings);
+  else if (Number.isFinite(entry.bortle)) state.bortle = entry.bortle;
+  setPanelOpen($("location-popover"), false);
+  onLocationChanged();
+  showToast(`${toastPrefix}: ${state.location.name}`);
+}
+
+function renderLocationPopover() {
+  const q = ($("loc-pop-input")?.value || "").trim(), resBox = $("loc-pop-results"), quickBox = $("loc-pop-quick");
+  resBox.replaceChildren();
+  if (q) {
+    resBox.classList.remove("hidden"); quickBox.classList.add("hidden");
+    const coords = parseCoordQuery(q);
+    if (coords) {
+      const name = `Custom (${coords.lat.toFixed(2)}, ${coords.lon.toFixed(2)})`;
+      resBox.appendChild(mkItem(name, `Apply coordinates • Lat ${coords.lat.toFixed(3)}°, Lon ${coords.lon.toFixed(3)}°`, () => applyLocationEntry({ name, lat: coords.lat, lon: coords.lon, tz: null }), "Set"));
+      return;
+    }
+    const { results, hint } = searchCitiesWithFuzzy(catalogs.cities, q, { limit: 10 });
+    if (!results.length) {
+      const empty = mk("div", "muted-small", hint || "Type 3+ chars (or a 2-letter ISO code), or enter lat, lon.");
+      empty.style.padding = "6px 8px"; resBox.appendChild(empty); return;
+    }
+    for (const c of results) {
+      resBox.appendChild(mkItem(formatCityLabel(c), `${c.lat.toFixed(2)}°, ${c.lon.toFixed(2)}° • ${BORTLE_LABELS[c.b] || "Sky"}`, () => applyLocationEntry({ name: [c.n, c.s, c.c].filter(Boolean).join(", "), lat: c.lat, lon: c.lon, tz: c.tz || null, bortle: c.b }), `B${c.b}`));
+    }
+    return;
+  }
+  resBox.classList.add("hidden"); quickBox.classList.remove("hidden");
+  const recBox = $("loc-pop-recents"), recents = (state.recentLocations || []).slice(0, 5);
+  recBox.replaceChildren();
+  $("loc-pop-recents-wrap").classList.toggle("hidden", recents.length === 0);
+  for (const r of recents) {
+    const active = nearLoc(r, state.location.lat, state.location.lon, 0.02) && r.name === state.location.name;
+    recBox.appendChild(mkItem(active ? `• ${r.name}` : r.name, `${r.lat.toFixed(2)}°, ${r.lon.toFixed(2)}° • B${r.bortle ?? 4}`, () => applyLocationEntry(r), active ? "Active" : "Switch"));
+  }
+  const presBox = $("loc-pop-presets"), def = state.defaultLocation, presets = [...(state.presets || [])];
+  presBox.replaceChildren();
+  if (def && !presets.some((p) => nearLoc(p, def.lat, def.lon, 0.02))) presets.unshift(def);
+  for (const p of presets) {
+    const home = Boolean(def && nearLoc(p, def.lat, def.lon, 0.02) && p.name === def.name);
+    presBox.appendChild(mkItem(home ? `🏠 ${p.name}` : p.name, formatLightSummary(p.lightSettings, p.bortle ?? 4), () => applyLocationEntry(p, "Switched to"), home ? "Home" : `B${p.bortle ?? 4}`));
   }
 }
 
@@ -1965,7 +2058,7 @@ function renderDefaultLocationUi() {
   if (editingDefaultLights) {
     editor.classList.remove("hidden");
     $("def-bortle-slider").value = String(ls.bortle ?? def.bortle ?? 4);
-    $("def-bortle-val").textContent = String(ls.bortle ?? def.bortle ?? 4);
+    $("def-bortle-val").textContent = formatBortleLabel(ls.bortle ?? def.bortle ?? 4);
     const mv = ls.manualMagLimit == null ? 14 : Math.min(14, ls.manualMagLimit);
     $("def-mag-slider").value = String(mv);
     $("def-mag-val").textContent = mv >= 14 ? "Auto" : `${mv.toFixed(1)}m`;
@@ -1999,11 +2092,11 @@ function renderPresets() {
       const nameIn = mk("input", "input-dark");
       nameIn.type = "text"; nameIn.value = p.name;
 
-      const bortleWrap = mk("label", "muted-small", `Bortle: ${ls.bortle ?? 4}`);
+      const bortleWrap = mk("label", "muted-small", `Bortle: ${formatBortleLabel(ls.bortle ?? 4)}`);
       const bortleIn = mk("input", "slider");
       bortleIn.type = "range"; bortleIn.min = "1"; bortleIn.max = "9"; bortleIn.step = "1";
       bortleIn.value = String(ls.bortle ?? p.bortle ?? 4);
-      bortleIn.addEventListener("input", () => { bortleWrap.textContent = `Bortle: ${bortleIn.value}`; });
+      bortleIn.addEventListener("input", () => { bortleWrap.textContent = `Bortle: ${formatBortleLabel(bortleIn.value)}`; });
 
       const curMag = ls.manualMagLimit == null ? 14 : Math.min(14, ls.manualMagLimit);
       const magWrap = mk("label", "muted-small", `Mag Filter: ${curMag >= 14 ? "Auto" : curMag.toFixed(1) + "m"}`);
@@ -2109,9 +2202,8 @@ function renderPinnedTab() {
     makeKeyboardActivatable(row);
     row.addEventListener("click", () => {
       const full = findFullObjectForEntry({ key: pin.key || objectKey(pin), ...pin });
-      $("tonight-panel").classList.add("hidden");
-      if (h) { renderer.slewTo(h.az, Math.max(-80, h.alt)); openInfoSheet(full, { targetAz: h.az, targetAlt: Math.max(-80, h.alt) }); }
-      else openInfoSheet(full);
+      if (h) slewAndInspect(full, h.az, h.alt, "tonight-panel");
+      else { setPanelOpen($("tonight-panel"), false); openInfoSheet(full); }
     });
     list.appendChild(row);
   }
@@ -2127,11 +2219,8 @@ function renderTonightAndLog() {
   if (!packSyncInFlight) setStatusStrip("");
 
   const addSection = (title) => {
-    const h = document.createElement("h3");
-    h.style.margin = "8px 0 2px 0";
-    h.style.fontSize = "12px";
-    h.style.color = "var(--accent)";
-    h.textContent = title;
+    const h = mk("h3", null, title);
+    h.style.cssText = "margin:8px 0 2px 0;font-size:12px;color:var(--accent);";
     tc.appendChild(h);
   };
 
@@ -2140,7 +2229,7 @@ function renderTonightAndLog() {
     tc.appendChild(mkItem(
       `Moon (${snapshot.moon.phaseName})`,
       `${Math.round(snapshot.moon.illumination * 100)}% lit • Alt ${snapshot.moonHoriz.alt.toFixed(0)}° ${snapshot.moonHoriz.compass}`,
-      () => { $("tonight-panel").classList.add("hidden"); renderer.slewTo(snapshot.moonHoriz.az, Math.max(-80, snapshot.moonHoriz.alt)); openInfoSheet({ ...snapshot.moon, kind: "moon" }, { targetAz: snapshot.moonHoriz.az, targetAlt: Math.max(-80, snapshot.moonHoriz.alt) }); }
+      () => slewAndInspect({ ...snapshot.moon, kind: "moon" }, snapshot.moonHoriz.az, snapshot.moonHoriz.alt, "tonight-panel")
     ));
   }
 
@@ -2150,9 +2239,7 @@ function renderTonightAndLog() {
     .sort((a, b) => a.p.mag - b.p.mag);
 
   for (const { p, h } of visPlanets) {
-    tc.appendChild(mkItem(`${p.name} (mag ${p.mag})`, `Planet • Alt ${h.alt.toFixed(0)}° ${h.compass}`, () => {
-      $("tonight-panel").classList.add("hidden"); renderer.slewTo(h.az, h.alt); openInfoSheet({ ...p, kind: "planet" }, { targetAz: h.az, targetAlt: h.alt });
-    }));
+    tc.appendChild(mkItem(`${p.name} (mag ${p.mag})`, `Planet • Alt ${h.alt.toFixed(0)}° ${h.compass}`, () => slewAndInspect({ ...p, kind: "planet" }, h.az, h.alt, "tonight-panel")));
   }
 
   addSection("Top Deep-Sky Targets Right Now");
@@ -2164,12 +2251,10 @@ function renderTonightAndLog() {
     .slice(0, 8);
 
   if (!topDsos.length) {
-    tc.appendChild(mk("div", "muted-small", "Wait for darker skies or raise Bortle / Binoculars & Scope filter to reveal DSOs."));
+    tc.appendChild(mk("div", "muted-small", "Wait for darker skies, lower Bortle, or switch to Binoculars / Scope to reveal DSOs."));
   }
   for (const { d, h } of topDsos) {
-    tc.appendChild(mkItem(`${d.messier || d.id}${d.name ? " — " + d.name : ""}`, `${d.type} • mag ${d.mag ?? "?"} • Alt ${h.alt.toFixed(0)}° ${h.compass}`, () => {
-      $("tonight-panel").classList.add("hidden"); renderer.slewTo(h.az, h.alt); openInfoSheet(d, { targetAz: h.az, targetAlt: h.alt });
-    }));
+    tc.appendChild(mkItem(`${d.messier || d.id}${d.name ? " — " + d.name : ""}`, `${d.type} • mag ${d.mag ?? "?"} • Alt ${h.alt.toFixed(0)}° ${h.compass}`, () => slewAndInspect(d, h.az, h.alt, "tonight-panel")));
   }
 
   addSection(`Upcoming Celestial Events (${tzLbl})`);
@@ -2194,8 +2279,22 @@ function renderTonightAndLog() {
   for (const ent of entries) {
     lc.appendChild(mkItem(ent.name, `${ent.badge}${ent.date ? " • " + ent.date.slice(0, 10) : ""}`, () => {
       const full = findFullObjectForEntry(ent), h = equatorialToHorizontal(full.ra, full.dec, state.location.lat, state.location.lon, snapshot.date);
-      $("tonight-panel").classList.add("hidden"); renderer.slewTo(h.az, Math.max(-80, h.alt)); openInfoSheet(full, { targetAz: h.az, targetAlt: Math.max(-80, h.alt) });
+      slewAndInspect(full, h.az, h.alt, "tonight-panel");
     }));
+  }
+}
+
+function syncTimeMachineSpeedUi() {
+  if (state.timeLive) {
+    $("tm-play").textContent = "Play";
+    $("tm-speed-label").textContent = "Live";
+  } else if (state.playbackSpeed === 0) {
+    $("tm-play").textContent = "Play";
+    $("tm-speed-label").textContent = "Paused";
+  } else {
+    const idx = TM_SPEEDS.indexOf(Math.abs(state.playbackSpeed));
+    $("tm-play").textContent = "Pause";
+    $("tm-speed-label").textContent = (state.playbackSpeed < 0 ? "-" : "") + (TM_SPEED_LABELS[idx] || "Paused");
   }
 }
 
@@ -2220,8 +2319,11 @@ function syncUiControls() {
   $("env-toggle-label").textContent = anyEnvOn ? "Filters On" : "Filters Off";
 
   $("btn-home").classList.toggle("active", Boolean(state.defaultLocation));
+  $("btn-night-vision").classList.toggle("active", Boolean(state.toggles.nightVision));
+  $("btn-night-vision").setAttribute("aria-pressed", state.toggles.nightVision ? "true" : "false");
   $("tog-always-default").checked = Boolean(state.alwaysOpenDefaultLocation);
   renderDefaultLocationUi();
+  if (isPanelOpen($("location-popover"))) renderLocationPopover();
 
   const tzInfo = getDisplayTzInfo(snapshot.date);
   const tzOff = tzInfo.offsetMin;
@@ -2238,7 +2340,7 @@ function syncUiControls() {
   $("tz-active-summary").textContent = `Active display offset: ${tzLbl}`;
 
   $("bortle-slider").value = String(state.bortle);
-  $("bortle-val").textContent = String(state.bortle);
+  $("bortle-val").textContent = formatBortleLabel(state.bortle);
   const magDisp = state.manualMagLimit === null || state.manualMagLimit >= 14 ? 14 : state.manualMagLimit;
   $("mag-slider").value = String(magDisp);
   $("mag-val").textContent = magDisp >= 14 ? "Auto" : `${magDisp.toFixed(1)}m`;
@@ -2251,6 +2353,7 @@ function syncUiControls() {
 
   syncWeatherSummaryOnly();
   syncZoomSlider();
+  syncTimeMachineSpeedUi();
 
   $("events-age-input").value = String(state.eventsMaxAgeDays ?? 7);
   if (state.dynamicEvents?.updatedAtIso) {
@@ -2433,7 +2536,7 @@ function bindEvents() {
       const rect = canvas.getBoundingClientRect();
       const hit = renderer.hitTest(ev.clientX - rect.left, ev.clientY - rect.top, snapshot);
       if (hit) openInfoSheet(hit);
-      else $("info-sheet").classList.add("hidden");
+      else { setPanelOpen($("info-sheet"), false); closePopovers(); }
     }
   });
 
@@ -2493,8 +2596,9 @@ function bindEvents() {
   window.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape") {
       if (!$("vis-chart-popover").classList.contains("hidden")) { hideVisPopover(); return; }
-      if (!$("time-machine").classList.contains("hidden")) { $("time-machine").classList.add("hidden"); return; }
-      if (!$("info-sheet").classList.contains("hidden")) { $("info-sheet").classList.add("hidden"); return; }
+      if (isPanelOpen($("location-popover"))) { setPanelOpen($("location-popover"), false); return; }
+      if (isPanelOpen($("time-machine"))) { setPanelOpen($("time-machine"), false); return; }
+      if (isPanelOpen($("info-sheet"))) { setPanelOpen($("info-sheet"), false); return; }
       closeAllDrawers();
       return;
     }
@@ -2536,12 +2640,13 @@ function bindEvents() {
 
   // Top bar buttons
   $("btn-search").addEventListener("click", () => {
+    closePopovers();
     closeAllDrawers("search-panel");
     renderSearchPanel();
-    $("search-panel").classList.remove("hidden");
+    setPanelOpen($("search-panel"), true);
     $("search-input").focus();
   });
-  $("close-search").addEventListener("click", () => $("search-panel").classList.add("hidden"));
+  $("close-search").addEventListener("click", () => setPanelOpen($("search-panel"), false));
   $("tab-search-objects").addEventListener("click", () => { state.searchTab = "objects"; renderSearchPanel(); });
   $("tab-search-favorites").addEventListener("click", () => { state.searchTab = "favorites"; state.favoritesPage = 1; renderSearchPanel(); });
   $("tab-search-events").addEventListener("click", () => { state.searchTab = "events"; renderSearchPanel(); });
@@ -2584,113 +2689,55 @@ function bindEvents() {
     renderSearchPanel();
   });
 
-  $("btn-location").addEventListener("click", () => openConfigPanel("location"));
-  $("btn-settings").addEventListener("click", () => openConfigPanel("settings"));
-  $("close-config").addEventListener("click", () => $("config-panel").classList.add("hidden"));
-  $("tab-cfg-settings").addEventListener("click", () => openConfigPanel("settings"));
-  $("tab-cfg-location").addEventListener("click", () => openConfigPanel("location"));
-
-  $("btn-home").addEventListener("click", () => {
-    if (!state.defaultLocation) {
-      showToast("No Default Location set. Open Location & Presets to set one.");
-      return;
-    }
-    const def = state.defaultLocation;
-    state.location = { name: def.name, lat: def.lat, lon: def.lon, tz: def.tz || null };
-    if (def.lightSettings) applyLightSettings(def.lightSettings);
-    else if (Number.isFinite(def.bortle)) state.bortle = def.bortle;
-    onLocationChanged();
-    showToast(`Snapped to Home: ${def.name}`);
+  const on = (id, ev, fn) => $(id).addEventListener(ev, fn);
+  on("btn-location", "click", () => {
+    const pop = $("location-popover"), open = !isPanelOpen(pop);
+    closePopovers("location-popover"); closeAllDrawers();
+    if (open) { $("loc-pop-input").value = ""; renderLocationPopover(); setPanelOpen(pop, true); $("loc-pop-input").focus(); }
+    else setPanelOpen(pop, false);
   });
-
-  $("btn-night-vision").addEventListener("click", () => {
-    state.toggles.nightVision = !state.toggles.nightVision;
-    scheduleSaveSettings();
-    syncUiControls();
+  on("loc-pop-close", "click", () => setPanelOpen($("location-popover"), false));
+  on("loc-pop-input", "input", () => renderLocationPopover());
+  on("loc-pop-clear", "click", () => { $("loc-pop-input").value = ""; renderLocationPopover(); $("loc-pop-input").focus(); });
+  on("btn-loc-pop-manage", "click", () => { setPanelOpen($("location-popover"), false); openConfigPanel("location"); });
+  on("btn-settings", "click", () => openConfigPanel("settings"));
+  on("close-config", "click", () => setPanelOpen($("config-panel"), false));
+  on("tab-cfg-settings", "click", () => openConfigPanel("settings"));
+  on("tab-cfg-location", "click", () => openConfigPanel("location"));
+  on("btn-home", "click", () => {
+    if (!state.defaultLocation) { showToast("No Default Location set. Open Location & Presets to set one."); return; }
+    applyLocationEntry(state.defaultLocation, "Snapped to Home");
   });
+  on("btn-night-vision", "click", () => { state.toggles.nightVision = !state.toggles.nightVision; scheduleSaveSettings(); syncUiControls(); });
 
   // Time Machine & Timezone controls
-  $("btn-time").addEventListener("click", () => {
-    const bar = $("time-machine");
-    bar.classList.toggle("hidden");
-    if (!bar.classList.contains("hidden") && document.activeElement !== $("tm-datetime")) {
-      $("tm-datetime").value = toDatetimeInputInTz(snapshot.date, getDisplayTzOffsetMinutes());
-    }
+  const setFixedTime = (ms, resetSlider = true) => {
+    state.timeLive = false; state.playbackSpeed = 0; state.fixedTimeMs = ms; lastEphemerisMs = 0;
+    if (resetSlider) { state.sliderBaseMs = ms; $("tm-slider").value = "0"; }
+    syncTimeMachineSpeedUi(); selectWeatherForScreenDate(new Date(ms)); syncWeatherSummaryOnly();
+  };
+  on("btn-time", "click", () => {
+    const bar = $("time-machine"), open = !isPanelOpen(bar);
+    closePopovers("time-machine"); closeAllDrawers(); setPanelOpen(bar, open);
+    if (open) { syncTimeMachineSpeedUi(); if (document.activeElement !== $("tm-datetime")) $("tm-datetime").value = toDatetimeInputInTz(snapshot.date, getDisplayTzOffsetMinutes()); }
   });
-  $("tm-close").addEventListener("click", () => $("time-machine").classList.add("hidden"));
-  $("tm-now").addEventListener("click", () => {
-    state.timeLive = true;
-    state.fixedTimeMs = null;
-    state.playbackSpeed = 0;
-    state.sliderBaseMs = Date.now();
-    lastEphemerisMs = 0;
-    $("tm-slider").value = "0";
-    $("tm-speed-label").textContent = "1×";
-    $("tm-play").textContent = "Play";
-    selectWeatherForScreenDate(new Date());
-    syncUiControls();
+  on("tm-close", "click", () => setPanelOpen($("time-machine"), false));
+  on("tm-now", "click", () => {
+    state.timeLive = true; state.fixedTimeMs = null; state.playbackSpeed = 0; state.sliderBaseMs = Date.now();
+    lastEphemerisMs = 0; $("tm-slider").value = "0"; syncTimeMachineSpeedUi(); selectWeatherForScreenDate(new Date()); syncUiControls();
   });
-  $("tm-slider").addEventListener("input", (e) => {
-    if (state.timeLive) {
-      state.sliderBaseMs = Date.now();
-    }
-    state.timeLive = false;
-    state.playbackSpeed = 0;
-    state.fixedTimeMs = state.sliderBaseMs + Number(e.target.value) * 60000;
-    lastEphemerisMs = 0;
-    $("tm-play").textContent = "Play";
-    $("tm-speed-label").textContent = "1×";
-    selectWeatherForScreenDate(new Date(state.fixedTimeMs));
-    syncWeatherSummaryOnly();
-  });
-  $("tm-datetime").addEventListener("change", (e) => {
-    const d = parseDatetimeInputInTz(e.target.value, getDisplayTzOffsetMinutes());
-    if (d) {
-      state.timeLive = false;
-      state.playbackSpeed = 0;
-      state.fixedTimeMs = d.getTime();
-      state.sliderBaseMs = d.getTime();
-      lastEphemerisMs = 0;
-      $("tm-slider").value = "0";
-      $("tm-play").textContent = "Play";
-      $("tm-speed-label").textContent = "1×";
-      selectWeatherForScreenDate(d);
-      syncWeatherSummaryOnly();
-    }
-  });
-  const speeds = [0, 60, 900, 3600, 86400];
-  const speedLabels = ["1×", "1m/s", "15m/s", "1h/s", "1d/s"];
-  $("tm-play").addEventListener("click", () => {
-    if (state.fixedTimeMs === null) state.fixedTimeMs = snapshot.date.getTime();
-    state.timeLive = false;
-    state.playbackSpeed = state.playbackSpeed === 0 ? 900 : 0;
-    $("tm-play").textContent = state.playbackSpeed ? "Pause" : "Play";
-    const idx = speeds.indexOf(Math.abs(state.playbackSpeed));
-    $("tm-speed-label").textContent = (state.playbackSpeed < 0 ? "-" : "") + (speedLabels[idx] || "1×");
-  });
-  $("tm-fwd").addEventListener("click", () => {
-    if (state.fixedTimeMs === null) state.fixedTimeMs = snapshot.date.getTime();
-    state.timeLive = false;
-    const nextIdx = state.playbackSpeed <= 0 ? 1 : Math.min(speeds.length - 1, speeds.indexOf(state.playbackSpeed) + 1);
-    state.playbackSpeed = speeds[nextIdx] || speeds[1];
-    $("tm-play").textContent = "Pause";
-    $("tm-speed-label").textContent = speedLabels[nextIdx];
-  });
-  $("tm-rev").addEventListener("click", () => {
-    if (state.fixedTimeMs === null) state.fixedTimeMs = snapshot.date.getTime();
-    state.timeLive = false;
-    const nextIdx = state.playbackSpeed >= 0 ? 1 : Math.min(speeds.length - 1, speeds.indexOf(-state.playbackSpeed) + 1);
-    state.playbackSpeed = -(speeds[nextIdx] || speeds[1]);
-    $("tm-play").textContent = "Pause";
-    $("tm-speed-label").textContent = `-${speedLabels[nextIdx]}`;
-  });
+  on("tm-slider", "input", (e) => { if (state.timeLive) state.sliderBaseMs = Date.now(); setFixedTime(state.sliderBaseMs + Number(e.target.value) * 60000, false); });
+  on("tm-datetime", "change", (e) => { const d = parseDatetimeInputInTz(e.target.value, getDisplayTzOffsetMinutes()); if (d) setFixedTime(d.getTime(), true); });
+  on("tm-play", "click", () => { if (state.fixedTimeMs === null) state.fixedTimeMs = snapshot.date.getTime(); state.timeLive = false; state.playbackSpeed = state.playbackSpeed === 0 ? 900 : 0; syncTimeMachineSpeedUi(); });
+  on("tm-fwd", "click", () => { if (state.fixedTimeMs === null) state.fixedTimeMs = snapshot.date.getTime(); state.timeLive = false; const i = state.playbackSpeed <= 0 ? 1 : Math.min(TM_SPEEDS.length - 1, TM_SPEEDS.indexOf(state.playbackSpeed) + 1); state.playbackSpeed = TM_SPEEDS[i] || TM_SPEEDS[1]; syncTimeMachineSpeedUi(); });
+  on("tm-rev", "click", () => { if (state.fixedTimeMs === null) state.fixedTimeMs = snapshot.date.getTime(); state.timeLive = false; const i = state.playbackSpeed >= 0 ? 1 : Math.min(TM_SPEEDS.length - 1, TM_SPEEDS.indexOf(-state.playbackSpeed) + 1); state.playbackSpeed = -(TM_SPEEDS[i] || TM_SPEEDS[1]); syncTimeMachineSpeedUi(); });
 
   const handleTzModeChange = (mode) => {
     state.timezoneMode = mode;
     if (mode === "location" && !isReliableIanaTz(state.location?.tz)) ensureLocationTimezone(true);
     scheduleSaveSettings();
     syncUiControls();
-    if (!$("time-machine").classList.contains("hidden")) {
+    if (isPanelOpen($("time-machine"))) {
       $("tm-datetime").value = toDatetimeInputInTz(snapshot.date, getDisplayTzOffsetMinutes());
     }
     if (state.selectedObject) updateInfoSheet();
@@ -2759,131 +2806,75 @@ function bindEvents() {
 
   // Observing Guide drawer
   $("btn-tonight").addEventListener("click", () => {
+    closePopovers();
     closeAllDrawers("tonight-panel");
     renderTonightAndLog();
-    $("tonight-panel").classList.remove("hidden");
+    setPanelOpen($("tonight-panel"), true);
   });
-  $("close-tonight").addEventListener("click", () => $("tonight-panel").classList.add("hidden"));
+  on("close-tonight", "click", () => setPanelOpen($("tonight-panel"), false));
   const switchGuideTab = (tabName) => {
-    $("tab-tonight").classList.toggle("active", tabName === "tonight");
-    $("tab-pinned").classList.toggle("active", tabName === "pinned");
-    $("tab-log").classList.toggle("active", tabName === "log");
-    $("tonight-content").classList.toggle("hidden", tabName !== "tonight");
-    $("pinned-content").classList.toggle("hidden", tabName !== "pinned");
-    $("log-content").classList.toggle("hidden", tabName !== "log");
+    for (const n of ["tonight", "pinned", "log"]) {
+      $(`tab-${n}`).classList.toggle("active", tabName === n);
+      $(`${n}-content`).classList.toggle("hidden", tabName !== n);
+    }
     if (tabName === "pinned") renderPinnedTab();
   };
-  $("tab-tonight").addEventListener("click", () => switchGuideTab("tonight"));
-  $("tab-pinned").addEventListener("click", () => switchGuideTab("pinned"));
-  $("tab-log").addEventListener("click", () => switchGuideTab("log"));
+  for (const n of ["tonight", "pinned", "log"]) on(`tab-${n}`, "click", () => switchGuideTab(n));
 
-  const updateMaxPinned = (rawVal) => {
-    const val = Math.max(1, Math.min(50, parseInt(rawVal, 10) || 10));
-    state.maxPinnedObjects = val;
-    scheduleSaveSettings();
-    syncUiControls();
-  };
-  $("settings-max-pinned").addEventListener("change", (e) => updateMaxPinned(e.target.value));
-  $("guide-max-pinned").addEventListener("change", (e) => updateMaxPinned(e.target.value));
-  $("btn-clear-all-pinned").addEventListener("click", () => {
-    state.pinnedObjects = [];
-    saveObservingLog();
-    renderPinnedTab();
-    updateInfoSheet();
-    showToast("Cleared all pinned markers.");
-  });
+  const updateMaxPinned = (rawVal) => { state.maxPinnedObjects = Math.max(1, Math.min(50, parseInt(rawVal, 10) || 10)); scheduleSaveSettings(); syncUiControls(); };
+  on("settings-max-pinned", "change", (e) => updateMaxPinned(e.target.value));
+  on("guide-max-pinned", "change", (e) => updateMaxPinned(e.target.value));
+  on("btn-clear-all-pinned", "click", () => { state.pinnedObjects = []; saveObservingLog(); renderPinnedTab(); updateInfoSheet(); showToast("Cleared all pinned markers."); });
 
   // Kin Highlight actions
-  $("btn-kin-slew").addEventListener("click", () => {
+  on("btn-kin-slew", "click", () => {
     if (!state.kinHighlight) return;
     const h = equatorialToHorizontal(state.kinHighlight.ra, state.kinHighlight.dec, state.location.lat, state.location.lon, snapshot.date);
-    renderer.slewTo(h.az, Math.max(-80, h.alt));
-    openInfoSheet(state.kinHighlight, { targetAz: h.az, targetAlt: Math.max(-80, h.alt) });
+    slewAndInspect(state.kinHighlight, h.az, h.alt);
   });
-  $("btn-kin-dismiss").addEventListener("click", () => {
-    state.kinHighlight = null;
-    writeKinFile("state/kin_highlight.json", {});
-    syncUiControls();
-  });
+  on("btn-kin-dismiss", "click", () => { state.kinHighlight = null; writeKinFile("state/kin_highlight.json", {}); syncUiControls(); });
 
   // Object / Event Info Sheet actions
-  $("close-info").addEventListener("click", () => $("info-sheet").classList.add("hidden"));
-  $("vis-chart-details").addEventListener("toggle", () => {
-    if ($("vis-chart-details").open) {
-      loadOrRenderVisibilityChart();
-    } else {
-      hideVisPopover();
-    }
-  });
+  on("close-info", "click", () => setPanelOpen($("info-sheet"), false));
+  on("vis-chart-details", "toggle", () => { if ($("vis-chart-details").open) loadOrRenderVisibilityChart(); else hideVisPopover(); });
 
   // Visibility Chart Hover & Tap inspection (preserves native contextmenu!)
   const visCanvas = $("vis-chart-canvas");
   visCanvas.addEventListener("pointermove", (ev) => {
     if (ev.pointerType === "touch" || popoverPinned || !lastVisChartData) return;
     const cell = getChartCellFromPoint(visCanvas, ev.clientX, ev.clientY, lastVisChartData);
-    if (cell) showVisPopoverAt(cell.week, cell.slot);
-    else hideVisPopover();
+    if (cell) showVisPopoverAt(cell.week, cell.slot); else hideVisPopover();
   });
-  visCanvas.addEventListener("pointerleave", (ev) => {
-    if (ev.pointerType === "touch" || popoverPinned) return;
-    hideVisPopover();
-  });
+  visCanvas.addEventListener("pointerleave", (ev) => { if (ev.pointerType !== "touch" && !popoverPinned) hideVisPopover(); });
   visCanvas.addEventListener("click", (ev) => {
     if (!lastVisChartData) return;
     const cell = getChartCellFromPoint(visCanvas, ev.clientX, ev.clientY, lastVisChartData);
-    if (cell) {
-      popoverPinned = true;
-      showVisPopoverAt(cell.week, cell.slot);
-    }
+    if (cell) { popoverPinned = true; showVisPopoverAt(cell.week, cell.slot); }
   });
-  $("vis-pop-close").addEventListener("click", (ev) => {
-    ev.stopPropagation();
-    hideVisPopover();
-  });
-  document.addEventListener("click", (ev) => {
-    if ($("vis-chart-popover").classList.contains("hidden")) return;
-    if (!ev.target.closest(".vis-chart-wrap")) {
-      hideVisPopover();
-    }
-  });
+  on("vis-pop-close", "click", (ev) => { ev.stopPropagation(); hideVisPopover(); });
+  document.addEventListener("click", (ev) => { if (!$("vis-chart-popover").classList.contains("hidden") && !ev.target.closest(".vis-chart-wrap")) hideVisPopover(); });
 
   // Visibility Chart Downloads (CSV / JSON / PNG)
   const downloadVisExport = async (ext, getBody) => {
     if (!lastVisChartData || !state.selectedObject) return;
-    const slug = objectDisplayName(state.selectedObject).toLowerCase().replace(/[^a-z0-9]+/g, "_");
-    const body = await getBody();
+    const slug = objectDisplayName(state.selectedObject).toLowerCase().replace(/[^a-z0-9]+/g, "_"), body = await getBody();
     if (!body) { showToast("Could not export chart image."); return; }
     const res = await saveKinFile(`stargazer_${slug}_${lastVisChartData.year}.${ext}`, body);
     showToast(res.ok ? `Visibility ${ext.toUpperCase()} saved!` : "File save was cancelled or unavailable on this device.");
   };
-  $("btn-vis-csv").addEventListener("click", () => downloadVisExport("csv", () =>
-    buildVisibilityChartCsv(state.selectedObject, lastVisChartData, {
-      locationName: state.location.name,
-      tzLabel: formatTzLabel(getDisplayTzOffsetMinutes(), state.timezoneMode)
-    })
-  ));
-  $("btn-vis-json").addEventListener("click", () => downloadVisExport("json", () =>
-    buildVisibilityChartJson(state.selectedObject, lastVisChartData, {
-      locationName: state.location.name,
-      tzLabel: formatTzLabel(getDisplayTzOffsetMinutes(), state.timezoneMode)
-    })
-  ));
-  $("btn-vis-png").addEventListener("click", () => downloadVisExport("png", () => new Promise((resolve) => {
-    const src = $("vis-chart-canvas"), out = document.createElement("canvas");
-    out.width = src.width * 2;
-    out.height = src.height * 2 + 56;
+  const visExportOpts = () => ({ locationName: state.location.name, tzLabel: formatTzLabel(getDisplayTzOffsetMinutes(), state.timezoneMode) });
+  on("btn-vis-csv", "click", () => downloadVisExport("csv", () => buildVisibilityChartCsv(state.selectedObject, lastVisChartData, visExportOpts())));
+  on("btn-vis-json", "click", () => downloadVisExport("json", () => buildVisibilityChartJson(state.selectedObject, lastVisChartData, visExportOpts())));
+  on("btn-vis-png", "click", () => downloadVisExport("png", () => new Promise((resolve) => {
+    const src = $("vis-chart-canvas"), out = mk("canvas");
+    out.width = src.width * 2; out.height = src.height * 2 + 56;
     const octx = out.getContext("2d");
-    octx.fillStyle = state.toggles.nightVision ? "#1a0404" : "#0b1224";
-    octx.fillRect(0, 0, out.width, out.height);
-    octx.fillStyle = state.toggles.nightVision ? "#ff9988" : "#f1f5f9";
-    octx.font = "600 13px system-ui, sans-serif";
+    octx.fillStyle = state.toggles.nightVision ? "#1a0404" : "#0b1224"; octx.fillRect(0, 0, out.width, out.height);
+    octx.fillStyle = state.toggles.nightVision ? "#ff9988" : "#f1f5f9"; octx.font = "600 13px system-ui, sans-serif";
     octx.fillText(`${objectDisplayName(state.selectedObject)} — ${state.location.name} (${lastVisChartData.year})`, 14, 22);
-    octx.drawImage(src, 0, 30, out.width, src.height * 2);
-    octx.font = "11px system-ui, sans-serif";
-    const items = [["#facc15", "Visible (Current LP)"], ["#3b82f6", "No LP (Dark Sky)"], ["#475569", "Horizon / Daylight"]];
-    items.forEach(([col, lbl], i) => {
-      const lx = 14 + i * 205;
-      octx.fillStyle = col; octx.fillRect(lx, out.height - 18, 10, 10);
+    octx.drawImage(src, 0, 30, out.width, src.height * 2); octx.font = "11px system-ui, sans-serif";
+    [["#facc15", "Visible (Current LP)"], ["#3b82f6", "No LP (Dark Sky)"], ["#475569", "Horizon / Daylight"]].forEach(([col, lbl], i) => {
+      const lx = 14 + i * 205; octx.fillStyle = col; octx.fillRect(lx, out.height - 18, 10, 10);
       octx.fillStyle = "#94a3b8"; octx.fillText(lbl, lx + 15, out.height - 9);
     });
     out.toBlob((blob) => resolve(blob), "image/png");
@@ -2902,8 +2893,7 @@ function bindEvents() {
       lastEphemerisMs = 0;
       snapshot.date = targetDate;
       $("tm-slider").value = "0";
-      $("tm-play").textContent = "Play";
-      $("tm-speed-label").textContent = "1×";
+      syncTimeMachineSpeedUi();
       selectWeatherForScreenDate(targetDate);
     }
     const dt = snapshot.date;
@@ -3029,9 +3019,9 @@ function bindEvents() {
       showToast("Enter valid Lat (-90..90) and Lon (-180..180)");
       return;
     }
-    const customLabel = $("preset-name-input").value.trim() || `Custom (${lat.toFixed(2)}, ${lon.toFixed(2)})`;
-    state.location = { name: customLabel, lat, lon, tz: null };
+    state.location = { name: `Custom (${lat.toFixed(2)}, ${lon.toFixed(2)})`, lat, lon, tz: null };
     onLocationChanged();
+    showToast(`Location: ${state.location.name}`);
   });
 
   $("btn-set-default-loc").addEventListener("click", () => {
@@ -3064,7 +3054,7 @@ function bindEvents() {
     renderDefaultLocationUi();
   });
   $("def-bortle-slider").addEventListener("input", (e) => {
-    $("def-bortle-val").textContent = e.target.value;
+    $("def-bortle-val").textContent = formatBortleLabel(e.target.value);
   });
   $("def-mag-slider").addEventListener("input", (e) => {
     const v = Number(e.target.value);
@@ -3271,7 +3261,7 @@ function tick(nowMs) {
       : `${formatDateTimeInTz(simDate, tzOff)}${state.timezoneMode === "user" ? "" : ` ${tzLbl}`}`;
 
     if (
-      !$("time-machine").classList.contains("hidden") &&
+      isPanelOpen($("time-machine")) &&
       document.activeElement !== $("tm-datetime")
     ) {
       const formatted = toDatetimeInputInTz(simDate, tzOff);

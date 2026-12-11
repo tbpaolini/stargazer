@@ -122,6 +122,9 @@ html, body {
   will-change: transform;
 }
 
+.marquee-wrap.is-overflowing {
+  text-align: left;
+}
 .marquee-wrap.is-overflowing .marquee-inner {
   animation: marquee-step var(--marquee-dur, 8s) linear infinite;
 }
@@ -137,7 +140,7 @@ html, body {
   outline-offset: 2px;
 }
 
-.pill-btn.active, .mini-btn.accent, .pill-btn.accent {
+.pill-btn.active, .icon-btn.active, .mini-btn.accent, .pill-btn.accent {
   border-color: var(--accent);
   background: var(--accent-bg);
 }
@@ -197,7 +200,13 @@ html, body {
   gap: 8px;
   z-index: 20;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  transform-origin: top right;
 }
+
+.loc-popover { position: absolute; top: 56px; left: 50%; width: min(calc(100% - 20px), 420px); max-height: min(72dvh, 480px); background: var(--panel); border: 1px solid var(--border); backdrop-filter: blur(14px); border-radius: 14px; padding: 10px; display: flex; flex-direction: column; gap: 8px; z-index: 22; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); transform-origin: top center; }
+.loc-pop-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+.loc-pop-section-title { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin: 2px 0 4px; }
+.loc-pop-manage { width: 100%; justify-content: center; }
 
 .time-bar-head {
   display: flex;
@@ -364,6 +373,13 @@ html, body {
   display: flex;
   flex-direction: column;
   z-index: 30;
+}
+
+.drawer-left {
+  left: 0;
+  right: auto;
+  border-left: none;
+  border-right: 1px solid var(--border);
 }
 
 .sheet {
@@ -809,6 +825,22 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   font-size: 12px;
   z-index: 60;
   pointer-events: none;
+}
+
+/* Panel Slide & Zoom Animations */
+.anim-panel { opacity: 0; visibility: hidden; pointer-events: none; will-change: transform, opacity; }
+.anim-panel.is-open { opacity: 1; visibility: visible; pointer-events: auto; }
+.drawer.anim-panel { transform: translateX(100%); transition: transform 0.21s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease, visibility 0.21s; }
+.drawer-left.anim-panel { transform: translateX(-100%); }
+.drawer.anim-panel.is-open, .drawer-left.anim-panel.is-open { transform: translateX(0); }
+.time-bar.anim-panel, .sheet.anim-panel { transform: scale(0.94) translateY(-6px); transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.15s ease, visibility 0.16s; }
+.sheet.anim-panel { transform-origin: center; transform: scale(0.94); }
+.time-bar.anim-panel.is-open, .sheet.anim-panel.is-open { transform: scale(1) translateY(0); }
+.loc-popover.anim-panel, .toast.anim-panel, .nav-telemetry.anim-panel { transform: translateX(-50%) scale(0.94) translateY(-4px); transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.15s ease, visibility 0.16s; }
+.loc-popover.anim-panel.is-open, .toast.anim-panel.is-open, .nav-telemetry.anim-panel.is-open { transform: translateX(-50%) scale(1) translateY(0); }
+.toast.anim-panel.is-open, .nav-telemetry.anim-panel.is-open { pointer-events: none; }
+@media (prefers-reduced-motion: reduce) {
+  .anim-panel, .pill-btn, .icon-btn, .mini-btn, .guide-btn, .tab-btn, .zoom-btn, .zoom-rail, .marquee-inner { transition: none !important; animation: none !important; }
 }
 
 .mb-8 { margin-bottom: 8px; }
