@@ -1088,6 +1088,37 @@ await test("27. Procedural Milky Way Galactic Transform, 6h/s Speed, Left Search
   assert.ok(appSrc.includes("lower Bortle") && !appSrc.includes("raise Bortle") && !appSrc.includes("[fuzzy]"));
 });
 
+await test("28. Narrow-Screen Time/Location Pills, Interface Animations Toggle & Default Filters Off", () => {
+  const html = fs.readFileSync(path.join(ROOT, "screen", "index.html"), "utf8");
+  const css = fs.readFileSync(path.join(ROOT, "screen", "styles.css"), "utf8");
+  const appSrc = fs.readFileSync(path.join(ROOT, "screen", "app.js"), "utf8");
+  const sampleCfg = JSON.parse(fs.readFileSync(path.join(ROOT, "sample", "state", "settings.json"), "utf8"));
+
+  // 1. Time pill marquee + min/max width + narrow-screen search label rule
+  assert.ok(html.includes('id="btn-time" class="pill-btn pill-time"'));
+  assert.ok(html.includes('<span class="marquee-wrap"><span id="hud-time-text" class="marquee-inner">LIVE</span></span>'));
+  assert.ok(html.includes('class="search-btn-label">Search</span>'));
+  assert.ok(css.includes(".pill-grow") && css.includes("min-width: 84px"));
+  assert.ok(css.includes(".pill-time") && css.includes("min-width: 74px") && css.includes("@media (max-width: 440px)"));
+  assert.ok(appSrc.includes("lastHudTimeText"));
+
+  // 2. Interface Animations toggle (default ON; off disables panel/button animations while keeping marquee)
+  assert.ok(html.includes('id="tog-ui-anim" type="checkbox" checked'));
+  const noAnimLine = css.split(/\r?\n/).find((l) => l.startsWith(".app.no-animations "));
+  assert.ok(noAnimLine && noAnimLine.includes(".anim-panel") && !noAnimLine.includes(".marquee-inner"));
+  assert.ok(appSrc.includes("uiAnimations: true") && appSrc.includes('"no-animations"'));
+  assert.equal(sampleCfg.toggles.uiAnimations, true);
+
+  // 3. First-run light filters off (LP, Daylight, Weather) across app.js, HTML & sample/state/settings.json
+  assert.ok(appSrc.includes("lightPollution: false, daylight: false, weather: false"));
+  assert.ok(html.includes('id="btn-env-toggle" class="pill-btn"') && html.includes(">Filters Off<"));
+  assert.equal(html.includes('id="tog-lp" type="checkbox" checked'), false);
+  assert.equal(html.includes('id="tog-daylight" type="checkbox" checked'), false);
+  assert.equal(sampleCfg.toggles.lightPollution, false);
+  assert.equal(sampleCfg.toggles.daylight, false);
+  assert.equal(sampleCfg.toggles.weather, false);
+});
+
 if (!process.exitCode) {
   console.log(`\nALL ${passed} TESTS PASSED!`);
 }

@@ -74,7 +74,7 @@ const HISTORY_MIN_MS = Date.UTC(1940, 0, 1, 0, 0, 0);
 const TM_SPEEDS = [0, 60, 900, 3600, 21600, 86400];
 const TM_SPEED_LABELS = ["Paused", "1m/s", "15m/s", "1h/s", "6h/s", "1d/s"];
 
-const defLight = (bortle) => ({ bortle, lightPollution: true, daylight: true, weather: false, manualMagLimit: null });
+const defLight = (bortle) => ({ bortle, lightPollution: false, daylight: false, weather: false, manualMagLimit: null });
 const DEFAULT_SETTINGS = {
   location: { name: "Flagstaff Dark Sky, US", lat: 35.2, lon: -111.65, tz: "America/Phoenix" },
   defaultLocation: null,
@@ -100,14 +100,15 @@ const DEFAULT_SETTINGS = {
     dsos: true,
     milkyWay: true,
     horizon: true,
-    daylight: true,
+    daylight: false,
     sun: true,
     moon: true,
     planets: true,
     events: true,
     eventAnimations: true,
+    uiAnimations: true,
     pinnedMarkers: true,
-    lightPollution: true,
+    lightPollution: false,
     weather: false,
     altAzGrid: false,
     eqGrid: false,
@@ -211,7 +212,7 @@ const TOGGLE_UI_MAP = [
   ["tog-const", "constellations"], ["tog-const-lbl", "constellationLabels"], ["tog-star-lbl", "starLabels"],
   ["tog-dsos", "dsos"], ["tog-mw", "milkyWay"], ["tog-horizon", "horizon"],
   ["tog-sun", "sun"], ["tog-moon", "moon"], ["tog-planets", "planets"],
-  ["tog-events", "events"], ["tog-event-anim", "eventAnimations"], ["tog-pinned", "pinnedMarkers"],
+  ["tog-events", "events"], ["tog-event-anim", "eventAnimations"], ["tog-ui-anim", "uiAnimations"], ["tog-pinned", "pinnedMarkers"],
   ["tog-altaz", "altAzGrid"], ["tog-eq", "eqGrid"], ["tog-ecliptic", "ecliptic"]
 ];
 
@@ -231,6 +232,7 @@ let activeHighlightCell = null;
 let unifiedEventsCache = [];
 let unifiedEventsKey = "";
 let lastHudCloudPct = null;
+let lastHudTimeText = "";
 
 function syncHudLocationLabel() {
   const pct = state.toggles.weather && state.weather ? Math.round(state.weather.cloudCoverPct) : null;
@@ -2300,6 +2302,7 @@ function syncTimeMachineSpeedUi() {
 
 function syncUiControls() {
   $("app").classList.toggle("night-vision", state.toggles.nightVision);
+  $("app").classList.toggle("no-animations", state.toggles.uiAnimations === false);
   syncHudLocationLabel();
   $("loc-current-label").textContent = `Active: ${state.location.name} (${state.location.lat.toFixed(2)}°, ${state.location.lon.toFixed(2)}°)`;
   const tierLabel =
@@ -3011,204 +3014,71 @@ function bindEvents() {
   });
 
   // Location & Default Location & Presets bindings
-  $("city-search-input").addEventListener("input", (e) => renderCityResults(e.target.value));
-  $("btn-apply-coords").addEventListener("click", () => {
-    const lat = parseFloat($("manual-lat").value);
-    const lon = parseFloat($("manual-lon").value);
+  on("city-search-input", "input", (e) => renderCityResults(e.target.value));
+  on("btn-apply-coords", "click", () => {
+    const lat = parseFloat($("manual-lat").value), lon = parseFloat($("manual-lon").value);
     if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
-      showToast("Enter valid Lat (-90..90) and Lon (-180..180)");
-      return;
+      showToast("Enter valid Lat (-90..90) and Lon (-180..180)"); return;
     }
     state.location = { name: `Custom (${lat.toFixed(2)}, ${lon.toFixed(2)})`, lat, lon, tz: null };
-    onLocationChanged();
-    showToast(`Location: ${state.location.name}`);
+    onLocationChanged(); showToast(`Location: ${state.location.name}`);
   });
-
-  $("btn-set-default-loc").addEventListener("click", () => {
-    state.defaultLocation = {
-      name: state.location.name,
-      lat: state.location.lat,
-      lon: state.location.lon,
-      tz: state.location.tz || null,
-      bortle: state.bortle,
-      lightSettings: currentLightSettingsSnapshot()
-    };
-    scheduleSaveSettings();
-    syncUiControls();
-    showToast(`Default Location set: ${state.location.name}`);
-  });
-  $("btn-clear-default-loc").addEventListener("click", () => {
-    state.defaultLocation = null;
-    state.alwaysOpenDefaultLocation = false;
-    editingDefaultLights = false;
-    scheduleSaveSettings();
-    syncUiControls();
-    showToast("Default location cleared.");
-  });
-  $("tog-always-default").addEventListener("change", (e) => {
-    state.alwaysOpenDefaultLocation = e.target.checked;
-    scheduleSaveSettings();
-  });
-  $("btn-edit-default-light").addEventListener("click", () => {
-    editingDefaultLights = !editingDefaultLights;
-    renderDefaultLocationUi();
-  });
-  $("def-bortle-slider").addEventListener("input", (e) => {
-    $("def-bortle-val").textContent = formatBortleLabel(e.target.value);
-  });
-  $("def-mag-slider").addEventListener("input", (e) => {
-    const v = Number(e.target.value);
-    $("def-mag-val").textContent = v >= 14 ? "Auto" : `${v.toFixed(1)}m`;
-  });
-  $("btn-save-default-light").addEventListener("click", () => {
+  const mkLocSnapshot = (name) => ({ name, lat: state.location.lat, lon: state.location.lon, tz: state.location.tz || null, bortle: state.bortle, lightSettings: currentLightSettingsSnapshot() });
+  on("btn-set-default-loc", "click", () => { state.defaultLocation = mkLocSnapshot(state.location.name); scheduleSaveSettings(); syncUiControls(); showToast(`Default Location set: ${state.location.name}`); });
+  on("btn-clear-default-loc", "click", () => { state.defaultLocation = null; state.alwaysOpenDefaultLocation = false; editingDefaultLights = false; scheduleSaveSettings(); syncUiControls(); showToast("Default location cleared."); });
+  on("tog-always-default", "change", (e) => { state.alwaysOpenDefaultLocation = e.target.checked; scheduleSaveSettings(); });
+  on("btn-edit-default-light", "click", () => { editingDefaultLights = !editingDefaultLights; renderDefaultLocationUi(); });
+  on("def-bortle-slider", "input", (e) => { $("def-bortle-val").textContent = formatBortleLabel(e.target.value); });
+  on("def-mag-slider", "input", (e) => { const v = Number(e.target.value); $("def-mag-val").textContent = v >= 14 ? "Auto" : `${v.toFixed(1)}m`; });
+  on("btn-save-default-light", "click", () => {
     if (!state.defaultLocation) return;
-    const b = Number($("def-bortle-slider").value);
-    const m = Number($("def-mag-slider").value);
+    const b = Number($("def-bortle-slider").value), m = Number($("def-mag-slider").value);
     state.defaultLocation.bortle = b;
-    state.defaultLocation.lightSettings = {
-      bortle: b,
-      lightPollution: $("def-tog-lp").checked,
-      daylight: $("def-tog-daylight").checked,
-      weather: $("def-tog-weather").checked,
-      manualMagLimit: m >= 14 ? null : m
-    };
-    editingDefaultLights = false;
-    scheduleSaveSettings();
-    syncUiControls();
-    showToast("Saved Default Location light settings.");
+    state.defaultLocation.lightSettings = { bortle: b, lightPollution: $("def-tog-lp").checked, daylight: $("def-tog-daylight").checked, weather: $("def-tog-weather").checked, manualMagLimit: m >= 14 ? null : m };
+    editingDefaultLights = false; scheduleSaveSettings(); syncUiControls(); showToast("Saved Default Location light settings.");
   });
-  $("btn-cancel-default-light").addEventListener("click", () => {
-    editingDefaultLights = false;
-    renderDefaultLocationUi();
-  });
-
-  $("btn-save-preset").addEventListener("click", () => {
+  on("btn-cancel-default-light", "click", () => { editingDefaultLights = false; renderDefaultLocationUi(); });
+  on("btn-save-preset", "click", () => {
     const customName = $("preset-name-input").value.trim() || state.location.name;
-    const existingIdx = state.presets.findIndex((p) => p.name.toLowerCase() === customName.toLowerCase());
-    const entry = {
-      name: customName,
-      lat: state.location.lat,
-      lon: state.location.lon,
-      tz: state.location.tz || null,
-      bortle: state.bortle,
-      lightSettings: currentLightSettingsSnapshot()
-    };
-    if (existingIdx >= 0) {
-      state.presets[existingIdx] = entry;
-      showToast(`Updated preset "${customName}"`);
-    } else {
-      state.presets.push(entry);
-      showToast(`Saved preset "${customName}"`);
-    }
-    state.location.name = customName;
-    $("preset-name-input").value = "";
-    scheduleSaveSettings();
-    syncUiControls();
-    renderPresets();
+    const idx = state.presets.findIndex((p) => p.name.toLowerCase() === customName.toLowerCase()), entry = mkLocSnapshot(customName);
+    if (idx >= 0) { state.presets[idx] = entry; showToast(`Updated preset "${customName}"`); }
+    else { state.presets.push(entry); showToast(`Saved preset "${customName}"`); }
+    state.location.name = customName; $("preset-name-input").value = ""; scheduleSaveSettings(); syncUiControls(); renderPresets();
   });
 
   // Settings bindings
-  $("bortle-slider").addEventListener("input", (e) => {
-    state.bortle = Number(e.target.value);
-    scheduleSaveSettings();
-    syncUiControls();
-  });
-  $("mag-slider").addEventListener("input", (e) => {
-    const v = Number(e.target.value);
-    state.manualMagLimit = v >= 14 ? null : v;
-    scheduleSaveSettings();
-    syncUiControls();
-  });
-  $("reticle-select").addEventListener("change", (e) => {
-    state.fovReticleDeg = Number(e.target.value);
-    scheduleSaveSettings();
-  });
-
+  on("bortle-slider", "input", (e) => { state.bortle = Number(e.target.value); scheduleSaveSettings(); syncUiControls(); });
+  on("mag-slider", "input", (e) => { const v = Number(e.target.value); state.manualMagLimit = v >= 14 ? null : v; scheduleSaveSettings(); syncUiControls(); });
+  on("reticle-select", "change", (e) => { state.fovReticleDeg = Number(e.target.value); scheduleSaveSettings(); });
   for (const [id, key] of TOGGLE_UI_MAP) {
-    $(id).addEventListener("change", (e) => {
-      state.toggles[key] = e.target.checked;
-      scheduleSaveSettings();
-      syncUiControls();
-      if (key === "weather") {
-        if (e.target.checked) refreshWeatherDirect();
-        else {
-          state.weather = null;
-          syncWeatherSummaryOnly();
-        }
-      }
+    on(id, "change", (e) => {
+      state.toggles[key] = e.target.checked; scheduleSaveSettings(); syncUiControls();
+      if (key === "weather") { if (e.target.checked) refreshWeatherDirect(); else { state.weather = null; syncWeatherSummaryOnly(); } }
     });
   }
-
-  $("events-age-input").addEventListener("change", (e) => {
-    const val = Math.max(1, Math.min(90, parseInt(e.target.value, 10) || 7));
-    state.eventsMaxAgeDays = val;
-    scheduleSaveSettings();
-    syncUiControls();
-  });
-  $("btn-refresh-events").addEventListener("click", async () => {
+  on("events-age-input", "change", (e) => { state.eventsMaxAgeDays = Math.max(1, Math.min(90, parseInt(e.target.value, 10) || 7)); scheduleSaveSettings(); syncUiControls(); });
+  on("btn-refresh-events", "click", async () => {
     try {
       $("events-status-text").textContent = "Updating events from USNO & COBS...";
-      const res = await submitMailboxJob(
-        "refresh_events",
-        { force: true, maxAgeDays: state.eventsMaxAgeDays },
-        (prog) => {
-          $("events-status-text").textContent = prog.detail;
-        }
-      );
-      state.dynamicEvents = res;
-      unifiedEventsKey = "";
-      syncUiControls();
-      showToast("Celestial events database updated!");
-    } catch (err) {
-      $("events-status-text").textContent = `Events update failed: ${err.message}`;
-      showToast(err.message);
-    }
+      state.dynamicEvents = await submitMailboxJob("refresh_events", { force: true, maxAgeDays: state.eventsMaxAgeDays }, (p) => { $("events-status-text").textContent = p.detail; });
+      unifiedEventsKey = ""; syncUiControls(); showToast("Celestial events database updated!");
+    } catch (err) { $("events-status-text").textContent = `Events update failed: ${err.message}`; showToast(err.message); }
   });
-
-  $("tog-custom-pack-url").addEventListener("change", (e) => {
-    state.packSource.useCustomBaseUrl = e.target.checked;
-    scheduleSaveSettings();
-    syncUiControls();
-  });
-  $("pack-url-input").addEventListener("input", (e) => {
-    state.packSource.customBaseUrl = e.target.value.trim();
-    scheduleSaveSettings();
-  });
-  $("btn-download-pack").addEventListener("click", async () => {
-    await verifyAndSyncPackFiles({
-      autoDownload: true,
-      refreshRemoteManifest: Boolean(state.packSource?.useCustomBaseUrl && state.packSource?.customBaseUrl),
-      silent: false
-    });
-  });
-  $("btn-remove-pack").addEventListener("click", () => {
-    $("pack-delete-confirm").classList.remove("hidden");
-  });
-  $("btn-cancel-remove-pack").addEventListener("click", () => {
+  on("tog-custom-pack-url", "change", (e) => { state.packSource.useCustomBaseUrl = e.target.checked; scheduleSaveSettings(); syncUiControls(); });
+  on("pack-url-input", "input", (e) => { state.packSource.customBaseUrl = e.target.value.trim(); scheduleSaveSettings(); });
+  on("btn-download-pack", "click", () => verifyAndSyncPackFiles({ autoDownload: true, refreshRemoteManifest: Boolean(state.packSource?.useCustomBaseUrl && state.packSource?.customBaseUrl), silent: false }));
+  on("btn-remove-pack", "click", () => $("pack-delete-confirm").classList.remove("hidden"));
+  on("btn-cancel-remove-pack", "click", () => $("pack-delete-confirm").classList.add("hidden"));
+  on("btn-confirm-remove-pack", "click", async () => {
     $("pack-delete-confirm").classList.add("hidden");
-  });
-  $("btn-confirm-remove-pack").addEventListener("click", async () => {
-    $("pack-delete-confirm").classList.add("hidden");
-    $("btn-remove-pack").disabled = true;
-    $("btn-download-pack").disabled = true;
-    $("pack-status-text").textContent = "Deleting offline data packs...";
-    setStatusStrip("Deleting offline data packs...");
+    $("btn-remove-pack").disabled = $("btn-download-pack").disabled = true;
+    $("pack-status-text").textContent = "Deleting offline data packs..."; setStatusStrip("Deleting offline data packs...");
     try {
       await submitMailboxJob("remove_amateur_pack", {});
-      state.packStatus = { installed: false };
-      applyVerifiedPackTexts({});
-      syncUiControls();
-      renderCityResults($("city-search-input").value);
-      $("pack-status-text").textContent = "Offline data packs deleted.";
-      showToast("Offline data packs deleted.");
-    } catch (err) {
-      $("pack-status-text").textContent = `Delete failed: ${err.message}`;
-      showToast(err.message);
-    } finally {
-      $("btn-remove-pack").disabled = false;
-      $("btn-download-pack").disabled = false;
-      setStatusStrip("");
-    }
+      state.packStatus = { installed: false }; applyVerifiedPackTexts({}); syncUiControls(); renderCityResults($("city-search-input").value);
+      $("pack-status-text").textContent = "Offline data packs deleted."; showToast("Offline data packs deleted.");
+    } catch (err) { $("pack-status-text").textContent = `Delete failed: ${err.message}`; showToast(err.message); }
+    finally { $("btn-remove-pack").disabled = $("btn-download-pack").disabled = false; setStatusStrip(""); }
   });
 }
 
@@ -3256,9 +3126,14 @@ function tick(nowMs) {
       if (!packSyncInFlight) setStatusStrip("");
     }
     const liveClock = formatDateTimeInTz(simDate, tzOff, { includeDate: false, includeTime: true });
-    $("hud-time-text").textContent = state.timeLive
+    const nextTimeTxt = state.timeLive
       ? (state.timezoneMode === "user" ? `LIVE • ${liveClock}` : `LIVE • ${liveClock} ${tzLbl}`)
       : `${formatDateTimeInTz(simDate, tzOff)}${state.timezoneMode === "user" ? "" : ` ${tzLbl}`}`;
+    if (nextTimeTxt !== lastHudTimeText) {
+      $("hud-time-text").textContent = nextTimeTxt;
+      lastHudTimeText = nextTimeTxt;
+      refreshMarquees();
+    }
 
     if (
       isPanelOpen($("time-machine")) &&
