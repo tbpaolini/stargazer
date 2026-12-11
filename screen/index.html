@@ -15,18 +15,18 @@
     <!-- Top Floating HUD -->
     <header class="hud-top">
       <div class="hud-row">
-        <button id="btn-search" class="pill-btn" title="Search &amp; Go-To">
+        <button id="btn-search" class="pill-btn" title="Search &amp; Go-To" aria-expanded="false">
           <span class="icon">⌕</span><span>Search</span>
         </button>
-        <button id="btn-location" class="pill-btn pill-grow" title="Location &amp; Presets">
+        <button id="btn-location" class="pill-btn pill-grow" title="Quick Location &amp; Presets" aria-expanded="false">
           <span class="marquee-wrap"><span id="hud-loc-text" class="marquee-inner">Loading...</span></span>
         </button>
-        <button id="btn-home" class="icon-btn" title="Snap to Default Location">🏠</button>
-        <button id="btn-time" class="pill-btn" title="Time Machine">
+        <button id="btn-home" class="icon-btn" title="Snap to Default Location" aria-label="Snap to Default Location">🏠</button>
+        <button id="btn-time" class="pill-btn" title="Time Machine" aria-expanded="false">
           <span id="hud-time-text">LIVE</span>
         </button>
-        <button id="btn-night-vision" class="icon-btn" title="Night Vision Red Mode">☾</button>
-        <button id="btn-settings" class="icon-btn" title="Sky Settings &amp; Layers">⚙</button>
+        <button id="btn-night-vision" class="icon-btn" title="Night Vision Red Mode" aria-label="Toggle Night Vision Red Mode" aria-pressed="false">☾</button>
+        <button id="btn-settings" class="icon-btn" title="Sky Settings &amp; Layers" aria-label="Sky Settings &amp; Layers" aria-expanded="false">⚙</button>
       </div>
 
       <div id="hud-status-strip" class="status-strip hidden"></div>
@@ -41,10 +41,10 @@
     </header>
 
     <!-- Collapsible Time Machine Popover (anchored under top-right time pill) -->
-    <section id="time-machine" class="time-bar hidden">
+    <section id="time-machine" class="time-bar anim-panel" aria-hidden="true" inert>
       <div class="time-bar-head">
         <span>Time Machine</span>
-        <button id="tm-close" class="mini-btn" title="Close Time Machine">✕</button>
+        <button id="tm-close" class="mini-btn" title="Close Time Machine" aria-label="Close Time Machine">✕</button>
       </div>
       <div class="time-row">
         <input id="tm-datetime" type="datetime-local" class="input-dark" />
@@ -67,8 +67,34 @@
         <button id="tm-rev" class="mini-btn" title="Reverse Playback">◀◀</button>
         <button id="tm-play" class="mini-btn accent">Play</button>
         <button id="tm-fwd" class="mini-btn" title="Fast Forward">▶▶</button>
-        <span id="tm-speed-label" class="muted-small">1×</span>
+        <span id="tm-speed-label" class="muted-small">Live</span>
       </div>
+    </section>
+
+    <!-- Quick Location Switcher Popover (anchored under top location pill) -->
+    <section id="location-popover" class="loc-popover anim-panel" aria-hidden="true" inert>
+      <div class="time-bar-head">
+        <span>Quick Location</span>
+        <button id="loc-pop-close" class="mini-btn" title="Close Quick Location" aria-label="Close Quick Location">✕</button>
+      </div>
+      <div class="input-group">
+        <input id="loc-pop-input" type="text" class="input-dark" placeholder="City, state, country, ISO, or lat, lon..." />
+        <button id="loc-pop-clear" class="mini-btn">Clear</button>
+      </div>
+      <div class="loc-pop-body">
+        <div id="loc-pop-results" class="mini-list hidden"></div>
+        <div id="loc-pop-quick">
+          <div id="loc-pop-recents-wrap" class="hidden">
+            <div class="loc-pop-section-title">Recent Locations</div>
+            <div id="loc-pop-recents" class="mini-list"></div>
+          </div>
+          <div>
+            <div class="loc-pop-section-title">Saved Presets</div>
+            <div id="loc-pop-presets" class="mini-list"></div>
+          </div>
+        </div>
+      </div>
+      <button id="btn-loc-pop-manage" class="mini-btn accent loc-pop-manage">⚙ Manage Locations, Home &amp; Presets…</button>
     </section>
 
     <!-- Desktop / Non-Touch Vertical Zoom Rail -->
@@ -80,7 +106,7 @@
     </div>
 
     <!-- Transient Heading & FoV Telemetry Pill -->
-    <div id="nav-telemetry" class="nav-telemetry hidden" aria-live="polite"></div>
+    <div id="nav-telemetry" class="nav-telemetry anim-panel" aria-hidden="true" aria-live="polite"></div>
 
     <!-- Bottom Quick Controls -->
     <footer class="hud-bottom">
@@ -94,20 +120,20 @@
           <span id="env-toggle-label">Filters On</span>
         </button>
         <span class="quick-divider" aria-hidden="true"></span>
-        <button id="btn-tonight" class="guide-btn" title="Open Observing Guide (Tonight's Best, Pinned &amp; Log)">
+        <button id="btn-tonight" class="guide-btn" title="Open Observing Guide (Tonight's Best, Pinned &amp; Log)" aria-expanded="false">
           <span>📖</span><span>Observing Guide</span>
         </button>
       </div>
     </footer>
 
     <!-- Toast Notification -->
-    <div id="toast" class="toast hidden"></div>
+    <div id="toast" class="toast anim-panel" aria-hidden="true"></div>
 
-    <!-- Search Modal (Objects | Favorites | Events) -->
-    <aside id="search-panel" class="drawer hidden">
+    <!-- Left Search Modal (Objects | Favorites | Events) -->
+    <aside id="search-panel" class="drawer drawer-left anim-panel" aria-hidden="true" inert>
       <div class="drawer-header">
         <h2>Search &amp; Go-To</h2>
-        <button id="close-search" class="icon-btn" title="Close Search">✕</button>
+        <button id="close-search" class="icon-btn" title="Close Search" aria-label="Close Search">✕</button>
       </div>
       <div class="tab-bar">
         <button id="tab-search-objects" class="tab-btn active">Objects</button>
@@ -144,7 +170,7 @@
     </aside>
 
     <!-- Draggable & Resizable Object / Event Info Sheet -->
-    <aside id="info-sheet" class="sheet hidden">
+    <aside id="info-sheet" class="sheet anim-panel" aria-hidden="true" inert>
       <div id="info-drag-handle" class="sheet-header" title="Drag to move">
         <div class="obj-title-wrap">
           <span class="drag-grip" aria-hidden="true">⋮⋮</span>
@@ -189,7 +215,7 @@
             <button id="btn-vis-json" class="mini-btn">⬇ Export JSON</button>
             <button id="btn-vis-png" class="mini-btn">⬇ Export PNG</button>
           </div>
-          <div id="vis-chart-footnote" class="muted-small mt-6">Centered on local midnight (12h–00h–12h). Models continuous daylight/twilight intensity, solar glare, and your active location's light settings; weather may affect actual visibility. Hover or tap the chart to inspect windows (right-click / long-tap to save image).</div>
+          <div id="vis-chart-footnote" class="muted-small mt-6">Centered on local midnight (12h–00h–12h). Models continuous daylight/twilight intensity, solar glare, and your active location's light settings; weather may affect actual visibility. Hover or tap the chart to inspect windows, right-click/long-tap to save, or use the Export buttons.</div>
         </details>
 
         <div id="info-credit" class="credit-line"></div>
@@ -208,10 +234,10 @@
     </aside>
 
     <!-- Merged Tabbed Settings & Location Drawer -->
-    <aside id="config-panel" class="drawer hidden">
+    <aside id="config-panel" class="drawer anim-panel" aria-hidden="true" inert>
       <div class="drawer-header">
         <h2 id="config-panel-title">Settings &amp; Location</h2>
-        <button id="close-config" class="icon-btn" title="Close">✕</button>
+        <button id="close-config" class="icon-btn" title="Close" aria-label="Close Settings">✕</button>
       </div>
       <div class="tab-bar">
         <button id="tab-cfg-settings" class="tab-btn active">Settings</button>
@@ -223,7 +249,7 @@
         <section class="card">
           <h3>Light Pollution, Weather &amp; Optics</h3>
           <div class="control-row">
-            <label for="bortle-slider">Bortle Scale: <strong id="bortle-val">3</strong></label>
+            <label for="bortle-slider">Bortle Scale: <strong id="bortle-val">3 — Rural Sky</strong></label>
             <input id="bortle-slider" type="range" min="1" max="9" step="1" value="3" class="slider" />
           </div>
           <div class="control-row">
@@ -321,7 +347,7 @@
           </div>
           <div class="btn-row">
             <button id="btn-download-pack" class="mini-btn accent">Verify / Download Pack</button>
-            <button id="btn-remove-pack" class="mini-btn hidden">Remove Pack</button>
+            <button id="btn-remove-pack" class="mini-btn hidden">Delete Pack</button>
           </div>
           <div id="pack-delete-confirm" class="confirm-bar hidden">
             <div class="muted-small">Delete all cached offline star, DSO &amp; city packs?</div>
@@ -349,7 +375,7 @@
           </div>
           <div id="default-light-editor" class="preset-edit-grid hidden">
             <div class="control-row">
-              <label>Default Bortle: <strong id="def-bortle-val">3</strong></label>
+              <label>Default Bortle: <strong id="def-bortle-val">3 — Rural Sky</strong></label>
               <input id="def-bortle-slider" type="range" min="1" max="9" step="1" value="3" class="slider" />
             </div>
             <div class="control-row">
@@ -394,10 +420,10 @@
     </aside>
 
     <!-- Observing Guide Drawer (Tonight's Best | Pinned | My Log) -->
-    <aside id="tonight-panel" class="drawer hidden">
+    <aside id="tonight-panel" class="drawer anim-panel" aria-hidden="true" inert>
       <div class="drawer-header">
         <h2>Observing Guide</h2>
-        <button id="close-tonight" class="icon-btn" title="Close">✕</button>
+        <button id="close-tonight" class="icon-btn" title="Close" aria-label="Close Observing Guide">✕</button>
       </div>
       <div class="tab-bar">
         <button id="tab-tonight" class="tab-btn active">Tonight's Best</button>

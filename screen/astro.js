@@ -137,6 +137,23 @@ export function galacticToEquatorial(lDeg, bDeg) {
   return { ra, dec };
 }
 
+/** Orthonormal J2000 Equatorial -> Galactic rotation matrix (matches NGP/lNCP). */
+export const EQ_TO_GAL = [
+  [-0.0548755604, -0.8734370902, -0.4838350155],
+  [ 0.4941094279, -0.4448296300,  0.7469822445],
+  [-0.8676661490, -0.1980763734,  0.4559837762]
+];
+
+/** J2000 Equatorial (RA hours, Dec deg) -> Galactic (l, b deg). */
+export function equatorialToGalactic(raHours, decDeg) {
+  const ra = raHours * 15 * DEG, dec = decDeg * DEG, cd = Math.cos(dec);
+  const x = cd * Math.cos(ra), y = cd * Math.sin(ra), z = Math.sin(dec);
+  const gx = EQ_TO_GAL[0][0] * x + EQ_TO_GAL[0][1] * y + EQ_TO_GAL[0][2] * z;
+  const gy = EQ_TO_GAL[1][0] * x + EQ_TO_GAL[1][1] * y + EQ_TO_GAL[1][2] * z;
+  const gz = EQ_TO_GAL[2][0] * x + EQ_TO_GAL[2][1] * y + EQ_TO_GAL[2][2] * z;
+  return { l: normDeg(Math.atan2(gy, gx) * RAD), b: Math.asin(Math.max(-1, Math.min(1, gz))) * RAD };
+}
+
 /** Sun apparent position (Meeus Ch. 25, ~0.01° accuracy). */
 export function sunPosition(date = new Date()) {
   const jd = julianDate(date);
@@ -899,6 +916,18 @@ export const BORTLE_NELM = {
   7: 4.7,
   8: 4.2,
   9: 3.7
+};
+
+export const BORTLE_LABELS = {
+  1: "Excellent Dark Sky",
+  2: "Typical Dark Sky",
+  3: "Rural Sky",
+  4: "Rural / Suburban",
+  5: "Suburban Sky",
+  6: "Bright Suburban",
+  7: "Suburban / Urban",
+  8: "City Sky",
+  9: "Inner-City Sky"
 };
 
 /**
