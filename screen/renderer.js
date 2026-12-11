@@ -92,18 +92,42 @@ function buildEnuToCamMatrix(camAzDeg, camAltDeg) {
 
 const SKY_VERT = `#version 300 es
 precision highp float;
-in vec2 a_pos;
+layout(location=0) in vec2 a_pos;
 out vec2 v_ndc;
-void main() {
-  v_ndc = a_pos;
-  gl_Position = vec4(a_pos, 0.0, 1.0);
+void main(){v_ndc=a_pos;gl_Position=vec4(a_pos,0.0,1.0);}`;
+
+const MW_BAKE_FRAG = `#version 300 es
+precision highp float;
+in vec2 v_ndc;
+out vec4 outColor;
+float hash3(vec3 p){p=fract(p*vec3(443.897,441.423,437.195));p+=dot(p,p.yzx+19.19);return fract((p.x+p.y)*p.z);}
+float noise3(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(mix(hash3(i),hash3(i+vec3(1,0,0)),f.x),mix(hash3(i+vec3(0,1,0)),hash3(i+vec3(1,1,0)),f.x),f.y),mix(mix(hash3(i+vec3(0,0,1)),hash3(i+vec3(1,0,1)),f.x),mix(hash3(i+vec3(0,1,1)),hash3(i+vec3(1,1,1)),f.x),f.y),f.z);}
+float fbm3(vec3 p){float v=0.0,a=0.5;for(int i=0;i<4;i++){v+=a*noise3(p);p=p*2.07+vec3(13.1,7.7,5.3);a*=0.5;}return v;}
+float angDiff(float a,float b){float d=abs(a-b);return min(d,6.2831853-d);}
+void main(){
+  vec2 uv=v_ndc*0.5+0.5;
+  float l=(uv.x-0.5)*6.2831853,b=uv.y*1.7-0.85,ab=abs(b),cb=cos(b);
+  vec3 g=vec3(cb*cos(l),cb*sin(l),sin(b));
+  float bulge=exp(-(l*l*2.4+b*b*15.0));
+  float dS=angDiff(l,0.46),dCy=angDiff(l,1.32),dCa=angDiff(l,-1.18),dN=angDiff(l,-0.52);
+  float cld=0.35+0.55*pow(0.5+0.5*cos(l),1.3)+0.42*exp(-dS*dS*14.0)+0.38*exp(-dCy*dCy*10.0)+0.4*exp(-dCa*dCa*9.0)+0.25*exp(-dN*dN*16.0);
+  vec3 wp=vec3(fbm3(g*3.8),fbm3(g*3.8+5.2),fbm3(g*3.8+9.7))-0.5;
+  float n1=fbm3(g*5.2+wp*0.42),n2=fbm3(g*13.5+wp*0.75),fn=noise3(g*38.0);
+  float dsk=exp(-ab/(0.105+0.055*bulge)),halo=exp(-ab/0.29);
+  float ch=(dsk*(0.55+0.45*n1)*cld+halo*0.28*(0.5+0.5*n1)+bulge*0.75)*smoothstep(0.85,0.76,ab);
+  float rb=exp(-pow((b-0.015*sin(l*2.0)-wp.z*0.05)/0.058,2.0));
+  float gr=smoothstep(-0.65,-0.1,l)*(1.0-smoothstep(1.35,1.75,l)),cs=exp(-angDiff(l,-1.03)*angDiff(l,-1.03)*28.0);
+  float rft=clamp(rb*(0.35+0.65*max(gr,cs))*smoothstep(0.36,0.74,fbm3(g*8.5+wp*0.95)),0.0,1.0);
+  float base=ch*mix(0.62,1.25,n2*0.75+fn*0.25);
+  float am=smoothstep(0.08,0.65,bulge+0.35*exp(-dCa*dCa*8.0)+0.25*exp(-dS*dS*10.0));
+  float kn=smoothstep(0.6,0.86,n2)*dsk*(exp(-dCa*dCa*16.0)+exp(-dCy*dCy*16.0)+bulge);
+  outColor=vec4(sqrt(clamp(base*0.25,0.0,1.0)),rft,am,clamp(kn*(0.45/0.42),0.0,1.0));
 }`;
 
 const SKY_FRAG = `#version 300 es
 precision highp float;
 in vec2 v_ndc;
 out vec4 outColor;
-
 uniform vec2 u_res;
 uniform float u_scale;
 uniform mat3 u_camToEnu;
@@ -117,204 +141,79 @@ uniform mat3 u_enuToGal;
 uniform float u_mwOn;
 uniform float u_mwVis;
 uniform float u_mwLongExp;
-
-float hash3(vec3 p){p=fract(p*vec3(443.897,441.423,437.195));p+=dot(p,p.yzx+19.19);return fract((p.x+p.y)*p.z);}
-float noise3(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(mix(hash3(i),hash3(i+vec3(1,0,0)),f.x),mix(hash3(i+vec3(0,1,0)),hash3(i+vec3(1,1,0)),f.x),f.y),mix(mix(hash3(i+vec3(0,0,1)),hash3(i+vec3(1,0,1)),f.x),mix(hash3(i+vec3(0,1,1)),hash3(i+vec3(1,1,1)),f.x),f.y),f.z);}
-float fbm3(vec3 p){float v=0.0,a=0.5;for(int i=0;i<4;i++){v+=a*noise3(p);p=p*2.07+vec3(13.1,7.7,5.3);a*=0.5;}return v;}
-float angDiff(float a,float b){float d=abs(a-b);return min(d,6.2831853-d);}
-
-void main() {
-  vec2 px = v_ndc * (u_res * 0.5);
-  vec2 st = px / u_scale;
-  float r2 = dot(st, st);
-  float inv = 1.0 / (1.0 + r2);
-  vec3 dirCam = vec3(2.0 * st.x * inv, 2.0 * st.y * inv, (1.0 - r2) * inv);
-  vec3 dir = normalize(u_camToEnu * dirCam);
-
-  float alt = dir.z;
-  float up = clamp(alt, 0.0, 1.0);
-
-  // Deep night sky
-  vec3 nightZenith = vec3(0.012, 0.022, 0.055);
-  vec3 nightHorizon = vec3(0.035, 0.058, 0.11);
-  vec3 sky = mix(nightHorizon, nightZenith, pow(up, 0.55));
-
-  // Urban light pollution skyglow dome
-  float lpGlow = u_bortleNorm * pow(1.0 - up, 2.2);
-  sky += vec3(0.24, 0.15, 0.07) * lpGlow * (1.0 - 0.7 * u_daylight);
-
-  // Procedural Galactic Milky Way (behind stars, obeying optics & environmental filters)
-  if(u_mwOn>0.5&&u_mwVis>0.004&&(u_horizonOn<0.5||alt>-0.02)){
-    vec3 g=normalize(u_enuToGal*dir);float b=asin(clamp(g.z,-1.0,1.0)),ab=abs(b);
-    if(ab<0.85){
-      float l=atan(g.y,g.x),bulge=exp(-(l*l*2.4+b*b*15.0));
-      float dS=angDiff(l,0.46),dCy=angDiff(l,1.32),dCa=angDiff(l,-1.18),dN=angDiff(l,-0.52);
-      float cld=0.35+0.55*pow(0.5+0.5*cos(l),1.3)+0.42*exp(-dS*dS*14.0)+0.38*exp(-dCy*dCy*10.0)+0.4*exp(-dCa*dCa*9.0)+0.25*exp(-dN*dN*16.0);
-      vec3 wp=vec3(fbm3(g*3.8),fbm3(g*3.8+5.2),fbm3(g*3.8+9.7))-0.5;
-      float n1=fbm3(g*5.2+wp*0.42),n2=fbm3(g*13.5+wp*0.75),fn=noise3(g*38.0);
-      float dsk=exp(-ab/(0.105+0.055*bulge)),halo=exp(-ab/0.29);
-      float ch=dsk*(0.55+0.45*n1)*cld+halo*0.28*(0.5+0.5*n1)+bulge*0.75;
-      float rb=exp(-pow((b-0.015*sin(l*2.0)-wp.z*0.05)/0.058,2.0));
-      float gr=smoothstep(-0.65,-0.1,l)*(1.0-smoothstep(1.35,1.75,l)),cs=exp(-angDiff(l,-1.03)*angDiff(l,-1.03)*28.0);
-      float rft=clamp(rb*(0.35+0.65*max(gr,cs))*smoothstep(0.36,0.74,fbm3(g*8.5+wp*0.95)),0.0,1.0);
-      float bnd=ch*mix(0.62,1.25,n2*0.75+fn*0.25)*(1.0-rft*mix(0.66,0.84,u_mwLongExp));
-      float am=smoothstep(0.08,0.65,bulge+0.35*exp(-dCa*dCa*8.0)+0.25*exp(-dS*dS*10.0));
-      vec3 nk=mix(vec3(0.55,0.66,0.84),vec3(0.86,0.81,0.72),am),lg=mix(vec3(0.52,0.64,0.86),vec3(1.0,0.71,0.42),clamp(am*1.15,0.0,1.0));
-      float kn=smoothstep(0.6,0.86,n2)*dsk*(exp(-dCa*dCa*16.0)+exp(-dCy*dCy*16.0)+bulge);
-      lg=mix(lg,vec3(0.88,0.34,0.48),clamp(kn*0.45,0.0,0.42));
+uniform sampler2D u_mwTex;
+void main(){
+  vec2 st=v_ndc*(u_res*0.5)/u_scale;
+  float r2=dot(st,st),inv=1.0/(1.0+r2);
+  vec3 dir=normalize(u_camToEnu*vec3(2.0*st.x*inv,2.0*st.y*inv,(1.0-r2)*inv));
+  float alt=dir.z,up=clamp(alt,0.0,1.0);
+  vec3 sky=mix(vec3(0.035,0.058,0.11),vec3(0.012,0.022,0.055),pow(up,0.55));
+  sky+=vec3(0.24,0.15,0.07)*u_bortleNorm*pow(1.0-up,2.2)*(1.0-0.7*u_daylight);
+  if(u_mwOn>0.5&&u_mwVis>0.004){
+    vec3 g=normalize(u_enuToGal*dir);float b=asin(clamp(g.z,-1.0,1.0));
+    vec2 uv=vec2(atan(g.y,g.x)*0.15915494+0.5,(b+0.85)*0.5882353);
+    vec2 dx=dFdx(uv),dy=dFdy(uv);dx.x-=round(dx.x);dy.x-=round(dy.x);
+    if(abs(b)<0.85&&(u_horizonOn<0.5||alt>-0.02)){
+      vec4 mw=textureGrad(u_mwTex,uv,dx,dy);
+      float bnd=(mw.r*mw.r*4.0)*(1.0-mw.g*mix(0.66,0.84,u_mwLongExp));
+      vec3 nk=mix(vec3(0.55,0.66,0.84),vec3(0.86,0.81,0.72),mw.b);
+      vec3 lg=mix(mix(vec3(0.52,0.64,0.86),vec3(1.0,0.71,0.42),clamp(mw.b*1.15,0.0,1.0)),vec3(0.88,0.34,0.48),mw.a*0.42);
       sky+=mix(nk,lg,u_mwLongExp)*bnd*u_mwVis*mix(0.24,0.44,u_mwLongExp)*(u_horizonOn>0.5?smoothstep(-0.02,0.24,alt):1.0);
     }
   }
-
-  // Twilight & daytime Rayleigh sky
-  if (u_daylight > 0.005) {
-    float sunDot = max(0.0, dot(dir, u_sunDir));
-    vec3 twiHorizon = vec3(0.55, 0.25, 0.14);
-    vec3 twiZenith = vec3(0.06, 0.13, 0.30);
-    vec3 dayHorizon = vec3(0.45, 0.68, 0.90);
-    vec3 dayZenith = vec3(0.08, 0.28, 0.68);
-    float dayMix = smoothstep(0.15, 0.85, u_daylight);
-    vec3 litSky = mix(
-      mix(twiHorizon, twiZenith, pow(up, 0.5)),
-      mix(dayHorizon, dayZenith, pow(up, 0.65)),
-      dayMix
-    );
-    litSky += vec3(0.35, 0.20, 0.08) * pow(sunDot, 6.0) * (1.0 - dayMix);
-    sky = mix(sky, litSky, clamp(u_daylight, 0.0, 1.0));
+  if(u_daylight>0.005){
+    float sunDot=max(0.0,dot(dir,u_sunDir)),dayMix=smoothstep(0.15,0.85,u_daylight);
+    vec3 lit=mix(mix(vec3(0.55,0.25,0.14),vec3(0.06,0.13,0.30),pow(up,0.5)),mix(vec3(0.45,0.68,0.90),vec3(0.08,0.28,0.68),pow(up,0.65)),dayMix);
+    lit+=vec3(0.35,0.20,0.08)*pow(sunDot,6.0)*(1.0-dayMix);
+    sky=mix(sky,lit,clamp(u_daylight,0.0,1.0));
   }
-
-  // Cloud veil
-  if (u_cloud > 0.02) {
-    vec3 cloudCol = mix(vec3(0.08, 0.09, 0.12), vec3(0.58, 0.63, 0.70), u_daylight);
-    sky = mix(sky, cloudCol, u_cloud * 0.72);
-  }
-
-  // Below horizon ground tint if horizon ON
-  if (u_horizonOn > 0.5 && alt < 0.0) {
-    float g = smoothstep(0.0, -0.06, alt);
-    vec3 ground = mix(vec3(0.015, 0.02, 0.03), vec3(0.05, 0.06, 0.08), u_daylight);
-    sky = mix(sky, ground, g * 0.96);
-  }
-
-  if (u_nightVision > 0.5) {
-    float lum = dot(sky, vec3(0.299, 0.587, 0.114));
-    sky = vec3(lum * 1.15 + 0.015, lum * 0.08, lum * 0.05);
-  }
-
-  outColor = vec4(sky, 1.0);
+  if(u_cloud>0.02){sky=mix(sky,mix(vec3(0.08,0.09,0.12),vec3(0.58,0.63,0.70),u_daylight),u_cloud*0.72);}
+  if(u_horizonOn>0.5&&alt<0.0){sky=mix(sky,mix(vec3(0.015,0.02,0.03),vec3(0.05,0.06,0.08),u_daylight),smoothstep(0.0,-0.06,alt)*0.96);}
+  if(u_nightVision>0.5){float lum=dot(sky,vec3(0.299,0.587,0.114));sky=vec3(lum*1.15+0.015,lum*0.08,lum*0.05);}
+  outColor=vec4(sky,1.0);
 }`;
 
 const STAR_VERT = `#version 300 es
 precision highp float;
-in vec3 a_eq;
-in float a_mag;
-in vec3 a_col;
-
-uniform mat3 u_eqToEnu;
-uniform mat3 u_enuToCam;
+in vec3 a_eq;in float a_mag;in vec3 a_col;
+uniform mat3 u_eqToEnu,u_enuToCam;
 uniform vec2 u_res;
-uniform float u_scale;
-uniform float u_nelm;
-uniform float u_fovDeg;
-uniform float u_dpr;
-uniform float u_horizonOn;
-uniform float u_timeSec;
-uniform float u_nightVision;
-uniform float u_cloud;
-uniform float u_longExposure;
-
-out vec3 v_col;
-out float v_alpha;
-out float v_spike;
-
-void main() {
-  if (a_mag > u_nelm + 0.6 || u_cloud > 0.98) {
-    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-    gl_PointSize = 0.0;
-    v_alpha = 0.0;
-    v_spike = 0.0;
-    return;
-  }
-
-  vec3 enu = u_eqToEnu * a_eq;
-  if (u_horizonOn > 0.5 && enu.z < -0.015) {
-    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-    gl_PointSize = 0.0;
-    v_alpha = 0.0;
-    v_spike = 0.0;
-    return;
-  }
-
-  vec3 cam = u_enuToCam * enu;
-  if (cam.z < -0.45) {
-    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-    gl_PointSize = 0.0;
-    v_alpha = 0.0;
-    v_spike = 0.0;
-    return;
-  }
-
-  float denom = 1.0 + cam.z;
-  vec2 st = cam.xy / denom;
-  vec2 px = st * u_scale;
-  vec2 ndc = px / (u_res * 0.5);
-
-  // Magnitude -> perceived size & brightness
-  float magDiff = clamp(u_nelm - a_mag, -0.6, 8.5);
-  float fovBoost = clamp(65.0 / u_fovDeg, 0.75, 2.2);
-  float baseSize = (1.35 + pow(max(0.0, magDiff), 1.32) * 0.92) * pow(fovBoost, 0.35);
-
-  // Atmospheric extinction, subtle scintillation, & cloud attenuation
-  float airmassFade = u_horizonOn > 0.5 ? smoothstep(-0.01, 0.14, enu.z) : 1.0;
-  float twinkle = 1.0;
-  if (enu.z > 0.0 && enu.z < 0.55) {
-    float seed = fract(sin(dot(a_eq.xy, vec2(12.9898, 78.233))) * 43758.5453);
-    twinkle = 0.88 + 0.12 * sin(u_timeSec * (4.0 + seed * 5.0) + seed * 60.0);
-  }
-  float cloudAtten = (1.0 - pow(u_cloud, 1.5) * 0.65) * (1.0 - smoothstep(0.80, 0.98, u_cloud));
-  float alpha = smoothstep(-0.6, 1.2, magDiff) * airmassFade * twinkle * cloudAtten;
-
-  vec3 col = a_col;
-  if (u_longExposure > 0.5) {
-    float luma = dot(col, vec3(0.299, 0.587, 0.114));
-    col = clamp(mix(vec3(luma), col, 1.65), 0.0, 1.0);
-  }
-  if (u_nightVision > 0.5) {
-    float lum = dot(col, vec3(0.299, 0.587, 0.114));
-    col = vec3(min(1.0, lum * 1.2), lum * 0.14, lum * 0.08);
-  }
-
-  float spike = (u_longExposure > 0.5 && a_mag < 1.8) ? clamp((1.8 - a_mag) / 2.2, 0.25, 1.0) : 0.0;
-  v_col = col;
-  v_alpha = alpha;
-  v_spike = spike;
-  gl_Position = vec4(ndc, 0.0, 1.0);
-  gl_PointSize = clamp(baseSize * u_dpr * 1.65 * (1.0 + spike * 0.7), 1.5, 42.0);
+uniform float u_scale,u_nelm,u_fovDeg,u_dpr,u_horizonOn,u_timeSec,u_nightVision,u_cloud,u_longExposure;
+out vec3 v_col;out float v_alpha,v_spike;
+void main(){
+  if(a_mag>u_nelm+0.6||u_cloud>0.98){gl_Position=vec4(2.0);gl_PointSize=0.0;v_alpha=0.0;v_spike=0.0;return;}
+  vec3 enu=u_eqToEnu*a_eq;
+  if(u_horizonOn>0.5&&enu.z<-0.015){gl_Position=vec4(2.0);gl_PointSize=0.0;v_alpha=0.0;v_spike=0.0;return;}
+  vec3 cam=u_enuToCam*enu;
+  if(cam.z<-0.45){gl_Position=vec4(2.0);gl_PointSize=0.0;v_alpha=0.0;v_spike=0.0;return;}
+  vec2 ndc=(cam.xy/(1.0+cam.z))*u_scale/(u_res*0.5);
+  float magDiff=clamp(u_nelm-a_mag,-0.6,8.5),fovBoost=clamp(65.0/u_fovDeg,0.75,2.2);
+  float baseSize=(1.35+pow(max(0.0,magDiff),1.32)*0.92)*pow(fovBoost,0.35);
+  float airmassFade=u_horizonOn>0.5?smoothstep(-0.01,0.14,enu.z):1.0,twinkle=1.0;
+  if(enu.z>0.0&&enu.z<0.55){float seed=fract(sin(dot(a_eq.xy,vec2(12.9898,78.233)))*43758.5453);twinkle=0.88+0.12*sin(u_timeSec*(4.0+seed*5.0)+seed*60.0);}
+  float cloudAtten=(1.0-pow(u_cloud,1.5)*0.65)*(1.0-smoothstep(0.80, 0.98, u_cloud));
+  v_alpha=smoothstep(-0.6,1.2,magDiff)*airmassFade*twinkle*cloudAtten;
+  vec3 col=a_col;
+  if(u_longExposure>0.5){float luma=dot(col,vec3(0.299,0.587,0.114));col=clamp(mix(vec3(luma),col,1.65),0.0,1.0);}
+  if(u_nightVision>0.5){float lum=dot(col,vec3(0.299,0.587,0.114));col=vec3(min(1.0,lum*1.2),lum*0.14,lum*0.08);}
+  float spike=(u_longExposure>0.5&&a_mag<1.8)?clamp((1.8-a_mag)/2.2,0.25,1.0):0.0;
+  v_col=col;v_spike=spike;
+  gl_Position=vec4(ndc,0.0,1.0);
+  gl_PointSize=clamp(baseSize*u_dpr*1.65*(1.0+spike*0.7),1.5,42.0);
 }`;
 
 const STAR_FRAG = `#version 300 es
 precision highp float;
-in vec3 v_col;
-in float v_alpha;
-in float v_spike;
+in vec3 v_col;in float v_alpha,v_spike;
 uniform float u_longExposure;
 out vec4 outColor;
-
-void main() {
-  if (v_alpha <= 0.01) discard;
-  vec2 d = gl_PointCoord * 2.0 - 1.0;
-  float r = length(d);
-  if (r > 1.0) discard;
-
-  // Sharp Airy-like core + soft chromatic halo + Long Exposure diffraction spikes
-  float core = exp(-r * r * 14.0);
-  float halo = exp(-r * r * (u_longExposure > 0.5 ? 2.6 : 3.2)) * (u_longExposure > 0.5 ? 0.68 : 0.48);
-  float spikes = v_spike > 0.01
-    ? (exp(-abs(d.x) * 26.0) * exp(-abs(d.y) * 2.6) + exp(-abs(d.y) * 26.0) * exp(-abs(d.x) * 2.6)) * v_spike * 0.48
-    : 0.0;
-  float intensity = (core + halo + spikes) * v_alpha;
-  vec3 finalCol = mix(v_col, vec3(1.0), core * (u_longExposure > 0.5 ? 0.25 : 0.55));
-  outColor = vec4(finalCol * intensity, intensity);
+void main(){
+  if(v_alpha<=0.01)discard;
+  vec2 d=gl_PointCoord*2.0-1.0;float r=length(d);if(r>1.0)discard;
+  float core=exp(-r*r*14.0),halo=exp(-r*r*(u_longExposure>0.5?2.6:3.2))*(u_longExposure>0.5?0.68:0.48);
+  float spikes=v_spike>0.01?(exp(-abs(d.x)*26.0)*exp(-abs(d.y)*2.6)+exp(-abs(d.y)*26.0)*exp(-abs(d.x)*2.6))*v_spike*0.48:0.0;
+  float intensity=(core+halo+spikes)*v_alpha;
+  outColor=vec4(mix(v_col,vec3(1.0),core*(u_longExposure>0.5?0.25:0.55))*intensity,intensity);
 }`;
 
 export class SkyRenderer {
@@ -330,8 +229,23 @@ export class SkyRenderer {
 
     this.gl = null;
     this.starCount = 0;
-    this.starDataCpu = []; // For 2D fallback & hit-testing
+    this.starDataCpu = [];
     this._slewAnim = null;
+    this._camToEnu = new Float32Array(9);
+    this.mwTex = this.mwFbo = this.mwBakeProg = null;
+    this.mwReadyMs = this.mwBakeStep = this.mwStrips = 0;
+    if (glCanvas?.addEventListener) {
+      glCanvas.addEventListener("webglcontextlost", (e) => {
+        e.preventDefault();
+        this.gl = this.mwTex = this.mwFbo = this.mwBakeProg = null;
+        this.mwReadyMs = 0;
+      });
+      glCanvas.addEventListener("webglcontextrestored", () => {
+        this._initWebGL();
+        this.resize();
+        if (this.starDataCpu.length) this.uploadStars(this.starDataCpu);
+      });
+    }
 
     this._initWebGL();
     this.resize();
@@ -346,34 +260,57 @@ export class SkyRenderer {
         const sh = gl.createShader(type);
         gl.shaderSource(sh, src);
         gl.compileShader(sh);
-        if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-          throw new Error(gl.getShaderInfoLog(sh));
-        }
+        if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
         return sh;
       };
       const link = (vsSrc, fsSrc) => {
-        const prog = gl.createProgram();
-        gl.attachShader(prog, compile(gl.VERTEX_SHADER, vsSrc));
-        gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fsSrc));
+        const prog = gl.createProgram(), vs = compile(gl.VERTEX_SHADER, vsSrc), fs = compile(gl.FRAGMENT_SHADER, fsSrc);
+        gl.attachShader(prog, vs); gl.attachShader(prog, fs);
         gl.linkProgram(prog);
-        if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-          throw new Error(gl.getProgramInfoLog(prog));
-        }
+        gl.deleteShader(vs); gl.deleteShader(fs);
+        if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
         return prog;
       };
 
       this.skyProg = link(SKY_VERT, SKY_FRAG);
       this.starProg = link(STAR_VERT, STAR_FRAG);
+      const cacheU = (p, names) => Object.fromEntries(names.map((n) => [n, gl.getUniformLocation(p, n)]));
+      this.skyU = cacheU(this.skyProg, ["u_res","u_scale","u_camToEnu","u_daylight","u_bortleNorm","u_cloud","u_horizonOn","u_nightVision","u_sunDir","u_enuToGal","u_mwOn","u_mwVis","u_mwLongExp","u_mwTex"]);
+      this.starU = cacheU(this.starProg, ["u_eqToEnu","u_enuToCam","u_res","u_scale","u_nelm","u_fovDeg","u_dpr","u_horizonOn","u_timeSec","u_nightVision","u_cloud","u_longExposure"]);
+      gl.useProgram(this.skyProg);
+      gl.uniform1i(this.skyU.u_mwTex, 0);
 
-      // Fullscreen quad
       this.quadVao = gl.createVertexArray();
       gl.bindVertexArray(this.quadVao);
       const qBuf = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, qBuf);
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-      const posLoc = gl.getAttribLocation(this.skyProg, "a_pos");
-      gl.enableVertexAttribArray(posLoc);
-      gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+      const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) || 2048;
+      this.mwW = maxTex >= 4096 ? 4096 : 2048;
+      this.mwH = this.mwW >> 2;
+      this.mwStrips = this.mwW >= 4096 ? 8 : 4;
+      this.mwBakeStep = this.mwReadyMs = 0;
+      this.mwTex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, this.mwTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, this.mwW, this.mwH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      this.mwFbo = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.mwFbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.mwTex, 0);
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE) {
+        this.mwBakeProg = link(SKY_VERT, MW_BAKE_FRAG);
+      } else {
+        gl.deleteFramebuffer(this.mwFbo); gl.deleteTexture(this.mwTex);
+        this.mwFbo = this.mwTex = this.mwBakeProg = null;
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.bindTexture(gl.TEXTURE_2D, null);
 
       this.starVao = gl.createVertexArray();
       this.starVbo = gl.createBuffer();
@@ -381,6 +318,33 @@ export class SkyRenderer {
       this.gl = gl;
     } catch {
       this.gl = null;
+    }
+  }
+
+  _stepMwBake(nowMs) {
+    const gl = this.gl;
+    if (!gl || !this.mwBakeProg || this.mwBakeStep >= this.mwStrips) return;
+    const sw = Math.ceil(this.mwW / this.mwStrips), x0 = this.mwBakeStep * sw, w = Math.min(sw, this.mwW - x0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.mwFbo);
+    gl.viewport(0, 0, this.mwW, this.mwH);
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(x0, 0, w, this.mwH);
+    gl.disable(gl.BLEND);
+    gl.useProgram(this.mwBakeProg);
+    gl.bindVertexArray(this.quadVao);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, this.glCanvas.width, this.glCanvas.height);
+    if (++this.mwBakeStep >= this.mwStrips) {
+      gl.bindTexture(gl.TEXTURE_2D, this.mwTex);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.deleteFramebuffer(this.mwFbo);
+      gl.deleteProgram(this.mwBakeProg);
+      this.mwFbo = this.mwBakeProg = null;
+      this.mwReadyMs = nowMs;
     }
   }
 
@@ -503,82 +467,42 @@ export class SkyRenderer {
   projectObjectToScreen(obj, snapshot) {
     const resolved = this._resolveObjEq(obj, snapshot);
     if (!resolved || !Number.isFinite(resolved.ra) || !Number.isFinite(resolved.dec)) return null;
-    const st = this.state;
-    const jd = julianDate(snapshot.date);
-    const lstHours = lmst(jd, st.location.lon);
-    const eqToEnu = buildEqToEnuMatrix(lstHours, st.location.lat);
-    const camBasis = buildEnuToCamMatrix(st.camera.az, st.camera.alt);
-    const scale = this._stereographicScale();
-    const enu = this._eqToEnuVec(resolved.ra, resolved.dec, eqToEnu);
-    const pt = this._projectVecEnu(enu, camBasis, scale);
+    const st = this.state, jd = julianDate(snapshot.date), eqToEnu = buildEqToEnuMatrix(lmst(jd, st.location.lon), st.location.lat);
+    const camBasis = buildEnuToCamMatrix(st.camera.az, st.camera.alt), scale = this._stereographicScale();
+    const enu = this._eqToEnuVec(resolved.ra, resolved.dec, eqToEnu), pt = this._projectVecEnu(enu, camBasis, scale);
     if (!pt) return null;
     const h = equatorialToHorizontal(resolved.ra, resolved.dec, st.location.lat, st.location.lon, snapshot.date);
-    return {
-      x: pt.x,
-      y: pt.y,
-      cz: pt.cz,
-      alt: h.alt,
-      az: h.az,
-      onScreen: pt.x >= 0 && pt.x <= this.width && pt.y >= 0 && pt.y <= this.height
-    };
+    return { x: pt.x, y: pt.y, cz: pt.cz, alt: h.alt, az: h.az, onScreen: pt.x >= 0 && pt.x <= this.width && pt.y >= 0 && pt.y <= this.height };
   }
 
   renderFrame(nowMs, snapshot) {
     const st = this.state;
-
-    // Advance camera slew or object following
     if (st.followObject) {
       const targetPos = this._resolveObjEq(st.followObject, snapshot);
       if (targetPos && Number.isFinite(targetPos.ra) && Number.isFinite(targetPos.dec)) {
-        const h = equatorialToHorizontal(
-          targetPos.ra,
-          targetPos.dec,
-          st.location.lat,
-          st.location.lon,
-          snapshot.date
-        );
-        st.camera.az = h.az;
-        st.camera.alt = Math.max(-88, Math.min(88, h.alt));
+        const h = equatorialToHorizontal(targetPos.ra, targetPos.dec, st.location.lat, st.location.lon, snapshot.date);
+        st.camera.az = h.az; st.camera.alt = Math.max(-88, Math.min(88, h.alt));
       }
     } else if (this._slewAnim) {
-      const t = Math.min(1, (nowMs - this._slewAnim.startMs) / this._slewAnim.durationMs);
-      const ease = 1 - Math.pow(1 - t, 3);
+      const t = Math.min(1, (nowMs - this._slewAnim.startMs) / this._slewAnim.durationMs), ease = 1 - Math.pow(1 - t, 3);
       st.camera.az = (this._slewAnim.startAz + this._slewAnim.dAz * ease + 360) % 360;
       st.camera.alt = this._slewAnim.startAlt + this._slewAnim.dAlt * ease;
       if (t >= 1) this._slewAnim = null;
     }
 
-    const jd = julianDate(snapshot.date);
-    const lstHours = lmst(jd, st.location.lon);
-    const eqToEnu = buildEqToEnuMatrix(lstHours, st.location.lat);
-    const camBasis = buildEnuToCamMatrix(st.camera.az, st.camera.alt);
-    const scale = this._stereographicScale();
-
-    const sunHoriz = snapshot.sunHoriz;
-    const moonHoriz = snapshot.moonHoriz;
-    const cloudPct = st.weather?.cloudCoverPct ?? 0;
-
+    const jd = julianDate(snapshot.date), eqToEnu = buildEqToEnuMatrix(lmst(jd, st.location.lon), st.location.lat);
+    const camBasis = buildEnuToCamMatrix(st.camera.az, st.camera.alt), scale = this._stereographicScale();
+    const sunHoriz = snapshot.sunHoriz, moonHoriz = snapshot.moonHoriz, cloudPct = st.weather?.cloudCoverPct ?? 0;
     const lim = effectiveLimitingMag({
-      bortle: st.bortle,
-      sunAlt: sunHoriz.alt,
-      moonAlt: moonHoriz.alt,
-      moonIllum: snapshot.moon.illumination,
-      cloudCoverPct: cloudPct,
-      eclipseObscuration: snapshot.solarEclipse?.obscuration ?? 0,
-      lunarEclipseUmbralObs: snapshot.lunarEclipse?.umbralObs ?? 0,
-      lunarEclipsePenumbralObs: snapshot.lunarEclipse?.penumbralObs ?? 0,
-      equipmentMode: st.equipmentMode,
-      useLightPollution: st.toggles.lightPollution,
-      useDaylight: st.toggles.daylight,
-      useWeather: st.toggles.weather,
-      manualMagLimit: st.manualMagLimit
+      bortle: st.bortle, sunAlt: sunHoriz.alt, moonAlt: moonHoriz.alt, moonIllum: snapshot.moon.illumination,
+      cloudCoverPct: cloudPct, eclipseObscuration: snapshot.solarEclipse?.obscuration ?? 0,
+      lunarEclipseUmbralObs: snapshot.lunarEclipse?.umbralObs ?? 0, lunarEclipsePenumbralObs: snapshot.lunarEclipse?.penumbralObs ?? 0,
+      equipmentMode: st.equipmentMode, useLightPollution: st.toggles.lightPollution, useDaylight: st.toggles.daylight,
+      useWeather: st.toggles.weather, manualMagLimit: st.manualMagLimit
     });
     snapshot.limiting = lim;
-
-    const sunEnu = this._eqToEnuVec(snapshot.sun.ra, snapshot.sun.dec, eqToEnu);
-    const bortleNorm = st.toggles.lightPollution ? (st.bortle - 1) / 8 : 0;
-    const cloudNorm = st.toggles.weather ? Math.min(1, cloudPct / 100) : 0;
-    const daylightNorm = st.toggles.daylight ? lim.daylightFactor : 0;
+    const sunEnu = this._eqToEnuVec(snapshot.sun.ra, snapshot.sun.dec, eqToEnu), bortleNorm = st.toggles.lightPollution ? (st.bortle - 1) / 8 : 0;
+    const cloudNorm = st.toggles.weather ? Math.min(1, cloudPct / 100) : 0, daylightNorm = st.toggles.daylight ? lim.daylightFactor : 0;
     const isLongExp = st.equipmentMode === "long_exposure";
     const overcastFade = 1 - smoothstep(0.80, 0.98, cloudNorm);
     const bortleFade = st.toggles.lightPollution
@@ -592,37 +516,35 @@ export class SkyRenderer {
     // 1. WebGL2 Sky & Starfield
     if (this.gl) {
       const gl = this.gl;
+      if (this.mwBakeProg) this._stepMwBake(nowMs);
+      const mwVisEff = this.mwTex && this.mwReadyMs ? mwVis * Math.min(1, (nowMs - this.mwReadyMs) / 250) : 0;
+      const m = camBasis.mat3, c = this._camToEnu;
+      c[0] = m[0]; c[1] = m[3]; c[2] = m[6]; c[3] = m[1]; c[4] = m[4]; c[5] = m[7]; c[6] = m[2]; c[7] = m[5]; c[8] = m[8];
+      const u = this.skyU, su = this.starU;
       gl.useProgram(this.skyProg);
       gl.bindVertexArray(this.quadVao);
-
-      // Transpose of enuToCam = camToEnu
-      const m = camBasis.mat3;
-      const camToEnu = new Float32Array([
-        m[0], m[3], m[6],
-        m[1], m[4], m[7],
-        m[2], m[5], m[8]
-      ]);
-      const enuToGal = buildEnuToGalMatrix(eqToEnu);
-
-      const loc = (p, n) => gl.getUniformLocation(p, n);
-      const u1f = (p, m) => { for (const [k, v] of Object.entries(m)) gl.uniform1f(loc(p, k), v); };
-      gl.uniform2f(loc(this.skyProg, "u_res"), this.width, this.height);
-      gl.uniformMatrix3fv(loc(this.skyProg, "u_camToEnu"), false, camToEnu);
-      gl.uniform3f(loc(this.skyProg, "u_sunDir"), sunEnu[0], sunEnu[1], sunEnu[2]);
-      gl.uniformMatrix3fv(loc(this.skyProg, "u_enuToGal"), false, enuToGal);
-      u1f(this.skyProg, { u_scale: scale, u_daylight: daylightNorm, u_bortleNorm: bortleNorm, u_cloud: cloudNorm, u_horizonOn: st.toggles.horizon ? 1 : 0, u_nightVision: st.toggles.nightVision ? 1 : 0, u_mwOn: st.toggles.milkyWay ? 1 : 0, u_mwVis: mwVis, u_mwLongExp: isLongExp ? 1 : 0 });
-
+      if (this.mwTex) { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.mwTex); }
+      gl.uniform2f(u.u_res, this.width, this.height);
+      gl.uniformMatrix3fv(u.u_camToEnu, false, c);
+      gl.uniform3f(u.u_sunDir, sunEnu[0], sunEnu[1], sunEnu[2]);
+      gl.uniformMatrix3fv(u.u_enuToGal, false, buildEnuToGalMatrix(eqToEnu));
+      gl.uniform1f(u.u_scale, scale); gl.uniform1f(u.u_daylight, daylightNorm); gl.uniform1f(u.u_bortleNorm, bortleNorm);
+      gl.uniform1f(u.u_cloud, cloudNorm); gl.uniform1f(u.u_horizonOn, st.toggles.horizon ? 1 : 0);
+      gl.uniform1f(u.u_nightVision, st.toggles.nightVision ? 1 : 0); gl.uniform1f(u.u_mwOn, st.toggles.milkyWay ? 1 : 0);
+      gl.uniform1f(u.u_mwVis, mwVisEff); gl.uniform1f(u.u_mwLongExp, isLongExp ? 1 : 0);
       gl.disable(gl.BLEND);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
       if (this.starCount > 0) {
         gl.useProgram(this.starProg);
         gl.bindVertexArray(this.starVao);
-        gl.uniformMatrix3fv(loc(this.starProg, "u_eqToEnu"), false, eqToEnu);
-        gl.uniformMatrix3fv(loc(this.starProg, "u_enuToCam"), false, camBasis.mat3);
-        gl.uniform2f(loc(this.starProg, "u_res"), this.width, this.height);
-        u1f(this.starProg, { u_scale: scale, u_nelm: lim.nelm, u_fovDeg: st.camera.fov, u_dpr: this.dpr, u_horizonOn: st.toggles.horizon ? 1 : 0, u_timeSec: nowMs * 0.001, u_nightVision: st.toggles.nightVision ? 1 : 0, u_cloud: cloudNorm, u_longExposure: isLongExp ? 1 : 0 });
-
+        gl.uniformMatrix3fv(su.u_eqToEnu, false, eqToEnu);
+        gl.uniformMatrix3fv(su.u_enuToCam, false, m);
+        gl.uniform2f(su.u_res, this.width, this.height);
+        gl.uniform1f(su.u_scale, scale); gl.uniform1f(su.u_nelm, lim.nelm); gl.uniform1f(su.u_fovDeg, st.camera.fov);
+        gl.uniform1f(su.u_dpr, this.dpr); gl.uniform1f(su.u_horizonOn, st.toggles.horizon ? 1 : 0);
+        gl.uniform1f(su.u_timeSec, nowMs * 0.001); gl.uniform1f(su.u_nightVision, st.toggles.nightVision ? 1 : 0);
+        gl.uniform1f(su.u_cloud, cloudNorm); gl.uniform1f(su.u_longExposure, isLongExp ? 1 : 0);
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
         gl.drawArrays(gl.POINTS, 0, this.starCount);
@@ -938,78 +860,48 @@ export class SkyRenderer {
     };
     const a = Math.min(0.9, dsoAlpha * 0.92);
 
-    ctx.save();
-    ctx.translate(pt.x, pt.y);
+    ctx.save(); ctx.translate(pt.x, pt.y);
     if (t.includes("Galaxy")) {
       const rx = Math.max(6, r * 1.35), ry = Math.max(3, rx * axisRatio);
-      ctx.rotate(angleRad);
-      ctx.save();
-      ctx.scale(1, ry / rx);
-      ctx.fillStyle = radGrad(ctx, 0, 0, rx * 0.06, 0, 0, rx, [
-        [0, redTint(255, 232, 185, a)], [0.28, redTint(225, 215, 240, a * 0.65)],
-        [0.7, redTint(125, 165, 245, a * 0.28)], [1, redTint(90, 130, 220, 0)]
-      ]);
+      ctx.rotate(angleRad); ctx.save(); ctx.scale(1, ry / rx);
+      ctx.fillStyle = radGrad(ctx, 0, 0, rx * 0.06, 0, 0, rx, [[0, redTint(255, 232, 185, a)], [0.28, redTint(225, 215, 240, a * 0.65)], [0.7, redTint(125, 165, 245, a * 0.28)], [1, redTint(90, 130, 220, 0)]]);
       fillArc(ctx, 0, 0, rx);
       if (/^S/i.test(d.hubble || "") && axisRatio > 0.35 && rx > 9) {
-        ctx.strokeStyle = redTint(155, 195, 255, a * 0.32);
-        ctx.lineWidth = Math.max(1.2, rx * 0.14);
+        ctx.strokeStyle = redTint(155, 195, 255, a * 0.32); ctx.lineWidth = Math.max(1.2, rx * 0.14);
         for (let arm = 0; arm < 2; arm++) {
           ctx.beginPath();
           for (let s = 0; s <= 14; s++) {
             const th = arm * Math.PI + s * 0.24, sr = (0.22 + (s / 14) * 0.72) * rx;
-            if (s === 0) ctx.moveTo(Math.cos(th) * sr, Math.sin(th) * sr);
-            else ctx.lineTo(Math.cos(th) * sr, Math.sin(th) * sr);
+            if (s === 0) ctx.moveTo(Math.cos(th) * sr, Math.sin(th) * sr); else ctx.lineTo(Math.cos(th) * sr, Math.sin(th) * sr);
           }
           ctx.stroke();
         }
       } else if (axisRatio <= 0.35 && rx > 8) {
-        ctx.strokeStyle = redTint(28, 18, 14, a * 0.55);
-        ctx.lineWidth = Math.max(1.2, rx * 0.12);
+        ctx.strokeStyle = redTint(28, 18, 14, a * 0.55); ctx.lineWidth = Math.max(1.2, rx * 0.12);
         ctx.beginPath(); ctx.moveTo(-rx * 0.85, 0); ctx.lineTo(rx * 0.85, 0); ctx.stroke();
       }
       ctx.restore();
     } else if (t.includes("Planetary")) {
       const pr = Math.max(5, r);
-      ctx.fillStyle = radGrad(ctx, 0, 0, pr * 0.12, 0, 0, pr, [
-        [0, redTint(220, 255, 255, a * 0.3)], [0.62, redTint(70, 235, 220, a * 0.78)],
-        [0.85, redTint(240, 105, 145, a * 0.38)], [1, redTint(60, 180, 190, 0)]
-      ]);
-      fillArc(ctx, 0, 0, pr);
-      ctx.fillStyle = redTint(255, 255, 255, a);
-      fillArc(ctx, 0, 0, 1.3);
+      ctx.fillStyle = radGrad(ctx, 0, 0, pr * 0.12, 0, 0, pr, [[0, redTint(220, 255, 255, a * 0.3)], [0.62, redTint(70, 235, 220, a * 0.78)], [0.85, redTint(240, 105, 145, a * 0.38)], [1, redTint(60, 180, 190, 0)]]);
+      fillArc(ctx, 0, 0, pr); ctx.fillStyle = redTint(255, 255, 255, a); fillArc(ctx, 0, 0, 1.3);
     } else if (t.includes("Globular")) {
       const gr = Math.max(5, r);
-      ctx.fillStyle = radGrad(ctx, 0, 0, 0, 0, 0, gr, [
-        [0, redTint(255, 238, 195, a * 0.92)], [0.45, redTint(250, 210, 150, a * 0.38)], [1, redTint(220, 175, 120, 0)]
-      ]);
-      fillArc(ctx, 0, 0, gr);
-      ctx.fillStyle = redTint(255, 240, 200, a * 0.85);
-      for (let i = 0; i < 20; i++) {
-        const ang = hash(i) * TAU, rad = Math.pow(hash(i + 30), 1.5) * gr;
-        ctx.fillRect(Math.cos(ang) * rad, Math.sin(ang) * rad, 1.2, 1.2);
-      }
+      ctx.fillStyle = radGrad(ctx, 0, 0, 0, 0, 0, gr, [[0, redTint(255, 238, 195, a * 0.92)], [0.45, redTint(250, 210, 150, a * 0.38)], [1, redTint(220, 175, 120, 0)]]);
+      fillArc(ctx, 0, 0, gr); ctx.fillStyle = redTint(255, 240, 200, a * 0.85);
+      for (let i = 0; i < 20; i++) { const ang = hash(i) * TAU, rad = Math.pow(hash(i + 30), 1.5) * gr; ctx.fillRect(Math.cos(ang) * rad, Math.sin(ang) * rad, 1.2, 1.2); }
     } else if (t.includes("Cluster") && !t.includes("Nebula")) {
-      const cr = Math.max(5, r);
-      ctx.fillStyle = redTint(185, 220, 255, a * 0.92);
-      for (let i = 0; i < 14; i++) {
-        const ang = hash(i) * TAU, rad = Math.sqrt(hash(i + 40)) * cr;
-        fillArc(ctx, Math.cos(ang) * rad, Math.sin(ang) * rad, hash(i + 80) > 0.65 ? 1.8 : 1.1);
-      }
+      const cr = Math.max(5, r); ctx.fillStyle = redTint(185, 220, 255, a * 0.92);
+      for (let i = 0; i < 14; i++) { const ang = hash(i) * TAU, rad = Math.sqrt(hash(i + 40)) * cr; fillArc(ctx, Math.cos(ang) * rad, Math.sin(ang) * rad, hash(i + 80) > 0.65 ? 1.8 : 1.1); }
     } else if (t.includes("Dark")) {
-      const dr = Math.max(6, r);
-      ctx.rotate(angleRad);
+      const dr = Math.max(6, r); ctx.rotate(angleRad);
       ctx.fillStyle = radGrad(ctx, 0, 0, dr * 0.1, 0, 0, dr, [[0, "rgba(4,6,14,0.72)"], [1, "rgba(4,6,14,0)"]]);
       ctx.beginPath(); ctx.ellipse(0, 0, dr, dr * axisRatio, 0, 0, TAU); ctx.fill();
     } else {
-      const nr = Math.max(6, r * 1.15), isRefl = t.includes("Reflection");
-      ctx.rotate(angleRad);
+      const nr = Math.max(6, r * 1.15), isRefl = t.includes("Reflection"); ctx.rotate(angleRad);
       for (let i = 0; i < 4; i++) {
-        const ox = (hash(i) - 0.5) * nr * 0.65, oy = (hash(i + 10) - 0.5) * nr * axisRatio * 0.65;
-        const pr = nr * (0.55 + hash(i + 20) * 0.45), teal = i % 2 === 1;
-        ctx.fillStyle = radGrad(ctx, ox, oy, pr * 0.08, ox, oy, pr, isRefl
-          ? [[0, redTint(110, 175, 255, a * 0.52)], [1, redTint(70, 130, 235, 0)]]
-          : [[0, teal ? redTint(75, 210, 210, a * 0.36) : redTint(240, 88, 132, a * 0.52)],
-             [1, teal ? redTint(60, 165, 190, 0) : redTint(190, 60, 115, 0)]]);
+        const ox = (hash(i) - 0.5) * nr * 0.65, oy = (hash(i + 10) - 0.5) * nr * axisRatio * 0.65, pr = nr * (0.55 + hash(i + 20) * 0.45), teal = i % 2 === 1;
+        ctx.fillStyle = radGrad(ctx, ox, oy, pr * 0.08, ox, oy, pr, isRefl ? [[0, redTint(110, 175, 255, a * 0.52)], [1, redTint(70, 130, 235, 0)]] : [[0, teal ? redTint(75, 210, 210, a * 0.36) : redTint(240, 88, 132, a * 0.52)], [1, teal ? redTint(60, 165, 190, 0) : redTint(190, 60, 115, 0)]]);
         fillArc(ctx, ox, oy, pr);
       }
       if (t.includes("Cluster")) {
@@ -1023,154 +915,92 @@ export class SkyRenderer {
   _drawMoonDisc(ctx, x, y, moon, scale, nv, cloudNorm = 0, le = null, eqToEnu = null, camBasis = null) {
     const mFade = (1 - smoothstep(0.80, 0.98, cloudNorm)) * (1 - Math.pow(cloudNorm, 1.5) * 0.55);
     if (mFade < 0.01) return;
-    const r = Math.max(9, Math.min(26, ((moon.angDiamArcsec / 3600) * 0.5 * DEG) * scale * 1.4));
-    const eclipsed = Boolean(le?.isEclipsed && le.phase !== "none");
-    const uObs = eclipsed ? le.umbralObs || 0 : 0;
-    const pObs = eclipsed ? le.penumbralObs || 0 : 0;
-    const haloScale = Math.max(0.06, 1 - uObs * 0.90 - pObs * 0.14);
+    const r = Math.max(9, Math.min(26, ((moon.angDiamArcsec / 3600) * 0.5 * DEG) * scale * 1.4)), eclipsed = Boolean(le?.isEclipsed && le.phase !== "none");
+    const uObs = eclipsed ? le.umbralObs || 0 : 0, pObs = eclipsed ? le.penumbralObs || 0 : 0, haloScale = Math.max(0.06, 1 - uObs * 0.90 - pObs * 0.14);
     ctx.save(); ctx.globalAlpha = mFade;
-    ctx.fillStyle = radGrad(ctx, x, y, r * 0.5, x, y, r * 3.2, [
-      [0, nv ? `rgba(255,100,80,${(0.35 * haloScale).toFixed(3)})` : `rgba(235,240,255,${(0.35 * haloScale).toFixed(3)})`],
-      [1, "rgba(0,0,0,0)"]
-    ]);
+    ctx.fillStyle = radGrad(ctx, x, y, r * 0.5, x, y, r * 3.2, [[0, nv ? `rgba(255,100,80,${(0.35 * haloScale).toFixed(3)})` : `rgba(235,240,255,${(0.35 * haloScale).toFixed(3)})`], [1, "rgba(0,0,0,0)"]]);
     fillArc(ctx, x, y, r * 3.2);
     if (uObs > 0.35) {
-      ctx.fillStyle = radGrad(ctx, x, y, r * 0.7, x, y, r * 2.5, [
-        [0, nv ? `rgba(255,65,45,${(0.18 * uObs).toFixed(3)})` : `rgba(210,75,40,${(0.24 * uObs).toFixed(3)})`],
-        [1, "rgba(0,0,0,0)"]
-      ]);
+      ctx.fillStyle = radGrad(ctx, x, y, r * 0.7, x, y, r * 2.5, [[0, nv ? `rgba(255,65,45,${(0.18 * uObs).toFixed(3)})` : `rgba(210,75,40,${(0.24 * uObs).toFixed(3)})`], [1, "rgba(0,0,0,0)"]]);
       fillArc(ctx, x, y, r * 2.5);
     }
-    ctx.fillStyle = nv ? "#331010" : "#222836";
-    fillArc(ctx, x, y, r);
+    ctx.fillStyle = nv ? "#331010" : "#222836"; fillArc(ctx, x, y, r);
     const illum = moon.illumination, waxing = moon.elongLon <= 180;
     ctx.fillStyle = nv ? "#ff8877" : "#f4f6fa";
-    ctx.beginPath();
-    ctx.arc(x, y, r, -Math.PI / 2, Math.PI / 2, !waxing);
+    ctx.beginPath(); ctx.arc(x, y, r, -Math.PI / 2, Math.PI / 2, !waxing);
     ctx.ellipse(x, y, Math.abs(2 * illum - 1) * r, r, 0, Math.PI / 2, -Math.PI / 2, illum < 0.5 ? !waxing : waxing);
     ctx.closePath(); ctx.fill();
-
     if (eclipsed) {
       const antiPt = eqToEnu && camBasis ? this._projectVecEnu(this._eqToEnuVec(le.antiRa, le.antiDec, eqToEnu), camBasis, scale) : null;
-      const ang = antiPt ? Math.atan2(antiPt.y - y, antiPt.x - x) : 0;
-      const rM = Math.max(0.01, le.rMoon || 0.26);
-      const offPx = ((le.sepDeg || 0) / rM) * r;
-      const px = x + Math.cos(ang) * offPx, py = y + Math.sin(ang) * offPx;
-      const rU = r * ((le.rUmbra || 0.72) / rM), rP = r * ((le.rPenumbra || 1.25) / rM);
+      const ang = antiPt ? Math.atan2(antiPt.y - y, antiPt.x - x) : 0, rM = Math.max(0.01, le.rMoon || 0.26), offPx = ((le.sepDeg || 0) / rM) * r;
+      const px = x + Math.cos(ang) * offPx, py = y + Math.sin(ang) * offPx, rU = r * ((le.rUmbra || 0.72) / rM), rP = r * ((le.rPenumbra || 1.25) / rM);
       ctx.save(); ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.clip();
       if (pObs > 0.001) {
-        ctx.fillStyle = radGrad(ctx, px, py, rU * 0.85, px, py, rP, [
-          [0, nv ? "rgba(35,8,8,0.58)" : "rgba(24,18,16,0.62)"],
-          [0.65, nv ? "rgba(35,8,8,0.28)" : "rgba(24,20,18,0.28)"],
-          [1, "rgba(0,0,0,0)"]
-        ]);
+        ctx.fillStyle = radGrad(ctx, px, py, rU * 0.85, px, py, rP, [[0, nv ? "rgba(35,8,8,0.58)" : "rgba(24,18,16,0.62)"], [0.65, nv ? "rgba(35,8,8,0.28)" : "rgba(24,20,18,0.28)"], [1, "rgba(0,0,0,0)"]]);
         ctx.fillRect(x - r, y - r, r * 2, r * 2);
       }
       if (uObs > 0.001) {
         const c = le.centrality || 0;
         const darkCore = nv ? "rgba(60,10,8,0.92)" : `rgba(${Math.round(88 - c * 38)},${Math.round(22 - c * 10)},14,0.90)`;
         const midCopper = nv ? "rgba(135,28,22,0.84)" : `rgba(${Math.round(188 - c * 42)},${Math.round(64 - c * 22)},26,0.84)`;
-        const rimAmber = nv ? "rgba(180,45,35,0.60)" : "rgba(224,112,56,0.56)";
-        ctx.fillStyle = radGrad(ctx, px, py, rU * 0.15, px, py, rU * 1.05, [[0, darkCore], [0.68, midCopper], [0.92, rimAmber], [1, "rgba(0,0,0,0)"]]);
+        ctx.fillStyle = radGrad(ctx, px, py, rU * 0.15, px, py, rU * 1.05, [[0, darkCore], [0.68, midCopper], [0.92, nv ? "rgba(180,45,35,0.60)" : "rgba(224,112,56,0.56)"], [1, "rgba(0,0,0,0)"]]);
         ctx.fillRect(x - r, y - r, r * 2, r * 2);
         if (uObs > 0.35) {
           ctx.fillStyle = nv ? `rgba(30,4,4,${(0.26 * uObs).toFixed(2)})` : `rgba(32,12,8,${(0.26 * uObs).toFixed(2)})`;
-          for (const [mx, my, mr] of [[-0.28, -0.22, 0.28], [0.22, -0.15, 0.24], [-0.08, 0.22, 0.22], [0.35, 0.26, 0.16]]) {
-            fillArc(ctx, x + mx * r, y + my * r, mr * r);
-          }
+          for (const [mx, my, mr] of [[-0.28, -0.22, 0.28], [0.22, -0.15, 0.24], [-0.08, 0.22, 0.22], [0.35, 0.26, 0.16]]) fillArc(ctx, x + mx * r, y + my * r, mr * r);
         }
       }
       ctx.restore();
     }
-
     ctx.font = "600 11px system-ui, sans-serif";
     ctx.fillStyle = eclipsed && le.phase === "total" ? (nv ? "#ff7766" : "#fca5a5") : (nv ? "#ff9988" : "#f1f5f9");
     ctx.textAlign = "left";
-    const moonLbl = eclipsed
-      ? (le.phase === "total" ? "Blood Moon (Total Eclipse)" : le.phase === "partial" ? `Moon (${Math.round(uObs * 100)}% eclipsed)` : "Moon (Penumbral Eclipse)")
-      : `Moon (${Math.round(illum * 100)}%)`;
-    ctx.fillText(moonLbl, x + r + 6, y + 4);
-    ctx.restore();
+    const moonLbl = eclipsed ? (le.phase === "total" ? "Blood Moon (Total Eclipse)" : le.phase === "partial" ? `Moon (${Math.round(uObs * 100)}% eclipsed)` : "Moon (Penumbral Eclipse)") : `Moon (${Math.round(illum * 100)}%)`;
+    ctx.fillText(moonLbl, x + r + 6, y + 4); ctx.restore();
   }
 
   _drawSunDisc(ctx, x, y, scale, nv, cloudNorm = 0, ec = null, eqToEnu = null, camBasis = null, nowMs = 0) {
-    const overcast = cloudNorm > 0.85, r = Math.max(12, Math.min(30, 0.27 * DEG * scale * 1.4));
-    const eclipsed = Boolean(ec?.isEclipsed && ec.obscuration > 0.001);
-    const obs = eclipsed ? ec.obscuration : 0;
+    const overcast = cloudNorm > 0.85, r = Math.max(12, Math.min(30, 0.27 * DEG * scale * 1.4)), eclipsed = Boolean(ec?.isEclipsed && ec.obscuration > 0.001), obs = eclipsed ? ec.obscuration : 0;
     ctx.save(); ctx.globalAlpha = overcast ? 0.28 : Math.max(0.32, 1 - cloudNorm * 0.65);
-
     if (eclipsed && obs > 0.90 && !overcast) {
       const corR = r * (2.6 + (obs - 0.9) * 18);
-      ctx.fillStyle = radGrad(ctx, x, y, r * 0.9, x, y, corR, [
-        [0, nv ? "rgba(255,150,120,0.85)" : "rgba(226,238,255,0.88)"],
-        [0.35, nv ? "rgba(255,100,80,0.28)" : "rgba(180,210,255,0.30)"],
-        [1, "rgba(0,0,0,0)"]
-      ]);
+      ctx.fillStyle = radGrad(ctx, x, y, r * 0.9, x, y, corR, [[0, nv ? "rgba(255,150,120,0.85)" : "rgba(226,238,255,0.88)"], [0.35, nv ? "rgba(255,100,80,0.28)" : "rgba(180,210,255,0.30)"], [1, "rgba(0,0,0,0)"]]);
       fillArc(ctx, x, y, corR);
     }
-
-    const glowR = r * (overcast ? 5.2 : 4.5);
-    const glowScale = Math.max(0.15, 1 - obs * 0.85);
-    ctx.fillStyle = radGrad(ctx, x, y, r * (overcast ? 0.2 : 0.6), x, y, glowR, [
-      [0, nv ? `rgba(255,100,70,${0.95 * glowScale})` : `rgba(255,245,190,${0.95 * glowScale})`],
-      [0.35, nv ? `rgba(255,70,50,${0.45 * glowScale})` : `rgba(255,210,110,${0.42 * glowScale})`],
-      [1, "rgba(0,0,0,0)"]
-    ]);
+    const glowR = r * (overcast ? 5.2 : 4.5), glowScale = Math.max(0.15, 1 - obs * 0.85);
+    ctx.fillStyle = radGrad(ctx, x, y, r * (overcast ? 0.2 : 0.6), x, y, glowR, [[0, nv ? `rgba(255,100,70,${0.95 * glowScale})` : `rgba(255,245,190,${0.95 * glowScale})`], [0.35, nv ? `rgba(255,70,50,${0.45 * glowScale})` : `rgba(255,210,110,${0.42 * glowScale})`], [1, "rgba(0,0,0,0)"]]);
     fillArc(ctx, x, y, glowR);
     if (!overcast) { ctx.fillStyle = nv ? "#ff7755" : "#fff7d6"; fillArc(ctx, x, y, r); }
-
     if (eclipsed && eqToEnu && camBasis) {
-      const mPt = this._projectVecEnu(this._eqToEnuVec(ec.moonRa, ec.moonDec, eqToEnu), camBasis, scale);
-      const ang = mPt ? Math.atan2(mPt.y - y, mPt.x - x) : 0;
-      const offPx = (ec.sepDeg / Math.max(0.01, ec.rSun)) * r;
-      const rM = r * (ec.rMoon / Math.max(0.01, ec.rSun));
-      const mx = x + Math.cos(ang) * offPx, my = y + Math.sin(ang) * offPx;
-      ctx.fillStyle = nv ? "#160303" : "#070b14";
-      fillArc(ctx, mx, my, rM);
+      const mPt = this._projectVecEnu(this._eqToEnuVec(ec.moonRa, ec.moonDec, eqToEnu), camBasis, scale), ang = mPt ? Math.atan2(mPt.y - y, mPt.x - x) : 0;
+      const offPx = (ec.sepDeg / Math.max(0.01, ec.rSun)) * r, rM = r * (ec.rMoon / Math.max(0.01, ec.rSun)), mx = x + Math.cos(ang) * offPx, my = y + Math.sin(ang) * offPx;
+      ctx.fillStyle = nv ? "#160303" : "#070b14"; fillArc(ctx, mx, my, rM);
       if (obs >= 0.965 && obs < 0.999 && !overcast) {
-        const dAng = ang + Math.PI, gx = x + Math.cos(dAng) * r, gy = y + Math.sin(dAng) * r;
-        const flareR = r * (0.45 + 0.1 * Math.sin(nowMs * 0.008));
+        const dAng = ang + Math.PI, gx = x + Math.cos(dAng) * r, gy = y + Math.sin(dAng) * r, flareR = r * (0.45 + 0.1 * Math.sin(nowMs * 0.008));
         ctx.fillStyle = radGrad(ctx, gx, gy, 0.5, gx, gy, flareR, [[0, "rgba(255,255,255,0.98)"], [0.35, "rgba(255,235,170,0.55)"], [1, "rgba(0,0,0,0)"]]);
         fillArc(ctx, gx, gy, flareR);
       }
     }
-
     ctx.font = "600 11px system-ui, sans-serif"; ctx.fillStyle = nv ? "#ff8866" : "#fde68a"; ctx.textAlign = "left";
-    const sunLbl = eclipsed
-      ? `${ec.isTotal ? "Total Solar Eclipse" : ec.isAnnular ? "Annular Eclipse" : `Sun (${Math.round(obs * 100)}% eclipsed)`}${overcast ? " (overcast)" : ""}`
-      : (overcast ? "Sun (overcast)" : "Sun");
-    ctx.fillText(sunLbl, x + r + 6, y + 4);
-    ctx.restore();
+    const sunLbl = eclipsed ? `${ec.isTotal ? "Total Solar Eclipse" : ec.isAnnular ? "Annular Eclipse" : `Sun (${Math.round(obs * 100)}% eclipsed)`}${overcast ? " (overcast)" : ""}` : (overcast ? "Sun (overcast)" : "Sun");
+    ctx.fillText(sunLbl, x + r + 6, y + 4); ctx.restore();
   }
 
   _drawPlanet(ctx, p, pt, scale, lim, daylightNorm, cloudNorm, isLongExp, nv, jd, sunPt, redTint) {
-    const n = parseInt((p.color || "#ffffff").slice(1), 16), pr = (n >> 16) & 255, pg = (n >> 8) & 255, pb = n & 255;
-    const col = (a = 1) => redTint(pr, pg, pb, a);
-    const vis = smoothstep(-0.4, 0.8, (lim?.nelm ?? 6.2) + 0.4 - p.mag) *
-      (1 - smoothstep(0.80, 0.98, cloudNorm)) *
-      (1 - Math.pow(cloudNorm, 1.5) * 0.58) *
-      (1 - smoothstep(0.25, 0.95, daylightNorm) * 0.65);
+    const n = parseInt((p.color || "#ffffff").slice(1), 16), pr = (n >> 16) & 255, pg = (n >> 8) & 255, pb = n & 255, col = (a = 1) => redTint(pr, pg, pb, a);
+    const vis = smoothstep(-0.4, 0.8, (lim?.nelm ?? 6.2) + 0.4 - p.mag) * (1 - smoothstep(0.80, 0.98, cloudNorm)) * (1 - Math.pow(cloudNorm, 1.5) * 0.58) * (1 - smoothstep(0.25, 0.95, daylightNorm) * 0.65);
     if (vis < 0.015) return;
-
-    const trueR = ((p.angDiamArcsec || 4) / 3600) * 0.5 * DEG * scale;
-    const eqB = isLongExp ? 1 : this.state.equipmentMode === "amateur" ? 0.65 : 0;
-    const zmB = Math.max(0, Math.min(1, (30 - this.state.camera.fov) / 22));
-    const resolve = Math.max(0, Math.min(1, eqB * 0.55 + zmB * 0.85));
-    const pointR = Math.max(2.2, Math.min(8.5, 4.4 - p.mag * 0.42));
-    const discR = Math.max(2.8, Math.min(22, Math.max(trueR * 12, (2.2 + (p.angDiamArcsec || 5) * 0.12) * (0.4 + resolve * 1.15))));
-
+    const trueR = ((p.angDiamArcsec || 4) / 3600) * 0.5 * DEG * scale, eqB = isLongExp ? 1 : this.state.equipmentMode === "amateur" ? 0.65 : 0;
+    const resolve = Math.max(0, Math.min(1, eqB * 0.55 + Math.max(0, Math.min(1, (30 - this.state.camera.fov) / 22)) * 0.85));
+    const pointR = Math.max(2.2, Math.min(8.5, 4.4 - p.mag * 0.42)), discR = Math.max(2.8, Math.min(22, Math.max(trueR * 12, (2.2 + (p.angDiamArcsec || 5) * 0.12) * (0.4 + resolve * 1.15))));
     ctx.save();
     const haloR = (resolve < 0.25 ? pointR * 3.1 : discR * 2.4) * (1 - daylightNorm * 0.35);
     ctx.fillStyle = radGrad(ctx, pt.x, pt.y, 0.5, pt.x, pt.y, haloR, [[0, col(0.65 * vis)], [0.38, col(0.22 * vis)], [1, col(0)]]);
     fillArc(ctx, pt.x, pt.y, haloR);
-
     if (isLongExp && p.mag < 1.2) {
-      const spLen = haloR * 1.45;
-      ctx.strokeStyle = col(0.42 * vis); ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.moveTo(pt.x - spLen, pt.y); ctx.lineTo(pt.x + spLen, pt.y);
-      ctx.moveTo(pt.x, pt.y - spLen); ctx.lineTo(pt.x, pt.y + spLen); ctx.stroke();
+      const spLen = haloR * 1.45; ctx.strokeStyle = col(0.42 * vis); ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(pt.x - spLen, pt.y); ctx.lineTo(pt.x + spLen, pt.y); ctx.moveTo(pt.x, pt.y - spLen); ctx.lineTo(pt.x, pt.y + spLen); ctx.stroke();
     }
-
     if (resolve < 0.25) {
       ctx.fillStyle = radGrad(ctx, pt.x, pt.y, 0, pt.x, pt.y, pointR, [[0, redTint(255, 250, 240, vis)], [0.55, col(vis * 0.92)], [1, col(0)]]);
       fillArc(ctx, pt.x, pt.y, pointR);
@@ -1188,11 +1018,8 @@ export class SkyRenderer {
       };
       drawRings(false);
       ctx.save(); ctx.beginPath(); ctx.arc(pt.x, pt.y, discR, 0, TAU); ctx.clip();
-      ctx.fillStyle = radGrad(ctx, pt.x + Math.cos(sunAng) * discR * 0.28, pt.y + Math.sin(sunAng) * discR * 0.28, discR * 0.08, pt.x, pt.y, discR, [
-        [0, col(vis)], [0.75, col(vis * 0.82)], [1, redTint(Math.round(pr * 0.45), Math.round(pg * 0.45), Math.round(pb * 0.45), vis * 0.9)]
-      ]);
+      ctx.fillStyle = radGrad(ctx, pt.x + Math.cos(sunAng) * discR * 0.28, pt.y + Math.sin(sunAng) * discR * 0.28, discR * 0.08, pt.x, pt.y, discR, [[0, col(vis)], [0.75, col(vis * 0.82)], [1, redTint(Math.round(pr * 0.45), Math.round(pg * 0.45), Math.round(pb * 0.45), vis * 0.9)]]);
       ctx.fillRect(pt.x - discR, pt.y - discR, discR * 2, discR * 2);
-
       if (p.name === "Jupiter" && resolve >= 0.4) {
         ctx.fillStyle = redTint(175, 118, 82, vis * 0.48 * resolve);
         for (const off of [-0.32, 0.14, 0.48]) ctx.fillRect(pt.x - discR, pt.y + discR * off - discR * 0.08, discR * 2, discR * 0.14);
@@ -1210,7 +1037,6 @@ export class SkyRenderer {
       }
       ctx.restore();
       drawRings(true);
-
       if (p.name === "Jupiter" && resolve >= 0.45) {
         const days = (jd || 2461000) - 2451545.0;
         ctx.fillStyle = redTint(245, 240, 215, vis * 0.78 * resolve);
@@ -1222,8 +1048,7 @@ export class SkyRenderer {
     }
     const lblOff = Math.max(pointR, resolve >= 0.25 ? discR : pointR) + 5;
     ctx.fillStyle = redTint(255, 232, 175, Math.max(0.28, vis * 0.94));
-    ctx.fillText(p.name, pt.x + lblOff, pt.y + 4);
-    ctx.restore();
+    ctx.fillText(p.name, pt.x + lblOff, pt.y + 4); ctx.restore();
   }
 
   _strokeCurve(ctx, start, end, step, ptFn, maxJumpRatio = 0.4) {
@@ -1241,18 +1066,14 @@ export class SkyRenderer {
   }
 
   _drawHorizon(ctx, camBasis, scale, horizonOn, redTint) {
-    ctx.save();
-    ctx.strokeStyle = horizonOn ? redTint(90, 165, 255, 0.55) : redTint(120, 160, 210, 0.25);
-    ctx.lineWidth = horizonOn ? 1.5 : 1.0;
+    ctx.save(); ctx.strokeStyle = horizonOn ? redTint(90, 165, 255, 0.55) : redTint(120, 160, 210, 0.25); ctx.lineWidth = horizonOn ? 1.5 : 1.0;
     if (!horizonOn) ctx.setLineDash([5, 6]);
     this._strokeCurve(ctx, 0, 360, 3, (az) => this._projectAltAz(0, az, camBasis, scale), 0.5);
-    ctx.setLineDash([]);
-    ctx.font = "700 11px system-ui, sans-serif"; ctx.textAlign = "center";
+    ctx.setLineDash([]); ctx.font = "700 11px system-ui, sans-serif"; ctx.textAlign = "center";
     for (const [az, label] of [[0, "N"], [45, "NE"], [90, "E"], [135, "SE"], [180, "S"], [225, "SW"], [270, "W"], [315, "NW"]]) {
       const pt = this._projectAltAz(1.8, az, camBasis, scale);
       if (!pt || pt.x < 12 || pt.x > this.width - 12 || pt.y < 12 || pt.y > this.height - 12) continue;
-      ctx.fillStyle = label.length === 1 ? redTint(125, 211, 252, 0.9) : redTint(148, 163, 184, 0.72);
-      ctx.fillText(label, pt.x, pt.y);
+      ctx.fillStyle = label.length === 1 ? redTint(125, 211, 252, 0.9) : redTint(148, 163, 184, 0.72); ctx.fillText(label, pt.x, pt.y);
     }
     ctx.restore();
   }
@@ -1274,74 +1095,43 @@ export class SkyRenderer {
 
   _drawGreatCircle(ctx, eqToEnu, camBasis, scale, fn, strokeStyle, dash) {
     ctx.save(); ctx.strokeStyle = strokeStyle; ctx.lineWidth = 1.1; ctx.setLineDash(dash);
-    this._strokeCurve(ctx, 0, 90, 1, (i) => {
-      const { ra, dec } = fn(i / 90);
-      return this._projectVecEnu(this._eqToEnuVec(ra, dec, eqToEnu), camBasis, scale);
-    });
+    this._strokeCurve(ctx, 0, 90, 1, (i) => { const { ra, dec } = fn(i / 90); return this._projectVecEnu(this._eqToEnuVec(ra, dec, eqToEnu), camBasis, scale); });
     ctx.restore();
   }
 
   _drawPinnedMarkers(ctx, snapshot, eqToEnu, camBasis, scale, redTint) {
     const pins = this.state.pinnedObjects || [];
-    ctx.save();
-    ctx.font = "600 10px system-ui, sans-serif";
-    ctx.textAlign = "left";
+    ctx.save(); ctx.font = "600 10px system-ui, sans-serif"; ctx.textAlign = "left";
     for (const pin of pins) {
       const pos = this._resolveObjEq(pin, snapshot) || pin;
       if (!Number.isFinite(pos.ra) || !Number.isFinite(pos.dec)) continue;
-      const enu = this._eqToEnuVec(pos.ra, pos.dec, eqToEnu);
-      const pt = this._projectVecEnu(enu, camBasis, scale);
+      const enu = this._eqToEnuVec(pos.ra, pos.dec, eqToEnu), pt = this._projectVecEnu(enu, camBasis, scale);
       if (!pt || pt.x < -30 || pt.x > this.width + 30 || pt.y < -30 || pt.y > this.height + 30) continue;
-
-      const below = this.state.toggles.horizon && enu[2] < 0;
-      const col = redTint(34, 211, 238, below ? 0.65 : 0.95);
-      ctx.strokeStyle = col;
-      ctx.fillStyle = col;
-      ctx.lineWidth = 1.6;
-      ctx.setLineDash(below ? [3, 3] : []);
-
-      // Diamond pin reticle
-      const r = 8;
-      ctx.beginPath();
-      ctx.moveTo(pt.x, pt.y - r);
-      ctx.lineTo(pt.x + r, pt.y);
-      ctx.lineTo(pt.x, pt.y + r);
-      ctx.lineTo(pt.x - r, pt.y);
-      ctx.closePath();
-      ctx.stroke();
-
-      ctx.setLineDash([]);
-      ctx.beginPath();
-      ctx.arc(pt.x, pt.y, 2, 0, Math.PI * 2);
-      ctx.fill();
-
-      const label = below ? `${pin.name} (below)` : pin.name;
-      ctx.fillText(label, pt.x + r + 5, pt.y + 3);
+      const below = this.state.toggles.horizon && enu[2] < 0, col = redTint(34, 211, 238, below ? 0.65 : 0.95), r = 8;
+      ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 1.6; ctx.setLineDash(below ? [3, 3] : []);
+      ctx.beginPath(); ctx.moveTo(pt.x, pt.y - r); ctx.lineTo(pt.x + r, pt.y); ctx.lineTo(pt.x, pt.y + r); ctx.lineTo(pt.x - r, pt.y); ctx.closePath(); ctx.stroke();
+      ctx.setLineDash([]); fillArc(ctx, pt.x, pt.y, 2);
+      ctx.fillText(below ? `${pin.name} (below)` : pin.name, pt.x + r + 5, pt.y + 3);
     }
     ctx.restore();
   }
 
   _drawMapEvents(ctx, snapshot, eqToEnu, camBasis, scale, lim, daylightNorm, bortleNorm, cloudNorm, nowMs, redTint) {
-    const events = snapshot.mapEvents || [];
-    const animate = Boolean(this.state.toggles.eventAnimations);
+    const events = snapshot.mapEvents || [], animate = Boolean(this.state.toggles.eventAnimations);
     const selectedId = this.state.selectedObject?.kind === "event" ? this.state.selectedObject.id : null;
-
     ctx.save();
     for (const ev of events) {
       const isSelected = selectedId && selectedId === ev.id;
-      if (!ev.visible && !isSelected) continue;
-      if (!ev.activeNow && !isSelected) continue;
+      if ((!ev.visible || !ev.activeNow) && !isSelected) continue;
       const pos = this._resolveObjEq(ev, snapshot);
       if (!pos || !Number.isFinite(pos.ra) || !Number.isFinite(pos.dec)) continue;
-
       const enu = this._eqToEnuVec(pos.ra, pos.dec, eqToEnu);
       if (this.state.toggles.horizon && enu[2] < -0.04 && !isSelected) continue;
       const pt = this._projectVecEnu(enu, camBasis, scale);
       if (!pt || pt.x < -80 || pt.x > this.width + 80 || pt.y < -80 || pt.y > this.height + 80) continue;
 
       if (ev.eventType === "meteor_shower") {
-        const fade = Math.max(0.25, (1 - daylightNorm * 0.8) * (1 - cloudNorm * 0.8) * (1 - bortleNorm * 0.35));
-        const pulse = animate ? 0.85 + 0.15 * Math.sin(nowMs * 0.004) : 1;
+        const fade = Math.max(0.25, (1 - daylightNorm * 0.8) * (1 - cloudNorm * 0.8) * (1 - bortleNorm * 0.35)), pulse = animate ? 0.85 + 0.15 * Math.sin(nowMs * 0.004) : 1;
         ctx.strokeStyle = redTint(250, 204, 21, 0.85 * fade * pulse); ctx.lineWidth = 1.4;
         for (let a = 0; a < 8; a++) {
           const ang = (a * Math.PI) / 4, r2 = a % 2 === 0 ? 11 : 7;
@@ -1354,8 +1144,7 @@ export class SkyRenderer {
           for (let i = 0; i < streakCount; i++) {
             const period = 2.6 + (i % 4) * 0.65, phase = ((tSec + i * 1.37) % period) / period;
             if (phase > 0.72) continue;
-            const normP = phase / 0.72, ang = (i * 137.5 + Math.floor((tSec + i * 1.37) / period) * 53) * DEG;
-            const startR = 16 + normP * 110, tailR = Math.max(12, startR - (24 + normP * 26));
+            const normP = phase / 0.72, ang = (i * 137.5 + Math.floor((tSec + i * 1.37) / period) * 53) * DEG, startR = 16 + normP * 110, tailR = Math.max(12, startR - (24 + normP * 26));
             ctx.strokeStyle = redTint(255, 245, 200, Math.sin(normP * Math.PI) * 0.85 * fade * (0.45 + 0.55 * pProx)); ctx.lineWidth = 1.5;
             ctx.beginPath(); ctx.moveTo(pt.x + Math.cos(ang) * tailR, pt.y + Math.sin(ang) * tailR); ctx.lineTo(pt.x + Math.cos(ang) * startR, pt.y + Math.sin(ang) * startR); ctx.stroke();
           }
@@ -1363,24 +1152,16 @@ export class SkyRenderer {
       } else if (ev.eventType === "solar_eclipse") {
         if (ev.visibleLocally) {
           const sunR = Math.max(14, Math.min(34, 0.27 * DEG * scale * 1.6));
-          ctx.strokeStyle = redTint(251, 146, 60, animate ? 0.5 + 0.25 * Math.sin(nowMs * 0.004) : 0.65);
-          ctx.lineWidth = 1.6;
-          strokeArc(ctx, pt.x, pt.y, sunR * 1.35);
+          ctx.strokeStyle = redTint(251, 146, 60, animate ? 0.5 + 0.25 * Math.sin(nowMs * 0.004) : 0.65); ctx.lineWidth = 1.6; strokeArc(ctx, pt.x, pt.y, sunR * 1.35);
           ctx.font = "600 10px system-ui, sans-serif"; ctx.fillStyle = redTint(253, 186, 116, 0.95); ctx.textAlign = "left";
           ctx.fillText(`🌑 ${ev.name}`, pt.x + sunR + 10, pt.y - 10);
         }
       } else if (ev.eventType === "lunar_eclipse") {
         if (ev.visibleLocally !== false) {
-          const moonR = Math.max(12, Math.min(30, ((snapshot.moon?.angDiamArcsec || 1860) / 3600) * 0.5 * DEG * scale * 1.4));
-          const isPen = ev.lunarPhase === "penumbral";
-          ctx.strokeStyle = isPen
-            ? redTint(203, 213, 225, animate ? 0.45 + 0.2 * Math.sin(nowMs * 0.004) : 0.55)
-            : redTint(239, 68, 68, animate ? 0.55 + 0.25 * Math.sin(nowMs * 0.004) : 0.72);
-          ctx.lineWidth = 1.6;
-          strokeArc(ctx, pt.x, pt.y, moonR * 1.4);
-          ctx.font = "600 10px system-ui, sans-serif";
-          ctx.fillStyle = isPen ? redTint(226, 232, 240, 0.92) : redTint(252, 165, 165, 0.95);
-          ctx.textAlign = "left";
+          const moonR = Math.max(12, Math.min(30, ((snapshot.moon?.angDiamArcsec || 1860) / 3600) * 0.5 * DEG * scale * 1.4)), isPen = ev.lunarPhase === "penumbral";
+          ctx.strokeStyle = isPen ? redTint(203, 213, 225, animate ? 0.45 + 0.2 * Math.sin(nowMs * 0.004) : 0.55) : redTint(239, 68, 68, animate ? 0.55 + 0.25 * Math.sin(nowMs * 0.004) : 0.72);
+          ctx.lineWidth = 1.6; strokeArc(ctx, pt.x, pt.y, moonR * 1.4);
+          ctx.font = "600 10px system-ui, sans-serif"; ctx.fillStyle = isPen ? redTint(226, 232, 240, 0.92) : redTint(252, 165, 165, 0.95); ctx.textAlign = "left";
           ctx.fillText(`${isPen ? "🌕" : "🩸"} ${ev.name}`, pt.x + moonR * 1.4 + 6, pt.y - 10);
         }
       } else if (ev.eventType === "moon_phase") {
@@ -1390,16 +1171,12 @@ export class SkyRenderer {
         ctx.fillText(ev.name, pt.x + pulseR + 4, pt.y - 8);
       } else if (ev.eventType === "comet") {
         const isLE = this.state.equipmentMode === "long_exposure", eqScale = isLE ? 1.7 : this.state.equipmentMode === "amateur" ? 1 : 0.55;
-        const cMag = Number.isFinite(ev.mag) ? ev.mag : pos.mag ?? 10;
-        const contrast = Math.max(0.28, Math.min(1.2, 0.35 + ((lim?.nelm ?? 8) + 0.4 - cMag) * 0.18));
+        const cMag = Number.isFinite(ev.mag) ? ev.mag : pos.mag ?? 10, contrast = Math.max(0.28, Math.min(1.2, 0.35 + ((lim?.nelm ?? 8) + 0.4 - cMag) * 0.18));
         const tailAng = this._skyPaToScreenRad(pos.ra, pos.dec, Number.isFinite(pos.tailPaDeg) ? pos.tailPaDeg : 45, eqToEnu, camBasis, scale, pt);
         const fade = Math.max(0.24, (1 - daylightNorm * 0.85) * (1 - cloudNorm * 0.85) * (1 - bortleNorm * 0.25)) * contrast;
-        const tailLen = Math.max(18, 36 * eqScale * (animate ? 0.88 + 0.12 * Math.sin(nowMs * 0.004 + pos.ra) : 1));
-        const markR = animate ? 13 + Math.sin(nowMs * 0.004) * 1.6 : 13;
-
+        const tailLen = Math.max(18, 36 * eqScale * (animate ? 0.88 + 0.12 * Math.sin(nowMs * 0.004 + pos.ra) : 1)), markR = animate ? 13 + Math.sin(nowMs * 0.004) * 1.6 : 13;
         ctx.save(); ctx.strokeStyle = redTint(94, 234, 212, Math.min(0.95, 0.55 + fade * 0.35)); ctx.lineWidth = 1.25; ctx.setLineDash([4, 3]);
         strokeArc(ctx, pt.x, pt.y, markR); ctx.setLineDash([]); ctx.restore();
-
         ctx.save(); ctx.translate(pt.x, pt.y); ctx.rotate(tailAng);
         const ion = ctx.createLinearGradient(0, 0, tailLen, 0);
         ion.addColorStop(0, redTint(110, 235, 255, Math.min(0.85, 0.65 * fade))); ion.addColorStop(1, redTint(90, 180, 255, 0));
@@ -1415,13 +1192,8 @@ export class SkyRenderer {
           }
         }
         ctx.restore();
-
         const comaR = Math.max(5, 7.5 * eqScale);
-        ctx.fillStyle = radGrad(ctx, pt.x, pt.y, 1, pt.x, pt.y, comaR, [
-          [0, redTint(235, 255, 250, Math.min(1, 0.95 * fade))],
-          [0.45, redTint(95, 240, 200, Math.min(0.75, 0.52 * fade))],
-          [1, redTint(70, 210, 190, 0)]
-        ]);
+        ctx.fillStyle = radGrad(ctx, pt.x, pt.y, 1, pt.x, pt.y, comaR, [[0, redTint(235, 255, 250, Math.min(1, 0.95 * fade))], [0.45, redTint(95, 240, 200, Math.min(0.75, 0.52 * fade))], [1, redTint(70, 210, 190, 0)]]);
         fillArc(ctx, pt.x, pt.y, comaR);
         ctx.font = "600 10px system-ui, sans-serif"; ctx.fillStyle = redTint(165, 243, 252, Math.max(0.45, Math.min(0.95, 0.75 * fade))); ctx.textAlign = "left";
         ctx.fillText(`☄ ${ev.designation || ev.name}`, pt.x + markR + 4, pt.y - 6);
@@ -1438,51 +1210,29 @@ export class SkyRenderer {
   _drawBracket(ctx, obj, eqToEnu, camBasis, scale, color, pulse, nowMs = 0) {
     const pt = this._projectVecEnu(this._eqToEnuVec(obj.ra, obj.dec, eqToEnu), camBasis, scale);
     if (!pt) return;
-    const r = pulse ? 16 + Math.sin(nowMs * 0.005) * 3 : 14;
-    ctx.save();
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 1.8;
-    const s = 5;
+    const r = pulse ? 16 + Math.sin(nowMs * 0.005) * 3 : 14, s = 5;
+    ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = 1.8;
     for (const [dx, dy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-      ctx.beginPath();
-      ctx.moveTo(pt.x + dx * r, pt.y + dy * (r - s));
-      ctx.lineTo(pt.x + dx * r, pt.y + dy * r);
-      ctx.lineTo(pt.x + dx * (r - s), pt.y + dy * r);
-      ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(pt.x + dx * r, pt.y + dy * (r - s)); ctx.lineTo(pt.x + dx * r, pt.y + dy * r); ctx.lineTo(pt.x + dx * (r - s), pt.y + dy * r); ctx.stroke();
     }
     ctx.restore();
   }
 
   /** Pick nearest visible celestial object to screen point (px, py). */
   hitTest(px, py, snapshot) {
-    const st = this.state;
-    const jd = julianDate(snapshot.date);
-    const lstHours = lmst(jd, st.location.lon);
-    const eqToEnu = buildEqToEnuMatrix(lstHours, st.location.lat);
-    const camBasis = buildEnuToCamMatrix(st.camera.az, st.camera.alt);
-    const scale = this._stereographicScale();
-    const nelm = snapshot.limiting?.nelm ?? 6.2;
-    const cloudNorm = st.toggles.weather ? Math.min(1, (st.weather?.cloudCoverPct ?? 0) / 100) : 0;
-
-    let best = null;
-    let bestDist = 28; // tap tolerance in CSS px
-
-    // Always allow hitting pinned markers (even through filters/horizon when toggle is ON)
+    const st = this.state, jd = julianDate(snapshot.date), eqToEnu = buildEqToEnuMatrix(lmst(jd, st.location.lon), st.location.lat);
+    const camBasis = buildEnuToCamMatrix(st.camera.az, st.camera.alt), scale = this._stereographicScale();
+    const nelm = snapshot.limiting?.nelm ?? 6.2, cloudNorm = st.toggles.weather ? Math.min(1, (st.weather?.cloudCoverPct ?? 0) / 100) : 0;
+    let best = null, bestDist = 28;
     if (st.toggles.pinnedMarkers && st.pinnedObjects?.length) {
       for (const pin of st.pinnedObjects) {
         const pos = this._resolveObjEq(pin, snapshot) || pin;
         if (!Number.isFinite(pos.ra) || !Number.isFinite(pos.dec)) continue;
         const pt = this._projectVecEnu(this._eqToEnuVec(pos.ra, pos.dec, eqToEnu), camBasis, scale);
-        if (!pt) continue;
-        const dist = Math.hypot(pt.x - px, pt.y - py);
-        if (dist <= 28 && dist - 10 < bestDist) {
-          bestDist = dist - 10;
-          best = pin;
-        }
+        const dist = pt ? Math.hypot(pt.x - px, pt.y - py) : 999;
+        if (dist <= 28 && dist - 10 < bestDist) { bestDist = dist - 10; best = pin; }
       }
     }
-
-    // Check active/visible map events
     if (st.toggles.events && snapshot.mapEvents?.length) {
       for (const ev of snapshot.mapEvents) {
         if (!ev.visible || !ev.activeNow) continue;
@@ -1490,60 +1240,29 @@ export class SkyRenderer {
         if (!pos || !Number.isFinite(pos.ra) || !Number.isFinite(pos.dec)) continue;
         const enu = this._eqToEnuVec(pos.ra, pos.dec, eqToEnu);
         if (st.toggles.horizon && enu[2] < -0.02) continue;
-        const pt = this._projectVecEnu(enu, camBasis, scale);
-        if (!pt) continue;
-        const dist = Math.hypot(pt.x - px, pt.y - py);
-        if (dist <= 28 && dist - 6 < bestDist) {
-          bestDist = dist - 6;
-          best = ev;
-        }
+        const pt = this._projectVecEnu(enu, camBasis, scale), dist = pt ? Math.hypot(pt.x - px, pt.y - py) : 999;
+        if (dist <= 28 && dist - 6 < bestDist) { bestDist = dist - 6; best = ev; }
       }
     }
-
     const checkList = [];
     if (st.toggles.sun && snapshot.sun) checkList.push({ ...snapshot.sun, kind: "sun" });
     if (cloudNorm <= 0.96) {
       if (st.toggles.moon && snapshot.moon) checkList.push({ ...snapshot.moon, kind: "moon" });
-      if (st.toggles.planets && snapshot.planets) {
-        for (const p of snapshot.planets) {
-          if (p.mag <= nelm + 0.4) checkList.push({ ...p, kind: "planet" });
-        }
-      }
-      if (st.toggles.dsos && snapshot.dsos) {
-        for (const d of snapshot.dsos) {
-          if ((d.mag ?? 9.5) <= nelm + 0.3) checkList.push(d);
-        }
-      }
-      for (const s of this.starDataCpu) {
-        if (s.mag > nelm + 0.5) break;
-        checkList.push(s);
-      }
+      if (st.toggles.planets && snapshot.planets) for (const p of snapshot.planets) if (p.mag <= nelm + 0.4) checkList.push({ ...p, kind: "planet" });
+      if (st.toggles.dsos && snapshot.dsos) for (const d of snapshot.dsos) if ((d.mag ?? 9.5) <= nelm + 0.3) checkList.push(d);
+      for (const s of this.starDataCpu) { if (s.mag > nelm + 0.5) break; checkList.push(s); }
     }
-
     for (const obj of checkList) {
       const enu = this._eqToEnuVec(obj.ra, obj.dec, eqToEnu);
       if (st.toggles.horizon && enu[2] < -0.02) continue;
       const pt = this._projectVecEnu(enu, camBasis, scale);
       if (!pt) continue;
-      const dist = Math.hypot(pt.x - px, pt.y - py);
-      // Slight priority bias for planets/Sun/Moon over dim background stars
-      const weighted = dist - (obj.kind === "sun" || obj.kind === "moon" ? 8 : obj.kind === "planet" ? 5 : 0);
-      if (dist <= 28 && weighted < bestDist) {
-        bestDist = weighted;
-        best = obj;
-      }
+      const dist = Math.hypot(pt.x - px, pt.y - py), weighted = dist - (obj.kind === "sun" || obj.kind === "moon" ? 8 : obj.kind === "planet" ? 5 : 0);
+      if (dist <= 28 && weighted < bestDist) { bestDist = weighted; best = obj; }
     }
     return best;
   }
 
   /** Convert screen tap/drag delta into Alt/Az center. */
-  screenCenterEq(date) {
-    return horizontalToEquatorial(
-      this.state.camera.alt,
-      this.state.camera.az,
-      this.state.location.lat,
-      this.state.location.lon,
-      date
-    );
-  }
+  screenCenterEq(date) { return horizontalToEquatorial(this.state.camera.alt, this.state.camera.az, this.state.location.lat, this.state.location.lon, date); }
 }
