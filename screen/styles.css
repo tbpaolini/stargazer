@@ -100,11 +100,13 @@ html, body {
   font-size: 15px;
 }
 
-.pill-grow {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  justify-content: flex-start;
+.pill-grow { flex: 1 1 90px; min-width: 84px; overflow: hidden; justify-content: flex-start; }
+.pill-time { flex: 0 1 auto; min-width: 74px; max-width: min(36vw, 195px); overflow: hidden; }
+@media (max-width: 440px) {
+  .hud-row { gap: 4px; }
+  .icon-btn { width: 32px; height: 32px; }
+  .search-btn-label { display: none; }
+  .pill-time { max-width: min(38vw, 140px); }
 }
 
 .marquee-wrap {
@@ -839,6 +841,7 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 .loc-popover.anim-panel, .toast.anim-panel, .nav-telemetry.anim-panel { transform: translateX(-50%) scale(0.94) translateY(-4px); transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.15s ease, visibility 0.16s; }
 .loc-popover.anim-panel.is-open, .toast.anim-panel.is-open, .nav-telemetry.anim-panel.is-open { transform: translateX(-50%) scale(1) translateY(0); }
 .toast.anim-panel.is-open, .nav-telemetry.anim-panel.is-open { pointer-events: none; }
+.app.no-animations .anim-panel, .app.no-animations .pill-btn, .app.no-animations .icon-btn, .app.no-animations .mini-btn, .app.no-animations .guide-btn, .app.no-animations .tab-btn, .app.no-animations .zoom-btn, .app.no-animations .zoom-rail { transition: none !important; animation: none !important; }
 @media (prefers-reduced-motion: reduce) {
   .anim-panel, .pill-btn, .icon-btn, .mini-btn, .guide-btn, .tab-btn, .zoom-btn, .zoom-rail, .marquee-inner { transition: none !important; animation: none !important; }
 }

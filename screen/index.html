@@ -16,14 +16,14 @@
     <header class="hud-top">
       <div class="hud-row">
         <button id="btn-search" class="pill-btn" title="Search &amp; Go-To" aria-expanded="false">
-          <span class="icon">⌕</span><span>Search</span>
+          <span class="icon">⌕</span><span class="search-btn-label">Search</span>
         </button>
         <button id="btn-location" class="pill-btn pill-grow" title="Quick Location &amp; Presets" aria-expanded="false">
           <span class="marquee-wrap"><span id="hud-loc-text" class="marquee-inner">Loading...</span></span>
         </button>
         <button id="btn-home" class="icon-btn" title="Snap to Default Location" aria-label="Snap to Default Location">🏠</button>
-        <button id="btn-time" class="pill-btn" title="Time Machine" aria-expanded="false">
-          <span id="hud-time-text">LIVE</span>
+        <button id="btn-time" class="pill-btn pill-time" title="Time Machine" aria-expanded="false">
+          <span class="marquee-wrap"><span id="hud-time-text" class="marquee-inner">LIVE</span></span>
         </button>
         <button id="btn-night-vision" class="icon-btn" title="Night Vision Red Mode" aria-label="Toggle Night Vision Red Mode" aria-pressed="false">☾</button>
         <button id="btn-settings" class="icon-btn" title="Sky Settings &amp; Layers" aria-label="Sky Settings &amp; Layers" aria-expanded="false">⚙</button>
@@ -116,8 +116,8 @@
         </button>
         <button id="btn-const" class="pill-btn active" title="Toggle Constellation Lines">Lines</button>
         <button id="btn-horizon" class="pill-btn active" title="Toggle Horizon">Horizon</button>
-        <button id="btn-env-toggle" class="pill-btn active" title="Toggle Weather, Daylight &amp; Light Pollution Filters Together">
-          <span id="env-toggle-label">Filters On</span>
+        <button id="btn-env-toggle" class="pill-btn" title="Toggle Weather, Daylight &amp; Light Pollution Filters Together">
+          <span id="env-toggle-label">Filters Off</span>
         </button>
         <span class="quick-divider" aria-hidden="true"></span>
         <button id="btn-tonight" class="guide-btn" title="Open Observing Guide (Tonight's Best, Pinned &amp; Log)" aria-expanded="false">
@@ -274,8 +274,8 @@
             </select>
           </div>
           <div class="toggle-grid">
-            <label class="toggle"><input id="tog-lp" type="checkbox" checked /> Light Pollution</label>
-            <label class="toggle"><input id="tog-daylight" type="checkbox" checked /> Daylight &amp; Twilight</label>
+            <label class="toggle"><input id="tog-lp" type="checkbox" /> Light Pollution</label>
+            <label class="toggle"><input id="tog-daylight" type="checkbox" /> Daylight &amp; Twilight</label>
             <label class="toggle"><input id="tog-weather" type="checkbox" /> Weather (1940–+16d)</label>
           </div>
           <div id="weather-summary" class="muted-small mt-6"></div>
@@ -313,6 +313,7 @@
             <label class="toggle"><input id="tog-planets" type="checkbox" checked /> Show Planets</label>
             <label class="toggle"><input id="tog-events" type="checkbox" checked /> Show Events on Map</label>
             <label class="toggle"><input id="tog-event-anim" type="checkbox" checked /> Event Animations</label>
+            <label class="toggle"><input id="tog-ui-anim" type="checkbox" checked /> Interface Animations</label>
             <label class="toggle"><input id="tog-pinned" type="checkbox" checked /> Pinned Markers</label>
             <label class="toggle"><input id="tog-altaz" type="checkbox" /> Alt / Az Grid</label>
             <label class="toggle"><input id="tog-eq" type="checkbox" /> Equatorial RA / Dec Grid</label>
@@ -383,8 +384,8 @@
               <input id="def-mag-slider" type="range" min="1" max="14" step="0.5" value="14" class="slider" />
             </div>
             <div class="toggle-grid">
-              <label class="toggle"><input id="def-tog-lp" type="checkbox" checked /> Light Pollution</label>
-              <label class="toggle"><input id="def-tog-daylight" type="checkbox" checked /> Daylight</label>
+              <label class="toggle"><input id="def-tog-lp" type="checkbox" /> Light Pollution</label>
+              <label class="toggle"><input id="def-tog-daylight" type="checkbox" /> Daylight</label>
               <label class="toggle"><input id="def-tog-weather" type="checkbox" /> Weather</label>
             </div>
             <div class="btn-row">
