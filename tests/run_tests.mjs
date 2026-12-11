@@ -1119,6 +1119,42 @@ await test("28. Narrow-Screen Time/Location Pills, Interface Animations Toggle &
   assert.equal(sampleCfg.toggles.weather, false);
 });
 
+await test("29. Pre-Baked Progressive 4K Milky Way Texture, RGBA8 sqrt Precision & WebGL Uniform Caching", () => {
+  const renSrc = fs.readFileSync(path.join(ROOT, "screen", "renderer.js"), "utf8");
+  const mwBake = renSrc.slice(renSrc.indexOf("const MW_BAKE_FRAG"), renSrc.indexOf("const SKY_FRAG"));
+  const skyFrag = renSrc.slice(renSrc.indexOf("const SKY_FRAG"), renSrc.indexOf("const STAR_VERT"));
+  const renderFn = renSrc.slice(renSrc.indexOf("renderFrame(nowMs"), renSrc.indexOf("hitTest(px, py"));
+
+  // 1. Procedural noise lives in MW_BAKE_FRAG, not SKY_FRAG
+  assert.ok(mwBake.includes("hash3") && mwBake.includes("noise3") && mwBake.includes("fbm3") && mwBake.includes("angDiff"));
+  assert.ok(mwBake.includes("sqrt(clamp(base*0.25,0.0,1.0))"));
+  assert.equal(skyFrag.includes("fbm3"), false);
+  assert.equal(skyFrag.includes("hash3"), false);
+  assert.equal(skyFrag.includes("noise3"), false);
+
+  // 2. SKY_FRAG uses seam-wrapped textureGrad + sqrt unpacking
+  assert.ok(skyFrag.includes("u_mwTex") && skyFrag.includes("textureGrad") && skyFrag.includes("dFdx") && skyFrag.includes("round(dx.x)"));
+  assert.ok(skyFrag.includes("mw.r*mw.r*4.0"));
+
+  // 3. Adaptive 4K/2K progressive strip bake, context recovery & uniform caching
+  assert.ok(renSrc.includes("MAX_TEXTURE_SIZE") && renSrc.includes("4096") && renSrc.includes("2048"));
+  assert.ok(renSrc.includes("_stepMwBake") && renSrc.includes("SCISSOR_TEST") && renSrc.includes("generateMipmap") && renSrc.includes("LINEAR_MIPMAP_LINEAR"));
+  assert.ok(renSrc.includes("deleteFramebuffer") && renSrc.includes("deleteProgram"));
+  assert.ok(renSrc.includes("webglcontextlost") && renSrc.includes("webglcontextrestored"));
+  assert.ok(renSrc.includes("this.skyU") && renSrc.includes("this.starU"));
+  assert.equal(renderFn.includes("getUniformLocation"), false);
+
+  // 4. RGBA8 sqrt quantization outperforms linear 8-bit in faint halo
+  for (const base of [0.02, 0.08, 0.25, 1.0, 2.5]) {
+    const q = Math.round(Math.sqrt(Math.min(1, base * 0.25)) * 255) / 255;
+    assert.ok(Math.abs(q * q * 4 - base) < 0.035);
+  }
+  const qFaint = Math.round(Math.sqrt(0.02 * 0.25) * 255) / 255;
+  const errSqrt = Math.abs(qFaint * qFaint * 4 - 0.02);
+  const errLin = Math.abs((Math.round((0.02 / 4) * 255) / 255) * 4 - 0.02);
+  assert.ok(errSqrt < 0.004 && errSqrt < errLin, `Expected sqrt error ${errSqrt} < 0.004 and < lin ${errLin}`);
+});
+
 if (!process.exitCode) {
   console.log(`\nALL ${passed} TESTS PASSED!`);
 }
