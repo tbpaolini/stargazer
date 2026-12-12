@@ -68,6 +68,9 @@ import {
   submitMailboxJob
 } from "./kin_bridge.js";
 import { SkyRenderer } from "./renderer.js";
+import { createKinCompanion } from "./kin_companion.js";
+
+const FEATURE_KIN_COMPANION = true;
 
 const FAVORITES_PAGE_SIZE = 15;
 const HISTORY_MIN_MS = Date.UTC(1940, 0, 1, 0, 0, 0);
@@ -113,7 +116,9 @@ const DEFAULT_SETTINGS = {
     altAzGrid: false,
     eqGrid: false,
     ecliptic: false,
-    nightVision: false
+    nightVision: false,
+    kinIntegration: null,
+    kinAutoActions: true
   }
 };
 
@@ -233,6 +238,7 @@ let unifiedEventsCache = [];
 let unifiedEventsKey = "";
 let lastHudCloudPct = null;
 let lastHudTimeText = "";
+let kinCompanion = null;
 
 function syncHudLocationLabel() {
   const pct = state.toggles.weather && state.weather ? Math.round(state.weather.cloudCoverPct) : null;
@@ -298,10 +304,17 @@ async function ensureLocationTimezone(force = false) {
   tzLookupKey = key;
   tzLookupInFlight = true;
   try {
-    const res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${loc.lat.toFixed(3)}&longitude=${loc.lon.toFixed(3)}&timezone=auto&forecast_days=1`);
-    if (!res.ok) return;
-    const json = await res.json();
-    const tz = isReliableIanaTz(json?.timezone) ? json.timezone.trim() : null;
+    let tz = null;
+    if (isEmbeddedInKindroid()) {
+      const res = await submitMailboxJob("lookup_timezone", { lat: loc.lat, lon: loc.lon });
+      tz = isReliableIanaTz(res?.timezone) ? res.timezone.trim() : null;
+    } else {
+      const res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${loc.lat.toFixed(3)}&longitude=${loc.lon.toFixed(3)}&timezone=auto&forecast_days=1`);
+      if (res.ok) {
+        const json = await res.json();
+        tz = isReliableIanaTz(json?.timezone) ? json.timezone.trim() : null;
+      }
+    }
     if (tz && nearLoc(state.location, loc.lat, loc.lon, 0.01)) applyResolvedTz(loc.lat, loc.lon, tz);
   } catch {} finally { tzLookupInFlight = false; }
 }
@@ -1034,6 +1047,16 @@ function scheduleHistoricalWeatherFetch(targetDate) {
     const key = `${lat.toFixed(2)}|${lon.toFixed(2)}|${startDateStr}|${endDateStr}`;
 
     try {
+      if (isEmbeddedInKindroid()) {
+        await submitMailboxJob("fetch_historical_weather", { lat, lon, targetIso: snapDate.toISOString() });
+        if (seq !== histFetchSeq) return;
+        const histStore = await readKinFile("cache/weather_history.json");
+        if (histStore?.entries && typeof histStore.entries === "object") state.weatherHistoryCache = histStore.entries;
+        state.weatherHistStatus = "";
+        selectWeatherForScreenDate(snapshot.date);
+        syncWeatherSummaryOnly();
+        return;
+      }
       const url =
         `https://archive-api.open-meteo.com/v1/archive?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}` +
         `&start_date=${startDateStr}&end_date=${endDateStr}` +
@@ -1164,6 +1187,19 @@ async function refreshWeatherDirect() {
     return;
   }
   try {
+    if (isEmbeddedInKindroid()) {
+      await submitMailboxJob("refresh_weather", { lat: state.location.lat, lon: state.location.lon });
+      const cached = await readKinFile("cache/weather.json");
+      if (cached && nearLoc(cached, state.location.lat, state.location.lon, 0.2)) {
+        if (isReliableIanaTz(cached.timezone) && !isReliableIanaTz(state.location?.tz)) {
+          applyResolvedTz(state.location.lat, state.location.lon, cached.timezone);
+        }
+        state.weatherPayload = cached;
+        selectWeatherForScreenDate(snapshot.date);
+        syncUiControls();
+      }
+      return;
+    }
     const url =
       `https://api.open-meteo.com/v1/forecast?latitude=${state.location.lat.toFixed(3)}&longitude=${state.location.lon.toFixed(3)}` +
       `&current=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,visibility,relative_humidity_2m,temperature_2m,precipitation` +
@@ -2389,92 +2425,107 @@ function syncUiControls() {
 
   $("manual-lat").value = state.location.lat.toFixed(2);
   $("manual-lon").value = state.location.lon.toFixed(2);
+  kinCompanion?.syncVisibility();
   updateVisChartLegendAndNote();
   refreshMarquees();
 }
 
-function makeInfoSheetDraggableAndResizable() {
-  const sheet = $("info-sheet");
-  const handle = $("info-drag-handle");
-  const resizer = $("info-resize-handle");
-
-  let dragging = false;
-  let resizing = false;
-  let startX = 0;
-  let startY = 0;
-  let origLeft = 0;
-  let origTop = 0;
-  let origW = 0;
-  let origH = 0;
-
-  handle.addEventListener("pointerdown", (ev) => {
-    if (ev.target.closest("button")) return;
-    dragging = true;
-    handle.setPointerCapture(ev.pointerId);
-    const rect = sheet.getBoundingClientRect();
-    sheet.style.left = `${rect.left}px`;
-    sheet.style.top = `${rect.top}px`;
-    sheet.style.width = `${rect.width}px`;
-    sheet.style.height = `${rect.height}px`;
-    sheet.style.right = "auto";
-    sheet.style.bottom = "auto";
-    sheet.style.margin = "0";
-    startX = ev.clientX;
-    startY = ev.clientY;
-    origLeft = rect.left;
-    origTop = rect.top;
-  });
-
+function attachDragAndResize(sheet, handle, resizer) {
+  let dragging = false, resizing = false, startX = 0, startY = 0, origLeft = 0, origTop = 0, origW = 0, origH = 0;
+  const lockBox = () => {
+    const r = sheet.getBoundingClientRect();
+    sheet.dataset.moved = "1";
+    Object.assign(sheet.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px`, right: "auto", bottom: "auto", margin: "0" });
+    return r;
+  };
+  handle.addEventListener("pointerdown", (ev) => { if (ev.target.closest("button, select, input")) return; dragging = true; handle.setPointerCapture(ev.pointerId); const r = lockBox(); startX = ev.clientX; startY = ev.clientY; origLeft = r.left; origTop = r.top; });
   handle.addEventListener("pointermove", (ev) => {
     if (!dragging) return;
-    const dx = ev.clientX - startX;
-    const dy = ev.clientY - startY;
-    const vw = window.innerWidth || 390;
-    const vh = window.innerHeight || 640;
-    const maxL = Math.max(8, vw - sheet.offsetWidth - 8);
-    const maxT = Math.max(8, vh - sheet.offsetHeight - 8);
-    sheet.style.left = `${Math.max(8, Math.min(maxL, origLeft + dx))}px`;
-    sheet.style.top = `${Math.max(8, Math.min(maxT, origTop + dy))}px`;
+    const maxL = Math.max(8, (window.innerWidth || 390) - sheet.offsetWidth - 8), maxT = Math.max(8, (window.innerHeight || 640) - sheet.offsetHeight - 8);
+    sheet.style.left = `${Math.max(8, Math.min(maxL, origLeft + ev.clientX - startX))}px`;
+    sheet.style.top = `${Math.max(8, Math.min(maxT, origTop + ev.clientY - startY))}px`;
   });
-
   const endDrag = () => { dragging = false; };
-  handle.addEventListener("pointerup", endDrag);
-  handle.addEventListener("pointercancel", endDrag);
-
-  resizer.addEventListener("pointerdown", (ev) => {
-    ev.stopPropagation();
-    resizing = true;
-    resizer.setPointerCapture(ev.pointerId);
-    const rect = sheet.getBoundingClientRect();
-    sheet.style.left = `${rect.left}px`;
-    sheet.style.top = `${rect.top}px`;
-    sheet.style.right = "auto";
-    sheet.style.bottom = "auto";
-    sheet.style.margin = "0";
-    startX = ev.clientX;
-    startY = ev.clientY;
-    origLeft = rect.left;
-    origTop = rect.top;
-    origW = rect.width;
-    origH = rect.height;
-  });
-
+  handle.addEventListener("pointerup", endDrag); handle.addEventListener("pointercancel", endDrag);
+  resizer.addEventListener("pointerdown", (ev) => { ev.stopPropagation(); resizing = true; resizer.setPointerCapture(ev.pointerId); const r = lockBox(); startX = ev.clientX; startY = ev.clientY; origLeft = r.left; origTop = r.top; origW = r.width; origH = r.height; });
   resizer.addEventListener("pointermove", (ev) => {
     if (!resizing) return;
-    const vw = window.innerWidth || 390;
-    const vh = window.innerHeight || 640;
-    const maxW = Math.max(260, vw - origLeft - 8);
-    const maxH = Math.max(220, vh - origTop - 8);
-    const nextW = Math.max(260, Math.min(maxW, origW + (ev.clientX - startX)));
-    const nextH = Math.max(220, Math.min(maxH, origH + (ev.clientY - startY)));
-    sheet.style.width = `${Math.round(nextW)}px`;
-    sheet.style.height = `${Math.round(nextH)}px`;
+    const maxW = Math.max(260, (window.innerWidth || 390) - origLeft - 8), maxH = Math.max(220, (window.innerHeight || 640) - origTop - 8);
+    sheet.style.width = `${Math.round(Math.max(260, Math.min(maxW, origW + ev.clientX - startX)))}px`;
+    sheet.style.height = `${Math.round(Math.max(220, Math.min(maxH, origH + ev.clientY - startY)))}px`;
     refreshMarquees();
   });
-
   const endResize = () => { resizing = false; };
-  resizer.addEventListener("pointerup", endResize);
-  resizer.addEventListener("pointercancel", endResize);
+  resizer.addEventListener("pointerup", endResize); resizer.addEventListener("pointercancel", endResize);
+}
+
+function jumpToEventState(ev, targetDate, bestLoc = null) {
+  if (bestLoc) { state.location = { name: bestLoc.label, lat: bestLoc.lat, lon: bestLoc.lon, tz: bestLoc.tz || null }; onLocationChanged(); }
+  if (targetDate) { state.timeLive = false; state.playbackSpeed = 0; state.fixedTimeMs = targetDate.getTime(); state.sliderBaseMs = targetDate.getTime(); lastEphemerisMs = 0; snapshot.date = targetDate; $("tm-slider").value = "0"; syncTimeMachineSpeedUi(); selectWeatherForScreenDate(targetDate); }
+  const dt = snapshot.date;
+  snapshot.sun = sunPosition(dt); snapshot.sunHoriz = equatorialToHorizontal(snapshot.sun.ra, snapshot.sun.dec, state.location.lat, state.location.lon, dt);
+  snapshot.moon = moonPosition(dt); snapshot.moonHoriz = equatorialToHorizontal(snapshot.moon.ra, snapshot.moon.dec, state.location.lat, state.location.lon, dt);
+  snapshot.solarEclipse = solarEclipseState(dt, state.location.lat, state.location.lon); snapshot.lunarEclipse = lunarEclipseState(dt, state.location.lat, state.location.lon);
+  unifiedEventsKey = "";
+  const freshEv = getUnifiedEvents(dt).find((x) => x.id === ev.id) || ev;
+  state.selectedObject = freshEv;
+  const pos = resolveEventPosition(freshEv, dt);
+  if (pos) { const h = equatorialToHorizontal(pos.ra, pos.dec, state.location.lat, state.location.lon, dt); renderer.slewTo(h.az, Math.max(-80, h.alt)); }
+  syncUiControls(); updateInfoSheet();
+}
+
+function buildCondensedSkyContext() {
+  const dt = snapshot.date || new Date();
+  const topObjects = [
+    ...(snapshot.moonHoriz?.alt > 0 ? [{ name: "Moon", kind: "moon", alt: Math.round(snapshot.moonHoriz.alt), az: Math.round(snapshot.moonHoriz.az) }] : []),
+    ...(snapshot.planets || []).map((p) => ({ name: p.name, kind: "planet", mag: p.mag, ...equatorialToHorizontal(p.ra, p.dec, state.location.lat, state.location.lon, dt) })).filter((x) => x.alt > 2).slice(0, 4),
+    ...catalogs.stars.slice(0, 80).map((s) => ({ name: s.name || s.id, kind: "star", mag: s.mag, ...equatorialToHorizontal(s.ra, s.dec, state.location.lat, state.location.lon, dt) })).filter((x) => x.name && x.alt > 12).slice(0, 5)
+  ].map((o) => ({ name: o.name, kind: o.kind, mag: o.mag ?? null, alt: Math.round(o.alt), az: Math.round(o.az) }));
+  return {
+    location: { name: state.location.name, lat: state.location.lat, lon: state.location.lon, bortle: state.bortle },
+    timeIso: dt.toISOString(), timeLive: state.timeLive,
+    camera: { az: Math.round(state.camera.az), alt: Math.round(state.camera.alt), fov: Math.round(state.camera.fov) },
+    nelm: snapshot.limiting?.nelm ?? 6.2,
+    weather: state.weather ? `${state.weather.cloudCoverPct}% clouds (${state.weather.rating || "Forecast"})` : "off",
+    topObjects, topEvents: (snapshot.mapEvents || []).filter((e) => e.visible).slice(0, 5).map((e) => ({ name: e.name, type: e.eventType }))
+  };
+}
+
+function captureViewSnapshot() {
+  return { camera: { ...state.camera }, location: { ...state.location }, bortle: state.bortle, timeLive: state.timeLive, fixedTimeMs: state.fixedTimeMs, playbackSpeed: state.playbackSpeed, toggles: { ...state.toggles }, selectedObject: state.selectedObject, followObject: state.followObject };
+}
+
+function restoreViewSnapshot(snap) {
+  if (!snap) return;
+  Object.assign(state, { camera: { ...snap.camera }, location: { ...snap.location }, bortle: snap.bortle, timeLive: snap.timeLive, fixedTimeMs: snap.fixedTimeMs, playbackSpeed: snap.playbackSpeed, toggles: { ...snap.toggles }, selectedObject: snap.selectedObject, followObject: snap.followObject });
+  lastEphemerisMs = 0; scheduleSaveSettings(); syncUiControls();
+  if (snap.selectedObject) updateInfoSheet(); else setPanelOpen($("info-sheet"), false);
+}
+
+async function executeKinUiAction(act) {
+  if (!act || !act.type) return;
+  const t = String(act.type).toLowerCase();
+  if (t === "slew") { state.followObject = null; if (Number.isFinite(act.fov)) setCameraFov(act.fov); if (Number.isFinite(act.az) && Number.isFinite(act.alt)) renderer.slewTo(act.az, act.alt); }
+  else if (t === "select_object" && act.query) { const hit = searchObjectsWithFuzzy(act.query, catalogs, snapshot.date, { lat: state.location.lat, lon: state.location.lon, nelm: snapshot.limiting?.nelm ?? 6.2, showHidden: true, limit: 1 })[0]; if (hit) slewAndInspect(hit.obj, hit.az, hit.alt); }
+  else if (t === "jump_event" && act.query) {
+    const ev = searchEvents(getUnifiedEvents(snapshot.date), act.query, { limit: 1 })[0];
+    if (ev) { if (act.bestLocation) { const b = findBestViewingLocationAndTime(ev, catalogs.cities); jumpToEventState(ev, b.date, b); } else jumpToEventState(ev, ev.date || snapshot.date); }
+  } else if (t === "set_location") {
+    if (Number.isFinite(act.lat) && Number.isFinite(act.lon)) { state.location = { name: act.name || `Custom (${act.lat.toFixed(2)}, ${act.lon.toFixed(2)})`, lat: act.lat, lon: act.lon, tz: null }; onLocationChanged(); }
+    else if (act.query || act.name) { const c = searchCitiesWithFuzzy(catalogs.cities, act.query || act.name, { limit: 1 }).results[0]; if (c) { state.location = { name: [c.n, c.s, c.c].filter(Boolean).join(", "), lat: c.lat, lon: c.lon, tz: c.tz || null }; state.bortle = c.b; onLocationChanged(); } }
+  } else if (t === "set_time") {
+    if (act.live) { state.timeLive = true; state.fixedTimeMs = null; state.playbackSpeed = 0; }
+    else if (act.iso) { const ms = Date.parse(act.iso); if (Number.isFinite(ms)) { state.timeLive = false; state.playbackSpeed = 0; state.fixedTimeMs = ms; state.sliderBaseMs = ms; } }
+    lastEphemerisMs = 0; syncTimeMachineSpeedUi(); syncUiControls();
+  } else if (t === "playback" && Number.isFinite(act.speed)) { if (state.fixedTimeMs === null) state.fixedTimeMs = snapshot.date.getTime(); state.timeLive = false; state.playbackSpeed = Number(act.speed); syncTimeMachineSpeedUi(); }
+  else if (t === "pin" && act.query) {
+    const hit = searchObjectsWithFuzzy(act.query, catalogs, snapshot.date, { lat: state.location.lat, lon: state.location.lon, showHidden: true, limit: 1 })[0];
+    if (hit && state.pinnedObjects.length < state.maxPinnedObjects) { const k = objectKey(hit.obj); if (!state.pinnedObjects.some((p) => objectKey(p) === k)) { state.pinnedObjects.push({ key: k, kind: hit.obj.kind, id: hit.obj.id, hip: hit.obj.hip, hr: hit.obj.hr, name: objectDisplayName(hit.obj), ra: hit.obj.ra, dec: hit.obj.dec }); saveObservingLog(); renderPinnedTab(); } }
+  } else if (t === "follow" && act.query) { const hit = searchObjectsWithFuzzy(act.query, catalogs, snapshot.date, { lat: state.location.lat, lon: state.location.lon, showHidden: true, limit: 1 })[0]; if (hit) { state.followObject = hit.obj; slewAndInspect(hit.obj, hit.az, hit.alt); } }
+  else if (t === "toggle_filter") {
+    for (const k of ["lightPollution", "daylight", "weather", "constellations", "milkyWay", "horizon"]) if (typeof act[k] === "boolean") state.toggles[k] = act[k];
+    if (state.toggles.weather) refreshWeatherDirect(); scheduleSaveSettings(); syncUiControls();
+  }
 }
 
 function bindEvents() {
@@ -2484,7 +2535,7 @@ function bindEvents() {
     refreshMarquees();
   });
   new ResizeObserver(() => refreshMarquees()).observe($("app"));
-  makeInfoSheetDraggableAndResizable();
+  attachDragAndResize($("info-sheet"), $("info-drag-handle"), $("info-resize-handle"));
 
   // Pointer & touch drag + pinch zoom on HUD canvas
   const canvas = $("hud-canvas");
@@ -2601,6 +2652,7 @@ function bindEvents() {
       if (!$("vis-chart-popover").classList.contains("hidden")) { hideVisPopover(); return; }
       if (isPanelOpen($("location-popover"))) { setPanelOpen($("location-popover"), false); return; }
       if (isPanelOpen($("time-machine"))) { setPanelOpen($("time-machine"), false); return; }
+      if (kinCompanion?.isOpen()) { kinCompanion.close(); return; }
       if (isPanelOpen($("info-sheet"))) { setPanelOpen($("info-sheet"), false); return; }
       closeAllDrawers();
       return;
@@ -2807,12 +2859,25 @@ function bindEvents() {
     showToast(nextVal ? "Sky filters enabled (Weather, Daylight, Light Pollution)" : "Sky filters disabled (Clear Dark Sky)");
   });
 
-  // Observing Guide drawer
+  // Observing Guide & Kin Companion drawers
   $("btn-tonight").addEventListener("click", () => {
     closePopovers();
     closeAllDrawers("tonight-panel");
     renderTonightAndLog();
     setPanelOpen($("tonight-panel"), true);
+  });
+  on("btn-kin-companion", "click", () => { closePopovers(); closeAllDrawers(); kinCompanion?.open("messages"); });
+  on("btn-info-ask-kin", "click", () => { if (state.selectedObject) kinCompanion?.openForSubject(state.selectedObject); });
+  on("btn-info-remind-kin", "click", () => { if (state.selectedObject) kinCompanion?.openReminderForSubject(state.selectedObject); });
+  on("tog-kin-integration", "change", (e) => {
+    state.toggles.kinIntegration = e.target.checked;
+    scheduleSaveSettings();
+    syncUiControls();
+  });
+  on("tog-kin-auto-actions", "change", (e) => {
+    state.toggles.kinAutoActions = e.target.checked;
+    scheduleSaveSettings();
+    syncUiControls();
   });
   on("close-tonight", "click", () => setPanelOpen($("tonight-panel"), false));
   const switchGuideTab = (tabName) => {
@@ -2882,41 +2947,6 @@ function bindEvents() {
     });
     out.toBlob((blob) => resolve(blob), "image/png");
   })));
-
-  const jumpToEventState = (ev, targetDate, bestLoc = null) => {
-    if (bestLoc) {
-      state.location = { name: bestLoc.label, lat: bestLoc.lat, lon: bestLoc.lon, tz: bestLoc.tz || null };
-      onLocationChanged();
-    }
-    if (targetDate) {
-      state.timeLive = false;
-      state.playbackSpeed = 0;
-      state.fixedTimeMs = targetDate.getTime();
-      state.sliderBaseMs = targetDate.getTime();
-      lastEphemerisMs = 0;
-      snapshot.date = targetDate;
-      $("tm-slider").value = "0";
-      syncTimeMachineSpeedUi();
-      selectWeatherForScreenDate(targetDate);
-    }
-    const dt = snapshot.date;
-    snapshot.sun = sunPosition(dt);
-    snapshot.sunHoriz = equatorialToHorizontal(snapshot.sun.ra, snapshot.sun.dec, state.location.lat, state.location.lon, dt);
-    snapshot.moon = moonPosition(dt);
-    snapshot.moonHoriz = equatorialToHorizontal(snapshot.moon.ra, snapshot.moon.dec, state.location.lat, state.location.lon, dt);
-    snapshot.solarEclipse = solarEclipseState(dt, state.location.lat, state.location.lon);
-    snapshot.lunarEclipse = lunarEclipseState(dt, state.location.lat, state.location.lon);
-    unifiedEventsKey = "";
-    const freshEv = getUnifiedEvents(dt).find((x) => x.id === ev.id) || ev;
-    state.selectedObject = freshEv;
-    const pos = resolveEventPosition(freshEv, dt);
-    if (pos) {
-      const h = equatorialToHorizontal(pos.ra, pos.dec, state.location.lat, state.location.lon, dt);
-      renderer.slewTo(h.az, Math.max(-80, h.alt));
-    }
-    syncUiControls();
-    updateInfoSheet();
-  };
 
   $("btn-info-jump-event").addEventListener("click", () => {
     const ev = state.selectedObject;
@@ -3193,6 +3223,20 @@ async function boot() {
   await loadSavedOrSampleState();
   backfillLocationTimezones();
   renderer.uploadStars(catalogs.stars);
+  if (FEATURE_KIN_COMPANION) {
+    kinCompanion = createKinCompanion({
+      getState: () => state,
+      getSkyContext: buildCondensedSkyContext,
+      executeUiAction: executeKinUiAction,
+      captureViewSnapshot,
+      restoreViewSnapshot,
+      makeDraggableResizable: attachDragAndResize,
+      setPanelOpen,
+      isPanelOpen,
+      showToast
+    });
+    await kinCompanion.init();
+  }
   syncUiControls();
   if (state.toggles.weather) refreshWeatherDirect();
   if (!isReliableIanaTz(state.location?.tz)) ensureLocationTimezone();

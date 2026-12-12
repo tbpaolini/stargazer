@@ -25,7 +25,12 @@
     "net:archive-api.open-meteo.com",
     "net:raw.githubusercontent.com",
     "net:aa.usno.navy.mil",
-    "net:cobs.si"
+    "net:cobs.si",
+    "net:en.wikipedia.org",
+    "net:simbad.cfa.harvard.edu",
+    "kin:read",
+    "kin:picture",
+    "kin:message"
   ],
   "actions": [
     {

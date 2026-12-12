@@ -17,7 +17,9 @@ import {
   removeAllPackFiles
 } from "./pack_manager.js";
 import { ensureFreshEvents } from "./events_updater.js";
-import { getWeather } from "./weather.js";
+import { getWeather, getWeatherForDate, lookupTimezoneForCoords } from "./weather.js";
+import { listAttachedKinsWithGroups, runKinChatTurn } from "./kin_companion.js";
+import { processDueReminders, loadReminders, getEarliestNextWakeIso } from "./reminders.js";
 
 export { sha256Hex, verifyLocalFile, verifyAndUnpackGz, verifyAndUnpackTarGz };
 
@@ -36,7 +38,10 @@ export function classifyJobPriority(reqType) {
   if (reqType === "ping" || reqType === "remove_amateur_pack") {
     return { lane: "control", basePriority: 100, agingRate: 0, keys: [] };
   }
-  if (reqType === "refresh_weather") {
+  if (reqType === "kin_chat_ask" || reqType === "kin_list_kins" || reqType === "kin_reminders_sync") {
+    return { lane: "default", basePriority: 95, agingRate: 5, keys: ["kin_io"] };
+  }
+  if (reqType === "refresh_weather" || reqType === "fetch_historical_weather" || reqType === "lookup_timezone") {
     return { lane: "default", basePriority: 85, agingRate: 3, keys: ["weather_io"] };
   }
   if (reqType === "refresh_events") {
@@ -92,10 +97,22 @@ async function processJobRequest(reqPath, preloadedReq = null, deps = {}) {
       });
     } else if (req.type === "refresh_weather") {
       const { lat, lon } = req.payload || {};
-      if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
-        throw new Error("Missing lat/lon for weather refresh");
-      }
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) throw new Error("Missing lat/lon for weather refresh");
       data = await getWeather(lat, lon, { forceRefresh: true, fetchFn });
+    } else if (req.type === "fetch_historical_weather") {
+      const { lat, lon, targetIso } = req.payload || {};
+      if (!Number.isFinite(lat) || !Number.isFinite(lon) || !targetIso) throw new Error("Missing params for historical weather");
+      data = await getWeatherForDate(lat, lon, new Date(targetIso), { fetchFn });
+    } else if (req.type === "lookup_timezone") {
+      const { lat, lon } = req.payload || {};
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) throw new Error("Missing lat/lon for timezone lookup");
+      data = { timezone: await lookupTimezoneForCoords(lat, lon, { fetchFn }) };
+    } else if (req.type === "kin_list_kins") {
+      data = await listAttachedKinsWithGroups();
+    } else if (req.type === "kin_chat_ask") {
+      data = await runKinChatTurn(req.payload || {});
+    } else if (req.type === "kin_reminders_sync") {
+      data = await processDueReminders({ nowMs: Date.now(), fetchFn, forceRecompute: true });
     } else if (req.type === "ping") {
       data = { pong: true, ts: Date.now() };
     } else {
@@ -199,11 +216,15 @@ export async function runOrchestrator(
 
   let processedCount = 0;
   let cronReport = null;
+  let reminderReport = null;
   try {
     await publishPresence("running");
 
     if (triggerEvent.trigger === "schedule") {
       cronReport = await runCronHousekeeping({ fetchFn });
+      reminderReport = await processDueReminders({ nowMs: Date.now(), fetchFn, forceRecompute: true });
+    } else if (triggerEvent.trigger === "wake") {
+      reminderReport = await processDueReminders({ nowMs: Date.now(), fetchFn, forceRecompute: false });
     }
 
     let lastActiveMs = Date.now();
@@ -235,17 +256,20 @@ export async function runOrchestrator(
     }
 
     const remaining = parseReqPaths(await filesLs("jobs"));
-    const nextIso = remaining.length > 0 ? new Date(Date.now() + 60000).toISOString() : null;
+    const remNext = getEarliestNextWakeIso((await loadReminders()).reminders, Date.now());
+    const jobNext = remaining.length > 0 ? new Date(Date.now() + 60000).toISOString() : null;
+    const nextIso = jobNext && remNext ? (Date.parse(jobNext) <= Date.parse(remNext) ? jobNext : remNext) : (jobNext || remNext);
 
     await publishPresence("exited");
     const cronTxt = cronReport ? ` Housekeeping: events=${cronReport.events}, pack=${cronReport.pack}.` : "";
-    const summary = `Queue processed (${processedCount} job${processedCount === 1 ? "" : "s"}).${cronTxt}`;
-    debugLog("orchestrator exit", { processedCount, remaining: remaining.length, nextIso, cronReport });
+    const remTxt = reminderReport && (reminderReport.fired || reminderReport.deferred) ? ` Reminders: sent=${reminderReport.fired}, deferred=${reminderReport.deferred}.` : "";
+    const summary = `Queue processed (${processedCount} job${processedCount === 1 ? "" : "s"}).${cronTxt}${remTxt}`;
+    debugLog("orchestrator exit", { processedCount, remaining: remaining.length, nextIso, cronReport, reminderReport });
 
     if (!skipKinEnd) {
       await kinEnd(summary, { nextIso });
     }
-    return { ok: true, processedCount, remaining: remaining.length, nextIso, cronReport };
+    return { ok: true, processedCount, remaining: remaining.length, nextIso, cronReport, reminderReport };
   } finally {
     process.off("SIGTERM", onSig);
     process.off("SIGINT", onSig);

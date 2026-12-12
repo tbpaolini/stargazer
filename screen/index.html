@@ -121,7 +121,10 @@
         </button>
         <span class="quick-divider" aria-hidden="true"></span>
         <button id="btn-tonight" class="guide-btn" title="Open Observing Guide (Tonight's Best, Pinned &amp; Log)" aria-expanded="false">
-          <span>📖</span><span>Observing Guide</span>
+          <span>📖</span><span><span class="guide-long">Observing </span>Guide</span>
+        </button>
+        <button id="btn-kin-companion" class="kin-btn hidden" title="Open Kin Companion (Chat &amp; Reminders)" aria-expanded="false">
+          <span class="kin-btn-icon">✦</span><span>Kins</span>
         </button>
       </div>
     </footer>
@@ -226,6 +229,8 @@
           <button id="btn-info-follow" class="mini-btn">Follow</button>
           <button id="btn-info-fav" class="mini-btn">☆ Favorite</button>
           <button id="btn-info-obs" class="mini-btn">✓ Observed</button>
+          <button id="btn-info-ask-kin" class="mini-btn kin-mini hidden">💬 Ask Kin</button>
+          <button id="btn-info-remind-kin" class="mini-btn kin-mini hidden">🔔 Remind</button>
           <button id="btn-info-wiki" class="mini-btn hidden">Wikipedia ↗</button>
           <button id="btn-info-simbad" class="mini-btn hidden">SIMBAD ↗</button>
         </div>
@@ -323,6 +328,15 @@
             <label for="settings-max-pinned" class="muted-small" style="align-self:center;">Max Pinned Objects:</label>
             <input id="settings-max-pinned" type="number" min="1" max="50" value="10" class="input-dark" style="max-width:76px;" />
           </div>
+        </section>
+
+        <section id="cfg-kin-card" class="card">
+          <h3>Kin Companion (Optional)</h3>
+          <div class="toggle-grid mb-8">
+            <label class="toggle"><input id="tog-kin-integration" type="checkbox" /> Enable Kin Companion (Chat &amp; Reminders)</label>
+            <label class="toggle"><input id="tog-kin-auto-actions" type="checkbox" checked /> Auto-apply Kin map actions</label>
+          </div>
+          <div id="kin-integration-status" class="muted-small">Checking attached Kins...</div>
         </section>
 
         <section class="card">

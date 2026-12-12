@@ -5,6 +5,7 @@
 
 let nextMsgId = 1;
 const pending = new Map();
+const kinsListeners = new Set();
 let openBlockedByHost = false;
 let lastActionTriggerMs = 0;
 let actionRateLimitedUntilMs = 0;
@@ -15,7 +16,13 @@ const isIframe = typeof window !== "undefined" && window.parent && window.parent
 if (typeof window !== "undefined") {
   window.addEventListener("message", (event) => {
     const msg = event.data;
-    if (!msg || typeof msg !== "object" || !msg.kin || msg.id == null) return;
+    if (!msg || typeof msg !== "object" || !msg.kin) return;
+    if (msg.kin === "kins" && msg.ok) {
+      for (const cb of kinsListeners) {
+        try { cb(msg); } catch {}
+      }
+    }
+    if (msg.id == null) return;
     const entry = pending.get(msg.id);
     if (!entry) return;
     pending.delete(msg.id);
@@ -41,6 +48,30 @@ function sendKinRequest(payload, timeoutMs = 4000) {
 
 export function isEmbeddedInKindroid() {
   return isIframe;
+}
+
+export function onAttachedKinsChanged(cb) {
+  if (typeof cb === "function") kinsListeners.add(cb);
+  return () => kinsListeners.delete(cb);
+}
+
+export async function getAttachedKins() {
+  if (!isIframe) return { ok: false, kins: [], current: null, standalone: true };
+  const res = await sendKinRequest({ kin: "kins" }, 4000);
+  if (!res.ok) return { ok: false, kins: [], current: res.current || null };
+  return {
+    ok: true,
+    kins: Array.isArray(res.kins) ? res.kins : [],
+    current: res.current || null
+  };
+}
+
+export async function fetchKinAvatarBlob(kinId = null) {
+  if (!isIframe) return null;
+  const payload = kinId ? { kin: "avatar", kin_id: kinId } : { kin: "avatar" };
+  const res = await sendKinRequest(payload, 10000);
+  if (res.ok && res.body instanceof Blob) return res.body;
+  return null;
 }
 
 export function canOpenExternalLinks() {

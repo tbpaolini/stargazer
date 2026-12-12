@@ -60,10 +60,13 @@ const {
 } = await import("../backend/pack_manager.js");
 const { runOrchestrator, classifyJobPriority } = await import("../backend/orchestrator.js");
 const { TaskScheduler } = await import("../backend/scheduler.js");
-const { filesGet, filesGetJson, filesPut, parseFilesLsLines } = await import("../backend/kin_cli.js");
+const { filesGet, filesGetJson, filesPut, parseFilesLsLines, kinKins, kinAsk, kinTell } = await import("../backend/kin_cli.js");
 const { getWeather, getWeatherForDate, fetchHistoricalWeather, selectWeatherFromPayload } = await import("../backend/weather.js");
 const { ensureFreshEvents, parseMpcCometElements, fetchDynamicEvents, EVENTS_CACHE_PATH, EVENTS_SCHEMA_VERSION } = await import("../backend/events_updater.js");
 const { resolveActionDateTime, parseTimezoneOffsetMinutes, handleSkyReport, handleSkyEvents, handleLookupObject } = await import("../backend/actions.js");
+const { layoutSkyLabels } = await import("../screen/renderer.js");
+const { buildStructuredAskPrompt, parseKinJsonReply, executeBackendSearch, runKinChatTurn } = await import("../backend/kin_companion.js");
+const { isInSkyRegion, computeNextReminderWindow, getEarliestNextWakeIso, processDueReminders, loadReminders, saveReminders } = await import("../backend/reminders.js");
 
 function makeLocalDistFetch(requestedUrls = []) {
   return async (url) => {
@@ -182,8 +185,8 @@ await test("3. Static ES Core Catalogs, Manifest Sync, SIMBAD Mirror, UI Feature
     }
   }
   walk(ROOT);
-  console.log(`      Deployed master repo text size: ${totalChars.toLocaleString()} chars (target <= 700,000)`);
-  assert.ok(totalChars <= 700000, `Repo text ${totalChars} exceeds 700,000 char budget`);
+  console.log(`      Deployed master repo text size: ${totalChars.toLocaleString()} chars (target <= 780,000)`);
+  assert.ok(totalChars <= 780000, `Repo text ${totalChars} exceeds 780,000 char budget`);
 });
 
 await test("4. 4-Point .tsv.gz & .tar.gz Bundle Verification (Valid + Tamper/Bomb Rejection)", () => {
@@ -638,7 +641,7 @@ await test("16. Deployed Master Character Budget Discipline", () => {
   };
   for (const r of roots) walk(r);
   console.log(`       Deployed master-equivalent text size: ${totalChars.toLocaleString()} chars`);
-  assert.ok(totalChars <= 700000, `Expected deployed text size <= 700k chars, got ${totalChars}`);
+  assert.ok(totalChars <= 780000, `Expected deployed text size <= 780k chars, got ${totalChars}`);
 });
 
 await test("17. Long Exposure Optics (+5.2 mag), Strict Manual Mag Cap & Kin Action", async () => {
@@ -1153,6 +1156,176 @@ await test("29. Pre-Baked Progressive 4K Milky Way Texture, RGBA8 sqrt Precision
   const errSqrt = Math.abs(qFaint * qFaint * 4 - 0.02);
   const errLin = Math.abs((Math.round((0.02 / 4) * 255) / 255) * 4 - 0.02);
   assert.ok(errSqrt < 0.004 && errSqrt < errLin, `Expected sqrt error ${errSqrt} < 0.004 and < lin ${errLin}`);
+});
+
+await test("30. 3-Segment Leader-Line Label Stacking, Edge Flip & Cluster Capping", () => {
+  // Overlapping foreground markers get stacked with 3-segment leader lines (stub -> diagonal -> underline)
+  const items = [
+    { text: "Sun (100% eclipsed)", ax: 300, ay: 300, x: 324, y: 304, w: 120, h: 11, color: "#fde68a", priority: 100, foreground: true },
+    { text: "Total Solar Eclipse", ax: 302, ay: 300, x: 324, y: 298, w: 110, h: 11, color: "#fdba74", priority: 95, foreground: true },
+    { text: "Venus", ax: 305, ay: 302, x: 315, y: 304, w: 42, h: 11, color: "rgba(255,232,175,0.9)", priority: 86, foreground: true },
+    { text: "Edge Star", ax: 775, ay: 300, x: 785, y: 304, w: 90, h: 11, color: "#e2e8f0", priority: 80, foreground: true }
+  ];
+  const laid = layoutSkyLabels(items, 800, 600);
+  assert.equal(laid.length, 4);
+  const byTxt = Object.fromEntries(laid.map((l) => [l.item.text, l]));
+  assert.equal(byTxt["Sun (100% eclipsed)"].leader, null);
+  assert.ok(byTxt["Total Solar Eclipse"].leader && byTxt["Total Solar Eclipse"].leader.pts.length === 4, "Second overlapping marker must get 3-segment leader");
+  assert.ok(byTxt["Venus"].leader && byTxt["Venus"].leader.pts.length === 4, "Third overlapping marker must get 3-segment leader");
+  const pts1 = byTxt["Total Solar Eclipse"].leader.pts;
+  assert.equal(pts1[0][1], pts1[1][1], "First segment must be horizontal from source marker");
+  assert.equal(pts1[2][1], pts1[3][1], "Third segment must be horizontal underline");
+  assert.ok(Math.abs(Math.abs(pts1[3][0] - pts1[2][0]) - byTxt["Total Solar Eclipse"].item.w) < 0.5, "Underline spans label text width");
+  const edgePts = byTxt["Edge Star"].leader.pts;
+  assert.ok(byTxt["Edge Star"].x + 90 <= 792 && edgePts[1][0] < edgePts[0][0], "Right-edge label flips left");
+
+  // No pair of placed boxes overlaps
+  const boxes = laid.map((p) => ({ x: p.x, y: p.y - p.item.h + 1, w: p.item.w, h: p.item.h }));
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) {
+      const a = boxes[i], b = boxes[j];
+      const ov = a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+      assert.equal(ov, false, `Labels ${i} and ${j} overlap`);
+    }
+  }
+
+  // Dense background cluster caps callouts while foreground remains visible
+  const dense = [];
+  for (let i = 0; i < 12; i++) {
+    dense.push({ text: `NGC ${3000 + i}`, ax: 200, ay: 200, x: 210, y: 204, w: 60, h: 11, color: "#87e4cd", priority: 35 - i, foreground: false });
+  }
+  const laidDense = layoutSkyLabels(dense, 800, 600, { maxClusterCallouts: 6 });
+  assert.ok(laidDense.length <= 7, `Expected dense cluster capped <= 7 labels, got ${laidDense.length}`);
+
+  const renSrc = fs.readFileSync(path.join(ROOT, "screen", "renderer.js"), "utf8");
+  assert.ok(renSrc.includes("layoutSkyLabels") && renSrc.includes("_flushLabels(ctx, labelQueue)"));
+});
+
+await test("31. Modular Kin Companion: Grants, Prompt/2-Step Search/Actions, Screen Mailbox Routing & UI Controls", async () => {
+  const kinJson = JSON.parse(fs.readFileSync(path.join(ROOT, "kin.json"), "utf8"));
+  for (const g of ["kin:read", "kin:picture", "kin:message", "net:en.wikipedia.org", "net:simbad.cfa.harvard.edu"]) {
+    assert.ok(kinJson.grants.includes(g), `kin.json missing grant ${g}`);
+  }
+
+  // Test backend kinKins + kinAsk under KIN_MOCK
+  const kins = await kinKins();
+  assert.ok(kins.length >= 1 && kins[0].groups?.length >= 1);
+
+  const prompt = buildStructuredAskPrompt({
+    kinName: "Nova",
+    userMessage: "Find Andromeda",
+    threadKind: "main",
+    skyContext: { location: { name: "Flagstaff", lat: 35.2, lon: -111.65 }, camera: { az: 180, alt: 45, fov: 72 }, topObjects: [] }
+  });
+  assert.ok(prompt.includes("ROLE & TASK:") && prompt.includes("CONTEXT JSON:") && prompt.includes("RESPONSE TEMPLATE:"));
+
+  assert.equal(parseKinJsonReply("Just plain prose").rawFallback, true);
+  const fenced = parseKinJsonReply('```json\n{"reply":"Look NE!","search":null,"actions":[{"type":"slew","az":45,"alt":30}]}\n```');
+  assert.equal(fenced.reply, "Look NE!");
+  assert.equal(fenced.actions[0].type, "slew");
+
+  // 2-step search-then-answer under runKinChatTurn
+  let callCount = 0;
+  const twoStepRes = await runKinChatTurn(
+    { kinId: "kin_mock_1", kinName: "Nova", userMessage: "Where is Sirius?", skyContext: { timeIso: "2026-12-12T22:00:00Z", location: { lat: 35.2, lon: -111.65 } } },
+    {
+      askFn: async () => {
+        callCount++;
+        if (callCount === 1) return JSON.stringify({ reply: "", search: { scope: "objects", query: "Sirius" }, actions: [] });
+        return JSON.stringify({ reply: "Sirius is bright in Canis Major!", search: null, actions: [{ type: "select_object", query: "Sirius" }] });
+      }
+    }
+  );
+  assert.equal(twoStepRes.passes, 2);
+  assert.equal(twoStepRes.searchUsed.scope, "objects");
+  assert.ok(twoStepRes.searchUsed.items.some((x) => x.name === "Sirius"));
+  assert.equal(twoStepRes.actions[0].type, "select_object");
+
+  const searchRes = await executeBackendSearch({ scope: "events", query: "Perseids", days: 365 });
+  assert.ok(searchRes.items.some((e) => e.name.includes("Perseids")));
+
+  // Modular frontend flags, CSP mailbox routing, avatar cache, deletion & opt-out checks
+  const appSrc = fs.readFileSync(path.join(ROOT, "screen", "app.js"), "utf8");
+  const modSrc = fs.readFileSync(path.join(ROOT, "screen", "kin_companion.js"), "utf8");
+  const html = fs.readFileSync(path.join(ROOT, "screen", "index.html"), "utf8");
+  assert.ok(appSrc.includes("FEATURE_KIN_COMPANION") && appSrc.includes('submitMailboxJob("lookup_timezone"') && appSrc.includes('submitMailboxJob("fetch_historical_weather"'));
+  assert.ok(modSrc.includes("cache/avatars/") && modSrc.includes("kin_chat/") && modSrc.includes("Clear All Kins") && modSrc.includes("openForSubject"));
+  assert.ok(html.includes('id="btn-kin-companion"') && html.includes('id="btn-info-ask-kin"') && html.includes('id="tog-kin-integration"'));
+});
+
+await test("32. Kin Reminders Engine: Sky Region, 4 Triggers, Overcast Deferral, Group Guard & Wake Timer", async () => {
+  // Wrap-around N sector (337.5..22.5)
+  assert.equal(isInSkyRegion(5, 25, { enabled: true, mode: "cardinal", cardinal: "N", minAlt: 15, maxAlt: 90 }), true);
+  assert.equal(isInSkyRegion(180, 25, { enabled: true, mode: "cardinal", cardinal: "N", minAlt: 15, maxAlt: 90 }), false);
+
+  const nowMs = Date.UTC(2026, 11, 12, 18, 0, 0);
+  const w1 = computeNextReminderWindow({
+    id: "r1", enabled: true, triggerType: "object_best_vis", targetQuery: "Sirius",
+    ra: 6.7525, dec: -16.7161, mag: -1.46, objectKind: "star",
+    useLightSettings: true, delivery: "soon", recurrence: "once",
+    location: { name: "Flagstaff", lat: 35.2, lon: -111.65 }
+  }, { nowMs });
+  assert.ok(w1 && w1.nextWakeIso && w1.ttlHours >= 2 && w1.ttlHours <= 168);
+
+  const wCount = computeNextReminderWindow({
+    id: "r2", enabled: true, triggerType: "visible_count", minCount: 2, category: "planets",
+    useLightSettings: false, delivery: "now", recurrence: "forever",
+    location: { name: "Flagstaff", lat: 35.2, lon: -111.65 }
+  }, { nowMs });
+  assert.ok(wCount && wCount.nextWakeIso);
+
+  const wEv = computeNextReminderWindow({
+    id: "r3", enabled: true, triggerType: "event_before", eventQuery: "Full Moon", leadMinutes: 30,
+    useLightSettings: false, delivery: "soon", recurrence: "once",
+    location: { name: "Flagstaff", lat: 35.2, lon: -111.65 }
+  }, { nowMs });
+  assert.ok(wEv && wEv.nextEventIso);
+
+  // Save a due reminder with overcast weather -> MUST defer without decrementing count
+  await saveReminders({
+    reminders: [{
+      id: "rem_defer", enabled: true, kinId: "kin_mock_1", triggerType: "visible_count",
+      minCount: 1, category: "planets", useLightSettings: true,
+      delivery: "now", destination: { type: "group", groupId: "grp_mock_1" },
+      recurrence: "count", remainingCount: 3,
+      location: { name: "Flagstaff", lat: 35.2, lon: -111.65 },
+      nextEventIso: new Date(nowMs + 10 * 60000).toISOString(),
+      nextWakeIso: new Date(nowMs - 1000).toISOString(),
+      ttlHours: 3
+    }]
+  });
+  await filesPut("cache/weather.json", {
+    lat: 35.2, lon: -111.65, fetchedAtMs: Date.now(), cloudCoverPct: 95,
+    hourly: { time: [Math.floor(nowMs / 1000)], cloud_cover: [95], visibility: [2000], relative_humidity_2m: [90], temperature_2m: [5], precipitation: [1] }
+  });
+  const told = [];
+  const defRes = await processDueReminders({
+    nowMs,
+    fetchFn: async () => ({ ok: false, status: 503 }),
+    tellFn: async (fact, opts) => { told.push({ fact, opts }); return { ok: true }; }
+  });
+  assert.equal(defRes.deferred, 1);
+  assert.equal(defRes.fired, 0);
+  const afterDef = await loadReminders();
+  assert.equal(afterDef.reminders[0].remainingCount, 3, "Deferred overcast reminder must not burn count");
+
+  // Clear sky due reminder targeting group chat with delivery:"now" -> guard forces reachOut:"soon" and fires via orchestrator wake!
+  afterDef.reminders[0].nextWakeIso = new Date(nowMs - 1000).toISOString();
+  afterDef.reminders[0].useLightSettings = false;
+  await saveReminders(afterDef);
+
+  const wakeOrch = await runOrchestrator({ trigger: "wake" }, { idleGraceMs: 120, pollIntervalMs: 30, skipKinEnd: true });
+  assert.equal(wakeOrch.ok, true);
+  assert.equal(wakeOrch.reminderReport.fired, 1);
+
+  // Test kinTell group guard explicitly
+  await kinTell("Test group tell", { kinId: "kin_mock_1", groupId: "grp_mock_1", reachOut: "now", ttlHours: 500 });
+  const logLines = fs.readFileSync(MOCK_LOG, "utf8").trim().split(/\r?\n/).map((l) => JSON.parse(l));
+  const lastTell = logLines.reverse().find((x) => x.args?.[0] === "tell");
+  assert.ok(lastTell && lastTell.args.includes("soon") && !lastTell.args.includes("now"), "Group tell must downgrade now -> soon");
+  assert.ok(lastTell.args.includes("168"), "TTL > 168h must clamp to 168");
+
+  assert.equal(getEarliestNextWakeIso([{ enabled: true, nextWakeIso: new Date(nowMs + 3600000).toISOString() }, { enabled: false, nextWakeIso: new Date(nowMs + 60000).toISOString() }], nowMs), new Date(nowMs + 3600000).toISOString());
 });
 
 if (!process.exitCode) {

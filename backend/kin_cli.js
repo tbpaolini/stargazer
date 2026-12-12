@@ -148,6 +148,23 @@ function handleLocalMock(args, stdinData) {
       return { code: 0, stdout: "ok", stderr: "" };
     }
   }
+  if (sub === "kins") {
+    return {
+      code: 0,
+      stdout: process.env.KIN_MOCK_KINS || JSON.stringify([{ id: "kin_mock_1", name: "Nova", groups: [{ id: "grp_mock_1", name: "Stargazers Club" }] }]),
+      stderr: ""
+    };
+  }
+  if (sub === "ask") {
+    return {
+      code: 0,
+      stdout: process.env.KIN_MOCK_ASK || JSON.stringify({ reply: "Clear skies!", search: null, actions: [] }),
+      stderr: ""
+    };
+  }
+  if (sub === "tell") {
+    return { code: 0, stdout: "ok", stderr: "" };
+  }
   if (sub === "end") {
     return { code: 0, stdout: args.join(" "), stderr: "" };
   }
@@ -244,6 +261,61 @@ export async function filesLs(prefix = "") {
 export async function filesRm(relPath) {
   const res = await runKinWithMockFallback(["files", "rm", relPath]);
   return res.code === 0;
+}
+
+export async function kinKins() {
+  const res = await runKinWithMockFallback(["kins", "--json"]);
+  if (res.code !== 0 || !res.stdout.trim()) return [];
+  try {
+    const parsed = JSON.parse(res.stdout);
+    const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.kins) ? parsed.kins : [];
+    return list
+      .filter((k) => k && k.id)
+      .map((k) => ({
+        id: String(k.id),
+        name: String(k.name || "Kin"),
+        groups: Array.isArray(k.groups)
+          ? k.groups.filter((g) => g && g.id).map((g) => ({ id: String(g.id), name: String(g.name || "Group Chat") }))
+          : []
+      }));
+  } catch {
+    return [];
+  }
+}
+
+export async function kinAsk(question, { kinId = null, groupId = null } = {}) {
+  const q = String(question || "").slice(0, 7900);
+  const args = ["ask", q];
+  if (kinId) args.push("--kin", String(kinId));
+  if (groupId) args.push("--group", String(groupId));
+  const res = await runKinWithMockFallback(args);
+  if (res.code !== 0) {
+    throw new Error(res.stderr?.trim() || `kin ask failed (${res.code})`);
+  }
+  return res.stdout.trim();
+}
+
+export async function kinTell(fact, { kinId = null, groupId = null, key = null, ttlHours = null, reachOut = null } = {}) {
+  const text = String(fact || "").trim().slice(0, 980);
+  if (!text) return { ok: false, code: 1, stdout: "", stderr: "Empty fact" };
+  const args = ["tell", text];
+  if (kinId) args.push("--kin", String(kinId));
+  if (groupId) args.push("--group", String(groupId));
+  if (key) {
+    const safeKey = String(key).replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 40);
+    if (safeKey) args.push("--key", safeKey);
+  }
+  if (Number.isFinite(ttlHours)) {
+    const clampedTtl = Math.max(0, Math.min(168, Number(ttlHours)));
+    args.push("--ttl", String(Number(clampedTtl.toFixed(2))));
+  }
+  if (reachOut === "soon" || reachOut === "today" || reachOut === "now") {
+    // Platform rule: --reach-out now is only valid for 1-on-1 chats with one Kin
+    const safeReach = groupId && reachOut === "now" ? "soon" : reachOut;
+    args.push("--reach-out", safeReach);
+  }
+  const res = await runKinWithMockFallback(args);
+  return { ok: res.code === 0, code: res.code, stdout: res.stdout, stderr: res.stderr };
 }
 
 export async function kinEnd(summary, { failed = false, nextIso = null } = {}) {

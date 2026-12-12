@@ -34,6 +34,39 @@ const smoothstep = (e0, e1, x) => {
   return t * t * (3 - 2 * t);
 };
 
+export function layoutSkyLabels(items, width, height, { maxClusterCallouts = 6 } = {}) {
+  const sorted = [...(items || [])].sort((a, b) => (b.priority || 0) - (a.priority || 0) || a.ay - b.ay || a.ax - b.ax);
+  const placed = [], out = [], clusterCounts = new Map();
+  const minX = 8, maxX = Math.max(120, width - 8), minY = 44, maxY = Math.max(160, height - 54);
+  const overlaps = (rx, ry, rw, rh) => placed.some((p) => rx - 3 < p.x + p.w && rx + rw + 3 > p.x && ry - 3 < p.y + p.h && ry + rh + 3 > p.y);
+  const offsets = [0]; for (let k = 1; k <= 9; k++) offsets.push(-k, k);
+  for (const item of sorted) {
+    const w = Math.max(12, item.w || item.text.length * 6.5), h = item.h || 11, natBoxY = item.y - h;
+    if (item.x >= minX && item.x + w <= maxX && natBoxY >= minY && natBoxY + h <= maxY && !overlaps(item.x, natBoxY, w, h)) {
+      placed.push({ x: item.x, y: natBoxY, w, h }); out.push({ item, x: item.x, y: item.y, leader: null }); continue;
+    }
+    const cKey = `${Math.round(item.ax / 90)},${Math.round(item.ay / 90)}`;
+    if (!item.foreground && (clusterCounts.get(cKey) || 0) >= maxClusterCallouts) continue;
+    const stub = Math.max(10, Math.min(18, Math.abs(item.x - item.ax) || 10)), prefRight = item.ax + stub + 12 + w <= maxX;
+    let chosen = null;
+    for (const dir of prefRight ? [1, -1] : [-1, 1]) {
+      const boxX = dir > 0 ? Math.min(maxX - w, item.ax + stub + 10) : Math.max(minX, item.ax - stub - 10 - w);
+      for (const step of offsets) {
+        const boxY = Math.max(minY, Math.min(maxY - h, item.ay - h * 0.5 + step * (h + 5)));
+        if (!overlaps(boxX, boxY, w, h)) { chosen = { dir, boxX, boxY }; break; }
+      }
+      if (chosen) break;
+    }
+    if (!chosen && !item.foreground) continue;
+    if (!chosen) { const dir = prefRight ? 1 : -1; chosen = { dir, boxX: Math.max(minX, Math.min(maxX - w, dir > 0 ? item.ax + stub + 10 : item.ax - stub - 10 - w)), boxY: Math.max(minY, Math.min(maxY - h, natBoxY)) }; }
+    const { dir, boxX, boxY } = chosen, lineY = boxY + h + 1;
+    placed.push({ x: boxX, y: boxY, w, h });
+    clusterCounts.set(cKey, (clusterCounts.get(cKey) || 0) + 1);
+    out.push({ item, x: boxX, y: boxY + h - 1, leader: { pts: [[item.ax, item.ay], [item.ax + dir * stub, item.ay], [dir > 0 ? boxX : boxX + w, lineY], [dir > 0 ? boxX + w : boxX, lineY]] } });
+  }
+  return out;
+}
+
 function eqToVec3(raHours, decDeg) {
   const ra = raHours * 15 * DEG;
   const dec = decDeg * DEG;
@@ -622,10 +655,9 @@ export class SkyRenderer {
     }
 
     // Deep-Sky Objects (smoothly fade with NELM margin, daylight, and clouds)
+    const labelQueue = [];
     const dsoEnvFade = (1 - smoothstep(0.15, 0.45, daylightNorm)) * (1 - smoothstep(0.72, 0.96, cloudNorm));
     if (st.toggles.dsos && snapshot.dsos?.length && dsoEnvFade > 0.01) {
-      ctx.font = "500 10px system-ui, sans-serif";
-      ctx.textAlign = "left";
       for (const d of snapshot.dsos) {
         const dMag = d.mag ?? 9.5;
         if (dMag > lim.nelm + 0.3) continue;
@@ -645,8 +677,12 @@ export class SkyRenderer {
         this._drawProceduralDso(ctx, d, pt, rMaj, axisRatio, angleRad, dsoAlpha, isLongExp, redTint);
 
         if (st.camera.fov < 55 || d.messier || d.mag < 5.0) {
-          ctx.fillStyle = redTint(135, 228, 205, dsoAlpha);
-          ctx.fillText(d.messier || d.name || d.id, pt.x + rMaj + 4, pt.y + 3);
+          this._pushLabel(ctx, labelQueue, {
+            text: d.messier || d.name || d.id,
+            ax: pt.x, ay: pt.y, x: pt.x + rMaj + 4, y: pt.y + 3,
+            color: redTint(135, 228, 205, dsoAlpha), font: "500 10px system-ui, sans-serif",
+            priority: 40 - Math.min(15, dMag), foreground: false
+          });
         }
       }
     }
@@ -654,8 +690,6 @@ export class SkyRenderer {
     // Bright Star Labels (smooth fade)
     const lblEnvFade = (1 - smoothstep(0.22, 0.58, daylightNorm)) * (1 - smoothstep(0.75, 0.96, cloudNorm));
     if (st.toggles.starLabels && lblEnvFade > 0.02) {
-      ctx.font = "500 11px system-ui, sans-serif";
-      ctx.textAlign = "left";
       const maxLabelMag = st.camera.fov < 25 ? 4.2 : st.camera.fov < 55 ? 2.6 : 1.45;
       for (const s of this.starDataCpu) {
         if (s.mag > Math.min(lim.nelm + 0.2, maxLabelMag) || !s.name) break;
@@ -665,23 +699,24 @@ export class SkyRenderer {
         if (st.toggles.horizon && enu[2] < 0) continue;
         const pt = this._projectVecEnu(enu, camBasis, scale);
         if (!pt || pt.x < 10 || pt.x > this.width - 30 || pt.y < 10 || pt.y > this.height - 10) continue;
-        ctx.fillStyle = redTint(235, 242, 255, lAlpha);
-        ctx.fillText(s.name, pt.x + 7, pt.y + 3);
+        this._pushLabel(ctx, labelQueue, {
+          text: s.name, ax: pt.x, ay: pt.y, x: pt.x + 7, y: pt.y + 3,
+          color: redTint(235, 242, 255, lAlpha), font: "500 11px system-ui, sans-serif",
+          priority: 55 - Math.max(-2, s.mag) * 4, foreground: false
+        });
       }
     }
 
     // Planets (realistic dual-scale sky appearance obeying smooth visibility & atmospheric conditions)
     if (st.toggles.planets && snapshot.planets?.length && overcastFade > 0.01) {
       const sunPt = this._projectVecEnu(sunEnu, camBasis, scale);
-      ctx.font = "600 11px system-ui, sans-serif";
-      ctx.textAlign = "left";
       for (const p of snapshot.planets) {
         if (p.mag > lim.nelm + 0.4) continue;
         const enu = this._eqToEnuVec(p.ra, p.dec, eqToEnu);
         if (st.toggles.horizon && enu[2] < 0) continue;
         const pt = this._projectVecEnu(enu, camBasis, scale);
         if (!pt || pt.x < -30 || pt.x > this.width + 30 || pt.y < -30 || pt.y > this.height + 30) continue;
-        this._drawPlanet(ctx, p, pt, scale, lim, daylightNorm, cloudNorm, isLongExp, nv, jd, sunPt, redTint);
+        this._drawPlanet(ctx, p, pt, scale, lim, daylightNorm, cloudNorm, isLongExp, nv, jd, sunPt, redTint, labelQueue);
       }
     }
 
@@ -691,7 +726,7 @@ export class SkyRenderer {
       if (!st.toggles.horizon || enu[2] >= -0.02) {
         const pt = this._projectVecEnu(enu, camBasis, scale);
         if (pt) {
-          this._drawMoonDisc(ctx, pt.x, pt.y, snapshot.moon, scale, nv, cloudNorm, snapshot.lunarEclipse, eqToEnu, camBasis);
+          this._drawMoonDisc(ctx, pt.x, pt.y, snapshot.moon, scale, nv, cloudNorm, snapshot.lunarEclipse, eqToEnu, camBasis, labelQueue);
         }
       }
     }
@@ -701,7 +736,7 @@ export class SkyRenderer {
       if (!st.toggles.horizon || sunEnu[2] >= -0.02) {
         const pt = this._projectVecEnu(sunEnu, camBasis, scale);
         if (pt) {
-          this._drawSunDisc(ctx, pt.x, pt.y, scale, nv, cloudNorm, snapshot.solarEclipse, eqToEnu, camBasis, nowMs);
+          this._drawSunDisc(ctx, pt.x, pt.y, scale, nv, cloudNorm, snapshot.solarEclipse, eqToEnu, camBasis, nowMs, labelQueue);
         }
       }
     }
@@ -711,13 +746,15 @@ export class SkyRenderer {
 
     // Map Celestial Events & Optional Animations
     if (st.toggles.events && snapshot.mapEvents?.length) {
-      this._drawMapEvents(ctx, snapshot, eqToEnu, camBasis, scale, lim, daylightNorm, bortleNorm, cloudNorm, nowMs, redTint);
+      this._drawMapEvents(ctx, snapshot, eqToEnu, camBasis, scale, lim, daylightNorm, bortleNorm, cloudNorm, nowMs, redTint, labelQueue);
     }
 
     // Persistent Pinned Object Markers (always shown when toggle is ON, ignoring visibility/horizon)
     if (st.toggles.pinnedMarkers && st.pinnedObjects?.length) {
-      this._drawPinnedMarkers(ctx, snapshot, eqToEnu, camBasis, scale, redTint);
+      this._drawPinnedMarkers(ctx, snapshot, eqToEnu, camBasis, scale, redTint, labelQueue);
     }
+
+    this._flushLabels(ctx, labelQueue);
 
     // Binocular / Telescope Eyepiece Reticle
     if (st.fovReticleDeg > 0) {
@@ -912,7 +949,35 @@ export class SkyRenderer {
     ctx.restore();
   }
 
-  _drawMoonDisc(ctx, x, y, moon, scale, nv, cloudNorm = 0, le = null, eqToEnu = null, camBasis = null) {
+  _pushLabel(ctx, queue, spec) {
+    ctx.font = spec.font || "500 11px system-ui, sans-serif";
+    const w = Math.max(12, ctx.measureText(String(spec.text || "")).width);
+    queue.push({ ...spec, w, h: 11 });
+  }
+
+  _flushLabels(ctx, queue) {
+    if (!queue.length) return;
+    const placed = layoutSkyLabels(queue, this.width, this.height);
+    ctx.save();
+    ctx.textAlign = "left";
+    ctx.lineWidth = 1.1;
+    for (const p of placed) {
+      const { item, leader } = p;
+      ctx.font = item.font || "500 11px system-ui, sans-serif";
+      ctx.fillStyle = item.color;
+      if (leader) {
+        ctx.strokeStyle = item.color;
+        ctx.beginPath();
+        const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = leader.pts;
+        ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.lineTo(x2, y2); ctx.lineTo(x3, y3);
+        ctx.stroke();
+      }
+      ctx.fillText(item.text, p.x, p.y);
+    }
+    ctx.restore();
+  }
+
+  _drawMoonDisc(ctx, x, y, moon, scale, nv, cloudNorm = 0, le = null, eqToEnu = null, camBasis = null, labelQueue = null) {
     const mFade = (1 - smoothstep(0.80, 0.98, cloudNorm)) * (1 - Math.pow(cloudNorm, 1.5) * 0.55);
     if (mFade < 0.01) return;
     const r = Math.max(9, Math.min(26, ((moon.angDiamArcsec / 3600) * 0.5 * DEG) * scale * 1.4)), eclipsed = Boolean(le?.isEclipsed && le.phase !== "none");
@@ -952,14 +1017,14 @@ export class SkyRenderer {
       }
       ctx.restore();
     }
-    ctx.font = "600 11px system-ui, sans-serif";
-    ctx.fillStyle = eclipsed && le.phase === "total" ? (nv ? "#ff7766" : "#fca5a5") : (nv ? "#ff9988" : "#f1f5f9");
-    ctx.textAlign = "left";
+    const mCol = eclipsed && le.phase === "total" ? (nv ? "#ff7766" : "#fca5a5") : (nv ? "#ff9988" : "#f1f5f9");
     const moonLbl = eclipsed ? (le.phase === "total" ? "Blood Moon (Total Eclipse)" : le.phase === "partial" ? `Moon (${Math.round(uObs * 100)}% eclipsed)` : "Moon (Penumbral Eclipse)") : `Moon (${Math.round(illum * 100)}%)`;
-    ctx.fillText(moonLbl, x + r + 6, y + 4); ctx.restore();
+    if (labelQueue) this._pushLabel(ctx, labelQueue, { text: moonLbl, ax: x, ay: y, x: x + r + 6, y: y + 4, color: mCol, font: "600 11px system-ui, sans-serif", priority: 98, foreground: true });
+    else { ctx.font = "600 11px system-ui, sans-serif"; ctx.fillStyle = mCol; ctx.textAlign = "left"; ctx.fillText(moonLbl, x + r + 6, y + 4); }
+    ctx.restore();
   }
 
-  _drawSunDisc(ctx, x, y, scale, nv, cloudNorm = 0, ec = null, eqToEnu = null, camBasis = null, nowMs = 0) {
+  _drawSunDisc(ctx, x, y, scale, nv, cloudNorm = 0, ec = null, eqToEnu = null, camBasis = null, nowMs = 0, labelQueue = null) {
     const overcast = cloudNorm > 0.85, r = Math.max(12, Math.min(30, 0.27 * DEG * scale * 1.4)), eclipsed = Boolean(ec?.isEclipsed && ec.obscuration > 0.001), obs = eclipsed ? ec.obscuration : 0;
     ctx.save(); ctx.globalAlpha = overcast ? 0.28 : Math.max(0.32, 1 - cloudNorm * 0.65);
     if (eclipsed && obs > 0.90 && !overcast) {
@@ -981,12 +1046,14 @@ export class SkyRenderer {
         fillArc(ctx, gx, gy, flareR);
       }
     }
-    ctx.font = "600 11px system-ui, sans-serif"; ctx.fillStyle = nv ? "#ff8866" : "#fde68a"; ctx.textAlign = "left";
+    const sCol = nv ? "#ff8866" : "#fde68a";
     const sunLbl = eclipsed ? `${ec.isTotal ? "Total Solar Eclipse" : ec.isAnnular ? "Annular Eclipse" : `Sun (${Math.round(obs * 100)}% eclipsed)`}${overcast ? " (overcast)" : ""}` : (overcast ? "Sun (overcast)" : "Sun");
-    ctx.fillText(sunLbl, x + r + 6, y + 4); ctx.restore();
+    if (labelQueue) this._pushLabel(ctx, labelQueue, { text: sunLbl, ax: x, ay: y, x: x + r + 6, y: y + 4, color: sCol, font: "600 11px system-ui, sans-serif", priority: 100, foreground: true });
+    else { ctx.font = "600 11px system-ui, sans-serif"; ctx.fillStyle = sCol; ctx.textAlign = "left"; ctx.fillText(sunLbl, x + r + 6, y + 4); }
+    ctx.restore();
   }
 
-  _drawPlanet(ctx, p, pt, scale, lim, daylightNorm, cloudNorm, isLongExp, nv, jd, sunPt, redTint) {
+  _drawPlanet(ctx, p, pt, scale, lim, daylightNorm, cloudNorm, isLongExp, nv, jd, sunPt, redTint, labelQueue = null) {
     const n = parseInt((p.color || "#ffffff").slice(1), 16), pr = (n >> 16) & 255, pg = (n >> 8) & 255, pb = n & 255, col = (a = 1) => redTint(pr, pg, pb, a);
     const vis = smoothstep(-0.4, 0.8, (lim?.nelm ?? 6.2) + 0.4 - p.mag) * (1 - smoothstep(0.80, 0.98, cloudNorm)) * (1 - Math.pow(cloudNorm, 1.5) * 0.58) * (1 - smoothstep(0.25, 0.95, daylightNorm) * 0.65);
     if (vis < 0.015) return;
@@ -1047,8 +1114,10 @@ export class SkyRenderer {
       }
     }
     const lblOff = Math.max(pointR, resolve >= 0.25 ? discR : pointR) + 5;
-    ctx.fillStyle = redTint(255, 232, 175, Math.max(0.28, vis * 0.94));
-    ctx.fillText(p.name, pt.x + lblOff, pt.y + 4); ctx.restore();
+    const pCol = redTint(255, 232, 175, Math.max(0.28, vis * 0.94));
+    if (labelQueue) this._pushLabel(ctx, labelQueue, { text: p.name, ax: pt.x, ay: pt.y, x: pt.x + lblOff, y: pt.y + 4, color: pCol, font: "600 11px system-ui, sans-serif", priority: 86 - Math.max(-4, p.mag), foreground: true });
+    else { ctx.fillStyle = pCol; ctx.fillText(p.name, pt.x + lblOff, pt.y + 4); }
+    ctx.restore();
   }
 
   _strokeCurve(ctx, start, end, step, ptFn, maxJumpRatio = 0.4) {
@@ -1099,7 +1168,7 @@ export class SkyRenderer {
     ctx.restore();
   }
 
-  _drawPinnedMarkers(ctx, snapshot, eqToEnu, camBasis, scale, redTint) {
+  _drawPinnedMarkers(ctx, snapshot, eqToEnu, camBasis, scale, redTint, labelQueue = null) {
     const pins = this.state.pinnedObjects || [];
     ctx.save(); ctx.font = "600 10px system-ui, sans-serif"; ctx.textAlign = "left";
     for (const pin of pins) {
@@ -1111,12 +1180,14 @@ export class SkyRenderer {
       ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 1.6; ctx.setLineDash(below ? [3, 3] : []);
       ctx.beginPath(); ctx.moveTo(pt.x, pt.y - r); ctx.lineTo(pt.x + r, pt.y); ctx.lineTo(pt.x, pt.y + r); ctx.lineTo(pt.x - r, pt.y); ctx.closePath(); ctx.stroke();
       ctx.setLineDash([]); fillArc(ctx, pt.x, pt.y, 2);
-      ctx.fillText(below ? `${pin.name} (below)` : pin.name, pt.x + r + 5, pt.y + 3);
+      const pinLbl = below ? `${pin.name} (below)` : pin.name;
+      if (labelQueue) this._pushLabel(ctx, labelQueue, { text: pinLbl, ax: pt.x, ay: pt.y, x: pt.x + r + 5, y: pt.y + 3, color: col, font: "600 10px system-ui, sans-serif", priority: 89, foreground: true });
+      else ctx.fillText(pinLbl, pt.x + r + 5, pt.y + 3);
     }
     ctx.restore();
   }
 
-  _drawMapEvents(ctx, snapshot, eqToEnu, camBasis, scale, lim, daylightNorm, bortleNorm, cloudNorm, nowMs, redTint) {
+  _drawMapEvents(ctx, snapshot, eqToEnu, camBasis, scale, lim, daylightNorm, bortleNorm, cloudNorm, nowMs, redTint, labelQueue = null) {
     const events = snapshot.mapEvents || [], animate = Boolean(this.state.toggles.eventAnimations);
     const selectedId = this.state.selectedObject?.kind === "event" ? this.state.selectedObject.id : null;
     ctx.save();
@@ -1137,8 +1208,9 @@ export class SkyRenderer {
           const ang = (a * Math.PI) / 4, r2 = a % 2 === 0 ? 11 : 7;
           ctx.beginPath(); ctx.moveTo(pt.x + Math.cos(ang) * 4, pt.y + Math.sin(ang) * 4); ctx.lineTo(pt.x + Math.cos(ang) * r2, pt.y + Math.sin(ang) * r2); ctx.stroke();
         }
-        ctx.font = "600 10px system-ui, sans-serif"; ctx.fillStyle = redTint(253, 224, 71, 0.92 * fade); ctx.textAlign = "left";
-        ctx.fillText(`☄ ${ev.shortName || ev.name} (ZHR ${ev.zhr || "?"})`, pt.x + 14, pt.y + 3);
+        const evCol = redTint(253, 224, 71, 0.92 * fade), evTxt = `☄ ${ev.shortName || ev.name} (ZHR ${ev.zhr || "?"})`;
+        if (labelQueue) this._pushLabel(ctx, labelQueue, { text: evTxt, ax: pt.x, ay: pt.y, x: pt.x + 14, y: pt.y + 3, color: evCol, font: "600 10px system-ui, sans-serif", priority: 91, foreground: true });
+        else { ctx.font = "600 10px system-ui, sans-serif"; ctx.fillStyle = evCol; ctx.textAlign = "left"; ctx.fillText(evTxt, pt.x + 14, pt.y + 3); }
         if (animate && daylightNorm < 0.55 && cloudNorm < 0.96) {
           const pProx = ev.peakProximity ?? 1, streakCount = Math.max(2, Math.min(12, Math.round(((ev.zhr || 30) / 10) * pProx))), tSec = nowMs * 0.001;
           for (let i = 0; i < streakCount; i++) {
@@ -1153,22 +1225,25 @@ export class SkyRenderer {
         if (ev.visibleLocally) {
           const sunR = Math.max(14, Math.min(34, 0.27 * DEG * scale * 1.6));
           ctx.strokeStyle = redTint(251, 146, 60, animate ? 0.5 + 0.25 * Math.sin(nowMs * 0.004) : 0.65); ctx.lineWidth = 1.6; strokeArc(ctx, pt.x, pt.y, sunR * 1.35);
-          ctx.font = "600 10px system-ui, sans-serif"; ctx.fillStyle = redTint(253, 186, 116, 0.95); ctx.textAlign = "left";
-          ctx.fillText(`🌑 ${ev.name}`, pt.x + sunR + 10, pt.y - 10);
+          const seCol = redTint(253, 186, 116, 0.95), seTxt = `🌑 ${ev.name}`;
+          if (labelQueue) this._pushLabel(ctx, labelQueue, { text: seTxt, ax: pt.x, ay: pt.y, x: pt.x + sunR + 10, y: pt.y - 10, color: seCol, font: "600 10px system-ui, sans-serif", priority: 95, foreground: true });
+          else { ctx.font = "600 10px system-ui, sans-serif"; ctx.fillStyle = seCol; ctx.textAlign = "left"; ctx.fillText(seTxt, pt.x + sunR + 10, pt.y - 10); }
         }
       } else if (ev.eventType === "lunar_eclipse") {
         if (ev.visibleLocally !== false) {
           const moonR = Math.max(12, Math.min(30, ((snapshot.moon?.angDiamArcsec || 1860) / 3600) * 0.5 * DEG * scale * 1.4)), isPen = ev.lunarPhase === "penumbral";
           ctx.strokeStyle = isPen ? redTint(203, 213, 225, animate ? 0.45 + 0.2 * Math.sin(nowMs * 0.004) : 0.55) : redTint(239, 68, 68, animate ? 0.55 + 0.25 * Math.sin(nowMs * 0.004) : 0.72);
           ctx.lineWidth = 1.6; strokeArc(ctx, pt.x, pt.y, moonR * 1.4);
-          ctx.font = "600 10px system-ui, sans-serif"; ctx.fillStyle = isPen ? redTint(226, 232, 240, 0.92) : redTint(252, 165, 165, 0.95); ctx.textAlign = "left";
-          ctx.fillText(`${isPen ? "🌕" : "🩸"} ${ev.name}`, pt.x + moonR * 1.4 + 6, pt.y - 10);
+          const leCol = isPen ? redTint(226, 232, 240, 0.92) : redTint(252, 165, 165, 0.95), leTxt = `${isPen ? "🌕" : "🩸"} ${ev.name}`;
+          if (labelQueue) this._pushLabel(ctx, labelQueue, { text: leTxt, ax: pt.x, ay: pt.y, x: pt.x + moonR * 1.4 + 6, y: pt.y - 10, color: leCol, font: "600 10px system-ui, sans-serif", priority: 95, foreground: true });
+          else { ctx.font = "600 10px system-ui, sans-serif"; ctx.fillStyle = leCol; ctx.textAlign = "left"; ctx.fillText(leTxt, pt.x + moonR * 1.4 + 6, pt.y - 10); }
         }
       } else if (ev.eventType === "moon_phase") {
         const pulseR = animate ? 19 + Math.sin(nowMs * 0.004) * 3 : 19;
         ctx.strokeStyle = redTint(147, 197, 253, 0.72); ctx.lineWidth = 1.4; strokeArc(ctx, pt.x, pt.y, pulseR);
-        ctx.font = "600 10px system-ui, sans-serif"; ctx.fillStyle = redTint(191, 219, 254, 0.92); ctx.textAlign = "left";
-        ctx.fillText(ev.name, pt.x + pulseR + 4, pt.y - 8);
+        const mpCol = redTint(191, 219, 254, 0.92);
+        if (labelQueue) this._pushLabel(ctx, labelQueue, { text: ev.name, ax: pt.x, ay: pt.y, x: pt.x + pulseR + 4, y: pt.y - 8, color: mpCol, font: "600 10px system-ui, sans-serif", priority: 90, foreground: true });
+        else { ctx.font = "600 10px system-ui, sans-serif"; ctx.fillStyle = mpCol; ctx.textAlign = "left"; ctx.fillText(ev.name, pt.x + pulseR + 4, pt.y - 8); }
       } else if (ev.eventType === "comet") {
         const isLE = this.state.equipmentMode === "long_exposure", eqScale = isLE ? 1.7 : this.state.equipmentMode === "amateur" ? 1 : 0.55;
         const cMag = Number.isFinite(ev.mag) ? ev.mag : pos.mag ?? 10, contrast = Math.max(0.28, Math.min(1.2, 0.35 + ((lim?.nelm ?? 8) + 0.4 - cMag) * 0.18));
@@ -1195,13 +1270,15 @@ export class SkyRenderer {
         const comaR = Math.max(5, 7.5 * eqScale);
         ctx.fillStyle = radGrad(ctx, pt.x, pt.y, 1, pt.x, pt.y, comaR, [[0, redTint(235, 255, 250, Math.min(1, 0.95 * fade))], [0.45, redTint(95, 240, 200, Math.min(0.75, 0.52 * fade))], [1, redTint(70, 210, 190, 0)]]);
         fillArc(ctx, pt.x, pt.y, comaR);
-        ctx.font = "600 10px system-ui, sans-serif"; ctx.fillStyle = redTint(165, 243, 252, Math.max(0.45, Math.min(0.95, 0.75 * fade))); ctx.textAlign = "left";
-        ctx.fillText(`☄ ${ev.designation || ev.name}`, pt.x + markR + 4, pt.y - 6);
+        const cCol = redTint(165, 243, 252, Math.max(0.45, Math.min(0.95, 0.75 * fade))), cTxt = `☄ ${ev.designation || ev.name}`;
+        if (labelQueue) this._pushLabel(ctx, labelQueue, { text: cTxt, ax: pt.x, ay: pt.y, x: pt.x + markR + 4, y: pt.y - 6, color: cCol, font: "600 10px system-ui, sans-serif", priority: 93, foreground: true });
+        else { ctx.font = "600 10px system-ui, sans-serif"; ctx.fillStyle = cCol; ctx.textAlign = "left"; ctx.fillText(cTxt, pt.x + markR + 4, pt.y - 6); }
       } else {
         const pulseR = animate ? 15 + Math.sin(nowMs * 0.0035) * 2.5 : 15;
         ctx.strokeStyle = redTint(250, 204, 21, 0.72); ctx.lineWidth = 1.3; strokeArc(ctx, pt.x, pt.y, pulseR);
-        ctx.font = "600 10px system-ui, sans-serif"; ctx.fillStyle = redTint(253, 224, 71, 0.92); ctx.textAlign = "left";
-        ctx.fillText(ev.name, pt.x + pulseR + 4, pt.y - 6);
+        const oCol = redTint(253, 224, 71, 0.92);
+        if (labelQueue) this._pushLabel(ctx, labelQueue, { text: ev.name, ax: pt.x, ay: pt.y, x: pt.x + pulseR + 4, y: pt.y - 6, color: oCol, font: "600 10px system-ui, sans-serif", priority: 92, foreground: true });
+        else { ctx.font = "600 10px system-ui, sans-serif"; ctx.fillStyle = oCol; ctx.textAlign = "left"; ctx.fillText(ev.name, pt.x + pulseR + 4, pt.y - 6); }
       }
     }
     ctx.restore();
