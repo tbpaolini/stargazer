@@ -60,7 +60,7 @@ const {
 } = await import("../backend/pack_manager.js");
 const { runOrchestrator, classifyJobPriority } = await import("../backend/orchestrator.js");
 const { TaskScheduler } = await import("../backend/scheduler.js");
-const { filesGet, filesGetJson, filesPut, parseFilesLsLines, kinKins, kinAsk, kinTell } = await import("../backend/kin_cli.js");
+const { filesGet, filesGetJson, filesPut, parseFilesLsLines, kinKins, parseKinKinsJson, kinAsk, kinTell } = await import("../backend/kin_cli.js");
 const { getWeather, getWeatherForDate, fetchHistoricalWeather, selectWeatherFromPayload } = await import("../backend/weather.js");
 const { ensureFreshEvents, parseMpcCometElements, fetchDynamicEvents, EVENTS_CACHE_PATH, EVENTS_SCHEMA_VERSION } = await import("../backend/events_updater.js");
 const { resolveActionDateTime, parseTimezoneOffsetMinutes, handleSkyReport, handleSkyEvents, handleLookupObject } = await import("../backend/actions.js");
@@ -1207,6 +1207,16 @@ await test("31. Modular Kin Companion: Grants, Prompt/2-Step Search/Actions, Scr
     assert.ok(kinJson.grants.includes(g), `kin.json missing grant ${g}`);
   }
 
+  // Test exact real `kin kins --json` schema + noisy output tolerance + no-id host bridge
+  const realKinsOut = '[{"id":"Emhg1CL5fdydiTFn4CzQ","name":"Leo","groups":[{"id":"0yQjhj4BNGx1J4qRBV6g","name":"Renard & Warren - water cooler"},{"id":"DhnsxyxJsvOXMSUslxSn","name":"Lilyverse"},{"id":"RoP3BN4S0qjYC2qYMDR8","name":"Leo & Renard & Warren"},{"id":"tiG1J0mGhZk51TZU1mp8","name":"Russet & Warren showcase"}]},{"id":"OrjaPi7X6vWPI6PAP9Bj","name":"Lily","groups":[{"id":"DhnsxyxJsvOXMSUslxSn","name":"Lilyverse"},{"id":"wXCmayemDkMMn8uoNVI8","name":"Accountability"}]},{"id":"lnXiezSl2dDs7EZdMZFY","name":"Biscoit","groups":[{"id":"DhnsxyxJsvOXMSUslxSn","name":"Lilyverse"}]}]';
+  const parsedReal = parseKinKinsJson(`note\n${realKinsOut}\ndone`);
+  assert.equal(parsedReal.length, 3);
+  assert.equal(parsedReal[0].name, "Leo");
+  assert.equal(parsedReal[0].groups.length, 4);
+  assert.equal(parsedReal[2].name, "Biscoit");
+  const bridgeSrc = fs.readFileSync(path.join(ROOT, "screen", "kin_bridge.js"), "utf8");
+  assert.ok(bridgeSrc.includes("pendingKins") && bridgeSrc.includes("latestKinsMsg") && bridgeSrc.includes('msg.kin === "kins"'));
+
   // Test backend kinKins + kinAsk under KIN_MOCK
   const kins = await kinKins();
   assert.ok(kins.length >= 1 && kins[0].groups?.length >= 1);
@@ -1249,7 +1259,7 @@ await test("31. Modular Kin Companion: Grants, Prompt/2-Step Search/Actions, Scr
   const modSrc = fs.readFileSync(path.join(ROOT, "screen", "kin_companion.js"), "utf8");
   const html = fs.readFileSync(path.join(ROOT, "screen", "index.html"), "utf8");
   assert.ok(appSrc.includes("FEATURE_KIN_COMPANION") && appSrc.includes('submitMailboxJob("lookup_timezone"') && appSrc.includes('submitMailboxJob("fetch_historical_weather"'));
-  assert.ok(modSrc.includes("cache/avatars/") && modSrc.includes("kin_chat/") && modSrc.includes("Clear All Kins") && modSrc.includes("openForSubject"));
+  assert.ok(modSrc.includes("cache/avatars/") && modSrc.includes("kin_chat/") && modSrc.includes("Clear All Kins") && modSrc.includes("openForSubject") && modSrc.includes("fallbackBackend"));
   assert.ok(html.includes('id="btn-kin-companion"') && html.includes('id="btn-info-ask-kin"') && html.includes('id="tog-kin-integration"'));
 });
 

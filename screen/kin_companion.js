@@ -58,25 +58,25 @@ export function createKinCompanion(host) {
     return dataUrl;
   }
 
-  async function refreshKins({ withGroups = false } = {}) {
-    const hostRes = await getAttachedKins();
-    if (Array.isArray(hostRes.kins) && hostRes.kins.length) {
-      const prevGroups = new Map(kins.map((k) => [k.id, k.groups || []]));
-      kins = hostRes.kins.map((k) => ({ id: k.id, name: k.name || "Kin", groups: prevGroups.get(k.id) || [] }));
-      const curId = typeof hostRes.current === "string" ? hostRes.current : null;
-      if (!activeKinId || !kins.some((k) => k.id === activeKinId)) activeKinId = (curId && kins.some((k) => k.id === curId) ? curId : kins[0]?.id) || null;
-    } else if (hostRes.ok) { kins = []; activeKinId = null; }
-    if (withGroups && isEnabled() && !groupsLoaded) {
-      try {
-        const res = await submitMailboxJob("kin_list_kins", {});
-        if (Array.isArray(res?.kins) && res.kins.length) {
-          kins = res.kins; groupsLoaded = true;
-          if (!kins.some((k) => k.id === activeKinId)) activeKinId = kins[0]?.id || null;
-        }
-      } catch {}
-    }
+  function applyKinsData(list, current = null, replaceGroups = false) {
+    if (!Array.isArray(list)) return;
+    const prevGroups = new Map(kins.map((k) => [k.id, k.groups || []]));
+    kins = list.filter((k) => k && k.id).map((k) => ({ id: String(k.id), name: String(k.name || "Kin"), groups: replaceGroups || (Array.isArray(k.groups) && k.groups.length) ? (k.groups || []) : (prevGroups.get(String(k.id)) || []) }));
+    const curId = typeof current === "string" ? current : null;
+    if (!activeKinId || !kins.some((k) => k.id === activeKinId)) activeKinId = (curId && kins.some((k) => k.id === curId) ? curId : kins[0]?.id) || null;
     syncVisibility();
     if (activeKinId && isEnabled()) loadAvatarForKin(activeKinId);
+  }
+
+  async function refreshKins({ withGroups = false, fallbackBackend = false } = {}) {
+    const hostRes = await getAttachedKins({ fresh: withGroups });
+    if (hostRes.ok) applyKinsData(hostRes.kins, hostRes.current, false);
+    if ((withGroups && isEnabled() && !groupsLoaded) || (fallbackBackend && isEmbeddedInKindroid() && !kins.length)) {
+      try {
+        const res = await submitMailboxJob("kin_list_kins", {});
+        if (Array.isArray(res?.kins) && res.kins.length) { groupsLoaded = true; applyKinsData(res.kins, null, true); }
+      } catch {}
+    }
   }
 
   function mountDom() {
@@ -344,7 +344,12 @@ export function createKinCompanion(host) {
   }
 
   return {
-    async init() { onAttachedKinsChanged(() => refreshKins({ withGroups: false })); await refreshKins({ withGroups: false }); },
+    async init() {
+      onAttachedKinsChanged((d) => { if (d?.ok) applyKinsData(d.kins, d.current, false); });
+      const cached = await readKinFile("cache/kins.json");
+      if (cached?.kins?.length) applyKinsData(cached.kins, null, true);
+      await refreshKins({ withGroups: false, fallbackBackend: true });
+    },
     isEnabled, syncVisibility,
     async open(tab = "messages") { if (!isEnabled()) return; mountDom(); await refreshKins({ withGroups: true }); await renderPanel(); switchTab(tab); host.setPanelOpen(mountedEl, true); },
     async openForSubject(item) {
