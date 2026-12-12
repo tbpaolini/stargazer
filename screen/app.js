@@ -3224,24 +3224,14 @@ async function boot() {
   backfillLocationTimezones();
   renderer.uploadStars(catalogs.stars);
   if (FEATURE_KIN_COMPANION) {
-    kinCompanion = createKinCompanion({
-      getState: () => state,
-      getSkyContext: buildCondensedSkyContext,
-      executeUiAction: executeKinUiAction,
-      captureViewSnapshot,
-      restoreViewSnapshot,
-      makeDraggableResizable: attachDragAndResize,
-      setPanelOpen,
-      isPanelOpen,
-      showToast
-    });
-    await kinCompanion.init();
+    kinCompanion = createKinCompanion({ getState: () => state, getSkyContext: buildCondensedSkyContext, executeUiAction: executeKinUiAction, captureViewSnapshot, restoreViewSnapshot, makeDraggableResizable: attachDragAndResize, setPanelOpen, isPanelOpen, showToast });
   }
   syncUiControls();
   if (state.toggles.weather) refreshWeatherDirect();
   if (!isReliableIanaTz(state.location?.tz)) ensureLocationTimezone();
   requestAnimationFrame(tick);
-  // Non-blocking boot integrity check & auto-download, then auto-upgrade events cache
+  // Non-blocking boot discovery & pack sync
+  kinCompanion?.init();
   verifyAndSyncPackFiles({ autoDownload: true, silent: true }).finally(() => ensureEventsUpToDateOnBoot());
 }
 
