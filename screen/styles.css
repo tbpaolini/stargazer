@@ -841,10 +841,62 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 .loc-popover.anim-panel, .toast.anim-panel, .nav-telemetry.anim-panel { transform: translateX(-50%) scale(0.94) translateY(-4px); transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.15s ease, visibility 0.16s; }
 .loc-popover.anim-panel.is-open, .toast.anim-panel.is-open, .nav-telemetry.anim-panel.is-open { transform: translateX(-50%) scale(1) translateY(0); }
 .toast.anim-panel.is-open, .nav-telemetry.anim-panel.is-open { pointer-events: none; }
-.app.no-animations .anim-panel, .app.no-animations .pill-btn, .app.no-animations .icon-btn, .app.no-animations .mini-btn, .app.no-animations .guide-btn, .app.no-animations .tab-btn, .app.no-animations .zoom-btn, .app.no-animations .zoom-rail { transition: none !important; animation: none !important; }
+.app.no-animations .anim-panel, .app.no-animations .pill-btn, .app.no-animations .icon-btn, .app.no-animations .mini-btn, .app.no-animations .guide-btn, .app.no-animations .kin-btn, .app.no-animations .tab-btn, .app.no-animations .zoom-btn, .app.no-animations .zoom-rail { transition: none !important; animation: none !important; }
 @media (prefers-reduced-motion: reduce) {
-  .anim-panel, .pill-btn, .icon-btn, .mini-btn, .guide-btn, .tab-btn, .zoom-btn, .zoom-rail, .marquee-inner { transition: none !important; animation: none !important; }
+  .anim-panel, .pill-btn, .icon-btn, .mini-btn, .guide-btn, .kin-btn, .tab-btn, .zoom-btn, .zoom-rail, .marquee-inner { transition: none !important; animation: none !important; }
 }
+
+/* === KIN COMPANION MODULE === */
+@keyframes kinGradShift { 0% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } 100% { background-position: 0% 50%; } }
+.kin-btn {
+  display: inline-flex; align-items: center; gap: 5px; border: 1px solid rgba(255,215,170,0.55); border-radius: 999px;
+  padding: 6px 12px; font-size: 12px; font-weight: 700; color: #fff; cursor: pointer;
+  background: linear-gradient(125deg, #ea580c, #f97316, #f59e0b, #fb923c); background-size: 220% 220%;
+  animation: kinGradShift 6s ease infinite; text-shadow: 0 1px 2px rgba(0,0,0,0.45);
+  box-shadow: 0 2px 10px rgba(249,115,22,0.35); transition: transform 0.08s ease, box-shadow 0.15s ease;
+}
+.kin-btn:active:not(:disabled) { transform: scale(0.93); }
+.mini-btn.kin-mini { border-color: rgba(251,146,60,0.55); color: #fdba74; }
+.app.night-vision .kin-btn { background: linear-gradient(125deg, #7f1d1d, #b91c1c); border-color: rgba(255,90,70,0.5); box-shadow: none; }
+
+@media (max-width: 520px) {
+  .guide-long { display: none; }
+  .quick-bar { gap: 4px; padding: 5px 6px; max-width: calc(100vw - 12px); }
+  .quick-bar .pill-btn, .quick-bar .guide-btn, .quick-bar .kin-btn { padding: 5px 8px; font-size: 11px; }
+  .quick-divider { margin: 0 1px; }
+}
+
+.kin-sheet {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(0.94);
+  width: min(430px, 94vw); height: min(560px, 78vh); min-width: 300px; min-height: 320px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 16px;
+  backdrop-filter: blur(16px); display: flex; flex-direction: column; overflow: hidden;
+  z-index: 46; box-shadow: 0 18px 46px rgba(0,0,0,0.58);
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.15s ease, visibility 0.16s;
+}
+.kin-sheet.anim-panel.is-open { transform: translate(-50%, -50%) scale(1); }
+.kin-sheet[data-moved="1"] { transform: scale(0.94); }
+.kin-sheet[data-moved="1"].anim-panel.is-open { transform: scale(1); }
+.kin-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); cursor: grab; user-select: none; }
+.kin-head-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+.kin-avatar { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; border: 1.5px solid rgba(251,146,60,0.7); flex-shrink: 0; background: rgba(249,115,22,0.18); display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; color: #fdba74; }
+.kin-body { flex: 1; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.kin-pane { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 10px; gap: 8px; overflow-y: auto; }
+.kin-toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.kin-msgs { flex: 1; min-height: 140px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 6px 4px; border: 1px solid var(--border); border-radius: 10px; background: rgba(15,23,42,0.45); }
+.kin-msg { max-width: 90%; padding: 8px 10px; border-radius: 12px; font-size: 12px; line-height: 1.4; position: relative; }
+.kin-msg-user { align-self: flex-end; background: rgba(56,189,248,0.18); border: 1px solid rgba(56,189,248,0.35); }
+.kin-msg-kin { align-self: flex-start; background: rgba(30,41,59,0.85); border: 1px solid rgba(251,146,60,0.35); }
+.kin-msg-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 10px; color: var(--muted); margin-bottom: 3px; }
+.kin-msg-del { background: transparent; border: none; color: var(--muted); cursor: pointer; font-size: 11px; padding: 0 3px; }
+.kin-msg-del:hover { color: #fca5a5; }
+.kin-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.kin-chip { font-size: 10px; padding: 2px 7px; border-radius: 999px; border: 1px solid rgba(251,146,60,0.45); background: rgba(249,115,22,0.12); color: #fed7aa; cursor: pointer; }
+.kin-compose { display: flex; gap: 6px; align-items: center; }
+.kin-compose input { flex: 1; min-width: 0; }
+.kin-form { display: flex; flex-direction: column; gap: 7px; padding: 9px; border: 1px solid var(--border); border-radius: 10px; background: rgba(15,23,42,0.5); }
+.kin-rem-card { padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: rgba(15,23,42,0.55); display: flex; flex-direction: column; gap: 5px; font-size: 12px; }
+.kin-warn { font-size: 11px; color: #fdba74; padding: 5px 8px; border-radius: 8px; background: rgba(234,88,12,0.14); border: 1px solid rgba(251,146,60,0.35); }
 
 .mb-8 { margin-bottom: 8px; }
 .mt-6 { margin-top: 6px; }
