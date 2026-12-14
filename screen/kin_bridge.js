@@ -1,19 +1,13 @@
-/**
- * Kindroid Screen postMessage bridge + single-runner mailbox client.
- * Safely degrades when viewed standalone outside Kindroid's iframe.
- */
-
-let nextMsgId = 1, latestKinsMsg = null, openBlockedByHost = false, lastActionTriggerMs = 0, actionRateLimitedUntilMs = 0, actionInFlight = false;
+let nextMsgId = 1, latestKinsMsg = null, openBlockedByHost = false, lastActionTriggerMs = 0, actionRateLimitedUntilMs = 0, wakePromise = null;
 const pending = new Map(), kinsListeners = new Set(), pendingKins = [];
 const isIframe = typeof window !== "undefined" && window.parent && window.parent !== window;
-
 function normalizeKinsMsg(msg) {
   const raw = Array.isArray(msg?.kins) ? msg.kins : Array.isArray(msg?.body) ? msg.body : [];
   return { ok: Boolean(msg?.ok), kins: raw.filter((k) => k && k.id).map((k) => ({ id: String(k.id), name: String(k.name || "Kin"), groups: Array.isArray(k.groups) ? k.groups : [] })), current: msg?.current ?? null };
 }
-
 if (typeof window !== "undefined") {
   window.addEventListener("message", (event) => {
+    if (isIframe && event.source !== window.parent) return;
     const msg = event.data;
     if (!msg || typeof msg !== "object" || !msg.kin) return;
     if (msg.kin === "kins") {
@@ -25,11 +19,10 @@ if (typeof window !== "undefined") {
     }
     if (msg.id == null) return;
     const entry = pending.get(msg.id);
-    if (!entry) return;
+    if (!entry || (entry.kin && msg.kin !== entry.kin)) return;
     pending.delete(msg.id); clearTimeout(entry.timer); entry.resolve(msg);
   });
 }
-
 function sendKinRequest(payload, timeoutMs = 4000) {
   if (!isIframe) {
     return Promise.resolve({ kin: payload.kin, ok: false, body: null, standalone: true });
@@ -40,20 +33,17 @@ function sendKinRequest(payload, timeoutMs = 4000) {
       pending.delete(id);
       resolve({ kin: payload.kin, id, ok: false, body: null, timeout: true });
     }, timeoutMs);
-    pending.set(id, { resolve, timer });
+    pending.set(id, { resolve, timer, kin: payload.kin });
     window.parent.postMessage({ ...payload, id }, "*");
   });
 }
-
 export function isEmbeddedInKindroid() {
   return isIframe;
 }
-
 export function onAttachedKinsChanged(cb) {
   if (typeof cb === "function") kinsListeners.add(cb);
   return () => kinsListeners.delete(cb);
 }
-
 export async function getAttachedKins({ fresh = false } = {}) {
   if (!isIframe) return { ok: false, kins: [], current: null, standalone: true };
   if (!fresh && latestKinsMsg?.ok) return latestKinsMsg;
@@ -67,7 +57,6 @@ export async function getAttachedKins({ fresh = false } = {}) {
     window.parent.postMessage({ kin: "kins" }, "*");
   });
 }
-
 export async function fetchKinAvatarBlob(kinId = null) {
   if (!isIframe) return null;
   const payload = kinId ? { kin: "avatar", kin_id: kinId } : { kin: "avatar" };
@@ -75,11 +64,9 @@ export async function fetchKinAvatarBlob(kinId = null) {
   if (res.ok && res.body instanceof Blob) return res.body;
   return null;
 }
-
 export function canOpenExternalLinks() {
   return !openBlockedByHost;
 }
-
 export async function readKinText(path, timeoutMs = 25000) {
   const res = await sendKinRequest({ kin: "files.read", path }, timeoutMs);
   if (!res.ok) {
@@ -100,7 +87,6 @@ export async function readKinText(path, timeoutMs = 25000) {
     body: typeof res.body === "string" ? res.body : String(res.body)
   };
 }
-
 export async function readKinFile(path, timeoutMs = 6000) {
   const res = await sendKinRequest({ kin: "files.read", path }, timeoutMs);
   if (!res.ok) return null;
@@ -114,21 +100,22 @@ export async function readKinFile(path, timeoutMs = 6000) {
   }
   return res.body;
 }
-
 export async function writeKinFile(path, bodyObj) {
   const body = typeof bodyObj === "string" ? bodyObj : JSON.stringify(bodyObj);
   const res = await sendKinRequest({ kin: "files.write", path, body }, 4500);
   return Boolean(res.ok);
 }
-
 export async function openExternalUrl(url) {
   if (openBlockedByHost) return false;
+  if (typeof url !== "string" || url.length > 2000 || !/^https:\/\//i.test(url)) return false;
   if (!isIframe) { window.open(url, "_blank", "noopener,noreferrer"); return true; }
   const res = await sendKinRequest({ kin: "open", url }, 30000);
-  if (!res.ok) { openBlockedByHost = true; return false; }
+  if (!res.ok) {
+    if (!res.timeout) openBlockedByHost = true;
+    return false;
+  }
   return true;
 }
-
 export async function saveKinFile(name, body) {
   if (!isIframe) {
     try {
@@ -142,33 +129,36 @@ export async function saveKinFile(name, body) {
   const res = await sendKinRequest({ kin: "save", name, body }, 60000);
   return { ok: Boolean(res.ok), mode: "kindroid", timeout: Boolean(res.timeout) };
 }
-
-async function maybeWakeOrchestrator() {
+function maybeWakeOrchestrator() {
+  if (wakePromise) return wakePromise;
   const now = Date.now();
-  if (actionInFlight || now < actionRateLimitedUntilMs || now - lastActionTriggerMs < 3000) return;
-  const presence = await readKinFile("presence/orchestrator.json");
-  if (presence?.status === "running" && now - (presence.updated_at_ms || 0) < 25000) return;
-  actionInFlight = true; lastActionTriggerMs = now;
-  try {
-    const res = await sendKinRequest({ kin: "action", name: "process_queue", input: { reason: "screen_job" } }, 35000);
-    if (!res.ok && String(res.summary || "").toLowerCase().includes("hour")) actionRateLimitedUntilMs = Date.now() + 60000;
-  } finally { actionInFlight = false; }
+  if (now < actionRateLimitedUntilMs || now - lastActionTriggerMs < 3000) return Promise.resolve();
+  wakePromise = (async () => {
+    try {
+      const presence = await readKinFile("presence/orchestrator.json");
+      if (presence?.status === "running" && Date.now() - (presence.updated_at_ms || 0) < 25000) return;
+      lastActionTriggerMs = Date.now();
+      const res = await sendKinRequest({ kin: "action", name: "process_queue", input: { reason: "screen_job" } }, 35000);
+      if (!res.ok && String(res.summary || "").toLowerCase().includes("hour")) actionRateLimitedUntilMs = Date.now() + 60000;
+    } finally { wakePromise = null; }
+  })();
+  return wakePromise;
 }
-
-/** Submit a job through the single-runner mailbox (`jobs/req_*` -> `jobs/res_*`). */
 export async function submitMailboxJob(type, payload = {}, onProgress = null) {
   if (!isIframe) throw new Error("Background jobs require running inside Kindroid Apps.");
   const jobId = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
   const reqPath = `jobs/req_${Date.now()}_${jobId}.json`, progPath = `jobs/prog_${jobId}.json`, resPath = `jobs/res_${jobId}.json`;
   if (!(await writeKinFile(reqPath, { jobId, type, payload, createdAtMs: Date.now() }))) throw new Error("Could not write job request to Kindroid storage.");
   maybeWakeOrchestrator();
-  const start = Date.now(); let delayMs = 900;
+  const start = Date.now(); let delayMs = 900, rewoke = false, sawProg = false;
   while (Date.now() - start < 180000) {
     await new Promise((r) => setTimeout(r, delayMs));
     delayMs = Math.min(3000, Math.round(delayMs * 1.15));
     const res = await readKinFile(resPath);
     if (res && typeof res === "object") { if (!res.ok) throw new Error(res.error || "Job failed"); return res.data; }
-    if (onProgress) { const prog = await readKinFile(progPath); if (prog?.detail) onProgress(prog); }
+    const prog = await readKinFile(progPath);
+    if (prog?.detail) { sawProg = true; if (onProgress) onProgress(prog); }
+    else if (!rewoke && !sawProg && Date.now() - start > 10000) { rewoke = true; maybeWakeOrchestrator(); }
   }
   throw new Error("Timed out waiting for background runner.");
 }
