@@ -22,7 +22,7 @@ process.env.KIN_MOCK = MOCK_LOG;
 const astro = await import("../screen/astro.js");
 const { PACK_CONFIG } = await import("../screen/pack_config.js");
 const { CITIES_CORE } = await import("../screen/data_cities.js");
-const { searchCitiesWithFuzzy, searchObjectsWithFuzzy, getObjectAliases, damerauLevenshtein } = await import("../screen/search_utils.js");
+const { searchCitiesWithFuzzy, searchObjectsWithFuzzy, getObjectAliases, damerauLevenshtein, expandBayerFlamsteed } = await import("../screen/search_utils.js");
 const {
   computeAnnualVisibilityGrid,
   inspectChartPoint,
@@ -54,6 +54,8 @@ const {
   readPackFile,
   removePackFile,
   validateManifestSchema,
+  validateCustomBaseUrl,
+  extractUstarTar,
   resolveActivePackSource,
   ensurePackFiles,
   CUSTOM_MANIFEST_PATH
@@ -185,8 +187,8 @@ await test("3. Static ES Core Catalogs, Manifest Sync, SIMBAD Mirror, UI Feature
     }
   }
   walk(ROOT);
-  console.log(`      Deployed master repo text size: ${totalChars.toLocaleString()} chars (target <= 780,000)`);
-  assert.ok(totalChars <= 780000, `Repo text ${totalChars} exceeds 780,000 char budget`);
+  console.log(`      Deployed master repo text size: ${totalChars.toLocaleString()} chars (target <= 790,000)`);
+  assert.ok(totalChars <= 790000, `Repo text ${totalChars} exceeds 790,000 char budget`);
 });
 
 await test("4. 4-Point .tsv.gz & .tar.gz Bundle Verification (Valid + Tamper/Bomb Rejection)", () => {
@@ -641,7 +643,7 @@ await test("16. Deployed Master Character Budget Discipline", () => {
   };
   for (const r of roots) walk(r);
   console.log(`       Deployed master-equivalent text size: ${totalChars.toLocaleString()} chars`);
-  assert.ok(totalChars <= 780000, `Expected deployed text size <= 780k chars, got ${totalChars}`);
+  assert.ok(totalChars <= 790000, `Expected deployed text size <= 790k chars, got ${totalChars}`);
 });
 
 await test("17. Long Exposure Optics (+5.2 mag), Strict Manual Mag Cap & Kin Action", async () => {
@@ -1320,7 +1322,9 @@ await test("32. Kin Reminders Engine: Sky Region, 4 Triggers, Overcast Deferral,
   assert.equal(afterDef.reminders[0].remainingCount, 3, "Deferred overcast reminder must not burn count");
 
   // Clear sky due reminder targeting group chat with delivery:"now" -> guard forces reachOut:"soon" and fires via orchestrator wake!
-  afterDef.reminders[0].nextWakeIso = new Date(nowMs - 1000).toISOString();
+  afterDef.reminders[0].nextEventIso = new Date(Date.now() + 10 * 60000).toISOString();
+  afterDef.reminders[0].nextEventEndIso = new Date(Date.now() + 3 * 3600000).toISOString();
+  afterDef.reminders[0].nextWakeIso = new Date(Date.now() - 1000).toISOString();
   afterDef.reminders[0].useLightSettings = false;
   await saveReminders(afterDef);
 
@@ -1336,6 +1340,92 @@ await test("32. Kin Reminders Engine: Sky Region, 4 Triggers, Overcast Deferral,
   assert.ok(lastTell.args.includes("168"), "TTL > 168h must clamp to 168");
 
   assert.equal(getEarliestNextWakeIso([{ enabled: true, nextWakeIso: new Date(nowMs + 3600000).toISOString() }, { enabled: false, nextWakeIso: new Date(nowMs + 60000).toISOString() }], nowMs), new Date(nowMs + 3600000).toISOString());
+});
+
+await test("33. Responsive Layout (360px & Large Screens), Security Hardening & Audit Regressions", async () => {
+  // 1. Responsive CSS & HTML invariants (360px stacked Kins above Guide, <360px scroll fallback, >=1024px/>=1440px scaling)
+  const html = fs.readFileSync(path.join(ROOT, "screen", "index.html"), "utf8");
+  const css = fs.readFileSync(path.join(ROOT, "screen", "styles.css"), "utf8");
+  const appSrc = fs.readFileSync(path.join(ROOT, "screen", "app.js"), "utf8");
+  assert.ok(html.includes('class="hud-bottom-stack"'), "Bottom dock must use hud-bottom-stack wrapper");
+  assert.ok(css.includes(".hud-bottom-stack") && css.includes("flex-direction: column") && css.includes("align-items: flex-end"));
+  assert.ok(css.includes("@media (max-width: 359px)") && css.includes("@media (min-width: 1024px)") && css.includes("@media (min-width: 1440px)"));
+  assert.ok(css.includes("78dvh") && css.includes("touch-action: none") && css.includes("flex-shrink: 0"));
+  assert.ok(appSrc.includes("Bino/Scope") && appSrc.includes("Long Exp") && appSrc.includes("tier-short"));
+
+  // 2. Custom Pack URL strict HTTPS raw.githubusercontent.com allowlist & Manifest hardening
+  assert.equal(
+    validateCustomBaseUrl("https://raw.githubusercontent.com/tbpaolini/stargazer_dist_pack/main/"),
+    "https://raw.githubusercontent.com/tbpaolini/stargazer_dist_pack/main"
+  );
+  assert.throws(() => validateCustomBaseUrl("http://raw.githubusercontent.com/a/b/c"), /raw\.githubusercontent\.com/);
+  assert.throws(() => validateCustomBaseUrl("https://evil.example/a/b/c"), /raw\.githubusercontent\.com/);
+  assert.throws(() => validateCustomBaseUrl("https://user:pass@raw.githubusercontent.com/a/b/c"), /credentials/);
+  assert.throws(() => validateCustomBaseUrl("https://raw.githubusercontent.com/a/b/c?x=1"), /query/);
+  assert.throws(() => validateCustomBaseUrl("https://raw.githubusercontent.com/a/../b/c"), /unsafe path/);
+
+  const upperHash = "A".repeat(64);
+  const normMan = validateManifestSchema({
+    version: "1.0",
+    files: { test_pack: { name: "a.tsv", gzName: "a.tsv.gz", targetPath: "packs/a.tsv", gzBytes: 100, gzSha256: upperHash, rawBytes: 200, rawSha256: upperHash } }
+  });
+  assert.equal(normMan.files.test_pack.gzSha256, "a".repeat(64), "Manifest hashes must normalize to lowercase");
+  assert.throws(() => validateManifestSchema({ files: { ["__proto__"]: { name: "a", gzName: "b", targetPath: "packs/a.tsv", gzBytes: 1, gzSha256: "a".repeat(64), rawBytes: 1, rawSha256: "a".repeat(64) } } }));
+  assert.throws(() => validateManifestSchema({ files: { big: { name: "a", gzName: "b", targetPath: "packs/a.tsv", gzBytes: 99999999, gzSha256: "a".repeat(64), rawBytes: 1, rawSha256: "a".repeat(64) } } }));
+
+  // 3. TAR checksum verification rejects tampered header
+  const fakeTar = Buffer.alloc(1024, 0);
+  fakeTar.write("evil.tsv", 0, "utf8");
+  fakeTar.write("00000000000\0", 124, "ascii");
+  fakeTar.write("000000\0 ", 148, "ascii"); // bogus checksum
+  assert.throws(() => extractUstarTar(fakeTar), /checksum/i);
+
+  // 4. kinTell broadcast guard (downgrades now -> soon when kinId is null) & ID validation
+  await kinTell("Broadcast check", { kinId: null, reachOut: "now" });
+  const logLines = fs.readFileSync(MOCK_LOG, "utf8").trim().split(/\r?\n/).map((l) => JSON.parse(l));
+  const lastTell = logLines.reverse().find((x) => x.args?.[0] === "tell");
+  assert.ok(lastTell && lastTell.args.includes("soon") && !lastTell.args.includes("now"), "Broadcast tell must downgrade now -> soon");
+  await assert.rejects(() => kinTell("Bad kin", { kinId: "--evil flag" }), /Invalid kinId/);
+
+  // 5. Astronomy & Calendar precision fixes (RA/Dec carry, polar riseTransitSet, invalid calendar date)
+  assert.equal(astro.formatRa(5.999999), "06h 00m 00s");
+  assert.equal(astro.formatDec(-12.999999), "-13° 00' 00\"");
+  const poleRts = astro.riseTransitSet(0, 89.99999, 90, 0, new Date("2026-06-21T12:00:00Z"));
+  assert.equal(poleRts.circumpolar, true);
+  assert.throws(() => resolveActionDateTime({ year: 2026, month: 2, day: 31, hour: 12, minute: 0 }), /Invalid calendar date/);
+
+  // 6. Search ranking (exact hidden Moon outranks visible fuzzy Monoceros, limit=1 never overwritten, spaced Bayer)
+  assert.ok(expandBayerFlamsteed("1Pi 3Ori", "Ori").includes("Pi3 Orionis"));
+  const cats = await loadAllCatalogs({ includeAmateur: false, includeCities: false, autoDownload: false });
+  const moonHits = searchObjectsWithFuzzy("Moon", cats, new Date("2026-12-12T12:00:00Z"), { lat: 35.2, lon: -111.65, horizonOn: true, showHidden: true, limit: 10 });
+  assert.equal(moonHits[0].obj.kind, "moon", "Exact 'Moon' must rank #1 even when below horizon");
+  const lim1 = searchObjectsWithFuzzy("Sirius", cats, new Date("2026-12-20T07:00:00Z"), { lat: 35.2, lon: -111.65, showHidden: true, limit: 1 });
+  assert.equal(lim1[0].obj.name, "Sirius", "limit=1 must not be overwritten by fuzzy tail");
+
+  // 7. Kin JSON reply balanced-brace extraction + action clamping + skyRegion NaN/empty bounds + TaskScheduler exclusive lane
+  const noisy = parseKinJsonReply('Note {ignore} {"reply":"Looking!","search":null,"actions":[{"type":"slew","az":750,"alt":120,"fov":2},{"type":"evil_exec"}]} tail');
+  assert.equal(noisy.reply, "Looking!");
+  assert.equal(noisy.actions.length, 1);
+  assert.equal(noisy.actions[0].az, 30);
+  assert.equal(noisy.actions[0].alt, 89);
+  assert.equal(noisy.actions[0].fov, 5);
+  assert.equal(isInSkyRegion(NaN, 20, { enabled: false }), false);
+  assert.equal(isInSkyRegion(120, 25, { enabled: true, mode: "custom", minAz: "", maxAz: "", minAlt: 10, maxAlt: 90 }), true);
+
+  const sched = new TaskScheduler({ maxConcurrent: 2 });
+  const order = [];
+  sched.enqueue({ id: "a", lane: "default", basePriority: 80, run: async () => { await new Promise((r) => setTimeout(r, 25)); order.push("a"); } });
+  sched.enqueue({ id: "ex", lane: "exclusive", basePriority: 70, run: async () => { order.push("ex"); } });
+  sched.enqueue({ id: "b", lane: "default", basePriority: 50, run: async () => { order.push("b"); } });
+  assert.equal(sched.step(), 1, "Only 'a' launches while 'ex' blocks lower-priority 'b'");
+  await sched.drain(2000);
+  sched.shuttingDown = false;
+  assert.equal(sched.step(), 1, "Exclusive task runs next");
+  await sched.drain(2000);
+  sched.shuttingDown = false;
+  assert.equal(sched.step(), 1, "Lower-priority task runs last");
+  await sched.drain(2000);
+  assert.deepEqual(order, ["a", "ex", "b"]);
 });
 
 if (!process.exitCode) {

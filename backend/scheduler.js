@@ -1,9 +1,4 @@
-/**
- * In-process async task scheduler (kindroid-orchestrator pattern).
- * Supports priority aging, disjoint resource locks, dedicated control lane,
- * background sync tracking, and graceful drain().
- */
-
+import { debugLog } from "./kin_cli.js";
 export class TaskScheduler {
   constructor({ maxConcurrent = 3 } = {}) {
     this.maxConcurrent = maxConcurrent;
@@ -13,7 +8,6 @@ export class TaskScheduler {
     this.shuttingDown = false;
     this._tickCounter = 0;
   }
-
   enqueue({ id, lane = "default", basePriority = 50, agingRate = 2, agingCap = 40, keys = [], run }) {
     const task = {
       id,
@@ -28,68 +22,72 @@ export class TaskScheduler {
     this.queue.push(task);
     return task;
   }
-
   hasPendingOrActive() {
     return this.queue.length > 0 || this.inFlight.size > 0;
   }
-
-  _canRun(task) {
-    if (task.lane === "control") {
-      // Fast control lane bypasses worker cap and busyKeys
-      return true;
+  _canRun(task, exclusiveBlocked = false) {
+    if (task.lane === "control") return true;
+    for (const t of this.inFlight.values()) {
+      if (t.lane === "exclusive") return false;
     }
-    if (task.lane === "exclusive") {
-      return this.inFlight.size === 0;
+    if (task.lane === "exclusive") return this.inFlight.size === 0;
+    if (exclusiveBlocked) return false;
+    let nonControlCount = 0;
+    for (const t of this.inFlight.values()) {
+      if (t.lane !== "control") nonControlCount++;
     }
-    const nonControlCount = [...this.inFlight.values()].filter((t) => t.lane !== "control").length;
     if (nonControlCount >= this.maxConcurrent) return false;
     for (const k of task.keys) {
       if (this.busyKeys.has(k)) return false;
     }
     return true;
   }
-
   step() {
     if (this.shuttingDown) return 0;
     this._tickCounter++;
-
-    // Sort descending by effective priority with aging
     this.queue.sort((a, b) => {
       const scoreA = a.basePriority + Math.min((this._tickCounter - a.enqueuedTick) * a.agingRate, a.agingCap);
       const scoreB = b.basePriority + Math.min((this._tickCounter - b.enqueuedTick) * b.agingRate, b.agingCap);
       return scoreB - scoreA;
     });
-
     let launched = 0;
+    let exclusiveBlocked = false;
     const remaining = [];
     for (const task of this.queue) {
-      if (this._canRun(task)) {
-        for (const k of task.keys) this.busyKeys.add(k);
+      if (this._canRun(task, exclusiveBlocked)) {
+        const trackKeys = task.lane !== "control";
+        if (trackKeys) for (const k of task.keys) this.busyKeys.add(k);
         const promise = Promise.resolve()
           .then(() => task.run())
+          .catch((err) => debugLog("scheduler_task_err", { id: task.id, error: err?.message || String(err) }))
           .finally(() => {
             this.inFlight.delete(task.id);
-            for (const k of task.keys) this.busyKeys.delete(k);
+            if (trackKeys) for (const k of task.keys) this.busyKeys.delete(k);
           });
         this.inFlight.set(task.id, { lane: task.lane, promise });
         launched++;
       } else {
+        if (task.lane === "exclusive") exclusiveBlocked = true;
         remaining.push(task);
       }
     }
     this.queue = remaining;
     return launched;
   }
-
   async drain(timeoutMs = 30000) {
     this.shuttingDown = true;
     const deadline = Date.now() + timeoutMs;
     while (this.inFlight.size > 0 && Date.now() < deadline) {
       const promises = [...this.inFlight.values()].map((x) => x.promise);
-      await Promise.race([
-        Promise.allSettled(promises),
-        new Promise((r) => setTimeout(r, Math.max(50, deadline - Date.now())))
-      ]);
+      let timer = null;
+      try {
+        await Promise.race([
+          Promise.allSettled(promises),
+          new Promise((r) => { timer = setTimeout(r, Math.max(50, deadline - Date.now())); })
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
     }
   }
 }

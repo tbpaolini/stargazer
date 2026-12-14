@@ -1,63 +1,65 @@
-/**
- * Modular Kindroid Kin Companion UI & State Controller.
- * Opt-out/removable module: mounts dynamically when enabled and attached to >= 1 Kin.
- */
-
 import { isEmbeddedInKindroid, getAttachedKins, onAttachedKinsChanged, fetchKinAvatarBlob, readKinFile, writeKinFile, submitMailboxJob } from "./kin_bridge.js";
-
-const AVATAR_TTL_MS = 7 * 86400000, REMINDERS_PATH = "state/kin_reminders.json", MAX_MSGS = 60;
+const AVATAR_TTL_MS = 7 * 86400000, REMINDERS_PATH = "state/kin_reminders.json", MAX_MSGS = 60, MAX_THREADS = 20;
 const uid = () => `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+const safeKey = (id) => String(id || "default").replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 64) || "default";
+const isSafeAvatarDataUrl = (u) => typeof u === "string" && u.length <= 120000 && /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(u);
 const mk = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt !== undefined) e.textContent = txt; return e; };
 const mkOpt = (val, txt) => { const o = document.createElement("option"); o.value = val; o.textContent = txt; return o; };
 const subjectIdFor = (item) => !item ? "main" : `subj_${String(item.kind || "obj")}_${String(item.id || item.hip || item.hr || item.messier || item.name || "obj").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 48)}`;
-
 async function blobToSmallDataUrl(blob) {
+  let url = null;
   try {
-    const url = URL.createObjectURL(blob);
+    url = URL.createObjectURL(blob);
     const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
     const c = document.createElement("canvas"); c.width = 96; c.height = 96;
     const min = Math.min(img.width, img.height);
     c.getContext("2d").drawImage(img, (img.width - min) / 2, (img.height - min) / 2, min, min, 0, 0, 96, 96);
-    URL.revokeObjectURL(url);
-    return c.toDataURL("image/jpeg", 0.82);
+    const out = c.toDataURL("image/jpeg", 0.82);
+    return isSafeAvatarDataUrl(out) ? out : null;
   } catch { return null; }
+  finally { if (url) URL.revokeObjectURL(url); }
 }
-
 export function createKinCompanion(host) {
   let mountedEl = null, kins = [], activeKinId = null, activeTab = "messages", activeThreadId = "main";
   let chatByKin = new Map(), avatarsByKin = new Map(), reminders = [], sendingChat = false, editingReminderId = null, groupsLoaded = false;
   const q = (s) => mountedEl?.querySelector(s);
   const isEnabled = () => Boolean(isEmbeddedInKindroid() && kins.length && host.getState().toggles.kinIntegration !== false);
   const getActiveKin = () => kins.find((k) => k.id === activeKinId) || kins[0] || null;
-
   async function ensureKinChatLoaded(kinId) {
     if (!kinId) return { kinId, threads: { main: { id: "main", kind: "main", title: "Main Chat", messages: [] } } };
     if (chatByKin.has(kinId)) return chatByKin.get(kinId);
-    const saved = await readKinFile(`kin_chat/${kinId}.json`);
+    const saved = await readKinFile(`kin_chat/${safeKey(kinId)}.json`);
     const doc = saved?.threads && typeof saved.threads === "object" ? saved : { version: 1, kinId, threads: { main: { id: "main", kind: "main", title: "Main Chat", messages: [] } } };
-    if (!doc.threads.main) doc.threads.main = { id: "main", kind: "main", title: "Main Chat", messages: [] };
+    if (!Object.hasOwn(doc.threads, "main")) doc.threads.main = { id: "main", kind: "main", title: "Main Chat", messages: [] };
     chatByKin.set(kinId, doc);
     return doc;
   }
-
+  function pruneThreads(doc) {
+    const keys = Object.keys(doc.threads).filter((k) => k !== "main");
+    if (keys.length < MAX_THREADS) return;
+    keys.sort((a, b) => {
+      const am = doc.threads[a]?.messages, bm = doc.threads[b]?.messages;
+      return (am?.[am.length - 1]?.ts || 0) - (bm?.[bm.length - 1]?.ts || 0);
+    });
+    while (keys.length >= MAX_THREADS) delete doc.threads[keys.shift()];
+  }
   async function saveKinChat(kinId) {
     const doc = chatByKin.get(kinId);
     if (!doc) return;
     doc.updatedAtMs = Date.now();
-    await writeKinFile(`kin_chat/${kinId}.json`, doc);
+    await writeKinFile(`kin_chat/${safeKey(kinId)}.json`, doc);
   }
-
   async function loadAvatarForKin(kinId) {
     if (!kinId || avatarsByKin.has(kinId)) return avatarsByKin.get(kinId) || null;
-    const cached = await readKinFile(`cache/avatars/${kinId}.json`);
-    if (cached?.dataUrl && Date.now() - (cached.updatedAtMs || 0) < AVATAR_TTL_MS) { avatarsByKin.set(kinId, cached.dataUrl); renderAvatar(); return cached.dataUrl; }
+    const avatarPath = `cache/avatars/${safeKey(kinId)}.json`;
+    const cached = await readKinFile(avatarPath);
+    if (cached && isSafeAvatarDataUrl(cached.dataUrl) && Date.now() - (cached.updatedAtMs || 0) < AVATAR_TTL_MS) { avatarsByKin.set(kinId, cached.dataUrl); renderAvatar(); return cached.dataUrl; }
     const blob = await fetchKinAvatarBlob(kinId);
     if (!blob) return null;
     const dataUrl = await blobToSmallDataUrl(blob);
-    if (dataUrl) { avatarsByKin.set(kinId, dataUrl); writeKinFile(`cache/avatars/${kinId}.json`, { updatedAtMs: Date.now(), dataUrl }); renderAvatar(); }
+    if (dataUrl) { avatarsByKin.set(kinId, dataUrl); writeKinFile(avatarPath, { updatedAtMs: Date.now(), dataUrl }); renderAvatar(); }
     return dataUrl;
   }
-
   function applyKinsData(list, current = null, replaceGroups = false) {
     if (!Array.isArray(list)) return;
     const prevGroups = new Map(kins.map((k) => [k.id, k.groups || []]));
@@ -67,7 +69,6 @@ export function createKinCompanion(host) {
     syncVisibility();
     if (activeKinId && isEnabled()) loadAvatarForKin(activeKinId);
   }
-
   async function refreshKins({ withGroups = false, fallbackBackend = false } = {}) {
     const hostRes = await getAttachedKins({ fresh: withGroups });
     if (hostRes.ok) applyKinsData(hostRes.kins, hostRes.current, false);
@@ -78,7 +79,6 @@ export function createKinCompanion(host) {
       } catch {}
     }
   }
-
   function mountDom() {
     if (mountedEl) return mountedEl;
     const el = document.createElement("aside");
@@ -90,7 +90,6 @@ export function createKinCompanion(host) {
     bindPanelEvents(el);
     return el;
   }
-
   function renderAvatar() {
     if (!mountedEl) return;
     const box = q("#kin-avatar-box"), kin = getActiveKin(), url = kin ? avatarsByKin.get(kin.id) : null;
@@ -102,17 +101,16 @@ export function createKinCompanion(host) {
       box.appendChild(img);
     } else box.textContent = (kin?.name || "K").slice(0, 1).toUpperCase();
   }
-
   function syncVisibility() {
     const on = isEnabled(), $id = (id) => document.getElementById(id);
     for (const id of ["btn-kin-companion", "btn-info-ask-kin", "btn-info-remind-kin"]) $id(id)?.classList.toggle("hidden", !on);
+    $id("app")?.classList.toggle("has-kin-btn", on);
     if (!on && mountedEl && host.isPanelOpen(mountedEl)) host.setPanelOpen(mountedEl, false);
     const togInt = $id("tog-kin-integration"), togAuto = $id("tog-kin-auto-actions"), stat = $id("kin-integration-status");
     if (togInt) { togInt.disabled = !isEmbeddedInKindroid() || !kins.length; togInt.checked = on; }
     if (togAuto) togAuto.checked = host.getState().toggles.kinAutoActions !== false;
     if (stat) stat.textContent = !isEmbeddedInKindroid() ? "Standalone mode: Kin Companion disabled outside Kindroid." : !kins.length ? "No Kins attached yet. Disabled until connected in Apps settings." : on ? `Connected to ${kins.length} Kin${kins.length > 1 ? "s" : ""} (${kins.map((k) => k.name).join(", ")}).` : "Opted out by user.";
   }
-
   function switchTab(tab) {
     activeTab = tab;
     if (!mountedEl) return;
@@ -122,7 +120,6 @@ export function createKinCompanion(host) {
     q("#kin-reminders-pane").classList.toggle("hidden", tab !== "reminders");
     if (tab === "reminders") { loadRemindersAndRender(); syncReminderFormUi(); } else renderMessages();
   }
-
   async function renderPanel() {
     mountDom();
     const sel = q("#kin-select");
@@ -134,11 +131,10 @@ export function createKinCompanion(host) {
     syncReminderDestinations();
     syncReminderFormUi();
   }
-
   async function renderMessages() {
     if (!mountedEl || !activeKinId) return;
     const doc = await ensureKinChatLoaded(activeKinId), tSel = q("#kin-thread-select");
-    if (!doc.threads[activeThreadId]) activeThreadId = "main";
+    if (!Object.hasOwn(doc.threads, activeThreadId)) activeThreadId = "main";
     tSel.replaceChildren(...Object.values(doc.threads).map((t) => mkOpt(t.id, t.title)));
     tSel.value = activeThreadId;
     q("#btn-kin-del-thread").disabled = activeThreadId === "main";
@@ -173,19 +169,20 @@ export function createKinCompanion(host) {
     }
     list.scrollTop = list.scrollHeight;
   }
-
   async function sendChatMessage() {
     if (!mountedEl || sendingChat || !activeKinId) return;
     const inp = q("#kin-chat-input"), sendBtn = q("#btn-kin-send"), text = inp.value.trim();
     if (!text) return;
-    const doc = await ensureKinChatLoaded(activeKinId), thread = doc.threads[activeThreadId] || doc.threads.main;
+    const targetKinId = activeKinId, targetKinName = getActiveKin()?.name || "Kin", targetThreadId = activeThreadId;
+    const doc = await ensureKinChatLoaded(targetKinId);
+    const thread = Object.hasOwn(doc.threads, targetThreadId) ? doc.threads[targetThreadId] : doc.threads.main;
     thread.messages.push({ id: uid(), role: "user", text, ts: Date.now() });
     if (thread.messages.length > MAX_MSGS) thread.messages = thread.messages.slice(-MAX_MSGS);
-    inp.value = ""; renderMessages(); await saveKinChat(activeKinId);
+    inp.value = ""; renderMessages(); await saveKinChat(targetKinId);
     sendingChat = true; sendBtn.disabled = true; sendBtn.textContent = "Thinking…";
     try {
       const res = await submitMailboxJob("kin_chat_ask", {
-        kinId: activeKinId, kinName: getActiveKin()?.name || "Kin", userMessage: text,
+        kinId: targetKinId, kinName: targetKinName, userMessage: text,
         threadKind: thread.kind || "main", threadMeta: thread.subject || null,
         history: thread.messages.slice(-8), skyContext: host.getSkyContext()
       });
@@ -195,19 +192,20 @@ export function createKinCompanion(host) {
         undoSnap = host.captureViewSnapshot();
         for (const a of actions) await host.executeUiAction(a);
       }
-      thread.messages.push({ id: uid(), role: "kin", text: res?.reply || "I couldn't respond just now.", actions, searchUsed: res?.searchUsed || null, undoSnap, ts: Date.now() });
-      await saveKinChat(activeKinId); renderMessages();
+      const searchUsed = res?.searchUsed?.query ? { scope: res.searchUsed.scope, query: res.searchUsed.query, count: res.searchUsed.count || 0 } : null;
+      thread.messages.push({ id: uid(), role: "kin", text: res?.reply || "I couldn't respond just now.", actions, searchUsed, undoSnap, ts: Date.now() });
+      if (thread.messages.length > MAX_MSGS) thread.messages = thread.messages.slice(-MAX_MSGS);
+      await saveKinChat(targetKinId);
+      if (activeKinId === targetKinId) renderMessages();
     } catch (err) { host.showToast(`Kin reply failed: ${err.message}`); }
     finally { sendingChat = false; sendBtn.disabled = false; sendBtn.textContent = "Send"; }
   }
-
   function syncReminderDestinations() {
     if (!mountedEl) return;
     const kin = getActiveKin(), opts = [mkOpt("main", `1-on-1 Main Chat (${kin?.name || "Kin"})`)];
     for (const g of kin?.groups || []) opts.push(mkOpt(`group:${g.id}`, `Group: ${g.name}`));
     q("#rem-dest").replaceChildren(...opts);
   }
-
   function syncReminderFormUi() {
     if (!mountedEl) return;
     const type = q("#rem-trigger-type").value, deliv = q("#rem-delivery").value, rec = q("#rem-recurrence").value;
@@ -230,13 +228,11 @@ export function createKinCompanion(host) {
     else if (curDeliv === "now") { warnEl.textContent = "Kindroid limits '--reach-out now' to 12/day per account and honors quiet hours."; warnEl.classList.remove("hidden"); }
     else warnEl.classList.add("hidden");
   }
-
   async function loadRemindersAndRender() {
     const store = await readKinFile(REMINDERS_PATH);
     reminders = Array.isArray(store?.reminders) ? store.reminders : [];
     renderRemindersList();
   }
-
   function renderRemindersList() {
     if (!mountedEl) return;
     const box = q("#kin-rem-list"); box.replaceChildren();
@@ -250,25 +246,44 @@ export function createKinCompanion(host) {
       const sub2 = mk("div", "muted-small", `Delivery: ${r.delivery} • ${r.recurrence}${r.lastStatus ? ` • ${r.lastStatus}` : ""}`);
       const row = mk("div", "btn-row");
       const tog = mk("button", "mini-btn", r.enabled ? "Pause" : "Enable");
-      tog.addEventListener("click", async () => { r.enabled = !r.enabled; await writeKinFile(REMINDERS_PATH, { version: 1, updatedAtMs: Date.now(), reminders }); await submitMailboxJob("kin_reminders_sync", {}); loadRemindersAndRender(); });
+      tog.addEventListener("click", async () => {
+        tog.disabled = true;
+        try {
+          r.enabled = !r.enabled;
+          await writeKinFile(REMINDERS_PATH, { version: 1, updatedAtMs: Date.now(), reminders });
+          await submitMailboxJob("kin_reminders_sync", {});
+          await loadRemindersAndRender();
+        } catch (err) { host.showToast(`Reminder update failed: ${err.message}`); tog.disabled = false; }
+      });
       const editBtn = mk("button", "mini-btn", "Edit");
       editBtn.addEventListener("click", () => populateReminderForm(r));
       const del = mk("button", "mini-btn danger", "Delete");
-      del.addEventListener("click", async () => { reminders = reminders.filter((x) => x.id !== r.id); await writeKinFile(REMINDERS_PATH, { version: 1, updatedAtMs: Date.now(), reminders }); await submitMailboxJob("kin_reminders_sync", {}); renderRemindersList(); });
+      del.addEventListener("click", async () => {
+        del.disabled = true;
+        try {
+          reminders = reminders.filter((x) => x.id !== r.id);
+          await writeKinFile(REMINDERS_PATH, { version: 1, updatedAtMs: Date.now(), reminders });
+          await submitMailboxJob("kin_reminders_sync", {});
+          renderRemindersList();
+        } catch (err) { host.showToast(`Delete failed: ${err.message}`); del.disabled = false; }
+      });
       row.append(tog, editBtn, del);
       card.append(head, sub1, sub2, row);
       box.appendChild(card);
     }
   }
-
   function populateReminderForm(r) {
     if (!mountedEl) return;
     editingReminderId = r.id; q("#kin-rem-form-title").textContent = "Edit Sky Reminder"; q("#btn-kin-rem-cancel").classList.remove("hidden");
     q("#rem-trigger-type").value = r.triggerType || "object_best_vis";
+    q("#rem-dest").value = r.destination?.type === "group" && r.destination.groupId ? `group:${r.destination.groupId}` : "main";
     q("#rem-target-query").value = r.targetQuery || r.eventQuery || "";
     q("#rem-min-count").value = String(r.minCount || 3); q("#rem-count-cat").value = r.category || "any";
     q("#rem-lead-min").value = String(r.leadMinutes || 30); q("#rem-delivery").value = r.delivery || "soon";
-    q("#rem-recurrence").value = r.recurrence || "once"; q("#rem-use-light").checked = r.useLightSettings !== false;
+    q("#rem-recurrence").value = r.recurrence || "once";
+    q("#rem-rec-count").value = String(r.remainingCount || 5);
+    q("#rem-rec-until").value = r.untilIso || "";
+    q("#rem-use-light").checked = r.useLightSettings !== false;
     q("#rem-region-mode").value = r.skyRegion?.enabled ? (r.skyRegion.mode || "custom") : "none";
     if (r.skyRegion?.cardinal) q("#rem-region-cardinal").value = r.skyRegion.cardinal;
     if (Number.isFinite(r.skyRegion?.minAz)) q("#rem-az-min").value = String(Math.round(r.skyRegion.minAz));
@@ -276,7 +291,6 @@ export function createKinCompanion(host) {
     if (Number.isFinite(r.skyRegion?.minAlt)) q("#rem-alt-min").value = String(Math.round(r.skyRegion.minAlt));
     syncReminderFormUi();
   }
-
   async function saveReminderFromForm() {
     if (!mountedEl) return;
     const type = q("#rem-trigger-type").value, rawQ = q("#rem-target-query").value.trim();
@@ -304,7 +318,6 @@ export function createKinCompanion(host) {
     try { await submitMailboxJob("kin_reminders_sync", {}); await loadRemindersAndRender(); host.showToast("Reminder scheduled!"); }
     catch (err) { host.showToast(`Schedule sync failed: ${err.message}`); }
   }
-
   function bindPanelEvents() {
     q("#close-kin-panel").addEventListener("click", () => host.setPanelOpen(mountedEl, false));
     q("#tab-kin-messages").addEventListener("click", () => switchTab("messages"));
@@ -342,7 +355,6 @@ export function createKinCompanion(host) {
     q("#btn-kin-rem-cancel").addEventListener("click", () => { editingReminderId = null; q("#kin-rem-form-title").textContent = "New Sky Reminder"; q("#btn-kin-rem-cancel").classList.add("hidden"); });
     q("#btn-rem-save").addEventListener("click", saveReminderFromForm);
   }
-
   return {
     async init() {
       onAttachedKinsChanged((d) => { if (d?.ok) applyKinsData(d.kins, d.current, false); });
@@ -356,7 +368,8 @@ export function createKinCompanion(host) {
       if (!isEnabled() || !item) return;
       await this.open("messages");
       const doc = await ensureKinChatLoaded(activeKinId), tid = subjectIdFor(item);
-      if (!doc.threads[tid]) {
+      if (!Object.hasOwn(doc.threads, tid)) {
+        pruneThreads(doc);
         doc.threads[tid] = { id: tid, kind: "subject", title: item.name || item.id || item.hip || "Object", subject: { kind: item.kind, name: item.name || item.id, mag: item.mag ?? null, ra: item.ra ?? null, dec: item.dec ?? null, summary: item.summary || null }, messages: [] };
         await saveKinChat(activeKinId);
       }
