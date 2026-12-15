@@ -4,7 +4,7 @@
  */
 import fs from "node:fs";
 import { kinEnd, debugLog } from "./kin_cli.js";
-import { handleSkyReport, handleLookupObject, handleSkyEvents, handleManageReminders, handleObservingLog } from "./actions.js";
+import { handleSkyReport, handleLookupObject, handleSkyEvents, handleManageReminders, handleObservingLog, handleAppChatHistory } from "./actions.js";
 import { runOrchestrator } from "./orchestrator.js";
 function readStdinJson() {
   try {
@@ -44,6 +44,11 @@ async function main() {
       }
       if (ev.action === "observing_log") {
         const result = await handleObservingLog(ev.input || {}, {}, ctx);
+        await kinEnd(result);
+        return;
+      }
+      if (ev.action === "app_chat_history") {
+        const result = await handleAppChatHistory(ev.input || {}, {}, ctx);
         await kinEnd(result);
         return;
       }

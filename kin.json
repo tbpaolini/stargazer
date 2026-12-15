@@ -121,6 +121,23 @@
    "reply": true
   },
   {
+   "name": "app_chat_history",
+   "description": "Use only when the user refers to past conversations inside the Stargazer app screen and you need to list, read, or search your own Stargazer chat messages.",
+   "input": {
+    "type": "object",
+    "properties": {
+     "mode": {"type": "string", "enum": ["list", "read", "search"], "description": "Action: list threads, read messages, or search text."},
+     "chat": {"type": "string", "description": "Optional thread ID, 'main', or title match (read; defaults to most recent)."},
+     "query": {"type": "string", "description": "Keyword or phrase to search (required for search)."},
+     "limit": {"type": "integer", "description": "Max threads/messages/matches (default 15, max 40 for read / 30 for list/search)."},
+     "offset": {"type": "integer", "description": "Messages to skip from newest for older history (read, default 0)."}
+    },
+    "required": ["mode"]
+   },
+   "by": ["kin"],
+   "reply": true
+  },
+  {
    "name": "process_queue",
    "description": "Wake the single-runner orchestrator to process Screen background jobs such as downloading packs, refreshing weather forecasts, or updating dynamic celestial events.",
    "input": {"type": "object", "properties": {"reason": {"type": "string"}}},
