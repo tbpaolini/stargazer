@@ -15,41 +15,18 @@ import {
  formatDec,
  BORTLE_LABELS
 } from "./astro.js";
-/**
- * @file Stargazer main Screen controller: WebGL sky viewport, HUD, time machine, location/presets, search, info sheet, window stacking manager, and modular Kin Companion host.
- */
 import { PACK_CONFIG } from "./pack_config.js";
-/**
- * @file Stargazer main Screen controller: WebGL sky viewport, HUD, time machine, location/presets, search, info sheet, window stacking manager, and modular Kin Companion host.
- */
 import { STARS_CORE_TSV } from "./data_stars.js";
-/**
- * @file Stargazer main Screen controller: WebGL sky viewport, HUD, time machine, location/presets, search, info sheet, window stacking manager, and modular Kin Companion host.
- */
 import { DSO_CORE_TSV } from "./data_dso.js";
-/**
- * @file Stargazer main Screen controller: WebGL sky viewport, HUD, time machine, location/presets, search, info sheet, window stacking manager, and modular Kin Companion host.
- */
 import { CONSTELLATIONS } from "./data_constellations.js";
-/**
- * @file Stargazer main Screen controller: WebGL sky viewport, HUD, time machine, location/presets, search, info sheet, window stacking manager, and modular Kin Companion host.
- */
 import { CITIES_CORE } from "./data_cities.js";
-/**
- * @file Stargazer main Screen controller: WebGL sky viewport, HUD, time machine, location/presets, search, info sheet, window stacking manager, and modular Kin Companion host.
- */
 import { TRIVIA } from "./data_trivia.js";
-/**
- * @file Stargazer main Screen controller: WebGL sky viewport, HUD, time machine, location/presets, search, info sheet, window stacking manager, and modular Kin Companion host.
- */
 import {
  getObjectAliases,
+ normalizeSearchText,
  searchCitiesWithFuzzy,
  searchObjectsWithFuzzy
 } from "./search_utils.js";
-/**
- * @file Stargazer main Screen controller: WebGL sky viewport, HUD, time machine, location/presets, search, info sheet, window stacking manager, and modular Kin Companion host.
- */
 import {
  isReliableIanaTz,
  resolveTzInfo,
@@ -67,9 +44,6 @@ import {
  eventTypeLabel,
  searchEvents
 } from "./events_engine.js";
-/**
- * @file Stargazer main Screen controller: WebGL sky viewport, HUD, time machine, location/presets, search, info sheet, window stacking manager, and modular Kin Companion host.
- */
 import {
  getOrComputeVisibilityChart,
  renderVisibilityChart,
@@ -78,9 +52,6 @@ import {
  buildVisibilityChartCsv,
  buildVisibilityChartJson
 } from "./vis_chart.js";
-/**
- * @file Stargazer main Screen controller: WebGL sky viewport, HUD, time machine, location/presets, search, info sheet, window stacking manager, and modular Kin Companion host.
- */
 import {
  isEmbeddedInKindroid,
  canOpenExternalLinks,
@@ -91,13 +62,7 @@ import {
  saveKinFile,
  submitMailboxJob
 } from "./kin_bridge.js";
-/**
- * @file Stargazer main Screen controller: WebGL sky viewport, HUD, time machine, location/presets, search, info sheet, window stacking manager, and modular Kin Companion host.
- */
 import { SkyRenderer } from "./renderer.js";
-/**
- * @file Stargazer main Screen controller: WebGL sky viewport, HUD, time machine, location/presets, search, info sheet, window stacking manager, and modular Kin Companion host.
- */
 import { createKinCompanion } from "./kin_companion.js";
 const FEATURE_KIN_COMPANION = true;
 const FAVORITES_PAGE_SIZE = 15;
@@ -2396,7 +2361,11 @@ function syncUiControls() {
  $("pack-url-input").disabled = !state.packSource?.useCustomBaseUrl;
  if (state.kinHighlight) {
   $("kin-highlight-bar").classList.remove("hidden");
-  $("kin-highlight-label").textContent = `Kin Highlight: ${state.kinHighlight.name}`;
+  const hlMeta = [
+   state.kinHighlight.location?.name || "",
+   state.kinHighlight.datetimeIso ? state.kinHighlight.datetimeIso.slice(0, 16).replace("T", " ") + " UTC" : ""
+  ].filter(Boolean).join(" • ");
+  $("kin-highlight-label").textContent = `Kin Highlight: ${state.kinHighlight.name}${hlMeta ? ` (${hlMeta})` : ""}`;
  } else {
   $("kin-highlight-bar").classList.add("hidden");
  }
@@ -2448,6 +2417,10 @@ function jumpToEventState(ev, targetDate, bestLoc = null) {
  if (pos) { const h = equatorialToHorizontal(pos.ra, pos.dec, state.location.lat, state.location.lon, dt); renderer.slewTo(h.az, Math.max(-80, h.alt)); }
  syncUiControls(); updateInfoSheet();
 }
+/**
+ * Build a condensed sky/session context snapshot for the in-screen Kin Companion prompt.
+ * @returns {object} Compact context payload including view, optics, toggles, log summary, and active reminders.
+ */
 function buildCondensedSkyContext() {
  const dt = snapshot.date || new Date();
  const topObjects = [
@@ -2455,18 +2428,28 @@ function buildCondensedSkyContext() {
   ...(snapshot.planets || []).map((p) => ({ name: p.name, kind: "planet", mag: p.mag, ...equatorialToHorizontal(p.ra, p.dec, state.location.lat, state.location.lon, dt) })).filter((x) => x.alt > 2).slice(0, 4),
   ...catalogs.stars.slice(0, 80).map((s) => ({ name: s.name || s.id, kind: "star", mag: s.mag, ...equatorialToHorizontal(s.ra, s.dec, state.location.lat, state.location.lon, dt) })).filter((x) => x.name && x.alt > 12).slice(0, 5)
  ].map((o) => ({ name: o.name, kind: o.kind, mag: o.mag ?? null, alt: Math.round(o.alt), az: Math.round(o.az) }));
+ const toggleKeys = ["lightPollution", "daylight", "weather", "constellations", "constellationLabels", "starLabels", "dsos", "planets", "events", "milkyWay", "horizon", "altAzGrid", "eqGrid", "ecliptic", "nightVision"];
+ const toggles = {};
+ for (const k of toggleKeys) toggles[k] = Boolean(state.toggles[k]);
  return {
   location: { name: state.location.name, lat: state.location.lat, lon: state.location.lon, bortle: state.bortle },
   timeIso: dt.toISOString(), timeLive: state.timeLive,
   camera: { az: Math.round(state.camera.az), alt: Math.round(state.camera.alt), fov: Math.round(state.camera.fov) },
   nelm: snapshot.limiting?.nelm ?? 6.2,
   weather: state.weather ? `${state.weather.cloudCoverPct}% clouds (${state.weather.rating || "Forecast"})` : "off",
+  selected: state.selectedObject ? { name: objectDisplayName(state.selectedObject), kind: state.selectedObject.kind } : null,
+  following: state.followObject ? objectDisplayName(state.followObject) : null,
+  optics: { mode: state.equipmentMode, bortle: state.bortle, reticle: state.fovReticleDeg, magLimit: state.manualMagLimit },
+  toggles,
+  logSummary: { observedCount: state.log.observed.length, favoritesCount: state.log.favorites.length, pinned: state.pinnedObjects.slice(0, 8).map((p) => p.name) },
+  reminders: kinCompanion?.getActiveRemindersSummary?.() || [],
   topObjects, topEvents: (snapshot.mapEvents || []).filter((e) => e.visible).slice(0, 5).map((e) => ({ name: e.name, type: e.eventType }))
  };
 }
 function captureViewSnapshot() {
  return {
   camera: { ...state.camera }, location: { ...state.location }, bortle: state.bortle,
+  equipmentMode: state.equipmentMode, fovReticleDeg: state.fovReticleDeg, manualMagLimit: state.manualMagLimit,
   timeLive: state.timeLive, fixedTimeMs: state.fixedTimeMs, playbackSpeed: state.playbackSpeed,
   toggles: { ...state.toggles },
   selectedKey: state.selectedObject ? objectKey(state.selectedObject) : null,
@@ -2485,10 +2468,22 @@ function restoreViewSnapshot(snap) {
  if (!snap) return;
  const selObj = snap.selectedObject || resolveSnapshotObject(snap.selectedKey, snap.selectedName);
  const folObj = snap.followObject || resolveSnapshotObject(snap.followKey, snap.followName);
- Object.assign(state, { camera: { ...snap.camera }, location: { ...snap.location }, bortle: snap.bortle, timeLive: snap.timeLive, fixedTimeMs: snap.fixedTimeMs, playbackSpeed: snap.playbackSpeed, toggles: { ...snap.toggles }, selectedObject: selObj, followObject: folObj });
+ Object.assign(state, {
+  camera: { ...snap.camera }, location: { ...snap.location }, bortle: snap.bortle,
+  ...(snap.equipmentMode ? { equipmentMode: snap.equipmentMode } : {}),
+  ...(snap.fovReticleDeg !== undefined ? { fovReticleDeg: snap.fovReticleDeg } : {}),
+  ...(snap.manualMagLimit !== undefined ? { manualMagLimit: snap.manualMagLimit } : {}),
+  timeLive: snap.timeLive, fixedTimeMs: snap.fixedTimeMs, playbackSpeed: snap.playbackSpeed,
+  toggles: { ...snap.toggles }, selectedObject: selObj, followObject: folObj
+ });
  lastEphemerisMs = 0; lastMapEventsMs = 0; scheduleSaveSettings(); syncUiControls();
  if (selObj) updateInfoSheet(); else setPanelOpen($("info-sheet"), false);
 }
+/**
+ * Execute a sanitized UI action emitted by the in-screen Kin Companion.
+ * @param {object} act Sanitized action descriptor.
+ * @returns {Promise<void>}
+ */
 async function executeKinUiAction(act) {
  if (!act || !act.type) return;
  const t = String(act.type).toLowerCase();
@@ -2518,15 +2513,57 @@ async function executeKinUiAction(act) {
  } else if (t === "playback" && Number.isFinite(act.speed)) {
   if (state.fixedTimeMs === null) state.fixedTimeMs = snapshot.date.getTime();
   state.timeLive = false; state.playbackSpeed = Math.max(-86400, Math.min(86400, Number(act.speed))); syncTimeMachineSpeedUi();
- } else if (t === "pin" && act.query) {
-  const hit = searchObjectsWithFuzzy(String(act.query).slice(0, 120), catalogs, snapshot.date, { lat: state.location.lat, lon: state.location.lon, lim: snapshot.limiting, showHidden: true, limit: 1 })[0];
-  if (hit && state.pinnedObjects.length < state.maxPinnedObjects) { const k = objectKey(hit.obj); if (!state.pinnedObjects.some((p) => objectKey(p) === k)) { state.pinnedObjects.push({ key: k, kind: hit.obj.kind, id: hit.obj.id, hip: hit.obj.hip, hr: hit.obj.hr, name: objectDisplayName(hit.obj), ra: hit.obj.ra, dec: hit.obj.dec }); saveObservingLog(); renderPinnedTab(); } }
- } else if (t === "follow" && act.query) {
-  const hit = searchObjectsWithFuzzy(String(act.query).slice(0, 120), catalogs, snapshot.date, { lat: state.location.lat, lon: state.location.lon, lim: snapshot.limiting, showHidden: true, limit: 1 })[0];
-  if (hit) { state.followObject = hit.obj; slewAndInspect(hit.obj, hit.az, hit.alt); }
+ } else if (t === "pin") {
+  if (act.clearAll === true) {
+   state.pinnedObjects = []; saveObservingLog(); renderPinnedTab(); updateInfoSheet();
+  } else if (act.remove === true && act.query) {
+   const qNorm = normalizeSearchText(act.query);
+   const hit = searchObjectsWithFuzzy(String(act.query).slice(0, 120), catalogs, snapshot.date, { lat: state.location.lat, lon: state.location.lon, showHidden: true, limit: 1 })[0];
+   const targetKey = hit ? objectKey(hit.obj) : "";
+   const idx = state.pinnedObjects.findIndex((p) => (targetKey && objectKey(p) === targetKey) || normalizeSearchText(p.name || "") === qNorm || normalizeSearchText(p.name || "").includes(qNorm));
+   if (idx >= 0) { state.pinnedObjects.splice(idx, 1); saveObservingLog(); renderPinnedTab(); updateInfoSheet(); }
+  } else if (act.query) {
+   const hit = searchObjectsWithFuzzy(String(act.query).slice(0, 120), catalogs, snapshot.date, { lat: state.location.lat, lon: state.location.lon, lim: snapshot.limiting, showHidden: true, limit: 1 })[0];
+   if (hit && state.pinnedObjects.length < state.maxPinnedObjects) { const k = objectKey(hit.obj); if (!state.pinnedObjects.some((p) => objectKey(p) === k)) { state.pinnedObjects.push({ key: k, kind: hit.obj.kind, id: hit.obj.id, hip: hit.obj.hip, hr: hit.obj.hr, name: objectDisplayName(hit.obj), ra: hit.obj.ra, dec: hit.obj.dec }); saveObservingLog(); renderPinnedTab(); updateInfoSheet(); } }
+  }
+ } else if (t === "follow") {
+  if (act.stop === true) {
+   state.followObject = null; updateInfoSheet();
+  } else if (act.query) {
+   const hit = searchObjectsWithFuzzy(String(act.query).slice(0, 120), catalogs, snapshot.date, { lat: state.location.lat, lon: state.location.lon, lim: snapshot.limiting, showHidden: true, limit: 1 })[0];
+   if (hit) { state.followObject = hit.obj; slewAndInspect(hit.obj, hit.az, hit.alt); }
+  }
  } else if (t === "toggle_filter") {
-  for (const k of ["lightPollution", "daylight", "weather", "constellations", "milkyWay", "horizon"]) if (typeof act[k] === "boolean") state.toggles[k] = act[k];
+  const keys = ["lightPollution", "daylight", "weather", "constellations", "constellationLabels", "starLabels", "dsos", "planets", "events", "milkyWay", "horizon", "altAzGrid", "eqGrid", "ecliptic", "nightVision"];
+  for (const k of keys) if (typeof act[k] === "boolean") state.toggles[k] = act[k];
   if (state.toggles.weather) refreshWeatherDirect(); scheduleSaveSettings(); syncUiControls();
+ } else if (t === "set_optics") {
+  if (act.equipmentMode && ["naked_eye", "amateur", "long_exposure"].includes(act.equipmentMode)) state.equipmentMode = act.equipmentMode;
+  if (Number.isFinite(act.bortle)) state.bortle = Math.max(1, Math.min(9, Math.round(act.bortle)));
+  if (Number.isFinite(act.fovReticleDeg)) state.fovReticleDeg = Math.max(0, Math.min(20, Number(act.fovReticleDeg)));
+  if (act.manualMagLimit === null) state.manualMagLimit = null;
+  else if (Number.isFinite(act.manualMagLimit)) state.manualMagLimit = Math.max(1, Math.min(14, Number(act.manualMagLimit)));
+  scheduleSaveSettings(); syncUiControls();
+ } else if (t === "log_object" && act.query) {
+  const hit = searchObjectsWithFuzzy(String(act.query).slice(0, 120), catalogs, snapshot.date, { lat: state.location.lat, lon: state.location.lon, showHidden: true, limit: 1 })[0];
+  if (hit?.obj && hit.obj.kind !== "event") {
+   const obj = hit.obj, key = objectKey(obj), name = objectDisplayName(obj);
+   if (typeof act.favorite === "boolean") {
+    const fi = state.log.favorites.findIndex((x) => x.key === key);
+    if (act.favorite && fi < 0) state.log.favorites.push({ key, name, ra: obj.ra, dec: obj.dec });
+    else if (!act.favorite && fi >= 0) state.log.favorites.splice(fi, 1);
+   }
+   if (typeof act.observed === "boolean") {
+    const oi = state.log.observed.findIndex((x) => x.key === key);
+    if (act.observed && oi < 0) state.log.observed.push({ key, name, ra: obj.ra, dec: obj.dec, date: snapshot.date.toISOString() });
+    else if (!act.observed && oi >= 0) state.log.observed.splice(oi, 1);
+   }
+   saveObservingLog(); updateInfoSheet();
+   if (isPanelOpen($("tonight-panel"))) renderTonightGuide();
+   if (isPanelOpen($("search-panel")) && state.searchTab === "favorites") renderSearchPanel();
+  }
+ } else if (t === "manage_reminder") {
+  await kinCompanion?.applyReminderAction?.(act);
  }
 }
 function bindEvents() {
@@ -2898,9 +2935,35 @@ function bindEvents() {
  on("btn-clear-all-pinned", "click", () => { state.pinnedObjects = []; saveObservingLog(); renderPinnedTab(); updateInfoSheet(); showToast("Cleared all pinned markers."); });
  // Kin Highlight actions
  on("btn-kin-slew", "click", () => {
-  if (!state.kinHighlight) return;
-  const h = equatorialToHorizontal(state.kinHighlight.ra, state.kinHighlight.dec, state.location.lat, state.location.lon, snapshot.date);
-  slewAndInspect(state.kinHighlight, h.az, h.alt);
+  const hl = state.kinHighlight;
+  if (!hl) return;
+  if (hl.location && Number.isFinite(hl.location.lat) && Number.isFinite(hl.location.lon)) {
+   state.location = {
+    name: String(hl.location.name || `Custom (${hl.location.lat.toFixed(2)}, ${hl.location.lon.toFixed(2)})`).slice(0, 80),
+    lat: Math.max(-90, Math.min(90, hl.location.lat)),
+    lon: Math.max(-180, Math.min(180, hl.location.lon)),
+    tz: hl.location.tz || null
+   };
+   if (Number.isFinite(hl.location.bortle)) state.bortle = Math.max(1, Math.min(9, Math.round(hl.location.bortle)));
+   onLocationChanged();
+  }
+  let targetDate = snapshot.date;
+  if (hl.datetimeIso) {
+   const ms = Date.parse(hl.datetimeIso);
+   if (Number.isFinite(ms)) {
+    state.timeLive = false;
+    state.playbackSpeed = 0;
+    state.fixedTimeMs = ms;
+    state.sliderBaseMs = ms;
+    lastEphemerisMs = 0;
+    lastMapEventsMs = 0;
+    targetDate = new Date(ms);
+    syncTimeMachineSpeedUi();
+    syncUiControls();
+   }
+  }
+  const h = equatorialToHorizontal(hl.ra, hl.dec, state.location.lat, state.location.lon, targetDate);
+  slewAndInspect(hl, h.az, h.alt);
  });
  on("btn-kin-dismiss", "click", () => { state.kinHighlight = null; writeKinFile("state/kin_highlight.json", {}); syncUiControls(); });
  // Object / Event Info Sheet actions

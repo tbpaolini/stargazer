@@ -65,9 +65,9 @@ const { TaskScheduler } = await import("../backend/scheduler.js");
 const { filesGet, filesGetJson, filesPut, filesLsWithSizes, parseFilesLsEntries, parseFilesLsLines, kinKins, parseKinKinsJson, kinAsk, kinTell } = await import("../backend/kin_cli.js");
 const { getWeather, getWeatherForDate, fetchHistoricalWeather, selectWeatherFromPayload } = await import("../backend/weather.js");
 const { ensureFreshEvents, parseMpcCometElements, fetchDynamicEvents, EVENTS_CACHE_PATH, EVENTS_SCHEMA_VERSION } = await import("../backend/events_updater.js");
-const { resolveActionDateTime, parseTimezoneOffsetMinutes, handleSkyReport, handleSkyEvents, handleLookupObject } = await import("../backend/actions.js");
+const { resolveActionDateTime, parseTimezoneOffsetMinutes, handleSkyReport, handleSkyEvents, handleLookupObject, handleManageReminders, handleObservingLog } = await import("../backend/actions.js");
 const { layoutSkyLabels } = await import("../screen/renderer.js");
-const { buildStructuredAskPrompt, parseKinJsonReply, executeBackendSearch, runKinChatTurn } = await import("../backend/kin_companion.js");
+const { buildStructuredAskPrompt, parseKinJsonReply, executeBackendSearch, runKinChatTurn, sanitizeKinAction } = await import("../backend/kin_companion.js");
 const { isInSkyRegion, computeNextReminderWindow, getEarliestNextWakeIso, processDueReminders, loadReminders, saveReminders, resolveReminderLocation, formatNoWindowStatus, pruneExpiredReminders, isReminderExpired, MAX_REMINDERS, EXPIRED_RETENTION_MS } = await import("../backend/reminders.js");
 const { checkReminderFeasibility, normalizeReminderTargets } = await import("../screen/reminder_feasibility.js");
 const { deterministicSummaryKey, loadChatIndex, saveChatDoc, loadChatDoc, loadSummarySlots, saveKinSettings, loadKinSettings, deleteChatsBackend, pruneChatStorage, DEFAULT_KIN_SETTINGS } = await import("../backend/chat_store.js");
@@ -1897,6 +1897,162 @@ await test("38. IANA Timezones in Actions, Chat Search CSS, Reminder Optics, Sca
     useLightSettings: true
   }, { loc: { name: "Flagstaff", lat: 35.2, lon: -111.65 }, cats, nowMs: Date.UTC(2027, 5, 10, 12, 0, 0) });
   assert.ok(shortUntilWarn.softWarnings.some((w) => w.includes("2027-06-18")), `Expected until_date soft warning, got ${JSON.stringify(shortUntilWarn.softWarnings)}`);
+});
+
+await test("39. Main-Chat Actions (kin.json <2k, manage_reminders, observing_log, highlight staging) & Expanded Live Companion Actions", async () => {
+  // 1. kin.json validation: exact action order, compact input < 2000 chars, no forbidden JSON Schema keywords
+  const kinJson = JSON.parse(fs.readFileSync(path.join(ROOT, "kin.json"), "utf8"));
+  assert.deepEqual(
+    kinJson.actions.map((a) => a.name),
+    ["sky_report", "lookup_object", "sky_events", "manage_reminders", "observing_log", "process_queue"],
+    "kin.json actions must be ordered most-used first with process_queue last"
+  );
+  const checkForbiddenKeys = (obj, trail = "") => {
+    if (!obj || typeof obj !== "object") return;
+    for (const [k, v] of Object.entries(obj)) {
+      assert.ok(!["pattern", "format", "$ref"].includes(k), `Forbidden JSON Schema keyword "${k}" at ${trail}`);
+      checkForbiddenKeys(v, `${trail}.${k}`);
+    }
+  };
+  for (const act of kinJson.actions) {
+    const compactLen = JSON.stringify(act.input || {}).length;
+    assert.ok(compactLen < 2000, `Action "${act.name}" input schema is ${compactLen} chars (must be < 2000)`);
+    checkForbiddenKeys(act.input, act.name);
+  }
+
+  // 2. manage_reminders: create, list (scoped vs all), cancel, group delivery downgrade, feasibility block, & --next wake preservation
+  const nowDate = new Date("2026-12-15T18:00:00Z");
+  await filesPut("state/settings.json", { maxPinnedObjects: 1, location: { name: "Flagstaff Dark Sky, US", lat: 35.2, lon: -111.65, tz: "America/Phoenix" }, bortle: 3 });
+  await filesPut("kin_chat/index.json", { version: 1, chats: {} });
+  await saveReminders({ reminders: [] });
+  await saveKinSettings({ ...DEFAULT_KIN_SETTINGS });
+  await saveChatDoc({
+    kinId: "kin_a",
+    chatId: "main",
+    kind: "main",
+    title: "Main",
+    messages: [{ id: "m1", role: "user", text: "Hello", ts: nowDate.getTime() - 2 * 60000 }],
+    lastMessageAtMs: nowDate.getTime() - 2 * 60000,
+    unsummarizedCount: 1,
+    unsummarizedChars: 20,
+    summaryCheckpointIdx: 0
+  });
+  const earlierSummaryWakeIso = getEarliestSummaryWakeIso(await loadChatIndex(), await loadKinSettings(), nowDate.getTime());
+  assert.ok(earlierSummaryWakeIso, "Expected non-null earlier summary wake");
+
+  // Hard impossibility rejected by checkReminderFeasibility (Crux never rises at North Pole)
+  const badRem = await handleManageReminders(
+    { mode: "create", triggerType: "object_best_vis", target: "Canopus", lat: 89.5, lon: 0, useLightSettings: false },
+    { nowDate, autoDownload: false },
+    { kinId: "kin_a", groupId: null }
+  );
+  assert.equal(typeof badRem, "string");
+  assert.ok(badRem.includes("Cannot create reminder"), `Expected feasibility block, got: ${badRem}`);
+
+  // Group chat create with delivery:"now" downgrades to "soon", recurrence:"always" normalizes to "forever", and nextIso preserves earlier summary wake
+  const createdGroup = await handleManageReminders(
+    { mode: "create", triggerType: "object_best_vis", target: "Sirius", location: "Flagstaff Dark Sky, US", delivery: "now", recurrence: "always", useLightSettings: false },
+    { nowDate, autoDownload: false },
+    { kinId: "kin_a", groupId: "grp_42" }
+  );
+  assert.equal(typeof createdGroup, "object");
+  assert.ok(createdGroup.text.includes("downgraded"), `Expected group downgrade note, got: ${createdGroup.text}`);
+  assert.equal(createdGroup.nextIso, earlierSummaryWakeIso, "manage_reminders must preserve earlier summary wake in --next");
+  const afterCreate = await loadReminders();
+  assert.equal(afterCreate.reminders.length, 1);
+  assert.equal(afterCreate.reminders[0].delivery, "soon");
+  assert.equal(afterCreate.reminders[0].recurrence, "forever");
+  assert.equal(afterCreate.reminders[0].destination.type, "group");
+  assert.equal(afterCreate.reminders[0].destination.groupId, "grp_42");
+
+  // Scoped list vs all:true
+  const listOtherKin = await handleManageReminders({ mode: "list" }, { nowDate }, { kinId: "kin_other", groupId: null });
+  assert.ok(listOtherKin.includes("No matching"), "Other Kin must not see kin_a's scoped reminder by default");
+  const listAll = await handleManageReminders({ mode: "list", all: true }, { nowDate }, { kinId: "kin_other", groupId: null });
+  assert.ok(listAll.includes("Sirius"), "all:true must list cross-Kin reminders");
+
+  // Cancel by title substring preserves --next
+  const cancelled = await handleManageReminders({ mode: "cancel", target: "sirius" }, { nowDate }, { kinId: "kin_a", groupId: "grp_42" });
+  assert.equal(typeof cancelled, "object");
+  assert.ok(cancelled.text.includes("Cancelled reminder"));
+  assert.equal(cancelled.nextIso, earlierSummaryWakeIso);
+  assert.equal((await loadReminders()).reminders.length, 0);
+
+  // 3. observing_log: list, log_observed, add_favorite, remove_favorite, pin, unpin, dedup, & maxPinnedObjects cap
+  await filesPut("state/settings.json", { maxPinnedObjects: 1, location: { name: "Flagstaff", lat: 35.2, lon: -111.65, tz: "America/Phoenix" }, bortle: 3 });
+  await filesPut("state/observing_log.json", { favorites: [], observed: [], pinned: [] });
+  const obs1 = await handleObservingLog({ mode: "log_observed", query: "Betelgeuse" }, { nowDate, autoDownload: false });
+  assert.ok(obs1.includes("Logged as Observed"));
+  const obsDup = await handleObservingLog({ mode: "log_observed", query: "Betelgeuse" }, { nowDate, autoDownload: false });
+  assert.ok(obsDup.includes("already logged"));
+  const fav1 = await handleObservingLog({ mode: "add_favorite", query: "M31" }, { nowDate, autoDownload: false });
+  assert.ok(fav1.includes("Added to Favorites"));
+  const pin1 = await handleObservingLog({ mode: "pin", query: "Sirius" }, { nowDate, autoDownload: false });
+  assert.ok(pin1.includes("Pinned"));
+  const pinCap = await handleObservingLog({ mode: "pin", query: "Vega" }, { nowDate, autoDownload: false });
+  assert.ok(pinCap.includes("Pinned limit (1) reached"), `Expected pin cap enforcement, got: ${pinCap}`);
+  const logList = await handleObservingLog({ mode: "list" }, { nowDate, autoDownload: false });
+  assert.ok(logList.includes("Betelgeuse") && logList.includes("Sirius"));
+  const logOnDisk = await filesGetJson("state/observing_log.json");
+  assert.ok(Array.isArray(logOnDisk.pinned) && logOnDisk.pinned.length === 1, "Must persist pinned key matching screen/app.js");
+  assert.ok((await handleObservingLog({ mode: "remove_favorite", query: "Andromeda" }, { nowDate, autoDownload: false })).includes("Removed from Favorites"));
+  assert.ok((await handleObservingLog({ mode: "unpin", query: "Sirius" }, { nowDate, autoDownload: false })).includes("Unpinned"));
+
+  // 4. lookup_object with highlight:true stages datetimeIso and location in state/kin_highlight.json
+  await handleLookupObject(
+    { query: "Saturn", datetime: "2026-12-20T22:00:00Z", location: "Tokyo", highlight: true },
+    { nowDate, autoDownload: false }
+  );
+  const hl = await filesGetJson("state/kin_highlight.json");
+  assert.equal(hl.name, "Saturn");
+  assert.equal(hl.datetimeIso, "2026-12-20T22:00:00.000Z");
+  assert.ok(hl.location && Number.isFinite(hl.location.lat) && Number.isFinite(hl.location.lon));
+  const appSrc = fs.readFileSync(path.join(ROOT, "screen", "app.js"), "utf8");
+  assert.ok(appSrc.includes("hl.datetimeIso") && appSrc.includes("hl.location"), "#btn-kin-slew must apply staged location and datetimeIso");
+
+  // 5. sanitizeKinAction, scope:"log" search, & buildStructuredAskPrompt (<7800 chars with rich skyContext)
+  assert.deepEqual(sanitizeKinAction({ type: "jump_event", query: "Solar Eclipse", bestLocation: true }), { type: "jump_event", query: "Solar Eclipse", bestLocation: true });
+  assert.deepEqual(sanitizeKinAction({ type: "follow", stop: true }), { type: "follow", stop: true });
+  assert.deepEqual(sanitizeKinAction({ type: "pin", query: "Mars", remove: true }), { type: "pin", query: "Mars", remove: true });
+  assert.deepEqual(sanitizeKinAction({ type: "pin", clearAll: true }), { type: "pin", clearAll: true });
+  assert.deepEqual(sanitizeKinAction({ type: "toggle_filter", altAzGrid: true, eqGrid: false, nightVision: true, starLabels: false }), { type: "toggle_filter", altAzGrid: true, eqGrid: false, nightVision: true, starLabels: false });
+  assert.deepEqual(sanitizeKinAction({ type: "set_optics", equipmentMode: "long_exposure", bortle: 12, fovReticleDeg: 2.5, manualMagLimit: null }), { type: "set_optics", equipmentMode: "long_exposure", bortle: 9, fovReticleDeg: 2.5, manualMagLimit: null });
+  assert.equal(sanitizeKinAction({ type: "set_optics" }), null);
+  assert.deepEqual(sanitizeKinAction({ type: "log_object", query: "M42", favorite: true, observed: true }), { type: "log_object", query: "M42", favorite: true, observed: true });
+  assert.equal(sanitizeKinAction({ type: "log_object", query: "M42" }), null);
+  assert.deepEqual(sanitizeKinAction({ type: "manage_reminder", mode: "create", triggerType: "object_best_vis", query: "Jupiter", recurrence: "always", delivery: "soon" }), { type: "manage_reminder", mode: "create", query: "Jupiter", triggerType: "object_best_vis", delivery: "soon", recurrence: "forever" });
+  assert.deepEqual(sanitizeKinAction({ type: "manage_reminder", mode: "cancel", id: "r_1" }), { type: "manage_reminder", mode: "cancel", id: "r_1" });
+
+  await filesPut("state/observing_log.json", {
+    observed: [{ key: "star:27989", name: "Betelgeuse", date: "2026-12-15T00:00:00Z" }],
+    favorites: [{ key: "dso:NGC 224", name: "Andromeda Galaxy" }],
+    pinned: [{ key: "planet:Saturn", name: "Saturn" }]
+  });
+  const logSearchAll = await executeBackendSearch({ scope: "log", query: "all" });
+  assert.equal(logSearchAll.scope, "log");
+  assert.equal(logSearchAll.count, 3);
+  const logSearchFav = await executeBackendSearch({ scope: "log", query: "favorites" });
+  assert.equal(logSearchFav.count, 1);
+  assert.equal(logSearchFav.items[0].name, "Andromeda Galaxy");
+
+  const richPrompt = buildStructuredAskPrompt({
+    kinName: "Leo",
+    userMessage: "Check my log and switch to amateur optics with night vision!",
+    skyContext: {
+      location: { name: "Flagstaff", lat: 35.2, lon: -111.65, bortle: 3 },
+      timeIso: nowDate.toISOString(),
+      camera: { az: 180, alt: 40, fov: 60 },
+      selected: { name: "Saturn", kind: "planet" },
+      following: "Saturn",
+      optics: { mode: "naked_eye", bortle: 3, reticle: 0, magLimit: null },
+      toggles: { nightVision: false, altAzGrid: true, eqGrid: false },
+      logSummary: { observedCount: 12, favoritesCount: 5, pinned: ["Saturn", "M42"] },
+      reminders: [{ id: "r1", title: "Jupiter", nextEventIso: "2026-12-20T03:00:00Z" }],
+      topObjects: Array.from({ length: 10 }, (_, i) => ({ name: `Star ${i}`, kind: "star", alt: 45, az: 180 }))
+    }
+  });
+  assert.ok(richPrompt.length <= 7800, `Rich companion prompt exceeded 7800 chars (${richPrompt.length})`);
+  assert.ok(richPrompt.includes("set_optics") && richPrompt.includes("manage_reminder") && richPrompt.includes("objects|events|cities|log"));
 });
 
 if (!process.exitCode) {
