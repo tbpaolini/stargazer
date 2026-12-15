@@ -211,6 +211,7 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 .kin-sidebar { position: absolute; top: 0; bottom: 0; left: 0; width: min(290px, 86%); z-index: 20; background: var(--panel-solid); border-right: 1px solid var(--border); padding: 10px; display: flex; flex-direction: column; gap: 8px; transform: translateX(-105%); transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1); box-shadow: 8px 0 24px rgba(0, 0, 0, 0.5); }
 .kin-sidebar.is-open { transform: translateX(0); }
 .kin-sb-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 13px; }
+#kin-sidebar-search, .kin-sidebar > .input-dark { flex: 0 0 auto; width: 100%; }
 .kin-bulk-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 8px; border-radius: 8px; background: rgba(127, 29, 29, 0.22); border: 1px solid rgba(248, 113, 113, 0.35); }
 .kin-sb-list { flex: 1; min-height: 0; overflow-y: auto; }
 .kin-sb-item { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border: 1px solid var(--border); border-radius: 9px; background: rgba(255, 255, 255, 0.02); cursor: pointer; font-size: 12px; }
@@ -254,9 +255,11 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 .kin-rem-react-box { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 6px; border-top: 1px dashed var(--border); }
 @keyframes kinRemFlash { 0%, 100% { box-shadow: none; background: rgba(15, 23, 42, 0.55); } 25%, 75% { box-shadow: 0 0 0 2px var(--accent); background: rgba(56, 189, 248, 0.25); } }
 .kin-rem-flash { animation: kinRemFlash 1.4s ease 1; }
+.kin-rem-card.is-pending { opacity: 0.78; border-style: dashed; border-color: var(--accent); }
+.kin-rem-pending-row { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
 
 /* Custom In-App Modals */
 .app-modal { position: absolute; inset: 0; z-index: 90; background: rgba(2, 6, 23, 0.72); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; padding: 14px; }
 .app-modal-card { width: min(440px, 100%); background: var(--panel-solid); border: 1px solid var(--border); border-radius: 14px; padding: 14px; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.7); }
-.app.no-animations .kin-sidebar, .app.no-animations .kin-rem-flash, .app.no-animations .kin-bubble { transition: none !important; animation: none !important; }
-@media (prefers-reduced-motion: reduce) { .kin-sidebar, .kin-rem-flash, .kin-bubble { transition: none !important; animation: none !important; } }
+.app.no-animations .kin-sidebar, .app.no-animations .kin-rem-flash, .app.no-animations .kin-bubble, .app.no-animations .vis-spinner { transition: none !important; animation: none !important; }
+@media (prefers-reduced-motion: reduce) { .kin-sidebar, .kin-rem-flash, .kin-bubble, .vis-spinner { transition: none !important; animation: none !important; } }

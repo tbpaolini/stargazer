@@ -7,9 +7,11 @@ import {
   moonPosition,
   planetPositions,
   cometPosition,
-  effectiveLimitingMag
+  effectiveLimitingMag,
+  findLocalSolarEclipse,
+  findLocalLunarEclipse
 } from "./astro.js";
-import { buildUnifiedEvents, evaluateEventForLocation, searchEvents } from "./events_engine.js";
+import { buildUnifiedEvents, evaluateEventForLocation, evaluateEventVisibility, resolveEventPosition, searchEvents } from "./events_engine.js";
 import { searchObjectsWithFuzzy } from "./search_utils.js";
 
 /* -------------------------------------------------------------------------- */
@@ -162,12 +164,16 @@ export function checkReminderFeasibility(
   if (reminder.recurrence === "count" && !(Number(reminder.remainingCount) >= 1)) {
     hardErrors.push("Repeat count must be at least 1.");
   }
+  let untilMs = NaN;
   if (reminder.recurrence === "until_date") {
     const s = String(reminder.untilIso || "").trim();
-    const untilMs = /^\d{4}-\d{2}-\d{2}$/.test(s) ? Date.parse(`${s}T23:59:59.999Z`) : Date.parse(s);
+    untilMs = /^\d{4}-\d{2}-\d{2}$/.test(s) ? Date.parse(`${s}T23:59:59.999Z`) : Date.parse(s);
     if (!Number.isFinite(untilMs)) hardErrors.push("Choose a valid 'Until date'.");
     else if (untilMs < nowMs) hardErrors.push("The chosen 'Until date' is already in the past.");
   }
+  const untilDays = Number.isFinite(untilMs) && untilMs >= nowMs ? Math.max(1, Math.ceil((untilMs - nowMs) / 86400000)) : 365;
+  const horizonDays = Math.min(365, untilDays);
+  const hasShortUntil = reminder.recurrence === "until_date" && Number.isFinite(untilMs) && untilDays < 365;
 
   if (reminder.skyRegion?.enabled) {
     const minAlt = optNum(reminder.skyRegion.minAlt), maxAlt = optNum(reminder.skyRegion.maxAlt);
@@ -181,7 +187,7 @@ export function checkReminderFeasibility(
 
   const reqMinAlt = reminder.skyRegion?.enabled && Number.isFinite(optNum(reminder.skyRegion.minAlt)) ? Math.max(0, Number(reminder.skyRegion.minAlt)) : 0.5;
   const effBortle = Number.isFinite(Number(reminder.bortle)) ? Number(reminder.bortle) : Number(bortle || 4);
-  const effEquip = loc?.equipmentMode || equipmentMode || "naked_eye";
+  const effEquip = reminder?.equipmentMode || loc?.equipmentMode || equipmentMode || "naked_eye";
   const darkLim = effectiveLimitingMag({
     bortle: effBortle,
     sunAlt: -24,
@@ -243,39 +249,50 @@ export function checkReminderFeasibility(
       hardErrors.push(`Only ${riseCapable.length} of ${rawTargets.length} selected objects ever rise above ${reqMinAlt.toFixed(0)}° at ${loc.name || "this location"} (need ${needed}).`);
     }
 
-    // Full-year coarse simultaneous overlap scan when requiring >1 object or a restricted sky region
-    if (!hardErrors.length && resolvedTargets.length && (needed > 1 || reminder.skyRegion?.enabled)) {
-      let overlapHits = 0;
+    // Fine overlap/sky-region scan over bounded horizon (uses 30-min steps when skyRegion is enabled or fast targets exist)
+    if (!hardErrors.length && resolvedTargets.length && (needed > 1 || reminder.skyRegion?.enabled || hasShortUntil)) {
+      const hasFastTarget = resolvedTargets.some((t) => t.kind === "moon" || t.eventType === "comet");
+      const dayStep = hasFastTarget ? 1 : reminder.skyRegion?.enabled ? 3 : 5;
+      const hourStep = reminder.skyRegion?.enabled ? 0.5 : 1;
       const allDayObjects = resolvedTargets.every((t) => {
         const ln = String(t.name || "").toLowerCase();
         return t.kind === "sun" || t.kind === "moon" || ln === "venus";
       });
-      for (let day = 0; day < 365; day += 5) {
-        for (let hr = 0; hr < 24; hr += 2) {
-          const dt = new Date(nowMs + day * 86400000 + hr * 3600000);
-          const s = sunPosition(dt);
-          const sunAlt = equatorialToHorizontal(s.ra, s.dec, lat, lon, dt).alt;
-          if (!allDayObjects && sunAlt > -6) continue;
-          let count = 0;
-          for (const obj of resolvedTargets) {
-            const ln = String(obj.name || "").toLowerCase();
-            const isDay = obj.kind === "sun" || obj.kind === "moon" || ln === "venus";
-            if (!isDay && sunAlt > -6) continue;
-            const pos = resolveObjAt(obj, dt);
-            if (!pos) continue;
-            const h = equatorialToHorizontal(pos.ra, pos.dec, lat, lon, dt);
-            if (isInSkyRegion(h.az, h.alt, reminder.skyRegion)) count++;
+      const scanRange = (startDay, endDay) => {
+        for (let day = startDay; day <= endDay; day += dayStep) {
+          for (let hr = 0; hr < 24; hr += hourStep) {
+            const tMs = nowMs + day * 86400000 + hr * 3600000;
+            if (hasShortUntil && endDay === horizonDays && tMs > untilMs) continue;
+            const dt = new Date(tMs);
+            const s = sunPosition(dt);
+            const sunAlt = equatorialToHorizontal(s.ra, s.dec, lat, lon, dt).alt;
+            if (!allDayObjects && sunAlt > -6) continue;
+            let count = 0;
+            for (const obj of resolvedTargets) {
+              const ln = String(obj.name || "").toLowerCase();
+              const isDay = obj.kind === "sun" || obj.kind === "moon" || ln === "venus";
+              if (!isDay && sunAlt > -6) continue;
+              const pos = resolveObjAt(obj, dt);
+              if (!pos) continue;
+              const h = equatorialToHorizontal(pos.ra, pos.dec, lat, lon, dt);
+              if (isInSkyRegion(h.az, h.alt, reminder.skyRegion)) count++;
+            }
+            if (count >= needed) return true;
           }
-          if (count >= needed) { overlapHits++; break; }
         }
-        if (overlapHits > 0) break;
-      }
-      if (overlapHits === 0) {
-        hardErrors.push(
-          needed > 1
-            ? `No date over the next 365 days has at least ${needed} of the selected objects simultaneously visible in your chosen sky region from ${loc.name || "this location"}.`
-            : `${resolvedTargets[0].name} never enters your configured sky region from ${loc.name || "this location"}.`
-        );
+        return false;
+      };
+      if (!scanRange(0, horizonDays)) {
+        const laterOk = hasShortUntil ? scanRange(horizonDays, 365) : false;
+        if (laterOk) {
+          softWarnings.push(`No matching observing window occurs before ${reminder.untilIso} from ${loc.name || "this location"}.`);
+        } else {
+          hardErrors.push(
+            needed > 1
+              ? `No date over the next 365 days has at least ${needed} of the selected objects simultaneously visible in your chosen sky region from ${loc.name || "this location"}.`
+              : `${resolvedTargets[0].name} never enters your configured sky region from ${loc.name || "this location"}.`
+          );
+        }
       }
     }
   } else if (type === "event_before" || type === "event_best_vis") {
@@ -284,25 +301,108 @@ export function checkReminderFeasibility(
       hardErrors.push("Enter an event name to watch for.");
       return { ok: false, hardErrors, softWarnings, resolvedTargets };
     }
-    const all = buildUnifiedEvents(new Date(nowMs), { lat, lon, dynamicEvents, startDate: new Date(nowMs), days: 365 });
-    const matches = searchEvents(all, q, { limit: 15 });
+    const all = buildUnifiedEvents(new Date(nowMs), { lat, lon, dynamicEvents, startDate: new Date(nowMs - 48 * 3600000), days: horizonDays + 2 });
+    const matches = searchEvents(all, q, { limit: 20 }).filter((ev) => {
+      const baseMs = ev.date ? ev.date.getTime() : nowMs + 3600000;
+      const winH = ev.eventType === "solar_eclipse" ? 2.5 : ev.eventType === "lunar_eclipse" ? 4 : Number(ev.windowHours || 3);
+      const endMs = baseMs + winH * 3600000;
+      if (endMs <= nowMs) return false;
+      if (hasShortUntil && baseMs > untilMs) return false;
+      return true;
+    });
     if (!matches.length) {
-      softWarnings.push(`No upcoming events matching "${q}" found in the next 365 days.`);
+      softWarnings.push(`No upcoming events matching "${q}" found ${hasShortUntil ? `before ${reminder.untilIso}` : "in the next 365 days"}.`);
     } else {
-      const anyLocal = matches.some((ev) => evaluateEventForLocation(ev, { lat, lon, lim: darkLim, horizonOn: true }).visible);
-      if (!anyLocal) {
+      const localMatches = matches.filter((ev) => evaluateEventForLocation(ev, { lat, lon, lim: darkLim, horizonOn: true }).visible);
+      if (!localMatches.length) {
         const first = matches[0];
         if (first.eventType === "solar_eclipse" || first.eventType === "lunar_eclipse") {
           hardErrors.push(`"${first.name}" is not visible from ${loc.name || "this location"}.`);
         } else {
-          softWarnings.push(`No upcoming "${q}" window reaches observable elevation from ${loc.name || "this location"} in the next 365 days.`);
+          softWarnings.push(`No upcoming "${q}" window reaches observable elevation from ${loc.name || "this location"} ${hasShortUntil ? `before ${reminder.untilIso}` : "in the next 365 days"}.`);
+        }
+      } else if (reminder.skyRegion?.enabled) {
+        let regionHits = 0;
+        for (const ev of localMatches) {
+          let checkMs = ev.date ? ev.date.getTime() : nowMs;
+          if (ev.eventType === "solar_eclipse") {
+            const ec = findLocalSolarEclipse(ev.date || new Date(nowMs), lat, lon);
+            if (ec.visibleLocally) checkMs = ec.localPeakDate.getTime();
+          } else if (ev.eventType === "lunar_eclipse") {
+            const le = findLocalLunarEclipse(ev.date || new Date(nowMs), lat, lon);
+            if (le.visibleLocally) checkMs = le.localPeakDate.getTime();
+          }
+          if (checkMs < nowMs) checkMs = nowMs;
+          const checkDt = new Date(checkMs);
+          const pos = resolveEventPosition(ev, checkDt);
+          if (!pos) { regionHits++; break; }
+          const h = equatorialToHorizontal(pos.ra, pos.dec, lat, lon, checkDt);
+          if (isInSkyRegion(h.az, h.alt, reminder.skyRegion)) { regionHits++; break; }
+        }
+        if (regionHits === 0) {
+          hardErrors.push(`No matching "${q}" event enters your configured sky region from ${loc.name || "this location"}.`);
         }
       }
     }
   } else if (type === "visible_count") {
     const minC = Math.round(Number(reminder.minCount) || 0);
-    if (minC < 1) hardErrors.push("Minimum visible count must be at least 1.");
-    else if (reminder.useLightSettings && effBortle >= 8 && effEquip === "naked_eye" && minC > 15) {
+    const cat = reminder.category || "any";
+    if (minC < 1) {
+      hardErrors.push("Minimum visible count must be at least 1.");
+    } else if (cat === "planets" && minC > 7) {
+      hardErrors.push(`At most 7 major planets can be observed from Earth (requested ${minC}).`);
+    } else if (cat === "dsos" && cats?.dsos?.length && minC > cats.dsos.length) {
+      hardErrors.push(`Requested ${minC} deep-sky objects, but only ${cats.dsos.length} exist in loaded catalogs.`);
+    } else if (reminder.skyRegion?.enabled || reminder.useLightSettings) {
+      const scanDays = Math.min(horizonDays, 30);
+      const eventsPool = (cat === "events" || cat === "any") ? buildUnifiedEvents(new Date(nowMs), { lat, lon, dynamicEvents, days: scanDays + 5 }) : [];
+      const lightMag = reminder.useLightSettings ? darkLim.nelm : 6.2;
+      let geomMax = 0, lightMax = 0;
+      for (let d = 0; d <= scanDays; d += 3) {
+        for (let hr = 0; hr < 24; hr += 2) {
+          const dt = new Date(nowMs + d * 86400000 + hr * 3600000);
+          const sunPos = sunPosition(dt);
+          const sunAlt = equatorialToHorizontal(sunPos.ra, sunPos.dec, lat, lon, dt).alt;
+          if (cat !== "events" && sunAlt > -6) continue;
+          let gCnt = 0, lCnt = 0;
+          if (cat === "planets" || cat === "any") {
+            for (const p of planetPositions(dt)) {
+              const h = equatorialToHorizontal(p.ra, p.dec, lat, lon, dt);
+              if (!isInSkyRegion(h.az, h.alt, reminder.skyRegion)) continue;
+              gCnt++;
+              if (p.mag <= lightMag) lCnt++;
+            }
+          }
+          if (cat === "dsos" || cat === "any") {
+            for (const dso of cats?.dsos || []) {
+              const h = equatorialToHorizontal(dso.ra, dso.dec, lat, lon, dt);
+              if (!isInSkyRegion(h.az, h.alt, reminder.skyRegion)) continue;
+              gCnt++;
+              if ((dso.mag ?? 9.5) <= lightMag) lCnt++;
+            }
+          }
+          if (cat === "events" || cat === "any") {
+            for (const ev of eventsPool) {
+              if (cat === "any" && ev.eventType === "planet_highlight") continue;
+              const evGeom = evaluateEventVisibility(ev, dt, { lat, lon, lim: { nelm: 16, daylightFactor: 0 }, horizonOn: true, weatherOn: false });
+              if (!evGeom.visible || !evGeom.pos || !isInSkyRegion(evGeom.az, evGeom.alt, reminder.skyRegion)) continue;
+              gCnt++;
+              const evLight = evaluateEventVisibility(ev, dt, { lat, lon, lim: darkLim, horizonOn: true, weatherOn: false });
+              if (evLight.visible) lCnt++;
+            }
+          }
+          if (gCnt > geomMax) geomMax = gCnt;
+          if (lCnt > lightMax) lightMax = lCnt;
+          if (geomMax >= minC && lightMax >= minC) break;
+        }
+        if (geomMax >= minC && lightMax >= minC) break;
+      }
+      if (reminder.skyRegion?.enabled && geomMax < minC) {
+        hardErrors.push(`Sampled skies never contain ${minC} visible ${cat === "any" ? "objects/events" : cat} inside your configured sky region from ${loc.name || "this location"} (peak ${geomMax}).`);
+      } else if (lightMax < minC) {
+        softWarnings.push(`Sampled clear skies only reached ${lightMax} of ${minC} ${cat === "any" ? "objects/events" : cat}${reminder.useLightSettings ? ` under Bortle ${effBortle} (${effEquip})` : ""}.`);
+      }
+    } else if (effBortle >= 8 && effEquip === "naked_eye" && minC > 15) {
       softWarnings.push(`Finding ${minC}+ naked-eye targets simultaneously under Bortle ${effBortle} may rarely or never trigger.`);
     }
   }

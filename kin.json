@@ -52,7 +52,7 @@
           "minute": { "type": "integer", "description": "Optional minute 0-59 (used if datetime is omitted; defaults to current minute)." },
           "timezone": {
             "type": "string",
-            "description": "Optional timezone when datetime lacks an offset or integer fields are used. Accepts 'utc', 'user', 'location', 3-letter codes (EST, EDT, PST, BRT, CET, JST, IST, etc.), or 'UTC±HH:MM' / 'GMT±HH:MM'."
+            "description": "Optional timezone when datetime lacks an offset or integer fields are used. Accepts 'utc', 'user', 'location', IANA names (e.g. 'America/Sao_Paulo', 'Europe/London'), 3-letter codes (EST, EDT, PST, BRT, CET, JST, IST, etc.), or 'UTC±HH:MM' / 'GMT±HH:MM'."
           },
           "location": {
             "type": "string",
@@ -101,7 +101,7 @@
           "minute": { "type": "integer", "description": "Optional minute 0-59 (used if datetime is omitted)." },
           "timezone": {
             "type": "string",
-            "description": "Optional timezone ('utc', 'user', 'location', EST/BRT/CET/JST/etc., or 'UTC±HH:MM' / 'GMT±HH:MM')."
+            "description": "Optional timezone ('utc', 'user', 'location', IANA names like 'America/Sao_Paulo', 'Europe/London', EST/BRT/CET/JST/etc., or 'UTC±HH:MM' / 'GMT±HH:MM')."
           },
           "location": {
             "type": "string",
@@ -150,7 +150,7 @@
           "minute": { "type": "integer", "description": "Optional start minute 0-59 (used if datetime is omitted)." },
           "timezone": {
             "type": "string",
-            "description": "Optional timezone ('utc', 'user', 'location', EST/BRT/CET/JST/etc., or 'UTC±HH:MM' / 'GMT±HH:MM')."
+            "description": "Optional timezone ('utc', 'user', 'location', IANA names like 'America/Sao_Paulo', 'Europe/London', EST/BRT/CET/JST/etc., or 'UTC±HH:MM' / 'GMT±HH:MM')."
           },
           "location": {
             "type": "string",

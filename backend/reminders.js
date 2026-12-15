@@ -35,6 +35,13 @@ export const MIN_TTL_HOURS = 0.5;
 export const OVERCAST_CLOUD_PCT = 80;
 export const MAX_REMINDERS = 100;
 export const EXPIRED_RETENTION_MS = 30 * 86400000;
+export const SCAN_DAYS_BY_TRIGGER = {
+  object_best_vis: 45,
+  visible_count: 14,
+  event_before: 180,
+  event_best_vis: 180
+};
+const VALID_EQUIP_MODES = new Set(["naked_eye", "amateur", "long_exposure"]);
 
 /* -------------------------------------------------------------------------- */
 /* Persistence, Location Resolution, & Lifecycle Cleanup                      */
@@ -131,13 +138,44 @@ export function resolveReminderLocation(reminder, settings = {}) {
   const lat = Number(raw.lat), lon = Number(raw.lon);
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
   const bortle = Number.isFinite(Number(raw.bortle)) ? Number(raw.bortle) : (Number.isFinite(Number(reminder?.bortle)) ? Number(reminder.bortle) : (Number.isFinite(Number(settings?.bortle)) ? Number(settings.bortle) : 5));
+  const explicitEquip = VALID_EQUIP_MODES.has(reminder?.equipmentMode) ? reminder.equipmentMode : null;
+  const rawEquip = VALID_EQUIP_MODES.has(raw?.equipmentMode) ? raw.equipmentMode : null;
+  const cfgEquip = VALID_EQUIP_MODES.has(settings?.equipmentMode) ? settings.equipmentMode : "naked_eye";
   return {
     name: String(raw.name || "Active Location"),
     lat,
     lon,
     tz: raw.tz || null,
     bortle,
-    equipmentMode: raw.equipmentMode || settings?.equipmentMode || "naked_eye"
+    equipmentMode: explicitEquip || rawEquip || cfgEquip
+  };
+}
+
+/**
+ * Format a descriptive "no window" status message including the trigger-specific scan range or `untilIso` bound.
+ * @param {object} reminder Reminder record.
+ * @param {number} [startMs] Scan start epoch ms.
+ * @returns {string} User-facing status text.
+ */
+export function formatNoWindowStatus(reminder, startMs = Date.now()) {
+  const scanDays = SCAN_DAYS_BY_TRIGGER[reminder?.triggerType] || 180;
+  if (reminder?.recurrence === "until_date" && reminder.untilIso) {
+    const untilMs = parseUntilMs(reminder.untilIso);
+    if (Number.isFinite(untilMs) && untilMs < startMs + scanDays * 86400000) {
+      return `No window before ${String(reminder.untilIso).trim().slice(0, 10)}`;
+    }
+  }
+  return `No window in next ${scanDays} days`;
+}
+
+function buildNoWindowPatch(reminder, startMs, prefix = "") {
+  const msg = formatNoWindowStatus(reminder, startMs);
+  return {
+    nextWakeIso: null,
+    nextEventIso: null,
+    nextEventEndIso: null,
+    detail: null,
+    lastStatus: prefix ? `${prefix}; ${msg}` : msg
   };
 }
 
@@ -246,10 +284,15 @@ function computeTargetWindow(reminder, loc, bortle, startMs, nowMs, cats, weathe
     if (!passesAt(t)) break;
     wStart = t;
   }
-  for (let t = best.tMs + stepMs; t <= best.tMs + 12 * 3600000; t += stepMs) {
-    if (!passesAt(t)) break;
+  let continuousAllDay = true;
+  for (let t = best.tMs + stepMs; t <= best.tMs + 24 * 3600000; t += stepMs) {
+    if (!passesAt(t)) { continuousAllDay = false; break; }
     wEnd = t;
   }
+
+  const eventEndMs = continuousAllDay
+    ? best.tMs + 23 * 3600000
+    : Math.max(best.tMs + 3600000, wEnd);
 
   const detail = resolvedTargets.length === 1
     ? `${best.matched[0].target.name || reminder.targetQuery} peaks at ${best.matched[0].h.alt.toFixed(0)}° ${best.matched[0].h.compass}`
@@ -257,8 +300,8 @@ function computeTargetWindow(reminder, loc, bortle, startMs, nowMs, cats, weathe
 
   return {
     eventStartMs: best.tMs,
-    eventEndMs: Math.max(best.tMs + 3600000, wEnd),
-    durationHours: Math.max(MIN_TTL_HOURS, Math.min(MAX_TTL_HOURS, (wEnd - wStart) / 3600000 || 2)),
+    eventEndMs,
+    durationHours: Math.max(MIN_TTL_HOURS, Math.min(MAX_TTL_HOURS, (continuousAllDay ? 24 : (wEnd - wStart) / 3600000) || 2)),
     detail,
     weatherUncertain: best.weatherUncertain
   };
@@ -267,10 +310,11 @@ function computeTargetWindow(reminder, loc, bortle, startMs, nowMs, cats, weathe
 function computeVisibleCountWindow(reminder, loc, bortle, startMs, nowMs, cats, dynamicEvents, weatherPayload, settings) {
   const minCount = Math.max(1, Math.min(50, Math.round(Number(reminder.minCount) || 3))), category = reminder.category || "any", stepMs = 60 * 60000;
   const eventsPool = (category === "events" || category === "any") ? buildUnifiedEvents(new Date(startMs), { lat: loc.lat, lon: loc.lon, dynamicEvents, days: 20 }) : [];
-  for (let tMs = startMs; tMs <= startMs + 14 * 86400000; tMs += stepMs) {
+
+  const evaluateAt = (tMs) => {
     const dt = new Date(tMs), env = getLimForDate(dt, loc, bortle, reminder.useLightSettings, weatherPayload, nowMs, settings);
-    if (reminder.useLightSettings && env.slot && env.cloudPct >= OVERCAST_CLOUD_PCT) continue;
-    if (category !== "events" && env.sunAlt > -6) continue;
+    if (reminder.useLightSettings && env.slot && env.cloudPct >= OVERCAST_CLOUD_PCT) return null;
+    if (category !== "events" && env.sunAlt > -6) return null;
     let count = 0;
     const limitMag = reminder.useLightSettings ? env.lim.nelm : 6.2;
     if (category === "planets" || category === "any") {
@@ -297,43 +341,82 @@ function computeVisibleCountWindow(reminder, loc, bortle, startMs, nowMs, cats, 
         if (isInSkyRegion(evVis.az, evVis.alt, reminder.skyRegion)) count++;
       }
     }
-    if (count >= minCount) return { eventStartMs: tMs, eventEndMs: tMs + 4 * 3600000, durationHours: 4, detail: `${count} visible ${category === "any" ? "objects/events" : category} match criteria`, weatherUncertain: env.weatherUncertain };
+    return { count, env };
+  };
+
+  for (let tMs = startMs; tMs <= startMs + 14 * 86400000; tMs += stepMs) {
+    const first = evaluateAt(tMs);
+    if (!first || first.count < minCount) continue;
+    // Scan forward hour-by-hour while the visible-count condition remains satisfied (cap 24h)
+    let wEnd = tMs;
+    let continuousAllDay = true;
+    for (let t = tMs + stepMs; t <= tMs + 24 * 3600000; t += stepMs) {
+      const next = evaluateAt(t);
+      if (!next || next.count < minCount) { continuousAllDay = false; break; }
+      wEnd = t;
+    }
+    const eventEndMs = continuousAllDay ? tMs + 23 * 3600000 : Math.max(tMs + 3600000, wEnd + stepMs);
+    const durationHours = Math.max(MIN_TTL_HOURS, Math.min(MAX_TTL_HOURS, (eventEndMs - tMs) / 3600000));
+    return {
+      eventStartMs: tMs,
+      eventEndMs,
+      durationHours,
+      detail: `${first.count} visible ${category === "any" ? "objects/events" : category} match criteria`,
+      weatherUncertain: first.env.weatherUncertain
+    };
   }
   return null;
 }
 
 function computeEventWindow(reminder, loc, bortle, startMs, nowMs, dynamicEvents, weatherPayload, settings, unifiedCache = null) {
-  const all = unifiedCache || buildUnifiedEvents(new Date(startMs), { lat: loc.lat, lon: loc.lon, dynamicEvents, startDate: new Date(startMs), days: 180 });
+  const all = unifiedCache || buildUnifiedEvents(new Date(startMs), { lat: loc.lat, lon: loc.lon, dynamicEvents, startDate: new Date(startMs - 48 * 3600000), days: 182 });
   const q = String(reminder.eventQuery || "").trim(), matches = q ? searchEvents(all, q, { limit: 25 }) : all;
+  const maxHorizonMs = startMs + 180 * 86400000;
   for (const ev of matches) {
     if (reminder.eventTypeFilter && reminder.eventTypeFilter !== "any" && ev.eventType !== reminder.eventTypeFilter) continue;
     const baseMs = ev.date ? ev.date.getTime() : startMs + 3600000;
-    if (baseMs < startMs) continue;
-    const baseEnv = getLimForDate(new Date(baseMs), loc, bortle, reminder.useLightSettings, weatherPayload, nowMs, settings);
-    const vis = evaluateEventForLocation(ev, { lat: loc.lat, lon: loc.lon, lim: baseEnv.lim, horizonOn: true });
-    if (!vis.visible) continue;
-    let notifyAtMs = baseMs, actualEventMs = baseMs, durationHours = Math.min(MAX_TTL_HOURS, Math.max(MIN_TTL_HOURS, Number(ev.windowHours || 3)));
-    if (reminder.triggerType === "event_before") {
-      const leadMs = Math.max(5, Number(reminder.leadMinutes) || 30) * 60000;
-      notifyAtMs = Math.max(startMs, baseMs - leadMs);
-      durationHours = Math.min(MAX_TTL_HOURS, Math.max(1, durationHours + leadMs / 3600000));
-    } else if (ev.eventType === "solar_eclipse") {
+    if (baseMs > maxHorizonMs) continue;
+    let durationHours = Math.min(MAX_TTL_HOURS, Math.max(MIN_TTL_HOURS, Number(ev.windowHours || 3)));
+    let actualEventMs = baseMs;
+    if (ev.eventType === "solar_eclipse") {
       const ec = findLocalSolarEclipse(ev.date || new Date(baseMs), loc.lat, loc.lon);
-      if (ec.visibleLocally) { notifyAtMs = ec.localPeakDate.getTime(); actualEventMs = notifyAtMs; }
+      if (ec.visibleLocally) actualEventMs = ec.localPeakDate.getTime();
       durationHours = 2.5;
     } else if (ev.eventType === "lunar_eclipse") {
       const le = findLocalLunarEclipse(ev.date || new Date(baseMs), loc.lat, loc.lon);
-      if (le.visibleLocally) { notifyAtMs = le.localPeakDate.getTime(); actualEventMs = notifyAtMs; }
+      if (le.visibleLocally) actualEventMs = le.localPeakDate.getTime();
       durationHours = 4;
     }
-    const checkDt = new Date(actualEventMs), pos = resolveEventPosition(ev, checkDt);
+    const evEndMs = actualEventMs + durationHours * 3600000;
+    if (evEndMs <= startMs) continue;
+    const isOngoing = actualEventMs < startMs;
+    if (isOngoing && Number(reminder.searchAfterMs || 0) > actualEventMs) continue;
+
+    const baseEnv = getLimForDate(new Date(isOngoing ? startMs : baseMs), loc, bortle, reminder.useLightSettings, weatherPayload, nowMs, settings);
+    const vis = evaluateEventForLocation(ev, { lat: loc.lat, lon: loc.lon, lim: baseEnv.lim, horizonOn: true });
+    if (!vis.visible) continue;
+
+    let notifyAtMs = actualEventMs;
+    let eventStartMs = actualEventMs;
+    let remDuration = durationHours;
+    if (isOngoing) {
+      notifyAtMs = startMs;
+      eventStartMs = startMs;
+      remDuration = Math.max(MIN_TTL_HOURS, Math.min(MAX_TTL_HOURS, (evEndMs - startMs) / 3600000));
+    } else if (reminder.triggerType === "event_before") {
+      const leadMs = Math.max(5, Number(reminder.leadMinutes) || 30) * 60000;
+      notifyAtMs = Math.max(startMs, actualEventMs - leadMs);
+      remDuration = Math.min(MAX_TTL_HOURS, Math.max(1, durationHours + leadMs / 3600000));
+    }
+
+    const checkDt = new Date(eventStartMs), pos = resolveEventPosition(ev, checkDt);
     if (pos) {
       const h = equatorialToHorizontal(pos.ra, pos.dec, loc.lat, loc.lon, checkDt);
       if (!isInSkyRegion(h.az, h.alt, reminder.skyRegion)) continue;
     }
     const env = getLimForDate(checkDt, loc, bortle, reminder.useLightSettings, weatherPayload, nowMs, settings);
     if (reminder.useLightSettings && env.slot && env.cloudPct >= OVERCAST_CLOUD_PCT) continue;
-    return { eventStartMs: actualEventMs, notifyAtMs, eventEndMs: actualEventMs + durationHours * 3600000, durationHours, detail: `${ev.name} (${vis.compass || "visible"})`, weatherUncertain: env.weatherUncertain };
+    return { eventStartMs, notifyAtMs, eventEndMs: evEndMs, durationHours: remDuration, detail: `${ev.name} (${vis.compass || "visible"})`, weatherUncertain: env.weatherUncertain };
   }
   return null;
 }
@@ -460,14 +543,15 @@ export async function processDueReminders({ nowMs = Date.now(), fetchFn = fetch,
     const getUnified = () => {
       const startMs = Math.max(nowMs + 60000, Number(r.searchAfterMs || 0));
       const uk = `${loc.lat.toFixed(1)},${loc.lon.toFixed(1)},${Math.floor(startMs / 86400000)}`;
-      if (!unifiedByLoc.has(uk)) unifiedByLoc.set(uk, buildUnifiedEvents(new Date(startMs), { lat: loc.lat, lon: loc.lon, dynamicEvents, startDate: new Date(startMs), days: 180 }));
+      if (!unifiedByLoc.has(uk)) unifiedByLoc.set(uk, buildUnifiedEvents(new Date(startMs), { lat: loc.lat, lon: loc.lon, dynamicEvents, startDate: new Date(startMs - 48 * 3600000), days: 182 }));
       return unifiedByLoc.get(uk);
     };
 
     const existingWakeMs = r.nextWakeIso ? Date.parse(r.nextWakeIso) : NaN;
     if (!Number.isFinite(existingWakeMs) || (forceRecompute && existingWakeMs > nowMs + 120000)) {
+      const scanStartMs = Math.max(nowMs + 60000, Number(r.searchAfterMs || 0));
       const next = computeNextReminderWindow(r, { nowMs, settings, cats, dynamicEvents, weatherPayload, unifiedCache: (r.triggerType === "event_before" || r.triggerType === "event_best_vis") ? getUnified() : null });
-      Object.assign(r, next || { nextWakeIso: null, nextEventIso: null, lastStatus: "No window in scan range" });
+      Object.assign(r, next || buildNoWindowPatch(r, scanStartMs));
       changed = true;
       if (!r.nextWakeIso) continue;
     }
@@ -478,8 +562,9 @@ export async function processDueReminders({ nowMs = Date.now(), fetchFn = fetch,
       const evEndMs = Date.parse(r.nextEventEndIso || "") || (evMs + 2 * 3600000);
       if (!Number.isFinite(evMs) || (evEndMs < nowMs && evMs < nowMs - 2 * 3600000)) {
         r.searchAfterMs = nowMs + 60000;
-        Object.assign(r, computeNextReminderWindow(r, { nowMs, settings, cats, dynamicEvents, weatherPayload }) || { nextWakeIso: null, nextEventIso: null });
-        r.lastStatus = "Missed stale window; rescheduled";
+        const nextWin = computeNextReminderWindow(r, { nowMs, settings, cats, dynamicEvents, weatherPayload });
+        if (nextWin) { Object.assign(r, nextWin); r.lastStatus = "Missed stale window; rescheduled"; }
+        else Object.assign(r, buildNoWindowPatch(r, r.searchAfterMs, "Missed stale window"));
         changed = true;
         continue;
       }
@@ -487,8 +572,8 @@ export async function processDueReminders({ nowMs = Date.now(), fetchFn = fetch,
       if (r.useLightSettings && env.slot && env.cloudPct >= OVERCAST_CLOUD_PCT) {
         r.searchAfterMs = evMs + 6 * 3600000;
         const dw = computeNextReminderWindow(r, { nowMs, settings, cats, dynamicEvents, weatherPayload });
-        Object.assign(r, dw || { nextWakeIso: null });
-        r.lastStatus = `Deferred (${env.cloudPct}% overcast)`;
+        if (dw) { Object.assign(r, dw); r.lastStatus = `Deferred (${env.cloudPct}% overcast)`; }
+        else Object.assign(r, buildNoWindowPatch(r, r.searchAfterMs, `Deferred (${env.cloudPct}% overcast)`));
         deferred++;
         changed = true;
         continue;
@@ -517,7 +602,8 @@ export async function processDueReminders({ nowMs = Date.now(), fetchFn = fetch,
         if (r.enabled) {
           r.status = "active";
           r.searchAfterMs = Math.max(evMs, Date.parse(r.nextEventEndIso || "") || evMs) + 3600000;
-          Object.assign(r, computeNextReminderWindow(r, { nowMs: nowMs + 60000, settings, cats, dynamicEvents, weatherPayload }) || { nextWakeIso: null });
+          const nw = computeNextReminderWindow(r, { nowMs: nowMs + 60000, settings, cats, dynamicEvents, weatherPayload });
+          Object.assign(r, nw || buildNoWindowPatch(r, r.searchAfterMs));
         }
       } else {
         r.lastStatus = `Delivery failed: ${tellRes.stderr || tellRes.code}`;

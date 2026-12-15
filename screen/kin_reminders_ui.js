@@ -13,6 +13,11 @@ import { checkReminderFeasibility, normalizeReminderTargets } from "./reminder_f
 export const REMINDERS_PATH = "state/kin_reminders.json";
 const PAGE_SIZE = 10;
 const EXPIRED_RETENTION_MS = 30 * 86400000;
+const OPTICS_LABELS = {
+  naked_eye: "Naked Eye",
+  amateur: "Binoculars / Scope",
+  long_exposure: "Long Exposure"
+};
 
 const uid = () => `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 const mk = (tag, cls, txt) => {
@@ -130,6 +135,7 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
   let reactivatingId = null;
   let draftTargets = [{ query: "", resolved: null }];
   let draftCustomLoc = null;
+  const pendingOps = new Map();
 
   container.replaceChildren();
   const root = mk("div", "kin-rem-root");
@@ -203,6 +209,14 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
     <div id="rem-loc-custom-wrap" class="kin-ac-wrap hidden">
       <input id="rem-loc-custom-input" type="text" class="input-dark input-compact" autocomplete="off" placeholder="Type city/country or lat, lon..." />
       <div id="rem-loc-ac" class="kin-ac-list hidden"></div>
+    </div>
+    <div class="coord-row" style="align-items:center;">
+      <label for="rem-optics-mode" class="muted-small">Optics / Exposure:</label>
+      <select id="rem-optics-mode" class="input-dark input-compact">
+        <option value="naked_eye">Naked Eye</option>
+        <option value="amateur">Binoculars / Scope</option>
+        <option value="long_exposure">Long Exposure</option>
+      </select>
     </div>
     <div id="rem-loc-summary" class="muted-small"></div>
     <div class="coord-row">
@@ -281,6 +295,7 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
   function getResolvedFormLocation() {
     const st = host.getState();
     const mode = q("#rem-loc-mode").value;
+    const eqMode = q("#rem-optics-mode")?.value || st.equipmentMode || "naked_eye";
     if (mode === "default" && st.defaultLocation) {
       const def = st.defaultLocation;
       return {
@@ -288,7 +303,7 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
         snapshot: {
           name: def.name, lat: def.lat, lon: def.lon, tz: def.tz || null,
           bortle: def.lightSettings?.bortle ?? def.bortle ?? st.bortle,
-          equipmentMode: st.equipmentMode
+          equipmentMode: eqMode
         }
       };
     }
@@ -302,7 +317,7 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
           snapshot: {
             name: p.name, lat: p.lat, lon: p.lon, tz: p.tz || null,
             bortle: p.lightSettings?.bortle ?? p.bortle ?? st.bortle,
-            equipmentMode: st.equipmentMode
+            equipmentMode: eqMode
           }
         };
       }
@@ -312,7 +327,7 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
         mode: "custom",
         snapshot: {
           name: draftCustomLoc.name, lat: draftCustomLoc.lat, lon: draftCustomLoc.lon,
-          tz: draftCustomLoc.tz || null, bortle: draftCustomLoc.bortle ?? st.bortle, equipmentMode: st.equipmentMode
+          tz: draftCustomLoc.tz || null, bortle: draftCustomLoc.bortle ?? st.bortle, equipmentMode: eqMode
         }
       };
     }
@@ -320,7 +335,7 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
       mode: "current",
       snapshot: {
         name: st.location.name, lat: st.location.lat, lon: st.location.lon,
-        tz: st.location.tz || null, bortle: st.bortle, equipmentMode: st.equipmentMode
+        tz: st.location.tz || null, bortle: st.bortle, equipmentMode: eqMode
       }
     };
   }
@@ -404,7 +419,8 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
     q("#rem-loc-custom-wrap").classList.toggle("hidden", modeSel.value !== "custom");
 
     const resolved = getResolvedFormLocation();
-    q("#rem-loc-summary").textContent = `Evaluates for ${resolved.snapshot.name} (${resolved.snapshot.lat.toFixed(2)}°, ${resolved.snapshot.lon.toFixed(2)}°, B${resolved.snapshot.bortle})`;
+    const eqLbl = OPTICS_LABELS[resolved.snapshot.equipmentMode] || "Naked Eye";
+    q("#rem-loc-summary").textContent = `Evaluates for ${resolved.snapshot.name} (${resolved.snapshot.lat.toFixed(2)}°, ${resolved.snapshot.lon.toFixed(2)}°, B${resolved.snapshot.bortle} • ${eqLbl})`;
   }
 
   function syncFormUi() {
@@ -458,6 +474,7 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
       q("#kin-rem-form-title").textContent = "New Sky Reminder";
       q("#rem-delivery").value = cfg.reminderDefaults?.delivery || "soon";
       q("#rem-use-light").checked = cfg.reminderDefaults?.useLightSettings !== false;
+      q("#rem-optics-mode").value = host.getState().equipmentMode || "naked_eye";
       draftTargets = [{ query: "", resolved: null }];
       draftCustomLoc = null;
       q("#rem-loc-mode").value = "current";
@@ -496,11 +513,13 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
     });
   }
 
-  async function persistAndSync(successMsg) {
-    await writeKinFile(REMINDERS_PATH, { version: 1, updatedAtMs: Date.now(), reminders });
+  async function persistAndSync(successMsg, listOverride = null) {
+    const payloadList = listOverride || reminders;
+    await writeKinFile(REMINDERS_PATH, { version: 1, updatedAtMs: Date.now(), reminders: payloadList });
     if (isEmbeddedInKindroid()) {
       await submitMailboxJob("kin_reminders_sync", {});
     }
+    if (listOverride) reminders = listOverride;
     await loadAndRender();
     if (successMsg) host.showToast(successMsg);
   }
@@ -523,6 +542,7 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
     q("#rem-rec-count").value = String(r.remainingCount || 5);
     q("#rem-rec-until").value = r.untilIso || "";
     q("#rem-use-light").checked = r.useLightSettings !== false;
+    q("#rem-optics-mode").value = r.equipmentMode || r.locationSpec?.snapshot?.equipmentMode || host.getState().equipmentMode || "naked_eye";
     q("#rem-region-mode").value = r.skyRegion?.enabled ? (r.skyRegion.mode || "custom") : "none";
     if (r.skyRegion?.cardinal) q("#rem-region-cardinal").value = r.skyRegion.cardinal;
     if (Number.isFinite(r.skyRegion?.minAz)) q("#rem-az-min").value = String(Math.round(r.skyRegion.minAz));
@@ -593,6 +613,7 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
       category: q("#rem-count-cat").value,
       leadMinutes: Number(q("#rem-lead-min").value) || 30,
       useLightSettings: q("#rem-use-light").checked,
+      equipmentMode: locSpec.snapshot.equipmentMode,
       locationSpec: locSpec,
       location: { ...locSpec.snapshot },
       bortle: locSpec.snapshot.bortle,
@@ -617,7 +638,7 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
     const feas = checkReminderFeasibility(rem, {
       loc: locSpec.snapshot,
       bortle: locSpec.snapshot.bortle,
-      equipmentMode: locSpec.snapshot.equipmentMode,
+      equipmentMode: rem.equipmentMode,
       cats: host.getCatalogs(),
       dynamicEvents: host.getState().dynamicEvents,
       nowMs: Date.now()
@@ -658,19 +679,26 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
       rem.objectKind = rem.targets[0]?.kind ?? null;
     }
 
+    const isEdit = Boolean(editingId);
+    const prevSnapshot = reminders.map((x) => ({ ...x }));
     const idx = reminders.findIndex((x) => x.id === rem.id);
     if (idx >= 0) reminders[idx] = rem;
     else reminders.unshift(rem);
 
+    pendingOps.set(rem.id, isEdit ? "Updating reminder…" : "Creating & scheduling reminder…");
     flashReminderId = rem.id;
     activeSubTab = "active";
     setFormExpanded(false, false);
+    renderList();
 
-    host.showToast("Scheduling reminder…");
     try {
-      await persistAndSync("Reminder scheduled!");
+      await persistAndSync(isEdit ? "Reminder updated!" : "Reminder scheduled!");
     } catch (err) {
+      reminders = prevSnapshot;
+      flashReminderId = null;
       host.showToast(`Schedule sync failed: ${err.message}`);
+    } finally {
+      pendingOps.delete(rem.id);
       renderList();
     }
   }
@@ -725,8 +753,10 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
     let flashCardEl = null;
     for (const r of slice) {
       const isExp = isExpiredRem(r, nowMs);
-      const card = mk("div", `kin-rem-card${r.id === flashReminderId ? " kin-rem-flash" : ""}`);
-      if (r.id === flashReminderId) flashCardEl = card;
+      const pendingText = pendingOps.get(r.id) || null;
+      const shouldFlash = !pendingText && r.id === flashReminderId;
+      const card = mk("div", `kin-rem-card${pendingText ? " is-pending" : ""}${shouldFlash ? " kin-rem-flash" : ""}`);
+      if (shouldFlash) flashCardEl = card;
 
       const head = mk("div");
       head.style.cssText = "display:flex;justify-content:space-between;gap:6px;align-items:center;";
@@ -734,13 +764,21 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
       const matchLbl = r.targets?.length > 1 ? ` (${r.matchMode === "any" ? "Any" : r.matchMode === "at_least" ? `>=${r.matchMinCount}` : "All"})` : "";
       head.append(
         mk("strong", null, `${r.title || r.targetQuery || r.eventQuery || r.triggerType}${matchLbl}`),
-        mk("span", "muted-small", isExp ? "Expired" : r.enabled ? "Active" : "Paused")
+        mk("span", "muted-small", pendingText ? "Syncing…" : isExp ? "Expired" : r.enabled ? "Active" : "Paused")
       );
+      if (pendingText) {
+        const pRow = mk("div", "kin-rem-pending-row");
+        pRow.append(mk("span", "vis-spinner"), mk("span", "muted-small", pendingText));
+        card.append(head, pRow);
+        listBox.appendChild(card);
+        continue;
+      }
 
       const nextStr = r.nextEventIso ? new Date(r.nextEventIso).toLocaleString() : (r.enabled ? "Scanning" : "—");
       const sub1 = mk("div", "muted-small", `${r.detail || r.triggerType} • Next: ${nextStr}`);
       const delivLbl = r.delivery === "now" ? "Exact time" : r.delivery === "memory" ? "Memory only" : "Within ~1h";
-      const sub2 = mk("div", "muted-small", `Loc: ${locLbl} • ${delivLbl} • ${r.recurrence}${r.lastStatus ? ` • ${r.lastStatus}` : ""}`);
+      const optLbl = OPTICS_LABELS[r.equipmentMode || r.locationSpec?.snapshot?.equipmentMode] || "Naked Eye";
+      const sub2 = mk("div", "muted-small", `Loc: ${locLbl} • ${optLbl} • ${delivLbl} • ${r.recurrence}${r.lastStatus ? ` • ${r.lastStatus}` : ""}`);
       card.append(head, sub1, sub2);
 
       if (isExp && Number.isFinite(Number(r.expiredAtMs))) {
@@ -758,12 +796,20 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
         const tog = mk("button", "mini-btn", r.enabled ? "Pause" : "Enable");
         tog.type = "button";
         tog.addEventListener("click", async () => {
-          tog.disabled = true;
+          const prevEnabled = r.enabled, prevStatus = r.status;
+          r.enabled = !r.enabled;
+          r.status = r.enabled ? "active" : "paused";
+          pendingOps.set(r.id, "Updating reminder…");
+          renderList();
           try {
-            r.enabled = !r.enabled;
-            r.status = r.enabled ? "active" : "paused";
             await persistAndSync(r.enabled ? "Reminder enabled." : "Reminder paused.");
-          } catch (err) { host.showToast(`Update failed: ${err.message}`); tog.disabled = false; }
+          } catch (err) {
+            r.enabled = prevEnabled; r.status = prevStatus;
+            host.showToast(`Update failed: ${err.message}`);
+          } finally {
+            pendingOps.delete(r.id);
+            renderList();
+          }
         });
         const editBtn = mk("button", "mini-btn", "Edit");
         editBtn.type = "button";
@@ -781,8 +827,16 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
           danger: true
         });
         if (!ok) return;
-        reminders = reminders.filter((x) => x.id !== r.id);
-        await persistAndSync("Reminder deleted.");
+        pendingOps.set(r.id, "Deleting reminder…");
+        renderList();
+        try {
+          await persistAndSync("Reminder deleted.", reminders.filter((x) => x.id !== r.id));
+        } catch (err) {
+          host.showToast(`Delete failed: ${err.message}`);
+        } finally {
+          pendingOps.delete(r.id);
+          renderList();
+        }
       });
       row.appendChild(delBtn);
       card.appendChild(row);
@@ -806,6 +860,7 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
           if (m === "until_date" && (!dIn.value || parseUntilMs(dIn.value) < Date.now())) {
             host.showToast("Choose a valid future date."); return;
           }
+          const prevCopy = { ...r };
           r.recurrence = m;
           r.remainingCount = m === "count" ? Math.max(1, Math.round(Number(nIn.value) || 3)) : null;
           r.untilIso = m === "until_date" ? dIn.value : null;
@@ -817,7 +872,18 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
           reactivatingId = null;
           activeSubTab = "active";
           flashReminderId = r.id;
-          await persistAndSync("Reminder reactivated!");
+          pendingOps.set(r.id, "Reactivating reminder…");
+          renderList();
+          try {
+            await persistAndSync("Reminder reactivated!");
+          } catch (err) {
+            Object.assign(r, prevCopy);
+            flashReminderId = null;
+            host.showToast(`Reactivation failed: ${err.message}`);
+          } finally {
+            pendingOps.delete(r.id);
+            renderList();
+          }
         });
         const cancelBtn = mk("button", "mini-btn", "Cancel");
         cancelBtn.type = "button";
@@ -913,7 +979,7 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
     }
   );
 
-  for (const sel of ["#rem-trigger-type", "#rem-dest", "#rem-delivery", "#rem-recurrence", "#rem-region-mode", "#rem-match-mode", "#rem-loc-mode", "#rem-loc-preset"]) {
+  for (const sel of ["#rem-trigger-type", "#rem-dest", "#rem-delivery", "#rem-recurrence", "#rem-region-mode", "#rem-match-mode", "#rem-loc-mode", "#rem-loc-preset", "#rem-optics-mode"]) {
     q(sel).addEventListener("change", syncFormUi);
   }
   q("#btn-rem-use-view").addEventListener("click", () => {
@@ -933,17 +999,25 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
   sortDirBtn.addEventListener("click", () => { sortDir = sortDir === "asc" ? "desc" : "asc"; page = 1; renderList(); });
 
   clearExpBtn.addEventListener("click", async () => {
-    const count = reminders.filter((r) => isExpiredRem(r)).length;
-    if (!count) return;
+    const expIds = reminders.filter((r) => isExpiredRem(r)).map((r) => r.id);
+    if (!expIds.length) return;
     const ok = await host.showConfirmDialog({
       title: "Clear Expired Reminders",
-      message: `Delete all ${count} expired reminder${count === 1 ? "" : "s"}?`,
+      message: `Delete all ${expIds.length} expired reminder${expIds.length === 1 ? "" : "s"}?`,
       confirmLabel: "Clear Expired",
       danger: true
     });
     if (!ok) return;
-    reminders = reminders.filter((r) => !isExpiredRem(r));
-    await persistAndSync("Cleared expired reminders.");
+    for (const id of expIds) pendingOps.set(id, "Deleting reminder…");
+    renderList();
+    try {
+      await persistAndSync("Cleared expired reminders.", reminders.filter((r) => !isExpiredRem(r)));
+    } catch (err) {
+      host.showToast(`Clear failed: ${err.message}`);
+    } finally {
+      for (const id of expIds) pendingOps.delete(id);
+      renderList();
+    }
   });
 
   clearAllBtn.addEventListener("click", async () => {
@@ -955,8 +1029,17 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
       danger: true
     });
     if (!ok) return;
-    reminders = [];
-    await persistAndSync("Cleared all reminders.");
+    const allIds = reminders.map((r) => r.id);
+    for (const id of allIds) pendingOps.set(id, "Deleting reminder…");
+    renderList();
+    try {
+      await persistAndSync("Cleared all reminders.", []);
+    } catch (err) {
+      host.showToast(`Clear failed: ${err.message}`);
+    } finally {
+      for (const id of allIds) pendingOps.delete(id);
+      renderList();
+    }
   });
 
   renderObjectRows();
@@ -967,6 +1050,7 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
     syncFormUi,
     openCreateForSubject(item) {
       if (!item) return;
+      setFormExpanded(true, true);
       const isEv = item.kind === "event";
       q("#rem-trigger-type").value = isEv ? "event_before" : "object_best_vis";
       if (isEv) {
@@ -975,7 +1059,6 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
         draftTargets = [{ query: item.name || item.messier || item.id || "", resolved: item }];
         renderObjectRows();
       }
-      setFormExpanded(true, false);
       syncFormUi();
     }
   };

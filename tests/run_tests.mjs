@@ -68,7 +68,7 @@ const { ensureFreshEvents, parseMpcCometElements, fetchDynamicEvents, EVENTS_CAC
 const { resolveActionDateTime, parseTimezoneOffsetMinutes, handleSkyReport, handleSkyEvents, handleLookupObject } = await import("../backend/actions.js");
 const { layoutSkyLabels } = await import("../screen/renderer.js");
 const { buildStructuredAskPrompt, parseKinJsonReply, executeBackendSearch, runKinChatTurn } = await import("../backend/kin_companion.js");
-const { isInSkyRegion, computeNextReminderWindow, getEarliestNextWakeIso, processDueReminders, loadReminders, saveReminders, resolveReminderLocation, pruneExpiredReminders, isReminderExpired, MAX_REMINDERS, EXPIRED_RETENTION_MS } = await import("../backend/reminders.js");
+const { isInSkyRegion, computeNextReminderWindow, getEarliestNextWakeIso, processDueReminders, loadReminders, saveReminders, resolveReminderLocation, formatNoWindowStatus, pruneExpiredReminders, isReminderExpired, MAX_REMINDERS, EXPIRED_RETENTION_MS } = await import("../backend/reminders.js");
 const { checkReminderFeasibility, normalizeReminderTargets } = await import("../screen/reminder_feasibility.js");
 const { deterministicSummaryKey, loadChatIndex, saveChatDoc, loadChatDoc, loadSummarySlots, saveKinSettings, loadKinSettings, deleteChatsBackend, pruneChatStorage, DEFAULT_KIN_SETTINGS } = await import("../backend/chat_store.js");
 const { summarizeChatIncremental, splitUnsummarizedBatches, sweepIdleChatsForSummary, getEarliestSummaryWakeIso } = await import("../backend/chat_summarizer.js");
@@ -1717,6 +1717,7 @@ await test("37. Manifest Grants, Screen Iframe Safety, UI Overhaul Wiring & Comp
   // Complete @file JSDoc audit on all new/modified modules
   for (const rel of [
     "backend/main.js",
+    "backend/actions.js",
     "backend/kin_cli.js",
     "backend/scheduler.js",
     "backend/orchestrator.js",
@@ -1734,6 +1735,168 @@ await test("37. Manifest Grants, Screen Iframe Safety, UI Overhaul Wiring & Comp
     const content = fs.readFileSync(path.join(ROOT, rel), "utf8");
     assert.ok(content.includes("@file"), `${rel} must include a @file JSDoc header`);
   }
+});
+
+await test("38. IANA Timezones in Actions, Chat Search CSS, Reminder Optics, Scan-Range Status, Scheduling & Feasibility Edge Cases, & Pending Placeholders", async () => {
+  // 1. IANA timezone support & DST resolution in backend/actions.js + kin.json schema length check
+  const spTz = parseTimezoneOffsetMinutes("America/Sao_Paulo", null, null, null, new Date("2026-12-15T12:00:00Z"));
+  assert.equal(spTz.offsetMin, -180);
+  assert.ok(spTz.label.includes("America/Sao_Paulo"));
+  const nyJan = resolveActionDateTime({ datetime: "2026-01-15T20:00", timezone: "America/New_York" });
+  const nyJul = resolveActionDateTime({ datetime: "2026-07-15T20:00", timezone: "America/New_York" });
+  assert.equal(nyJan.date.toISOString(), "2026-01-16T01:00:00.000Z", "EST IANA resolves to UTC-5");
+  assert.equal(nyJul.date.toISOString(), "2026-07-16T00:00:00.000Z", "EDT IANA resolves to UTC-4");
+  assert.throws(() => parseTimezoneOffsetMinutes("Mars/OlympusMons"), /IANA timezone/);
+  const kinJson = JSON.parse(fs.readFileSync(path.join(ROOT, "kin.json"), "utf8"));
+  for (const act of kinJson.actions.filter((a) => a.input?.properties?.timezone)) {
+    assert.ok(act.input.properties.timezone.description.includes("IANA"), `${act.name} timezone doc must mention IANA`);
+    assert.ok(JSON.stringify(act.input).length < 2000, `${act.name} compact schema must stay < 2000 chars`);
+  }
+
+  // 2. Chat search input single-line CSS + optics selector + pending placeholders CSS/UI
+  const css = fs.readFileSync(path.join(ROOT, "screen", "styles.css"), "utf8");
+  const remUiSrc = fs.readFileSync(path.join(ROOT, "screen", "kin_reminders_ui.js"), "utf8");
+  assert.ok(css.includes("#kin-sidebar-search") && css.includes("flex: 0 0 auto"));
+  assert.ok(css.includes(".kin-rem-card.is-pending") && css.includes(".vis-spinner"));
+  assert.ok(remUiSrc.includes('id="rem-optics-mode"') && remUiSrc.includes("Binoculars / Scope") && remUiSrc.includes("Long Exposure"));
+  assert.ok(remUiSrc.includes("pendingOps") && remUiSrc.includes("Creating & scheduling reminder…") && remUiSrc.includes("Updating reminder…") && remUiSrc.includes("Deleting reminder…"));
+
+  // 3. Reminder equipmentMode precedence over settings.equipmentMode when locationSpec.mode === 'default'
+  const defEquipSettings = {
+    location: { name: "City", lat: 10, lon: 10 },
+    defaultLocation: { name: "Home", lat: 35.2, lon: -111.65, bortle: 3 },
+    equipmentMode: "naked_eye"
+  };
+  const resolvedOptics = resolveReminderLocation({ equipmentMode: "long_exposure", locationSpec: { mode: "default", snapshot: { name: "Home", lat: 35.2, lon: -111.65, equipmentMode: "naked_eye" } } }, defEquipSettings);
+  assert.equal(resolvedOptics.equipmentMode, "long_exposure", "Explicit reminder equipmentMode must win even when mode === default");
+
+  // 4. Descriptive 'No window' scan-range status & clearing stale card fields
+  const baseNow = Date.UTC(2026, 11, 12, 18, 0, 0);
+  assert.equal(formatNoWindowStatus({ triggerType: "object_best_vis", recurrence: "once" }, baseNow), "No window in next 45 days");
+  assert.equal(formatNoWindowStatus({ triggerType: "visible_count", recurrence: "once" }, baseNow), "No window in next 14 days");
+  assert.equal(formatNoWindowStatus({ triggerType: "event_before", recurrence: "once" }, baseNow), "No window in next 180 days");
+  assert.equal(formatNoWindowStatus({ triggerType: "event_best_vis", recurrence: "until_date", untilIso: "2026-12-20" }, baseNow), "No window before 2026-12-20");
+
+  await filesPut("state/settings.json", { location: { name: "North Pole", lat: 89.5, lon: 0 }, bortle: 2, equipmentMode: "naked_eye" });
+  await saveReminders({
+    reminders: [{
+      id: "rem_stale_clear",
+      enabled: true,
+      kinId: "kin_mock_1",
+      triggerType: "object_best_vis",
+      targetQuery: "Canopus",
+      ra: 6.399,
+      dec: -52.696,
+      mag: -0.74,
+      useLightSettings: false,
+      delivery: "soon",
+      recurrence: "once",
+      locationSpec: { mode: "current", snapshot: { name: "North Pole", lat: 89.5, lon: 0, bortle: 2, equipmentMode: "naked_eye" } },
+      nextEventIso: new Date(baseNow - 10 * 3600000).toISOString(),
+      nextEventEndIso: new Date(baseNow - 8 * 3600000).toISOString(),
+      nextWakeIso: new Date(baseNow - 11 * 3600000).toISOString(),
+      detail: "Old stale detail"
+    }]
+  });
+  await processDueReminders({ nowMs: baseNow, fetchFn: async () => ({ ok: false, status: 503 }), tellFn: async () => ({ ok: true }) });
+  const clearedStore = await loadReminders();
+  const clearedRem = clearedStore.reminders.find((x) => x.id === "rem_stale_clear");
+  assert.equal(clearedRem.nextWakeIso, null);
+  assert.equal(clearedRem.nextEventIso, null);
+  assert.equal(clearedRem.nextEventEndIso, null);
+  assert.equal(clearedRem.detail, null);
+  assert.ok(clearedRem.lastStatus.includes("No window in next 45 days"), `Expected scan-range message, got ${clearedRem.lastStatus}`);
+
+  // 5a. Ongoing event window matches for BOTH event_best_vis and event_before, and does not double-fire once searchAfterMs passes it
+  const moonDec24 = Date.UTC(2026, 11, 24, 1, 28, 0);
+  const ongoingNow = moonDec24 + 2 * 3600000;
+  for (const trig of ["event_best_vis", "event_before"]) {
+    const ongoingWin = computeNextReminderWindow({
+      id: `ongoing_${trig}`,
+      enabled: true,
+      triggerType: trig,
+      eventQuery: "Full Moon",
+      leadMinutes: 30,
+      useLightSettings: false,
+      delivery: "soon",
+      recurrence: "once",
+      locationSpec: { mode: "current", snapshot: { name: "Flagstaff", lat: 35.2, lon: -111.65 } }
+    }, { nowMs: ongoingNow });
+    assert.ok(ongoingWin && Date.parse(ongoingWin.nextEventIso) <= ongoingNow + 90000, `${trig} must match actively ongoing Full Moon`);
+    const postWin = computeNextReminderWindow({
+      id: `post_${trig}`,
+      enabled: true,
+      triggerType: trig,
+      eventQuery: "Full Moon",
+      leadMinutes: 30,
+      useLightSettings: false,
+      delivery: "soon",
+      recurrence: "forever",
+      searchAfterMs: Date.parse(ongoingWin.nextEventEndIso) + 3600000,
+      locationSpec: { mode: "current", snapshot: { name: "Flagstaff", lat: 35.2, lon: -111.65 } }
+    }, { nowMs: ongoingNow });
+    assert.ok(!postWin || Date.parse(postWin.nextEventIso) > Date.parse(ongoingWin.nextEventEndIso), `${trig} must advance to next occurrence after firing`);
+  }
+
+  // 5b. Continuous visible_count scans true duration (>4h night), and circumpolar object_best_vis spans ~23h to prevent 13h mid-window duplicates
+  const longNightStart = Date.UTC(2026, 11, 15, 2, 0, 0);
+  const cats = await loadAllCatalogs({ includeAmateur: false, includeCities: false, autoDownload: false });
+  const vcWin = computeNextReminderWindow({
+    id: "vc_long",
+    enabled: true,
+    triggerType: "visible_count",
+    minCount: 2,
+    category: "dsos",
+    useLightSettings: true,
+    delivery: "soon",
+    recurrence: "forever",
+    locationSpec: { mode: "current", snapshot: { name: "Flagstaff", lat: 35.2, lon: -111.65, bortle: 3, equipmentMode: "amateur" } }
+  }, { nowMs: longNightStart, cats });
+  assert.ok(vcWin, "Expected visible_count DSO window");
+  assert.ok(Date.parse(vcWin.nextEventEndIso) - Date.parse(vcWin.nextEventIso) > 4 * 3600000, "visible_count must span past 4h hardcoded cap during an active winter night");
+
+  const circWin = computeNextReminderWindow({
+    id: "circ_polaris",
+    enabled: true,
+    triggerType: "object_best_vis",
+    targets: [{ query: "Polaris", name: "Polaris", kind: "star", ra: 2.53, dec: 89.26, mag: 1.98 }],
+    useLightSettings: false,
+    delivery: "soon",
+    recurrence: "forever",
+    locationSpec: { mode: "current", snapshot: { name: "Svalbard", lat: 78.22, lon: 15.65, bortle: 2 } }
+  }, { nowMs: longNightStart });
+  assert.ok(circWin && Date.parse(circWin.nextEventEndIso) - Date.parse(circWin.nextEventIso) >= 20 * 3600000, "Continuous circumpolar window must span ~23h so it never double-fires 13h later");
+
+  // 5c. Pre-save feasibility gaps closed: planets>7, event skyRegion block, until_date horizon, & fine-step Moon window
+  const tooManyPlanets = checkReminderFeasibility({ triggerType: "visible_count", minCount: 8, category: "planets", useLightSettings: false }, { loc: { name: "Flagstaff", lat: 35.2, lon: -111.65 }, cats, nowMs: baseNow });
+  assert.equal(tooManyPlanets.ok, false);
+  assert.ok(tooManyPlanets.hardErrors[0].includes("planets"));
+
+  const evOutSector = checkReminderFeasibility({
+    triggerType: "event_best_vis",
+    eventQuery: "Full Moon",
+    skyRegion: { enabled: true, mode: "custom", minAz: 350, maxAz: 10, minAlt: 80, maxAlt: 90 }
+  }, { loc: { name: "Tromso", lat: 69.65, lon: 18.95 }, cats, nowMs: baseNow });
+  assert.equal(evOutSector.ok, false, "Event never entering zenith cap must be hard-blocked");
+
+  // Narrow eastern horizon sector for Moon (crosses East every month, but only stays briefly in 85..95° az / 5..25° alt) -> fine 30m step must find it!
+  const moonFineSector = checkReminderFeasibility({
+    triggerType: "object_best_vis",
+    targets: [{ query: "Moon", name: "Moon", kind: "moon" }],
+    useLightSettings: false,
+    skyRegion: { enabled: true, mode: "custom", minAz: 85, maxAz: 100, minAlt: 5, maxAlt: 22 }
+  }, { loc: { name: "Equator", lat: 0, lon: 0 }, cats, nowMs: baseNow });
+  assert.equal(moonFineSector.ok, true, "Fine skyRegion step must not falsely reject brief Moon window");
+
+  // Target seasonal window bounded by short until_date (June star Cygnus X vs Dec window — check Sirius in May/June short 5-day window vs dark sky!)
+  const shortUntilWarn = checkReminderFeasibility({
+    triggerType: "object_best_vis",
+    targets: [{ query: "Sirius", name: "Sirius", kind: "star", ra: 6.7525, dec: -16.7161, mag: -1.46 }],
+    recurrence: "until_date",
+    untilIso: "2027-06-18",
+    useLightSettings: true
+  }, { loc: { name: "Flagstaff", lat: 35.2, lon: -111.65 }, cats, nowMs: Date.UTC(2027, 5, 10, 12, 0, 0) });
+  assert.ok(shortUntilWarn.softWarnings.some((w) => w.includes("2027-06-18")), `Expected until_date soft warning, got ${JSON.stringify(shortUntilWarn.softWarnings)}`);
 });
 
 if (!process.exitCode) {

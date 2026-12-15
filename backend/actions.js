@@ -1,3 +1,6 @@
+/**
+ * @file Kin action handlers (`sky_report`, `lookup_object`, `sky_events`) and flexible timezone/date parsing.
+ */
 import { filesGetJson, filesPut } from "./kin_cli.js";
 import { loadAllCatalogs, resolveLocation, searchCelestialObjects } from "./catalog_loader.js";
 import { getWeatherForDate, lookupTimezoneForCoords } from "./weather.js";
@@ -32,6 +35,16 @@ const TZ_ABBR_MINUTES = {
  AKST: -540, AKDT: -480, HST: -600,
  BRT: -180, ART: -180, UYT: -180, CLT: -240, CLST: -180, PET: -300, COT: -300
 };
+/**
+ * Parse a timezone specifier into offset minutes, supporting `utc`, `user`, `location`,
+ * IANA names (e.g. `America/Sao_Paulo`), 3-letter codes, and `UTC±HH:MM` offsets.
+ * @param {string} tzStr Raw timezone string from action input or settings.
+ * @param {object|null} [settings] User settings object.
+ * @param {object|null} [loc] Resolved location object.
+ * @param {object|null} [weather] Weather payload containing fallback IANA timezone.
+ * @param {Date} [refDate] Reference UTC instant for DST resolution.
+ * @returns {{offsetMin: number, label: string, explicit: boolean, fallbackToUtc: boolean}} Parsed offset metadata.
+ */
 export function parseTimezoneOffsetMinutes(tzStr, settings = null, loc = null, weather = null, refDate = new Date()) {
  if (!tzStr) {
   return { offsetMin: 0, label: "UTC", explicit: false, fallbackToUtc: false };
@@ -68,8 +81,12 @@ export function parseTimezoneOffsetMinutes(tzStr, settings = null, loc = null, w
    return { offsetMin: total, label: formatUtcOffset(total), explicit: true, fallbackToUtc: false };
   }
  }
+ const ianaMin = resolveIanaOffsetMinutes(raw, refDate);
+ if (ianaMin !== null) {
+  return { offsetMin: ianaMin, label: `${raw} (${formatUtcOffset(ianaMin)})`, explicit: true, fallbackToUtc: false };
+ }
  throw new Error(
-  `Invalid timezone "${tzStr}". Use 'utc', 'user', 'location', a 3-letter code (EST, BRT, CET, JST, IST, etc.), or 'UTC±HH:MM' / 'GMT±HH:MM'.`
+  `Invalid timezone "${tzStr}". Use 'utc', 'user', 'location', an IANA timezone name (e.g. 'America/Sao_Paulo', 'Europe/London'), a 3-letter code (EST, BRT, CET, JST, IST, etc.), or 'UTC±HH:MM' / 'GMT±HH:MM'.`
  );
 }
 function formatUtcOffset(offsetMin) {
@@ -80,6 +97,15 @@ function formatUtcOffset(offsetMin) {
  const m = String(abs % 60).padStart(2, "0");
  return `UTC${sign}${h}:${m}`;
 }
+/**
+ * Resolve a wall-clock UTC timestamp to an instant using 2-pass DST offset refinement.
+ * @param {number} wallMs Wall-clock epoch milliseconds interpreted in UTC.
+ * @param {string} tzMode Target timezone specifier.
+ * @param {object|null} settings User settings.
+ * @param {object|null} loc Resolved location.
+ * @param {object|null} weather Weather payload.
+ * @returns {{date: Date, tzLabel: string, tzFallbackUtc: boolean}} Resolved instant and label.
+ */
 function resolveWallClockUtc(wallMs, tzMode, settings, loc, weather) {
  const pass1 = parseTimezoneOffsetMinutes(tzMode, settings, loc, weather, new Date(wallMs));
  const pass2 = parseTimezoneOffsetMinutes(tzMode, settings, loc, weather, new Date(wallMs - pass1.offsetMin * 60000));
@@ -99,6 +125,15 @@ function assertValidCalendarDate(yr, mo, dy, hr, mn, sc = 0) {
  }
  return d.getTime();
 }
+/**
+ * Parse date/time parameters from a Kin action input into a UTC `Date` and timezone metadata.
+ * @param {object} [input] Action input payload (`datetime`, `year`/`month`/`day`/`hour`/`minute`, `timezone`).
+ * @param {object|null} [settings] Saved settings.
+ * @param {object|null} [loc] Resolved location.
+ * @param {Date} [nowDate] Fallback current instant.
+ * @param {object|null} [weather] Optional weather payload.
+ * @returns {{date: Date, tzLabel: string, tzFallbackUtc: boolean}} Resolved observation timestamp.
+ */
 export function resolveActionDateTime(input = {}, settings = null, loc = null, nowDate = new Date(), weather = null) {
  const defaultTzMode = input.timezone || (settings?.userTzOffsetMin !== undefined ? "user" : "utc");
  const tzInfo = parseTimezoneOffsetMinutes(defaultTzMode, settings, loc, weather, nowDate);
