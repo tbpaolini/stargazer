@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+/**
+ * @file Single-entrypoint backend dispatcher routing Kin actions, wakes, and cron schedules.
+ */
 import fs from "node:fs";
 import { kinEnd, debugLog } from "./kin_cli.js";
 import { handleSkyReport, handleLookupObject, handleSkyEvents } from "./actions.js";

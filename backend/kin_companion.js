@@ -1,3 +1,6 @@
+/**
+ * @file Backend Kin companion turn runner: builds structured context prompts, executes 2-step search, and validates UI actions.
+ */
 import { kinKins, kinAsk, filesPut, debugLog } from "./kin_cli.js";
 import { loadAllCatalogs, searchCelestialObjects } from "./catalog_loader.js";
 import { getCachedEvents } from "./events_updater.js";
@@ -66,11 +69,20 @@ function sanitizeKinAction(a) {
   }
   return null;
 }
+/**
+ * Query Kindroid CLI for attached Kins and group chats, updating `cache/kins.json`.
+ * @returns {Promise<{kins: Array<object>}>} Attached Kins list.
+ */
 export async function listAttachedKinsWithGroups() {
   const kins = await kinKins();
   try { await filesPut("cache/kins.json", { updatedAtMs: Date.now(), kins }); } catch (err) { debugLog("kins_cache_warn", { error: err.message }); }
   return { kins };
 }
+/**
+ * Build a condensed role/task + JSON context prompt for structured `kin ask` replies.
+ * @param {object} opts Prompt builder inputs.
+ * @returns {string} Prompt string bounded under 7,800 chars.
+ */
 export function buildStructuredAskPrompt({ kinName = "Kin", userMessage = "", threadKind = "main", threadMeta = null, history = [], skyContext = {}, searchResults = null, allowSearch = true }) {
   const safeCtx = skyContext && typeof skyContext === "object" ? skyContext : {};
   const recentHist = (Array.isArray(history) ? history : [])
@@ -102,6 +114,11 @@ export function buildStructuredAskPrompt({ kinName = "Kin", userMessage = "", th
   }
   return prompt;
 }
+/**
+ * Extract the first balanced JSON object from a Kin reply string and clamp action parameters.
+ * @param {string} rawText Raw stdout from `kin ask`.
+ * @returns {{reply: string, search: object|null, actions: Array<object>, rawFallback: boolean}} Parsed reply envelope.
+ */
 export function parseKinJsonReply(rawText) {
   const raw = String(rawText || "").trim();
   if (!raw) return { reply: "", search: null, actions: [], rawFallback: true };
@@ -116,6 +133,11 @@ export function parseKinJsonReply(rawText) {
   }
   return { reply: raw, search: null, actions: [], rawFallback: true };
 }
+/**
+ * Execute a scoped backend catalog/event/city search requested by a Kin during Pass 1.
+ * @param {object} opts Search scope, query, horizon days, and skyContext.
+ * @returns {Promise<{scope: string, query: string, count: number, items: Array<object>}>} Matching items.
+ */
 export async function executeBackendSearch({ scope = "objects", query = "", days = 30, skyContext = {} }) {
   const q = String(query || "").trim().slice(0, 120);
   if (!q) return { scope, query: q, count: 0, items: [] };
@@ -141,6 +163,12 @@ export async function executeBackendSearch({ scope = "objects", query = "", days
   const hits = searchCelestialObjects(q, cats, validDate, 8, { lat, lon, lim: { nelm: Number.isFinite(safeCtx.nelm) ? safeCtx.nelm : 6.2, daylightFactor: 0 } });
   return { scope: "objects", query: q, count: hits.length, items: hits.map((o) => ({ kind: o.kind, name: o.name || o.id || o.hip || "Object", type: o.type || o.kind, mag: Number.isFinite(o.mag) ? o.mag : null, constellation: o.con || null, ra: Number.isFinite(o.ra) ? Number(o.ra.toFixed(3)) : null, dec: Number.isFinite(o.dec) ? Number(o.dec.toFixed(2)) : null })) };
 }
+/**
+ * Run a 1-pass or 2-pass (`ask` -> search -> `ask`) Kin Companion chat turn.
+ * @param {object} [payload] Chat turn payload (`kinId`, `kinName`, `userMessage`, `history`, `skyContext`).
+ * @param {object} [deps] Dependency overrides (`askFn`).
+ * @returns {Promise<{reply: string, actions: Array<object>, searchUsed: object|null, passes: number}>} Turn response.
+ */
 export async function runKinChatTurn(payload = {}, { askFn = kinAsk } = {}) {
   const { kinId = null, kinName = "Kin", userMessage = "", threadKind = "main", threadMeta = null, history = [], skyContext = {} } = payload;
   const raw1 = await askFn(buildStructuredAskPrompt({ kinName, userMessage, threadKind, threadMeta, history, skyContext, allowSearch: true }), { kinId });

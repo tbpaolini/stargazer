@@ -1,25 +1,44 @@
+/**
+ * @file Kindroid CLI wrapper, local KIN_MOCK filesystem emulator, and rate-limited file helpers.
+ */
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT_DIR = path.resolve(__dirname, "..");
+
 let debugConfig = { enabled: false, level: "info" };
 try {
   debugConfig = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, "debug_config.json"), "utf8"));
 } catch {
-  // default disabled
+  // Default disabled
 }
+
+/**
+ * Emit an opt-in diagnostic log line to stderr when enabled in debug_config.json.
+ * @param {string} msg Log event tag.
+ * @param {object|null} [data] Optional JSON-serializable payload.
+ * @returns {void}
+ */
 export function debugLog(msg, data = null) {
   if (!debugConfig?.enabled) return;
   const line = data ? `[stargazer] ${msg} ${JSON.stringify(data)}` : `[stargazer] ${msg}`;
   console.error(line);
 }
+
+/* -------------------------------------------------------------------------- */
+/* Execution & Validation Helpers                                             */
+/* -------------------------------------------------------------------------- */
+
 const writeQueues = new Map();
+
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
+
 function resolveKinExec() {
   const localMjs = path.join(ROOT_DIR, "kin.mjs");
   if (fs.existsSync(localMjs)) {
@@ -27,16 +46,19 @@ function resolveKinExec() {
   }
   return { cmd: "kin", prefixArgs: [] };
 }
+
 function mockFilesDir() {
   const mockPath = process.env.KIN_MOCK;
   return mockPath ? `${mockPath}.files` : null;
 }
+
 function appendMockLog(entry) {
   const mockPath = process.env.KIN_MOCK;
   if (!mockPath) return;
   fs.mkdirSync(path.dirname(mockPath), { recursive: true });
   fs.appendFileSync(mockPath, JSON.stringify({ ts: Date.now(), ...entry }) + "\n", "utf8");
 }
+
 function validateRelPath(relPath, allowEmpty = false) {
   const s = String(relPath ?? "");
   if (!s) {
@@ -48,14 +70,17 @@ function validateRelPath(relPath, allowEmpty = false) {
   }
   return s;
 }
+
 function validateId(id, label) {
   const s = String(id ?? "");
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(s)) throw new Error(`Invalid ${label}: ${s}`);
   return s;
 }
+
 function guardPositional(str) {
   return str.startsWith("-") ? ` ${str}` : str;
 }
+
 function execKinRaw(args, stdinData = null, timeoutMs = 45000) {
   for (const a of args) {
     if (typeof a !== "string" || a.includes("\0")) {
@@ -85,33 +110,54 @@ function execKinRaw(args, stdinData = null, timeoutMs = 45000) {
     child.stdin.end();
   });
 }
+
 async function runKinWithMockFallback(args, stdinData = null, timeoutMs = 45000) {
   const res = await execKinRaw(args, stdinData, timeoutMs);
   return res.enoent && process.env.KIN_MOCK ? handleLocalMock(args, stdinData) : res;
 }
+
 function safeMockPath(relPath) {
   const base = path.resolve(mockFilesDir()), target = path.resolve(base, relPath);
   if (!target.startsWith(base + path.sep) && target !== base) throw new Error(`Invalid mock path: ${relPath}`);
   return target;
 }
+
 function handleLocalMock(args, stdinData) {
   const sub = args[0];
   appendMockLog({ cmd: "kin", args });
   if (sub === "files") {
     const op = args[1], rel = args[2] || "", baseDir = mockFilesDir();
     fs.mkdirSync(baseDir, { recursive: true });
-    if (op === "get") { const t = safeMockPath(rel); return fs.existsSync(t) ? { code: 0, stdout: fs.readFileSync(t, "utf8"), stderr: "" } : { code: 1, stdout: "", stderr: "Not found" }; }
-    if (op === "put") { const t = safeMockPath(rel); fs.mkdirSync(path.dirname(t), { recursive: true }); fs.writeFileSync(t, stdinData ?? (args[3] ? fs.readFileSync(args[3], "utf8") : ""), "utf8"); return { code: 0, stdout: "ok", stderr: "" }; }
+    if (op === "get") {
+      const t = safeMockPath(rel);
+      return fs.existsSync(t) ? { code: 0, stdout: fs.readFileSync(t, "utf8"), stderr: "" } : { code: 1, stdout: "", stderr: "Not found" };
+    }
+    if (op === "put") {
+      const t = safeMockPath(rel);
+      fs.mkdirSync(path.dirname(t), { recursive: true });
+      fs.writeFileSync(t, stdinData ?? (args[3] ? fs.readFileSync(args[3], "utf8") : ""), "utf8");
+      return { code: 0, stdout: "ok", stderr: "" };
+    }
     if (op === "ls") {
       const target = rel ? safeMockPath(rel) : baseDir;
       if (!fs.existsSync(target)) return { code: 0, stdout: "", stderr: "" };
       const out = [];
-      const walk = (dir, prefix) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const full = path.join(dir, e.name), p = prefix ? `${prefix}/${e.name}` : e.name; if (e.isDirectory()) walk(full, p); else out.push(`${fs.statSync(full).size}\t${p}`); } };
+      const walk = (dir, prefix) => {
+        for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, e.name), p = prefix ? `${prefix}/${e.name}` : e.name;
+          if (e.isDirectory()) walk(full, p);
+          else out.push(`${fs.statSync(full).size}\t${p}`);
+        }
+      };
       if (fs.statSync(target).isDirectory()) walk(target, rel.replace(/\/+$/, ""));
       else out.push(`${fs.statSync(target).size}\t${rel}`);
       return { code: 0, stdout: out.join("\n"), stderr: "" };
     }
-    if (op === "rm") { const t = safeMockPath(rel); if (fs.existsSync(t)) fs.unlinkSync(t); return { code: 0, stdout: "ok", stderr: "" }; }
+    if (op === "rm") {
+      const t = safeMockPath(rel);
+      if (fs.existsSync(t)) fs.unlinkSync(t);
+      return { code: 0, stdout: "ok", stderr: "" };
+    }
   }
   if (sub === "kins") return { code: 0, stdout: process.env.KIN_MOCK_KINS || JSON.stringify([{ id: "kin_mock_1", name: "Nova", groups: [{ id: "grp_mock_1", name: "Stargazers Club" }] }]), stderr: "" };
   if (sub === "ask") return { code: 0, stdout: process.env.KIN_MOCK_ASK || JSON.stringify({ reply: "Clear skies!", search: null, actions: [] }), stderr: "" };
@@ -119,12 +165,33 @@ function handleLocalMock(args, stdinData) {
   if (sub === "end") return { code: 0, stdout: args.join(" "), stderr: "" };
   return { code: 0, stdout: "", stderr: "" };
 }
+
+/* -------------------------------------------------------------------------- */
+/* Kindroid Storage (`kin files`)                                             */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Read raw UTF-8 text from `kin files`.
+ * @param {string} relPath Relative path inside program storage.
+ * @returns {Promise<string|null>} File contents or null if missing/unreadable.
+ */
 export async function filesGet(relPath) {
   const p = validateRelPath(relPath);
   const res = await runKinWithMockFallback(["files", "get", p]);
   return res.code === 0 ? res.stdout : null;
 }
-export async function filesGetJson(relPath) { const t = await filesGet(relPath); if (!t) return null; try { return JSON.parse(t); } catch { return null; } }
+
+/**
+ * Read and parse a JSON file from `kin files`.
+ * @param {string} relPath Relative path inside program storage.
+ * @returns {Promise<any|null>} Parsed JSON value or null if missing/invalid.
+ */
+export async function filesGetJson(relPath) {
+  const t = await filesGet(relPath);
+  if (!t) return null;
+  try { return JSON.parse(t); } catch { return null; }
+}
+
 function enqueuePathOp(relPath, fn) {
   const p = validateRelPath(relPath);
   const prev = writeQueues.get(p) || Promise.resolve();
@@ -135,6 +202,13 @@ function enqueuePathOp(relPath, fn) {
   writeQueues.set(p, tracked);
   return next;
 }
+
+/**
+ * Enqueue a serialized write or atomic read-modify-write mutator for a path, retrying HTTP 429 / exit 75.
+ * @param {string} relPath Target storage path.
+ * @param {string|object|Function} dataOrMutator Content or `(prevJson) => nextData` mutator.
+ * @returns {Promise<boolean>} True on success.
+ */
 export function enqueueWrite(relPath, dataOrMutator) {
   return enqueuePathOp(relPath, async (p) => {
     let body;
@@ -142,7 +216,9 @@ export function enqueueWrite(relPath, dataOrMutator) {
       const updated = await dataOrMutator(await filesGetJson(p));
       if (updated === undefined) return true;
       body = typeof updated === "string" ? updated : JSON.stringify(updated);
-    } else body = typeof dataOrMutator === "string" ? dataOrMutator : JSON.stringify(dataOrMutator);
+    } else {
+      body = typeof dataOrMutator === "string" ? dataOrMutator : JSON.stringify(dataOrMutator);
+    }
     const tmpDir = process.env.KIN_MOCK ? path.join(ROOT_DIR, "tmp", "put") : path.join(os.tmpdir(), "stargazer_put");
     fs.mkdirSync(tmpDir, { recursive: true });
     const tmpFile = path.join(tmpDir, `${Date.now()}_${Math.random().toString(36).slice(2)}.tmp`);
@@ -155,20 +231,82 @@ export function enqueueWrite(relPath, dataOrMutator) {
         throw new Error(`kin files put ${p} failed (${res.code}): ${res.stderr}`);
       }
       throw new Error(`kin files put ${p} rate-limited (75)`);
-    } finally { try { fs.unlinkSync(tmpFile); } catch {} }
+    } finally {
+      try { fs.unlinkSync(tmpFile); } catch {}
+    }
   });
 }
-export async function filesPut(relPath, content) { return enqueueWrite(relPath, content); }
-export function parseFilesLsLines(stdout) {
-  return String(stdout || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((line) => {
-    const i = line.indexOf("\t"); return i !== -1 ? line.slice(i + 1).trim() : line.replace(/^\d+\s+/, "").trim();
-  }).filter(Boolean);
+
+/**
+ * Write a string or JSON-serializable object to `kin files`.
+ * @param {string} relPath Target storage path.
+ * @param {string|object} content Data to write.
+ * @returns {Promise<boolean>} True on success.
+ */
+export async function filesPut(relPath, content) {
+  return enqueueWrite(relPath, content);
 }
+
+/**
+ * Parse `kin files ls` stdout into `{ path, bytes }` entries.
+ * @param {string} stdout Raw CLI output.
+ * @returns {Array<{path: string, bytes: number}>} Parsed file entries.
+ */
+export function parseFilesLsEntries(stdout) {
+  return String(stdout || "")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const tabIdx = line.indexOf("\t");
+      if (tabIdx !== -1) {
+        const bytes = Number.parseInt(line.slice(0, tabIdx).trim(), 10);
+        const rel = line.slice(tabIdx + 1).trim();
+        return rel ? { path: rel, bytes: Number.isFinite(bytes) && bytes >= 0 ? bytes : 0 } : null;
+      }
+      const m = line.match(/^(\d+)\s+(.+)$/);
+      if (m) return { path: m[2].trim(), bytes: Number.parseInt(m[1], 10) || 0 };
+      return { path: line, bytes: 0 };
+    })
+    .filter(Boolean);
+}
+
+/**
+ * Parse `kin files ls` stdout into relative path strings.
+ * @param {string} stdout Raw CLI output.
+ * @returns {string[]} File paths.
+ */
+export function parseFilesLsLines(stdout) {
+  return parseFilesLsEntries(stdout).map((e) => e.path);
+}
+
+/**
+ * List files under an optional prefix in `kin files`.
+ * @param {string} [prefix] Optional folder prefix.
+ * @returns {Promise<string[]>} Matching file paths.
+ */
 export async function filesLs(prefix = "") {
   const p = validateRelPath(prefix, true);
   const res = await runKinWithMockFallback(p ? ["files", "ls", p] : ["files", "ls"]);
   return res.code === 0 ? parseFilesLsLines(res.stdout) : [];
 }
+
+/**
+ * List files with byte sizes under an optional prefix in `kin files`.
+ * @param {string} [prefix] Optional folder prefix.
+ * @returns {Promise<Array<{path: string, bytes: number}>>} Matching file entries with sizes.
+ */
+export async function filesLsWithSizes(prefix = "") {
+  const p = validateRelPath(prefix, true);
+  const res = await runKinWithMockFallback(p ? ["files", "ls", p] : ["files", "ls"]);
+  return res.code === 0 ? parseFilesLsEntries(res.stdout) : [];
+}
+
+/**
+ * Delete a file from `kin files` serialized through the per-path queue.
+ * @param {string} relPath Relative path to remove.
+ * @returns {Promise<boolean>} True if removed or absent without error.
+ */
 export async function filesRm(relPath) {
   return enqueuePathOp(relPath, async (p) => {
     for (let attempt = 0; attempt < 4; attempt++) {
@@ -180,6 +318,16 @@ export async function filesRm(relPath) {
     return false;
   });
 }
+
+/* -------------------------------------------------------------------------- */
+/* Kindroid Kin Communication (`kins`, `ask`, `tell`, `end`)                  */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Parse `kin kins --json` stdout even when surrounded by noisy lines.
+ * @param {string} raw Raw stdout string.
+ * @returns {Array<{id: string, name: string, groups: Array<{id: string, name: string}>}>} Attached Kins.
+ */
 export function parseKinKinsJson(raw) {
   const txt = String(raw || "").trim();
   if (!txt) return [];
@@ -193,14 +341,29 @@ export function parseKinKinsJson(raw) {
   }
   const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.kins) ? parsed.kins : [];
   return list.filter((k) => k && k.id).map((k) => ({
-    id: String(k.id), name: String(k.name || "Kin"),
+    id: String(k.id),
+    name: String(k.name || "Kin"),
     groups: Array.isArray(k.groups) ? k.groups.filter((g) => g && g.id).map((g) => ({ id: String(g.id), name: String(g.name || "Group Chat") })) : []
   }));
 }
+
+/**
+ * List attached Kins and their group chats via `kin kins --json`.
+ * @returns {Promise<Array<{id: string, name: string, groups: Array<{id: string, name: string}>}>>} Attached Kins.
+ */
 export async function kinKins() {
   const res = await runKinWithMockFallback(["kins", "--json"]);
   return res.code === 0 ? parseKinKinsJson(res.stdout) : [];
 }
+
+/**
+ * Ask a Kin a question via `kin ask` without adding to chat history.
+ * @param {string} question Prompt text (clamped <= 7900 chars).
+ * @param {object} [opts] Target Kin or group options.
+ * @param {string|null} [opts.kinId] Target Kin ID.
+ * @param {string|null} [opts.groupId] Target group ID.
+ * @returns {Promise<string>} Kin reply text.
+ */
 export async function kinAsk(question, { kinId = null, groupId = null } = {}) {
   const q = guardPositional(String(question || "").replace(/\0/g, "").slice(0, 7900));
   const args = ["ask", q];
@@ -212,21 +375,34 @@ export async function kinAsk(question, { kinId = null, groupId = null } = {}) {
   }
   return res.stdout.trim();
 }
+
+/**
+ * Push or retract a temporary fact in Kin memory via `kin tell`.
+ * Passing empty `fact` with `key` and `ttlHours === 0` retracts the fact immediately.
+ * @param {string|null} fact Fact text (<= 980 chars) or empty when retracting.
+ * @param {object} [opts] Target, key, TTL, and reach-out options.
+ * @param {string|null} [opts.kinId] Target Kin ID.
+ * @param {string|null} [opts.groupId] Target group ID.
+ * @param {string|null} [opts.key] Deterministic slot key (<= 40 chars).
+ * @param {number|null} [opts.ttlHours] Time-to-live in hours (0..168).
+ * @param {"soon"|"today"|"now"|null} [opts.reachOut] Proactive message hint.
+ * @returns {Promise<{ok: boolean, code: number, stdout: string, stderr: string}>} CLI execution result.
+ */
 export async function kinTell(fact, { kinId = null, groupId = null, key = null, ttlHours = null, reachOut = null } = {}) {
   const rawText = String(fact || "").replace(/\0/g, "").trim().slice(0, 980);
-  if (!rawText) return { ok: false, code: 1, stdout: "", stderr: "Empty fact" };
-  const args = ["tell", guardPositional(rawText)];
+  const safeKey = key ? String(key).replace(/[^A-Za-z0-9._-]/g, "_").replace(/^-+/, "").slice(0, 40) : "";
+  const isRetract = !rawText && Boolean(safeKey) && Number.isFinite(ttlHours) && Number(ttlHours) === 0;
+  if (!rawText && !isRetract) return { ok: false, code: 1, stdout: "", stderr: "Empty fact" };
+
+  const args = isRetract ? ["tell"] : ["tell", guardPositional(rawText)];
   if (kinId) args.push("--kin", validateId(kinId, "kinId"));
   if (groupId) args.push("--group", validateId(groupId, "groupId"));
-  if (key) {
-    const safeKey = String(key).replace(/[^A-Za-z0-9._-]/g, "_").replace(/^-+/, "").slice(0, 40);
-    if (safeKey) args.push("--key", safeKey);
-  }
+  if (safeKey) args.push("--key", safeKey);
   if (Number.isFinite(ttlHours)) {
     const clampedTtl = Math.max(0, Math.min(168, Number(ttlHours)));
     args.push("--ttl", String(Number(clampedTtl.toFixed(2))));
   }
-  if (reachOut === "soon" || reachOut === "today" || reachOut === "now") {
+  if (!isRetract && (reachOut === "soon" || reachOut === "today" || reachOut === "now")) {
     // Platform rule: --reach-out now is only valid for 1-on-1 chats with one Kin
     const safeReach = (groupId || !kinId) && reachOut === "now" ? "soon" : reachOut;
     args.push("--reach-out", safeReach);
@@ -234,6 +410,15 @@ export async function kinTell(fact, { kinId = null, groupId = null, key = null, 
   const res = await runKinWithMockFallback(args);
   return { ok: res.code === 0, code: res.code, stdout: res.stdout, stderr: res.stderr };
 }
+
+/**
+ * Conclude a backend run via `kin end` with an optional `--next` dynamic wake timestamp.
+ * @param {string} summary One-line summary (<= 3950 chars).
+ * @param {object} [opts] Completion options.
+ * @param {boolean} [opts.failed] Marks run as failed.
+ * @param {string|null} [opts.nextIso] Optional ISO 8601 next wake time.
+ * @returns {Promise<{code: number, stdout: string, stderr: string}>} CLI result.
+ */
 export async function kinEnd(summary, { failed = false, nextIso = null } = {}) {
   const text = guardPositional(String(summary || "Done").replace(/\0/g, "").slice(0, 3950));
   const args = ["end"];

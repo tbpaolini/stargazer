@@ -1,3 +1,6 @@
+/**
+ * @file Stargazer main Screen controller: WebGL sky viewport, HUD, time machine, location/presets, search, info sheet, window stacking manager, and modular Kin Companion host.
+ */
 import {
  equatorialToHorizontal,
  sunPosition,
@@ -12,17 +15,41 @@ import {
  formatDec,
  BORTLE_LABELS
 } from "./astro.js";
+/**
+ * @file Stargazer main Screen controller: WebGL sky viewport, HUD, time machine, location/presets, search, info sheet, window stacking manager, and modular Kin Companion host.
+ */
 import { PACK_CONFIG } from "./pack_config.js";
+/**
+ * @file Stargazer main Screen controller: WebGL sky viewport, HUD, time machine, location/presets, search, info sheet, window stacking manager, and modular Kin Companion host.
+ */
 import { STARS_CORE_TSV } from "./data_stars.js";
+/**
+ * @file Stargazer main Screen controller: WebGL sky viewport, HUD, time machine, location/presets, search, info sheet, window stacking manager, and modular Kin Companion host.
+ */
 import { DSO_CORE_TSV } from "./data_dso.js";
+/**
+ * @file Stargazer main Screen controller: WebGL sky viewport, HUD, time machine, location/presets, search, info sheet, window stacking manager, and modular Kin Companion host.
+ */
 import { CONSTELLATIONS } from "./data_constellations.js";
+/**
+ * @file Stargazer main Screen controller: WebGL sky viewport, HUD, time machine, location/presets, search, info sheet, window stacking manager, and modular Kin Companion host.
+ */
 import { CITIES_CORE } from "./data_cities.js";
+/**
+ * @file Stargazer main Screen controller: WebGL sky viewport, HUD, time machine, location/presets, search, info sheet, window stacking manager, and modular Kin Companion host.
+ */
 import { TRIVIA } from "./data_trivia.js";
+/**
+ * @file Stargazer main Screen controller: WebGL sky viewport, HUD, time machine, location/presets, search, info sheet, window stacking manager, and modular Kin Companion host.
+ */
 import {
  getObjectAliases,
  searchCitiesWithFuzzy,
  searchObjectsWithFuzzy
 } from "./search_utils.js";
+/**
+ * @file Stargazer main Screen controller: WebGL sky viewport, HUD, time machine, location/presets, search, info sheet, window stacking manager, and modular Kin Companion host.
+ */
 import {
  isReliableIanaTz,
  resolveTzInfo,
@@ -40,6 +67,9 @@ import {
  eventTypeLabel,
  searchEvents
 } from "./events_engine.js";
+/**
+ * @file Stargazer main Screen controller: WebGL sky viewport, HUD, time machine, location/presets, search, info sheet, window stacking manager, and modular Kin Companion host.
+ */
 import {
  getOrComputeVisibilityChart,
  renderVisibilityChart,
@@ -48,6 +78,9 @@ import {
  buildVisibilityChartCsv,
  buildVisibilityChartJson
 } from "./vis_chart.js";
+/**
+ * @file Stargazer main Screen controller: WebGL sky viewport, HUD, time machine, location/presets, search, info sheet, window stacking manager, and modular Kin Companion host.
+ */
 import {
  isEmbeddedInKindroid,
  canOpenExternalLinks,
@@ -58,7 +91,13 @@ import {
  saveKinFile,
  submitMailboxJob
 } from "./kin_bridge.js";
+/**
+ * @file Stargazer main Screen controller: WebGL sky viewport, HUD, time machine, location/presets, search, info sheet, window stacking manager, and modular Kin Companion host.
+ */
 import { SkyRenderer } from "./renderer.js";
+/**
+ * @file Stargazer main Screen controller: WebGL sky viewport, HUD, time machine, location/presets, search, info sheet, window stacking manager, and modular Kin Companion host.
+ */
 import { createKinCompanion } from "./kin_companion.js";
 const FEATURE_KIN_COMPANION = true;
 const FAVORITES_PAGE_SIZE = 15;
@@ -341,6 +380,88 @@ function setStatusStrip(text) {
   el.classList.remove("hidden");
  }
 }
+/* -------------------------------------------------------------------------- */
+/* Desktop-Style Window Z-Index Manager & Custom Modals                       */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Create a shared z-index stacking manager covering floating windows, detached boxes, and bubbles.
+ * @param {object} [opts] Stacking range options.
+ * @returns {{registerWindow: Function, unregisterWindow: Function, bringToFront: Function}} Window manager API.
+ */
+function createWindowManager({ baseZ = 45, maxZ = 75 } = {}) {
+ const wins = new Map();
+ let topZ = baseZ;
+ const normalize = () => {
+  const ordered = [...wins.keys()].sort((a, b) => (Number(a.style.zIndex) || baseZ) - (Number(b.style.zIndex) || baseZ));
+  topZ = baseZ;
+  for (const el of ordered) el.style.zIndex = String(++topZ);
+ };
+ const bringToFront = (el) => {
+  if (!el) return;
+  if (topZ >= maxZ) normalize();
+  el.style.zIndex = String(++topZ);
+ };
+ const registerWindow = (el) => {
+  if (!el || wins.has(el)) return;
+  const onFocus = () => bringToFront(el);
+  el.addEventListener("pointerdown", onFocus, true);
+  el.addEventListener("focusin", onFocus, true);
+  wins.set(el, onFocus);
+  bringToFront(el);
+ };
+ const unregisterWindow = (el) => {
+  const fn = wins.get(el);
+  if (!fn) return;
+  el.removeEventListener("pointerdown", fn, true);
+  el.removeEventListener("focusin", fn, true);
+  wins.delete(el);
+ };
+ return { registerWindow, unregisterWindow, bringToFront };
+}
+
+const windowManager = createWindowManager({ baseZ: 45, maxZ: 75 });
+let activeConfirmResolve = null;
+
+/**
+ * Open a custom in-app confirmation dialog (never using window.confirm/alert).
+ * @param {object} [opts] Dialog text and labels.
+ * @returns {Promise<boolean>} True if confirmed, false if cancelled/dismissed.
+ */
+function showConfirmDialog({ title = "Confirm", message = "Are you sure?", confirmLabel = "Confirm", cancelLabel = "Cancel", danger = false } = {}) {
+ const modal = $("app-confirm-modal");
+ if (!modal) return Promise.resolve(false);
+ if (activeConfirmResolve) { activeConfirmResolve(false); activeConfirmResolve = null; }
+ $("confirm-modal-title").textContent = String(title);
+ $("confirm-modal-msg").textContent = String(message);
+ const okBtn = $("btn-confirm-ok");
+ okBtn.textContent = String(confirmLabel);
+ okBtn.className = `mini-btn ${danger ? "danger" : "accent"}`;
+ $("btn-confirm-cancel").textContent = String(cancelLabel);
+ modal.classList.remove("hidden");
+ modal.setAttribute("aria-hidden", "false");
+ okBtn.focus();
+ return new Promise((resolve) => { activeConfirmResolve = resolve; });
+}
+
+/**
+ * Open the export fallback modal displaying selectable text and a Copy button when `{ kin: "save" }` fails or is unavailable.
+ * @param {object} opts Export file payload.
+ * @param {string} opts.filename Export filename.
+ * @param {string} opts.content Full text/JSON content.
+ * @returns {void}
+ */
+function showExportFallbackModal({ filename = "export.txt", content = "" } = {}) {
+ const modal = $("app-export-modal");
+ if (!modal) return;
+ $("export-modal-title").textContent = `Download Unavailable — ${filename}`;
+ const ta = $("export-modal-text");
+ ta.value = String(content || "");
+ modal.classList.remove("hidden");
+ modal.setAttribute("aria-hidden", "false");
+ ta.focus();
+}
+
 const PANEL_TRIGGER_MAP = {
  "search-panel": "btn-search",
  "location-popover": "btn-location",
@@ -1232,6 +1353,7 @@ function clampFloatingPanel(el) {
 function clampInfoSheetToViewport() {
  clampFloatingPanel($("info-sheet"));
  clampFloatingPanel($("kin-panel"));
+ kinCompanion?.onViewportResize?.();
 }
 function positionInfoSheetForObject(obj, { targetAz = null, targetAlt = null } = {}) {
  const sheet = $("info-sheet");
@@ -1310,6 +1432,7 @@ function openInfoSheet(obj, placementOpts = {}) {
  $("vis-chart-popover").classList.add("hidden");
  const sheet = $("info-sheet");
  setPanelOpen(sheet, true);
+ windowManager.bringToFront(sheet);
  const details = $("vis-chart-details");
  details.open = false;
  $("vis-chart-canvas").classList.add("hidden");
@@ -2415,6 +2538,24 @@ function bindEvents() {
  window.addEventListener("resize", onViewportResize);
  new ResizeObserver(onViewportResize).observe($("app"));
  attachDragAndResize($("info-sheet"), $("info-drag-handle"), $("info-resize-handle"));
+ windowManager.registerWindow($("info-sheet"));
+ $("btn-confirm-ok")?.addEventListener("click", () => {
+  $("app-confirm-modal")?.classList.add("hidden");
+  if (activeConfirmResolve) { const r = activeConfirmResolve; activeConfirmResolve = null; r(true); }
+ });
+ $("btn-confirm-cancel")?.addEventListener("click", () => {
+  $("app-confirm-modal")?.classList.add("hidden");
+  if (activeConfirmResolve) { const r = activeConfirmResolve; activeConfirmResolve = null; r(false); }
+ });
+ $("btn-export-copy")?.addEventListener("click", async () => {
+  const ta = $("export-modal-text");
+  try {
+   if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(ta.value);
+   else { ta.select(); document.execCommand("copy"); }
+   showToast("Copied export to clipboard!");
+  } catch { ta.select(); showToast("Select text and press Ctrl/Cmd+C to copy."); }
+ });
+ $("btn-export-close")?.addEventListener("click", () => $("app-export-modal")?.classList.add("hidden"));
  // Pointer & touch drag + pinch zoom on HUD canvas
  const canvas = $("hud-canvas");
  const pointers = new Map();
@@ -2523,6 +2664,8 @@ function bindEvents() {
  // Full keyboard navigation (arrows pan, PageUp/Down zoom, Home resets zoom, Esc closes)
  window.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape") {
+   if (!$("app-confirm-modal")?.classList.contains("hidden")) { $("btn-confirm-cancel")?.click(); return; }
+   if (!$("app-export-modal")?.classList.contains("hidden")) { $("btn-export-close")?.click(); return; }
    if (!$("vis-chart-popover").classList.contains("hidden")) { hideVisPopover(); return; }
    if (isPanelOpen($("location-popover"))) { setPanelOpen($("location-popover"), false); return; }
    if (isPanelOpen($("time-machine"))) { setPanelOpen($("time-machine"), false); return; }
@@ -2737,11 +2880,6 @@ function bindEvents() {
  on("btn-info-remind-kin", "click", () => { if (state.selectedObject) kinCompanion?.openReminderForSubject(state.selectedObject); });
  on("tog-kin-integration", "change", (e) => {
   state.toggles.kinIntegration = e.target.checked;
-  scheduleSaveSettings();
-  syncUiControls();
- });
- on("tog-kin-auto-actions", "change", (e) => {
-  state.toggles.kinAutoActions = e.target.checked;
   scheduleSaveSettings();
   syncUiControls();
  });
@@ -3082,7 +3220,23 @@ async function boot() {
  backfillLocationTimezones();
  renderer.uploadStars(catalogs.stars);
  if (FEATURE_KIN_COMPANION) {
-  kinCompanion = createKinCompanion({ getState: () => state, getSkyContext: buildCondensedSkyContext, executeUiAction: executeKinUiAction, captureViewSnapshot, restoreViewSnapshot, makeDraggableResizable: attachDragAndResize, setPanelOpen, isPanelOpen, showToast });
+  kinCompanion = createKinCompanion({
+   getState: () => state,
+   getCatalogs: () => catalogs,
+   getUnifiedEvents,
+   getSnapshotDate: () => snapshot.date,
+   getSkyContext: buildCondensedSkyContext,
+   executeUiAction: executeKinUiAction,
+   captureViewSnapshot,
+   restoreViewSnapshot,
+   makeDraggableResizable: attachDragAndResize,
+   windowManager,
+   showConfirmDialog,
+   showExportFallbackModal,
+   setPanelOpen,
+   isPanelOpen,
+   showToast
+  });
  }
  syncUiControls();
  if (state.toggles.weather) refreshWeatherDirect();

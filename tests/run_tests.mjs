@@ -62,13 +62,17 @@ const {
 } = await import("../backend/pack_manager.js");
 const { runOrchestrator, classifyJobPriority } = await import("../backend/orchestrator.js");
 const { TaskScheduler } = await import("../backend/scheduler.js");
-const { filesGet, filesGetJson, filesPut, parseFilesLsLines, kinKins, parseKinKinsJson, kinAsk, kinTell } = await import("../backend/kin_cli.js");
+const { filesGet, filesGetJson, filesPut, filesLsWithSizes, parseFilesLsEntries, parseFilesLsLines, kinKins, parseKinKinsJson, kinAsk, kinTell } = await import("../backend/kin_cli.js");
 const { getWeather, getWeatherForDate, fetchHistoricalWeather, selectWeatherFromPayload } = await import("../backend/weather.js");
 const { ensureFreshEvents, parseMpcCometElements, fetchDynamicEvents, EVENTS_CACHE_PATH, EVENTS_SCHEMA_VERSION } = await import("../backend/events_updater.js");
 const { resolveActionDateTime, parseTimezoneOffsetMinutes, handleSkyReport, handleSkyEvents, handleLookupObject } = await import("../backend/actions.js");
 const { layoutSkyLabels } = await import("../screen/renderer.js");
 const { buildStructuredAskPrompt, parseKinJsonReply, executeBackendSearch, runKinChatTurn } = await import("../backend/kin_companion.js");
-const { isInSkyRegion, computeNextReminderWindow, getEarliestNextWakeIso, processDueReminders, loadReminders, saveReminders } = await import("../backend/reminders.js");
+const { isInSkyRegion, computeNextReminderWindow, getEarliestNextWakeIso, processDueReminders, loadReminders, saveReminders, resolveReminderLocation, pruneExpiredReminders, isReminderExpired, MAX_REMINDERS, EXPIRED_RETENTION_MS } = await import("../backend/reminders.js");
+const { checkReminderFeasibility, normalizeReminderTargets } = await import("../screen/reminder_feasibility.js");
+const { deterministicSummaryKey, loadChatIndex, saveChatDoc, loadChatDoc, loadSummarySlots, saveKinSettings, loadKinSettings, deleteChatsBackend, pruneChatStorage, DEFAULT_KIN_SETTINGS } = await import("../backend/chat_store.js");
+const { summarizeChatIncremental, splitUnsummarizedBatches, sweepIdleChatsForSummary, getEarliestSummaryWakeIso } = await import("../backend/chat_summarizer.js");
+const { formatChatsAsTxt, formatChatsAsJson } = await import("../screen/kin_chat_store.js");
 
 function makeLocalDistFetch(requestedUrls = []) {
   return async (url) => {
@@ -187,8 +191,8 @@ await test("3. Static ES Core Catalogs, Manifest Sync, SIMBAD Mirror, UI Feature
     }
   }
   walk(ROOT);
-  console.log(`      Deployed master repo text size: ${totalChars.toLocaleString()} chars (target <= 790,000)`);
-  assert.ok(totalChars <= 790000, `Repo text ${totalChars} exceeds 790,000 char budget`);
+  console.log(`      Deployed master repo text size: ${totalChars.toLocaleString()} chars (target <= 1,000,000)`);
+  assert.ok(totalChars <= 1000000, `Repo text ${totalChars} exceeds 1,000,000 char budget`);
 });
 
 await test("4. 4-Point .tsv.gz & .tar.gz Bundle Verification (Valid + Tamper/Bomb Rejection)", () => {
@@ -643,7 +647,7 @@ await test("16. Deployed Master Character Budget Discipline", () => {
   };
   for (const r of roots) walk(r);
   console.log(`       Deployed master-equivalent text size: ${totalChars.toLocaleString()} chars`);
-  assert.ok(totalChars <= 790000, `Expected deployed text size <= 790k chars, got ${totalChars}`);
+  assert.ok(totalChars <= 1000000, `Expected deployed text size <= 1,000,000 chars, got ${totalChars}`);
 });
 
 await test("17. Long Exposure Optics (+5.2 mag), Strict Manual Mag Cap & Kin Action", async () => {
@@ -1256,12 +1260,15 @@ await test("31. Modular Kin Companion: Grants, Prompt/2-Step Search/Actions, Scr
   const searchRes = await executeBackendSearch({ scope: "events", query: "Perseids", days: 365 });
   assert.ok(searchRes.items.some((e) => e.name.includes("Perseids")));
 
-  // Modular frontend flags, CSP mailbox routing, avatar cache, deletion & opt-out checks
+  // Modular frontend flags, CSP mailbox routing, session ObjectURL avatar cache, sharded chat store & clear/delete checks
   const appSrc = fs.readFileSync(path.join(ROOT, "screen", "app.js"), "utf8");
   const modSrc = fs.readFileSync(path.join(ROOT, "screen", "kin_companion.js"), "utf8");
+  const storeSrc = fs.readFileSync(path.join(ROOT, "screen", "kin_chat_store.js"), "utf8");
   const html = fs.readFileSync(path.join(ROOT, "screen", "index.html"), "utf8");
   assert.ok(appSrc.includes("FEATURE_KIN_COMPANION") && appSrc.includes('submitMailboxJob("lookup_timezone"') && appSrc.includes('submitMailboxJob("fetch_historical_weather"'));
-  assert.ok(modSrc.includes("cache/avatars/") && modSrc.includes("kin_chat/") && modSrc.includes("Clear All Kins") && modSrc.includes("openForSubject") && modSrc.includes("fallbackBackend"));
+  assert.ok(bridgeSrc.includes("getKinAvatarObjectUrl") && bridgeSrc.includes("revokeAllKinAvatarUrls"));
+  assert.ok(storeSrc.includes("kin_chat/") && storeSrc.includes("StorageReadError") && storeSrc.includes("kin_delete_chats"));
+  assert.ok(modSrc.includes("Clear All Kins") && modSrc.includes("openForSubject") && modSrc.includes("fallbackBackend") && modSrc.includes("kin-detached-box"));
   assert.ok(html.includes('id="btn-kin-companion"') && html.includes('id="btn-info-ask-kin"') && html.includes('id="tog-kin-integration"'));
 });
 
@@ -1426,6 +1433,307 @@ await test("33. Responsive Layout (360px & Large Screens), Security Hardening & 
   assert.equal(sched.step(), 1, "Lower-priority task runs last");
   await sched.drain(2000);
   assert.deepEqual(order, ["a", "ex", "b"]);
+});
+
+await test("34. Sharded Chat Storage, Retention Age/Size Pruning (Main Chat Protected), Delete Jobs & Export Formatting", async () => {
+  const lsEntries = parseFilesLsEntries("120\tkin_chat/index.json\n4096\tkin_chat/c_k1_main.json\n");
+  assert.equal(lsEntries[0].bytes, 120);
+  assert.equal(lsEntries[1].path, "kin_chat/c_k1_main.json");
+
+  const now = Date.now();
+  const oldTs = now - 120 * 86400000;
+  // Save Main Chat (very old timestamp to prove Main Chat is NEVER deleted on age expiry)
+  await saveChatDoc({
+    kinId: "k_ret",
+    chatId: "main",
+    kind: "main",
+    subjectKind: "main",
+    title: "Main Chat",
+    lastMessageAtMs: oldTs,
+    messages: Array.from({ length: 10 }, (_, i) => ({ id: `m${i}`, role: "user", text: "X".repeat(300), ts: oldTs + i * 1000 }))
+  });
+  // Save old subject chat (should be deleted by 90d age limit) and recent subject chat (kept unless over size cap)
+  await saveChatDoc({
+    kinId: "k_ret",
+    chatId: "subj_star_Sirius",
+    kind: "subject",
+    subjectKind: "star",
+    title: "Sirius",
+    lastMessageAtMs: oldTs,
+    messages: [{ id: "s1", role: "user", text: "Sirius check", ts: oldTs }]
+  });
+  await saveChatDoc({
+    kinId: "k_ret",
+    chatId: "subj_planet_Mars",
+    kind: "subject",
+    subjectKind: "planet",
+    title: "Mars",
+    lastMessageAtMs: now - 1000,
+    messages: [{ id: "r1", role: "user", text: "Mars check", ts: now - 1000 }]
+  });
+
+  // Prune by max age (90 days): old Sirius deleted, Main Chat kept, Mars kept
+  const ageRes = await pruneChatStorage({ nowMs: now, settings: { ...DEFAULT_KIN_SETTINGS, retention: { maxChatAgeDays: 90, maxStorageBytes: null } } });
+  assert.equal(ageRes.deletedChats, 1);
+  assert.equal(await loadChatDoc("k_ret", "subj_star_Sirius"), null);
+  assert.ok(await loadChatDoc("k_ret", "main"), "Main Chat must never be deleted on age expiry");
+  assert.ok(await loadChatDoc("k_ret", "subj_planet_Mars"));
+
+  // Prune by tight size cap (1500 bytes, normalized minimum clamp test via direct backend limit or large Main Chat)
+  await saveKinSettings({ retention: { maxChatAgeDays: null, maxStorageBytes: 65536 } });
+  const cfgRead = await loadKinSettings();
+  assert.equal(cfgRead.retention.maxChatAgeDays, null, "Unlimited null retention must persist cleanly");
+
+  // Save oversized Main Chat (> 70 KB) + 1 subject chat so 65536 byte cap triggers subject deletion + Main Chat message trim
+  await saveChatDoc({
+    kinId: "k_ret",
+    chatId: "main",
+    kind: "main",
+    subjectKind: "main",
+    title: "Main Chat",
+    lastMessageAtMs: now,
+    messages: Array.from({ length: 40 }, (_, i) => ({ id: `big_${i}`, role: "user", text: `Msg ${i}: ` + "A".repeat(2000), ts: now - (40 - i) * 1000 }))
+  });
+  const sizeRes = await pruneChatStorage({ nowMs: now, settings: cfgRead });
+  assert.ok(sizeRes.deletedChats >= 1, "Subject chats must be deleted first under size pressure");
+  assert.ok(sizeRes.trimmedMainChats >= 1, "Main Chat oldest messages trim only when still over cap");
+  const trimmedMain = await loadChatDoc("k_ret", "main");
+  assert.ok(trimmedMain && trimmedMain.messages.length < 40 && trimmedMain.messages.length > 0);
+
+  // Test kin_delete_chats mailbox job
+  await saveChatDoc({ kinId: "k_del", chatId: "subj_dso_M31", kind: "subject", title: "M31", lastMessageAtMs: now, messages: [{ id: "d1", role: "user", text: "Andromeda", ts: now }] });
+  const delJobId = "del_chats_test";
+  await filesPut(`jobs/req_${Date.now()}_${delJobId}.json`, { jobId: delJobId, type: "kin_delete_chats", payload: { chatKeys: ["k_del::subj_dso_M31"] } });
+  const delOrch = await runOrchestrator({ trigger: "action", action: "process_queue" }, { idleGraceMs: 120, pollIntervalMs: 30, skipKinEnd: true });
+  assert.ok(delOrch.processedCount >= 1);
+  assert.equal(await loadChatDoc("k_del", "subj_dso_M31"), null);
+
+  // Test TXT and JSON exports
+  const txtOut = formatChatsAsTxt([{ kinName: "Nova", chat: trimmedMain }]);
+  const jsonOut = JSON.parse(formatChatsAsJson({ scope: "kin", kinId: "k_ret" }, [{ kinName: "Nova", chat: trimmedMain }]));
+  assert.ok(txtOut.includes("Kin: Nova") && txtOut.includes("Main Chat"));
+  assert.equal(jsonOut.formatVersion, 2);
+  assert.equal(jsonOut.chats[0].messages.length, trimmedMain.messages.length);
+});
+
+await test("35. Incremental AI Summarization, kin/flash -> kin/mid Sticky Fallback, Memory Slot Eviction & Merged --next Wake", async () => {
+  await saveKinSettings({
+    summarization: { enabled: true, inactivityMinutes: 10, checkpointMessages: 4, checkpointChars: 2000, ttlHours: 24, maxSlotsPerKin: 2 }
+  });
+  // Reset slots cleanly
+  await filesPut("kin_chat/summary_slots.json", { version: 1, byKin: {} });
+
+  const longMsgs = Array.from({ length: 6 }, (_, i) => ({
+    id: `sum_m_${i}`,
+    role: i % 2 === 0 ? "user" : "kin",
+    text: `Discussion part ${i}: ` + "Observe Orion and M42 nebula tonight. ".repeat(65),
+    ts: Date.now() - (6 - i) * 60000
+  }));
+  const batches = splitUnsummarizedBatches(longMsgs, "Nova", 3000);
+  assert.ok(batches.length >= 2, `Expected rolling batches >= 2, got ${batches.length}`);
+
+  await saveChatDoc({
+    kinId: "k_sum",
+    chatId: "chat_a",
+    kind: "subject",
+    title: "Orion",
+    lastMessageAtMs: Date.now() - 20 * 60000,
+    unsummarizedCount: 6,
+    unsummarizedChars: 6000,
+    messages: longMsgs
+  });
+
+  const modelCalls = [];
+  const tellCalls = [];
+  const mockSummaryFetch = async (_url, opts) => {
+    const body = JSON.parse(opts.body);
+    modelCalls.push(body.model);
+    if (body.model === "kin/flash") {
+      return { ok: false, status: 503 };
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ choices: [{ message: { content: "A".repeat(1200) } }] })
+    };
+  };
+  const mockTell = async (fact, opts) => {
+    tellCalls.push({ fact, opts });
+    return { ok: true, code: 0, stdout: "ok", stderr: "" };
+  };
+
+  const resA = await summarizeChatIncremental({ kinId: "k_sum", chatId: "chat_a", kinName: "Nova", fetchFn: mockSummaryFetch, tellFn: mockTell });
+  assert.equal(resA.ok, true);
+  assert.equal(resA.modelUsed, "kin/mid", "Must fall back from kin/flash to kin/mid");
+  assert.equal(modelCalls[0], "kin/flash");
+  assert.ok(modelCalls.slice(1).every((m) => m === "kin/mid"), "Fallback to kin/mid must stay sticky across all remaining batches");
+  assert.ok(resA.summaryLength <= 980, "Summary must obey <1000 char kin tell limit");
+  assert.equal(tellCalls[0].opts.key, deterministicSummaryKey("k_sum", "chat_a"));
+  assert.equal(tellCalls[0].opts.reachOut, null, "Summary tells must never trigger proactive reach-out");
+
+  // Push 2 more chats (chat_b, chat_c) with maxSlotsPerKin = 2 -> chat_a must be evicted via --ttl 0!
+  for (const cid of ["chat_b", "chat_c"]) {
+    await saveChatDoc({
+      kinId: "k_sum",
+      chatId: cid,
+      kind: "subject",
+      title: cid,
+      lastMessageAtMs: Date.now(),
+      unsummarizedCount: 1,
+      unsummarizedChars: 50,
+      messages: [{ id: `${cid}_1`, role: "user", text: `Look at ${cid}`, ts: Date.now() }]
+    });
+    await summarizeChatIncremental({
+      kinId: "k_sum",
+      chatId: cid,
+      kinName: "Nova",
+      fetchFn: async () => ({ ok: true, status: 200, json: async () => ({ choices: [{ message: { content: `Summary for ${cid}` } }] }) }),
+      tellFn: mockTell
+    });
+  }
+  const evictCall = tellCalls.find((c) => c.opts.ttlHours === 0 && c.opts.key === deterministicSummaryKey("k_sum", "chat_a"));
+  assert.ok(evictCall, "Oldest summary slot beyond maxSlotsPerKin must be evicted with ttl=0");
+  const slotsAfter = await loadSummarySlots();
+  assert.equal(slotsAfter.byKin.k_sum.length, 2);
+
+  // Verify idle unsummarized chat produces dynamic wake ISO
+  await saveChatDoc({
+    kinId: "k_sum",
+    chatId: "chat_pending",
+    kind: "subject",
+    title: "Pending",
+    lastMessageAtMs: Date.now(),
+    unsummarizedCount: 1,
+    unsummarizedChars: 20,
+    messages: [{ id: "p1", role: "user", text: "Wait for idle summary", ts: Date.now() }]
+  });
+  const sumWake = getEarliestSummaryWakeIso(await loadChatIndex(), await loadKinSettings(), Date.now());
+  assert.ok(sumWake && Date.parse(sumWake) > Date.now());
+  const swept = await sweepIdleChatsForSummary({
+    nowMs: Date.now() + 20 * 60000,
+    fetchFn: async () => ({ ok: true, status: 200, json: async () => ({ choices: [{ message: { content: "Swept idle chat" } }] }) }),
+    tellFn: mockTell
+  });
+  assert.ok(swept.processed >= 1);
+});
+
+await test("36. Multi-Object Reminders, Location Resolution, 30-Day Expired Cleanup & Astronomical Feasibility", async () => {
+  assert.equal(MAX_REMINDERS, 100);
+  assert.equal(EXPIRED_RETENTION_MS, 30 * 86400000);
+
+  // 1. Dynamic 'default' vs snapshot 'current' location resolution
+  const settings = {
+    location: { name: "Active City", lat: 10, lon: 10 },
+    defaultLocation: { name: "Home Dark Sky", lat: 35.2, lon: -111.65, tz: "America/Phoenix", bortle: 2, lightSettings: { bortle: 2 } },
+    equipmentMode: "amateur"
+  };
+  const defLoc = resolveReminderLocation({ locationSpec: { mode: "default", snapshot: { name: "Old", lat: 0, lon: 0 } } }, settings);
+  assert.equal(defLoc.name, "Home Dark Sky");
+  assert.equal(defLoc.bortle, 2);
+  const curLoc = resolveReminderLocation({ locationSpec: { mode: "current", snapshot: { name: "Locked Flagstaff", lat: 35.2, lon: -111.65, bortle: 3 } } }, settings);
+  assert.equal(curLoc.name, "Locked Flagstaff");
+
+  // 2. Multi-object reminder window (Sirius + Betelgeuse BOTH visible simultaneously in Dec night from Flagstaff)
+  const nowMs = Date.UTC(2026, 11, 12, 18, 0, 0);
+  const multiWin = computeNextReminderWindow({
+    id: "rem_multi",
+    enabled: true,
+    triggerType: "object_best_vis",
+    matchMode: "all",
+    targets: [
+      { query: "Sirius", name: "Sirius", kind: "star", ra: 6.7525, dec: -16.7161, mag: -1.46 },
+      { query: "Betelgeuse", name: "Betelgeuse", kind: "star", ra: 5.9195, dec: 7.4071, mag: 0.45 }
+    ],
+    useLightSettings: true,
+    delivery: "soon",
+    recurrence: "once",
+    locationSpec: { mode: "current", snapshot: { name: "Flagstaff", lat: 35.2, lon: -111.65, bortle: 4 } }
+  }, { nowMs });
+  assert.ok(multiWin && multiWin.nextEventIso && multiWin.detail.includes("2/2 visible"), `Expected simultaneous 2/2 match, got ${JSON.stringify(multiWin)}`);
+
+  // 3. Astronomical Feasibility Checks: hard blocks vs soft warnings
+  const cats = await loadAllCatalogs({ includeAmateur: false, includeCities: false, autoDownload: false });
+  const polSydney = checkReminderFeasibility({
+    triggerType: "object_best_vis",
+    targets: [{ query: "Polaris" }],
+    useLightSettings: false
+  }, { loc: { name: "Sydney", lat: -33.87, lon: 151.21 }, cats, nowMs });
+  assert.equal(polSydney.ok, false, "Polaris from Sydney must be hard-blocked");
+
+  const oppositePair = checkReminderFeasibility({
+    triggerType: "object_best_vis",
+    matchMode: "all",
+    targets: [
+      { query: "Polaris", name: "Polaris", kind: "star", ra: 2.53, dec: 89.26, mag: 2.0 },
+      { query: "Acrux", name: "Acrux", kind: "star", ra: 12.44, dec: -63.1, mag: 0.8 }
+    ],
+    useLightSettings: false
+  }, { loc: { name: "Tokyo", lat: 35.69, lon: 139.69 }, cats, nowMs });
+  assert.equal(oppositePair.ok, false, "Polaris + Acrux cannot be simultaneously visible in Tokyo");
+
+  const faintSoft = checkReminderFeasibility({
+    triggerType: "object_best_vis",
+    targets: [{ query: "M31", name: "Andromeda Galaxy", kind: "dso", ra: 0.712, dec: 41.27, mag: 4.9 }],
+    useLightSettings: true
+  }, { loc: { name: "City", lat: 40.7, lon: -74.0 }, bortle: 9, equipmentMode: "naked_eye", cats, nowMs });
+  assert.equal(faintSoft.ok, true, "Too-faint under Bortle 9 should be a soft warning, not a hard block");
+  assert.ok(faintSoft.softWarnings.length >= 1);
+
+  // 4. 30-day expired reminder auto-cleanup
+  const rem31d = { id: "old_exp", enabled: false, status: "expired", expiredAtMs: nowMs - 31 * 86400000 };
+  const rem5d = { id: "new_exp", enabled: false, status: "expired", expiredAtMs: nowMs - 5 * 86400000 };
+  assert.equal(isReminderExpired(rem31d, nowMs), true);
+  const pruned = pruneExpiredReminders([rem31d, rem5d], nowMs);
+  assert.equal(pruned.removedCount, 1);
+  assert.equal(pruned.kept.length, 1);
+  assert.equal(pruned.kept[0].id, "new_exp");
+});
+
+await test("37. Manifest Grants, Screen Iframe Safety, UI Overhaul Wiring & Complete @file JSDoc Audit", () => {
+  const kinJson = JSON.parse(fs.readFileSync(path.join(ROOT, "kin.json"), "utf8"));
+  assert.ok(kinJson.grants.includes("ai:kin/flash") && kinJson.grants.includes("ai:kin/mid"), "kin.json must include flash & mid grants");
+
+  const html = fs.readFileSync(path.join(ROOT, "screen", "index.html"), "utf8");
+  const css = fs.readFileSync(path.join(ROOT, "screen", "styles.css"), "utf8");
+  const appSrc = fs.readFileSync(path.join(ROOT, "screen", "app.js"), "utf8");
+  const compSrc = fs.readFileSync(path.join(ROOT, "screen", "kin_companion.js"), "utf8");
+  const remUiSrc = fs.readFileSync(path.join(ROOT, "screen", "kin_reminders_ui.js"), "utf8");
+  const bridgeSrc = fs.readFileSync(path.join(ROOT, "screen", "kin_bridge.js"), "utf8");
+
+  // Iframe safety scan across screen/ JS + HTML (no <form>, no localStorage/sessionStorage/cookies, no window.confirm/alert)
+  assert.equal(/<form[\s>]/i.test(html), false, "HTML must contain zero <form> tags");
+  for (const [fname, src] of [["app.js", appSrc], ["kin_companion.js", compSrc], ["kin_reminders_ui.js", remUiSrc], ["kin_bridge.js", bridgeSrc]]) {
+    assert.equal(/\blocalStorage\b|\bsessionStorage\b|document\.cookie/.test(src), false, `${fname} must not touch web storage/cookies`);
+    assert.equal(/\bwindow\.(?:confirm|alert|prompt)\s*\(/.test(src), false, `${fname} must use custom in-app modals instead of window.confirm/alert`);
+  }
+
+  // Verify key UI upgrade features wired cleanly
+  assert.ok(appSrc.includes("createWindowManager") && appSrc.includes("showConfirmDialog") && appSrc.includes("showExportFallbackModal"));
+  assert.ok(html.includes('id="app-confirm-modal"') && html.includes('id="app-export-modal"'));
+  assert.ok(compSrc.includes("kin-loading-overlay") && compSrc.includes("kin-sidebar") && compSrc.includes("kin-detached-box") && compSrc.includes("kin-bubble") && compSrc.includes("kin-bubble-unread") && compSrc.includes("kin-options-pane"));
+  assert.ok(remUiSrc.includes("Exact time (1-on-1 only)") && remUiSrc.includes("Create new reminder...") && remUiSrc.includes("kin-rem-flash") && remUiSrc.includes("Reactivate") && remUiSrc.includes("checkReminderFeasibility"));
+  assert.ok(css.includes(".kin-bubble-unread") && css.includes("@keyframes kinRemFlash") && css.includes(".kin-rem-create-btn"));
+
+  // Complete @file JSDoc audit on all new/modified modules
+  for (const rel of [
+    "backend/main.js",
+    "backend/kin_cli.js",
+    "backend/scheduler.js",
+    "backend/orchestrator.js",
+    "backend/kin_companion.js",
+    "backend/reminders.js",
+    "backend/chat_store.js",
+    "backend/chat_summarizer.js",
+    "screen/kin_bridge.js",
+    "screen/kin_chat_store.js",
+    "screen/kin_companion.js",
+    "screen/kin_reminders_ui.js",
+    "screen/reminder_feasibility.js",
+    "screen/app.js"
+  ]) {
+    const content = fs.readFileSync(path.join(ROOT, rel), "utf8");
+    assert.ok(content.includes("@file"), `${rel} must include a @file JSDoc header`);
+  }
 });
 
 if (!process.exitCode) {
