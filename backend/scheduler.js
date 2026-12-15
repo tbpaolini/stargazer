@@ -1,3 +1,6 @@
+/**
+ * @file In-process async TaskScheduler with priority aging, disjoint resource keys, and exclusive/control lanes.
+ */
 import { debugLog } from "./kin_cli.js";
 export class TaskScheduler {
   constructor({ maxConcurrent = 3 } = {}) {
@@ -8,6 +11,11 @@ export class TaskScheduler {
     this.shuttingDown = false;
     this._tickCounter = 0;
   }
+/**
+ * Enqueue an async task with priority aging and resource keys.
+ * @param {object} opts Task descriptor (`id`, `lane`, `basePriority`, `agingRate`, `agingCap`, `keys`, `run`).
+ * @returns {object} Enqueued task entry.
+ */
   enqueue({ id, lane = "default", basePriority = 50, agingRate = 2, agingCap = 40, keys = [], run }) {
     const task = {
       id,
@@ -42,6 +50,10 @@ export class TaskScheduler {
     }
     return true;
   }
+  /**
+   * Dispatch as many ready tasks as concurrency, lane, and key constraints permit.
+   * @returns {number} Number of launched tasks.
+   */
   step() {
     if (this.shuttingDown) return 0;
     this._tickCounter++;
@@ -74,6 +86,11 @@ export class TaskScheduler {
     this.queue = remaining;
     return launched;
   }
+  /**
+   * Wait until all in-flight tasks settle or `timeoutMs` elapses.
+   * @param {number} [timeoutMs] Drain deadline in milliseconds.
+   * @returns {Promise<void>}
+   */
   async drain(timeoutMs = 30000) {
     this.shuttingDown = true;
     const deadline = Date.now() + timeoutMs;

@@ -1,10 +1,40 @@
-let nextMsgId = 1, latestKinsMsg = null, openBlockedByHost = false, lastActionTriggerMs = 0, actionRateLimitedUntilMs = 0, wakePromise = null;
-const pending = new Map(), kinsListeners = new Set(), pendingKins = [];
+/**
+ * @file Sandboxed Kindroid Screen postMessage bridge: files I/O, Kins discovery, session avatar ObjectURLs, actions, and file downloads.
+ */
+let nextMsgId = 1;
+let latestKinsMsg = null;
+let openBlockedByHost = false;
+let lastActionTriggerMs = 0;
+let actionRateLimitedUntilMs = 0;
+let wakePromise = null;
+
+const pending = new Map();
+const kinsListeners = new Set();
+const pendingKins = [];
+const avatarUrlCache = new Map();
+const avatarInFlight = new Map();
 const isIframe = typeof window !== "undefined" && window.parent && window.parent !== window;
+
 function normalizeKinsMsg(msg) {
   const raw = Array.isArray(msg?.kins) ? msg.kins : Array.isArray(msg?.body) ? msg.body : [];
-  return { ok: Boolean(msg?.ok), kins: raw.filter((k) => k && k.id).map((k) => ({ id: String(k.id), name: String(k.name || "Kin"), groups: Array.isArray(k.groups) ? k.groups : [] })), current: msg?.current ?? null };
+  return {
+    ok: Boolean(msg?.ok),
+    kins: raw.filter((k) => k && k.id).map((k) => ({ id: String(k.id), name: String(k.name || "Kin"), groups: Array.isArray(k.groups) ? k.groups : [] })),
+    current: msg?.current ?? null
+  };
 }
+
+/**
+ * Revoke all session-cached Kin avatar ObjectURLs to prevent memory leaks.
+ * @returns {void}
+ */
+export function revokeAllKinAvatarUrls() {
+  for (const url of avatarUrlCache.values()) {
+    try { URL.revokeObjectURL(url); } catch {}
+  }
+  avatarUrlCache.clear();
+}
+
 if (typeof window !== "undefined") {
   window.addEventListener("message", (event) => {
     if (isIframe && event.source !== window.parent) return;
@@ -13,16 +43,25 @@ if (typeof window !== "undefined") {
     if (msg.kin === "kins") {
       const norm = normalizeKinsMsg(msg);
       if (norm.ok) latestKinsMsg = norm;
-      while (pendingKins.length) { const p = pendingKins.shift(); clearTimeout(p.timer); p.resolve(norm); }
+      while (pendingKins.length) {
+        const p = pendingKins.shift();
+        clearTimeout(p.timer);
+        p.resolve(norm);
+      }
       if (norm.ok) for (const cb of kinsListeners) { try { cb(norm); } catch {} }
       if (msg.id == null) return;
     }
     if (msg.id == null) return;
     const entry = pending.get(msg.id);
     if (!entry || (entry.kin && msg.kin !== entry.kin)) return;
-    pending.delete(msg.id); clearTimeout(entry.timer); entry.resolve(msg);
+    pending.delete(msg.id);
+    clearTimeout(entry.timer);
+    entry.resolve(msg);
   });
+  window.addEventListener("pagehide", revokeAllKinAvatarUrls);
+  window.addEventListener("beforeunload", revokeAllKinAvatarUrls);
 }
+
 function sendKinRequest(payload, timeoutMs = 4000) {
   if (!isIframe) {
     return Promise.resolve({ kin: payload.kin, ok: false, body: null, standalone: true });
@@ -37,13 +76,35 @@ function sendKinRequest(payload, timeoutMs = 4000) {
     window.parent.postMessage({ ...payload, id }, "*");
   });
 }
+
+/* -------------------------------------------------------------------------- */
+/* Environment, Kins Discovery, & Avatar Session Caching                      */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Determine whether the Screen is running embedded inside Kindroid's iframe host.
+ * @returns {boolean} True when hosted inside an iframe.
+ */
 export function isEmbeddedInKindroid() {
   return isIframe;
 }
+
+/**
+ * Subscribe to live updates of the attached Kins list.
+ * @param {Function} cb Listener called with `{ ok, kins, current }`.
+ * @returns {Function} Unsubscribe callback.
+ */
 export function onAttachedKinsChanged(cb) {
   if (typeof cb === "function") kinsListeners.add(cb);
   return () => kinsListeners.delete(cb);
 }
+
+/**
+ * Request attached Kins from the Kindroid host frame.
+ * @param {object} [opts] Query options.
+ * @param {boolean} [opts.fresh] Bypass cached Kins response.
+ * @returns {Promise<{ok: boolean, kins: Array<object>, current: any, timeout?: boolean}>} Host Kins reply.
+ */
 export async function getAttachedKins({ fresh = false } = {}) {
   if (!isIframe) return { ok: false, kins: [], current: null, standalone: true };
   if (!fresh && latestKinsMsg?.ok) return latestKinsMsg;
@@ -57,6 +118,12 @@ export async function getAttachedKins({ fresh = false } = {}) {
     window.parent.postMessage({ kin: "kins" }, "*");
   });
 }
+
+/**
+ * Fetch the raw avatar Blob for a Kin via `{ kin: "avatar", id, kin_id }`.
+ * @param {string|null} [kinId] Target Kin ID (defaults to host active Kin).
+ * @returns {Promise<Blob|null>} Avatar Blob or null if unavailable.
+ */
 export async function fetchKinAvatarBlob(kinId = null) {
   if (!isIframe) return null;
   const payload = kinId ? { kin: "avatar", kin_id: kinId } : { kin: "avatar" };
@@ -64,18 +131,59 @@ export async function fetchKinAvatarBlob(kinId = null) {
   if (res.ok && res.body instanceof Blob) return res.body;
   return null;
 }
+
+/**
+ * Get a session-cached `blob:` ObjectURL for a Kin's avatar, fetching once if needed.
+ * Automatically revokes all cached ObjectURLs on page unload.
+ * @param {string|null} kinId Kin identifier.
+ * @returns {Promise<string|null>} Blob ObjectURL or null if unavailable.
+ */
+export async function getKinAvatarObjectUrl(kinId) {
+  const key = kinId || "default";
+  if (avatarUrlCache.has(key)) return avatarUrlCache.get(key);
+  if (!isIframe) return null;
+  if (avatarInFlight.has(key)) return avatarInFlight.get(key);
+  const p = (async () => {
+    try {
+      const blob = await fetchKinAvatarBlob(kinId);
+      if (!(blob instanceof Blob) || blob.size === 0) return null;
+      const prev = avatarUrlCache.get(key);
+      if (prev) try { URL.revokeObjectURL(prev); } catch {}
+      const objUrl = URL.createObjectURL(blob);
+      avatarUrlCache.set(key, objUrl);
+      return objUrl;
+    } catch {
+      return null;
+    } finally {
+      avatarInFlight.delete(key);
+    }
+  })();
+  avatarInFlight.set(key, p);
+  return p;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Storage (`files.read` / `files.write`), External Links, Save, & Mailbox    */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Check whether `{ kin: "open" }` external navigation is still permitted by the host.
+ * @returns {boolean} True when opening external HTTPS links is allowed.
+ */
 export function canOpenExternalLinks() {
   return !openBlockedByHost;
 }
+
+/**
+ * Read a text file via `files.read`, distinguishing transport failure (`ok: false`) from missing (`missing: true`).
+ * @param {string} path Relative path in program storage.
+ * @param {number} [timeoutMs] Request timeout in milliseconds.
+ * @returns {Promise<{ok: boolean, missing: boolean, timeout: boolean, body: string|null}>} Structured read result.
+ */
 export async function readKinText(path, timeoutMs = 25000) {
   const res = await sendKinRequest({ kin: "files.read", path }, timeoutMs);
   if (!res.ok) {
-    return {
-      ok: false,
-      missing: false,
-      timeout: Boolean(res.timeout),
-      body: null
-    };
+    return { ok: false, missing: false, timeout: Boolean(res.timeout), body: null };
   }
   if (res.body === null || res.body === undefined) {
     return { ok: true, missing: true, timeout: false, body: null };
@@ -87,24 +195,65 @@ export async function readKinText(path, timeoutMs = 25000) {
     body: typeof res.body === "string" ? res.body : String(res.body)
   };
 }
+
+/**
+ * Read and parse a JSON file safely, returning `{ ok, missing, timeout, data, parseError }`.
+ * Callers MUST treat `ok: false` as a read error and never overwrite the remote file with defaults.
+ * @param {string} path Relative path in program storage.
+ * @param {number} [timeoutMs] Request timeout in milliseconds.
+ * @returns {Promise<{ok: boolean, missing: boolean, timeout: boolean, data: any|null, parseError?: boolean}>} Safe JSON read outcome.
+ */
+export async function readKinJson(path, timeoutMs = 6000) {
+  const res = await sendKinRequest({ kin: "files.read", path }, timeoutMs);
+  if (!res.ok) {
+    return { ok: false, missing: false, timeout: Boolean(res.timeout), data: null, standalone: Boolean(res.standalone) };
+  }
+  if (res.body === null || res.body === undefined) {
+    return { ok: true, missing: true, timeout: false, data: null };
+  }
+  if (typeof res.body === "string") {
+    try {
+      return { ok: true, missing: false, timeout: false, data: JSON.parse(res.body) };
+    } catch {
+      return { ok: false, missing: false, timeout: false, data: null, parseError: true };
+    }
+  }
+  return { ok: true, missing: false, timeout: false, data: res.body };
+}
+
+/**
+ * Convenience reader returning parsed JSON/text or null on error/missing.
+ * @param {string} path Relative path in program storage.
+ * @param {number} [timeoutMs] Request timeout in milliseconds.
+ * @returns {Promise<any|null>} Parsed value or null.
+ */
 export async function readKinFile(path, timeoutMs = 6000) {
   const res = await sendKinRequest({ kin: "files.read", path }, timeoutMs);
   if (!res.ok) return null;
   if (res.body === null || res.body === undefined) return null;
   if (typeof res.body === "string") {
-    try {
-      return JSON.parse(res.body);
-    } catch {
-      return res.body;
-    }
+    try { return JSON.parse(res.body); } catch { return res.body; }
   }
   return res.body;
 }
+
+/**
+ * Write a string or JSON-serializable object via `files.write`.
+ * @param {string} path Relative target path.
+ * @param {string|object} bodyObj Data to store.
+ * @returns {Promise<boolean>} True if host acknowledged write.
+ */
 export async function writeKinFile(path, bodyObj) {
   const body = typeof bodyObj === "string" ? bodyObj : JSON.stringify(bodyObj);
   const res = await sendKinRequest({ kin: "files.write", path, body }, 4500);
   return Boolean(res.ok);
 }
+
+/**
+ * Open an external HTTPS URL via Kindroid's user-confirmed `{ kin: "open" }` flow.
+ * @param {string} url Destination HTTPS URL (<= 2000 chars).
+ * @returns {Promise<boolean>} True if opened.
+ */
 export async function openExternalUrl(url) {
   if (openBlockedByHost) return false;
   if (typeof url !== "string" || url.length > 2000 || !/^https:\/\//i.test(url)) return false;
@@ -116,19 +265,40 @@ export async function openExternalUrl(url) {
   }
   return true;
 }
+
+/**
+ * Export/download a file via `{ kin: "save" }` inside Kindroid, or browser download outside iframe.
+ * @param {string} name Suggested filename.
+ * @param {string|Blob} body File content.
+ * @returns {Promise<{ok: boolean, mode: string, timeout?: boolean}>} Save result.
+ */
 export async function saveKinFile(name, body) {
   if (!isIframe) {
     try {
-      const mime = String(name).endsWith(".json") ? "application/json;charset=utf-8" : String(name).endsWith(".csv") ? "text/csv;charset=utf-8" : "application/octet-stream";
+      const mime = String(name).endsWith(".json")
+        ? "application/json;charset=utf-8"
+        : String(name).endsWith(".txt")
+        ? "text/plain;charset=utf-8"
+        : String(name).endsWith(".csv")
+        ? "text/csv;charset=utf-8"
+        : "application/octet-stream";
       const url = URL.createObjectURL(body instanceof Blob ? body : new Blob([String(body)], { type: mime }));
-      const a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       return { ok: true, mode: "browser" };
-    } catch { return { ok: false, mode: "browser" }; }
+    } catch {
+      return { ok: false, mode: "browser" };
+    }
   }
   const res = await sendKinRequest({ kin: "save", name, body }, 60000);
   return { ok: Boolean(res.ok), mode: "kindroid", timeout: Boolean(res.timeout) };
 }
+
 function maybeWakeOrchestrator() {
   if (wakePromise) return wakePromise;
   const now = Date.now();
@@ -144,21 +314,44 @@ function maybeWakeOrchestrator() {
   })();
   return wakePromise;
 }
+
+/**
+ * Enqueue a backend job via `jobs/req_*`, wake `process_queue` if needed, and poll `jobs/res_*` for completion.
+ * @param {string} type Backend job type identifier.
+ * @param {object} [payload] Job arguments.
+ * @param {Function|null} [onProgress] Optional progress callback `(progDoc) => void`.
+ * @returns {Promise<any>} Job result payload.
+ */
 export async function submitMailboxJob(type, payload = {}, onProgress = null) {
   if (!isIframe) throw new Error("Background jobs require running inside Kindroid Apps.");
   const jobId = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-  const reqPath = `jobs/req_${Date.now()}_${jobId}.json`, progPath = `jobs/prog_${jobId}.json`, resPath = `jobs/res_${jobId}.json`;
-  if (!(await writeKinFile(reqPath, { jobId, type, payload, createdAtMs: Date.now() }))) throw new Error("Could not write job request to Kindroid storage.");
+  const reqPath = `jobs/req_${Date.now()}_${jobId}.json`;
+  const progPath = `jobs/prog_${jobId}.json`;
+  const resPath = `jobs/res_${jobId}.json`;
+  if (!(await writeKinFile(reqPath, { jobId, type, payload, createdAtMs: Date.now() }))) {
+    throw new Error("Could not write job request to Kindroid storage.");
+  }
   maybeWakeOrchestrator();
-  const start = Date.now(); let delayMs = 900, rewoke = false, sawProg = false;
+  const start = Date.now();
+  let delayMs = 900;
+  let rewoke = false;
+  let sawProg = false;
   while (Date.now() - start < 180000) {
     await new Promise((r) => setTimeout(r, delayMs));
     delayMs = Math.min(3000, Math.round(delayMs * 1.15));
     const res = await readKinFile(resPath);
-    if (res && typeof res === "object") { if (!res.ok) throw new Error(res.error || "Job failed"); return res.data; }
+    if (res && typeof res === "object") {
+      if (!res.ok) throw new Error(res.error || "Job failed");
+      return res.data;
+    }
     const prog = await readKinFile(progPath);
-    if (prog?.detail) { sawProg = true; if (onProgress) onProgress(prog); }
-    else if (!rewoke && !sawProg && Date.now() - start > 10000) { rewoke = true; maybeWakeOrchestrator(); }
+    if (prog?.detail) {
+      sawProg = true;
+      if (onProgress) onProgress(prog);
+    } else if (!rewoke && !sawProg && Date.now() - start > 10000) {
+      rewoke = true;
+      maybeWakeOrchestrator();
+    }
   }
   throw new Error("Timed out waiting for background runner.");
 }

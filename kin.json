@@ -30,7 +30,9 @@
     "net:simbad.cfa.harvard.edu",
     "kin:read",
     "kin:picture",
-    "kin:message"
+    "kin:message",
+    "ai:kin/flash",
+    "ai:kin/mid"
   ],
   "actions": [
     {

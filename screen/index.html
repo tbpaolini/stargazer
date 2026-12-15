@@ -318,7 +318,6 @@
 <h3>Kin Companion (Optional)</h3>
 <div class="toggle-grid mb-8">
 <label class="toggle"><input id="tog-kin-integration" type="checkbox" /> Enable Kin Companion (Chat &amp; Reminders)</label>
-<label class="toggle"><input id="tog-kin-auto-actions" type="checkbox" checked /> Auto-apply Kin map actions</label>
 </div>
 <div id="kin-integration-status" class="muted-small">Checking attached Kins...</div>
 </section>
@@ -440,6 +439,28 @@ Always open app at Default Location
 <div id="log-content" class="list-stack hidden"></div>
 </div>
 </aside>
+<!-- Custom In-App Confirmation & Export Fallback Modals -->
+<div id="app-confirm-modal" class="app-modal hidden" role="dialog" aria-modal="true" aria-hidden="true">
+<div class="app-modal-card">
+<h3 id="confirm-modal-title" style="margin:0 0 6px;font-size:14px;">Confirm</h3>
+<div id="confirm-modal-msg" class="muted-small mb-8" style="white-space:pre-line;"></div>
+<div class="btn-row" style="justify-content:flex-end;">
+<button id="btn-confirm-cancel" type="button" class="mini-btn">Cancel</button>
+<button id="btn-confirm-ok" type="button" class="mini-btn accent">Confirm</button>
+</div>
+</div>
+</div>
+<div id="app-export-modal" class="app-modal hidden" role="dialog" aria-modal="true" aria-hidden="true">
+<div class="app-modal-card">
+<h3 id="export-modal-title" style="margin:0 0 6px;font-size:14px;">Export Preview</h3>
+<div class="muted-small mb-8">File download is unavailable here. Copy the exported transcript below:</div>
+<textarea id="export-modal-text" class="input-dark" rows="10" readonly style="width:100%;font-family:monospace;font-size:11px;resize:vertical;margin-bottom:8px;"></textarea>
+<div class="btn-row" style="justify-content:flex-end;">
+<button id="btn-export-copy" type="button" class="mini-btn accent">Copy to clipboard</button>
+<button id="btn-export-close" type="button" class="mini-btn">Close</button>
+</div>
+</div>
+</div>
 </div>
 <script type="module" src="./app.js"></script>
 </body>

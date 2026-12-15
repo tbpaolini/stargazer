@@ -1,386 +1,1188 @@
-import { isEmbeddedInKindroid, getAttachedKins, onAttachedKinsChanged, fetchKinAvatarBlob, readKinFile, writeKinFile, submitMailboxJob } from "./kin_bridge.js";
-const AVATAR_TTL_MS = 7 * 86400000, REMINDERS_PATH = "state/kin_reminders.json", MAX_MSGS = 60, MAX_THREADS = 20;
+/**
+ * @file Modular Kin Companion UI controller: instant loading shell, unified chat sidebar & bulk delete, detached floating boxes & edge-snapping avatar bubbles, AI summarization triggers, Integration Options, and TXT/JSON export.
+ */
+import {
+  isEmbeddedInKindroid,
+  getAttachedKins,
+  onAttachedKinsChanged,
+  getKinAvatarObjectUrl,
+  saveKinFile,
+  submitMailboxJob
+} from "./kin_bridge.js";
+import {
+  DEFAULT_KIN_SETTINGS,
+  StorageReadError,
+  loadKinSettingsSafe,
+  saveKinSettingsSafe,
+  chatIndexKey,
+  subjectChatIdFor,
+  subjectBadgeIcon,
+  createChatStore
+} from "./kin_chat_store.js";
+import { createRemindersUi } from "./kin_reminders_ui.js";
+
+/* -------------------------------------------------------------------------- */
+/* Constants & Small Helpers                                                  */
+/* -------------------------------------------------------------------------- */
+
+const MAX_DETACHED = 5;
+const SIDEBAR_PAGE_SIZE = 15;
+const DETACHED_CHAT_CAP = 120;
+
 const uid = () => `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-const safeKey = (id) => String(id || "default").replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 64) || "default";
-const isSafeAvatarDataUrl = (u) => typeof u === "string" && u.length <= 120000 && /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(u);
-const mk = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt !== undefined) e.textContent = txt; return e; };
-const mkOpt = (val, txt) => { const o = document.createElement("option"); o.value = val; o.textContent = txt; return o; };
-const subjectIdFor = (item) => !item ? "main" : `subj_${String(item.kind || "obj")}_${String(item.id || item.hip || item.hr || item.messier || item.name || "obj").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 48)}`;
-async function blobToSmallDataUrl(blob) {
-  let url = null;
-  try {
-    url = URL.createObjectURL(blob);
-    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
-    const c = document.createElement("canvas"); c.width = 96; c.height = 96;
-    const min = Math.min(img.width, img.height);
-    c.getContext("2d").drawImage(img, (img.width - min) / 2, (img.height - min) / 2, min, min, 0, 0, 96, 96);
-    const out = c.toDataURL("image/jpeg", 0.82);
-    return isSafeAvatarDataUrl(out) ? out : null;
-  } catch { return null; }
-  finally { if (url) URL.revokeObjectURL(url); }
-}
+const mk = (tag, cls, txt) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (txt !== undefined) e.textContent = txt;
+  return e;
+};
+const mkOpt = (val, txt) => {
+  const o = document.createElement("option");
+  o.value = val;
+  o.textContent = txt;
+  return o;
+};
+
+/* -------------------------------------------------------------------------- */
+/* Kin Companion Controller                                                   */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Create the modular Kin Companion UI and background controller.
+ * @param {object} host Host application adapter providing state, windowManager, modals, catalogs, and actions.
+ * @returns {object} Public Kin Companion lifecycle & navigation API.
+ */
 export function createKinCompanion(host) {
-  let mountedEl = null, kins = [], activeKinId = null, activeTab = "messages", activeThreadId = "main";
-  let chatByKin = new Map(), avatarsByKin = new Map(), reminders = [], sendingChat = false, editingReminderId = null, groupsLoaded = false;
+  let mountedEl = null;
+  let kins = [];
+  let activeKinId = null;
+  let activeTab = "messages";
+  let activeThreadId = "main";
+  let inOptionsView = false;
+  let sidebarOpen = false;
+  let sidebarLimit = SIDEBAR_PAGE_SIZE;
+  let bulkDeleteMode = false;
+  const selectedDeleteKeys = new Set();
+
+  let kinSettings = { ...DEFAULT_KIN_SETTINGS };
+  let avatarsByKin = new Map();
+  let sendingKeys = new Set();
+  let groupsLoaded = false;
+  let globalError = null;
+  let loadingInitial = false;
+  let suppressOutsideMinUntil = 0;
+
+  /** @type {Map<string, object>} */
+  const detachedChats = new Map();
+  let remindersUi = null;
+
+  const chatStore = createChatStore({
+    submitMailboxJob,
+    onSummaryEvent: ({ ok, error }) => {
+      if (!ok && error) host.showToast(`Summary sync paused: ${error}`);
+    }
+  });
+
   const q = (s) => mountedEl?.querySelector(s);
   const isEnabled = () => Boolean(isEmbeddedInKindroid() && kins.length && host.getState().toggles.kinIntegration !== false);
   const getActiveKin = () => kins.find((k) => k.id === activeKinId) || kins[0] || null;
-  async function ensureKinChatLoaded(kinId) {
-    if (!kinId) return { kinId, threads: { main: { id: "main", kind: "main", title: "Main Chat", messages: [] } } };
-    if (chatByKin.has(kinId)) return chatByKin.get(kinId);
-    const saved = await readKinFile(`kin_chat/${safeKey(kinId)}.json`);
-    const doc = saved?.threads && typeof saved.threads === "object" ? saved : { version: 1, kinId, threads: { main: { id: "main", kind: "main", title: "Main Chat", messages: [] } } };
-    if (!Object.hasOwn(doc.threads, "main")) doc.threads.main = { id: "main", kind: "main", title: "Main Chat", messages: [] };
-    chatByKin.set(kinId, doc);
-    return doc;
+  const getKinName = (kid) => kins.find((k) => k.id === kid)?.name || "Kin";
+
+  /* ------------------------------------------------------------------------ */
+  /* Avatars & Status Synchronization                                         */
+  /* ------------------------------------------------------------------------ */
+
+  async function ensureAvatar(kinId) {
+    if (!kinId) return null;
+    if (avatarsByKin.has(kinId)) return avatarsByKin.get(kinId);
+    const url = await getKinAvatarObjectUrl(kinId);
+    if (url) {
+      avatarsByKin.set(kinId, url);
+      renderAvatarInto(q("#kin-avatar-box"), kinId);
+      for (const d of detachedChats.values()) {
+        if (d.kinId === kinId) {
+          renderAvatarInto(d.boxAvatarEl, kinId);
+          renderAvatarInto(d.bubbleAvatarEl, kinId);
+        }
+      }
+    }
+    return url;
   }
-  function pruneThreads(doc) {
-    const keys = Object.keys(doc.threads).filter((k) => k !== "main");
-    if (keys.length < MAX_THREADS) return;
-    keys.sort((a, b) => {
-      const am = doc.threads[a]?.messages, bm = doc.threads[b]?.messages;
-      return (am?.[am.length - 1]?.ts || 0) - (bm?.[bm.length - 1]?.ts || 0);
-    });
-    while (keys.length >= MAX_THREADS) delete doc.threads[keys.shift()];
+
+  function renderAvatarInto(box, kinId) {
+    if (!box) return;
+    const url = kinId ? avatarsByKin.get(kinId) : null;
+    const name = getKinName(kinId);
+    box.replaceChildren();
+    if (url) {
+      const img = document.createElement("img");
+      img.src = url;
+      img.alt = name;
+      img.style.cssText = "width:100%;height:100%;border-radius:50%;object-fit:cover;";
+      box.appendChild(img);
+    } else {
+      box.textContent = (name || "K").slice(0, 1).toUpperCase();
+    }
   }
-  async function saveKinChat(kinId) {
-    const doc = chatByKin.get(kinId);
-    if (!doc) return;
-    doc.updatedAtMs = Date.now();
-    await writeKinFile(`kin_chat/${safeKey(kinId)}.json`, doc);
-  }
-  async function loadAvatarForKin(kinId) {
-    if (!kinId || avatarsByKin.has(kinId)) return avatarsByKin.get(kinId) || null;
-    const avatarPath = `cache/avatars/${safeKey(kinId)}.json`;
-    const cached = await readKinFile(avatarPath);
-    if (cached && isSafeAvatarDataUrl(cached.dataUrl) && Date.now() - (cached.updatedAtMs || 0) < AVATAR_TTL_MS) { avatarsByKin.set(kinId, cached.dataUrl); renderAvatar(); return cached.dataUrl; }
-    const blob = await fetchKinAvatarBlob(kinId);
-    if (!blob) return null;
-    const dataUrl = await blobToSmallDataUrl(blob);
-    if (dataUrl) { avatarsByKin.set(kinId, dataUrl); writeKinFile(avatarPath, { updatedAtMs: Date.now(), dataUrl }); renderAvatar(); }
-    return dataUrl;
-  }
+
   function applyKinsData(list, current = null, replaceGroups = false) {
     if (!Array.isArray(list)) return;
     const prevGroups = new Map(kins.map((k) => [k.id, k.groups || []]));
-    kins = list.filter((k) => k && k.id).map((k) => ({ id: String(k.id), name: String(k.name || "Kin"), groups: replaceGroups || (Array.isArray(k.groups) && k.groups.length) ? (k.groups || []) : (prevGroups.get(String(k.id)) || []) }));
+    kins = list.filter((k) => k && k.id).map((k) => ({
+      id: String(k.id),
+      name: String(k.name || "Kin"),
+      groups: replaceGroups || (Array.isArray(k.groups) && k.groups.length) ? (k.groups || []) : (prevGroups.get(String(k.id)) || [])
+    }));
     const curId = typeof current === "string" ? current : null;
-    if (!activeKinId || !kins.some((k) => k.id === activeKinId)) activeKinId = (curId && kins.some((k) => k.id === curId) ? curId : kins[0]?.id) || null;
+    if (!activeKinId || !kins.some((k) => k.id === activeKinId)) {
+      activeKinId = (curId && kins.some((k) => k.id === curId) ? curId : kins[0]?.id) || null;
+    }
     syncVisibility();
-    if (activeKinId && isEnabled()) loadAvatarForKin(activeKinId);
+    if (activeKinId && isEnabled()) ensureAvatar(activeKinId);
   }
+
   async function refreshKins({ withGroups = false, fallbackBackend = false } = {}) {
     const hostRes = await getAttachedKins({ fresh: withGroups });
     if (hostRes.ok) applyKinsData(hostRes.kins, hostRes.current, false);
     if ((withGroups && isEnabled() && !groupsLoaded) || (fallbackBackend && isEmbeddedInKindroid() && !kins.length)) {
       try {
         const res = await submitMailboxJob("kin_list_kins", {});
-        if (Array.isArray(res?.kins) && res.kins.length) { groupsLoaded = true; applyKinsData(res.kins, null, true); }
+        if (Array.isArray(res?.kins) && res.kins.length) {
+          groupsLoaded = true;
+          applyKinsData(res.kins, null, true);
+        }
       } catch {}
     }
   }
-  function mountDom() {
-    if (mountedEl) return mountedEl;
-    const el = document.createElement("aside");
-    el.id = "kin-panel"; el.className = "kin-sheet anim-panel"; el.setAttribute("aria-hidden", "true"); el.inert = true;
-    el.innerHTML = `<div id="kin-drag-handle" class="kin-head" title="Drag to move"><div class="kin-head-left"><span class="drag-grip" aria-hidden="true">⋮⋮</span><div id="kin-avatar-box" class="kin-avatar">K</div><select id="kin-select" class="input-dark input-compact" style="max-width:160px;"></select></div><button id="close-kin-panel" class="icon-btn" title="Close" aria-label="Close Kin Companion">✕</button></div><div class="tab-bar"><button id="tab-kin-messages" class="tab-btn active">Messages</button><button id="tab-kin-reminders" class="tab-btn">Reminders</button></div><div class="kin-body"><div id="kin-messages-pane" class="kin-pane"><div class="kin-toolbar"><select id="kin-thread-select" class="input-dark input-compact" style="flex:1;min-width:120px;"></select><button id="btn-kin-del-thread" class="mini-btn danger" title="Delete current thread">Del Thread</button><button id="btn-kin-clear-menu" class="mini-btn" title="Clear history options">Clear…</button></div><div id="kin-clear-confirm" class="confirm-bar hidden"><div class="muted-small mb-8">Clear chat history? Choose scope:</div><div class="btn-row"><button id="btn-kin-clear-one" class="mini-btn danger">Clear This Kin</button><button id="btn-kin-clear-all" class="mini-btn danger">Clear All Kins</button><button id="btn-kin-clear-cancel" class="mini-btn">Cancel</button></div></div><div id="kin-msg-list" class="kin-msgs"></div><div class="kin-compose"><input id="kin-chat-input" type="text" class="input-dark" placeholder="Ask your Kin about tonight's sky..." /><button id="btn-kin-send" class="mini-btn accent">Send</button></div></div><div id="kin-reminders-pane" class="kin-pane hidden"><div class="kin-form" id="kin-rem-form"><div class="coord-row" style="justify-content:space-between;align-items:center;"><strong style="font-size:12px;" id="kin-rem-form-title">New Sky Reminder</strong><button id="btn-kin-rem-cancel" class="mini-btn hidden">Cancel Edit</button></div><div class="coord-row"><select id="rem-trigger-type" class="input-dark input-compact"><option value="object_best_vis">Object Best Visibility</option><option value="visible_count">Visible Objects / Events Count</option><option value="event_before">Before Event Starts</option><option value="event_best_vis">Event Peak Visibility</option></select><select id="rem-dest" class="input-dark input-compact"></select></div><div id="rem-row-target" class="coord-row"><input id="rem-target-query" type="text" class="input-dark input-compact" placeholder="Object or Event (e.g. Saturn, M31, Perseids)" /></div><div id="rem-row-count" class="coord-row hidden"><input id="rem-min-count" type="number" min="1" max="50" value="3" class="input-dark input-compact" style="max-width:74px;" /><select id="rem-count-cat" class="input-dark input-compact"><option value="any">Objects or Events</option><option value="planets">Planets</option><option value="dsos">Deep-Sky Objects</option><option value="events">Celestial Events</option></select></div><div id="rem-row-lead" class="coord-row hidden"><label for="rem-lead-min" class="muted-small" style="align-self:center;">Lead (min):</label><input id="rem-lead-min" type="number" min="5" max="720" value="30" class="input-dark input-compact" style="max-width:84px;" /></div><div class="coord-row"><select id="rem-delivery" class="input-dark input-compact"><option value="soon">Reach out soon (within ~1h of set time)</option><option value="now">Exact time (--reach-out now, 1-on-1 only)</option><option value="memory">Memory only (no proactive message)</option></select><select id="rem-recurrence" class="input-dark input-compact"><option value="once">Once</option><option value="count">Fixed count (N times)</option><option value="until_date">Until date</option><option value="forever">Until disabled</option></select></div><div id="rem-rec-extra" class="coord-row hidden"><input id="rem-rec-count" type="number" min="1" max="100" value="5" class="input-dark input-compact hidden" style="max-width:90px;" /><input id="rem-rec-until" type="date" class="input-dark input-compact hidden" /></div><div id="rem-delivery-warn" class="kin-warn hidden"></div><div class="coord-row" style="align-items:center;justify-content:space-between;"><label class="toggle"><input id="rem-use-light" type="checkbox" checked /><span>Use Light &amp; Weather Filters</span></label><select id="rem-region-mode" class="input-dark input-compact" style="max-width:145px;"><option value="none">Any Sky Direction</option><option value="cardinal">Cardinal Sector</option><option value="custom">Custom Az/Alt</option></select></div><div id="rem-region-box" class="coord-row hidden"><select id="rem-region-cardinal" class="input-dark input-compact hidden"><option>N</option><option>NE</option><option>E</option><option>SE</option><option>S</option><option>SW</option><option>W</option><option>NW</option></select><input id="rem-az-min" type="number" min="0" max="360" placeholder="Az min" class="input-dark input-compact hidden" style="max-width:72px;" /><input id="rem-az-max" type="number" min="0" max="360" placeholder="Az max" class="input-dark input-compact hidden" style="max-width:72px;" /><input id="rem-alt-min" type="number" min="0" max="90" value="10" placeholder="Min Alt" class="input-dark input-compact" style="max-width:76px;" /><button id="btn-rem-use-view" type="button" class="mini-btn" title="Capture current map view">🎯 Current View</button></div><button id="btn-rem-save" class="mini-btn accent">Save Reminder &amp; Schedule</button></div><div id="kin-rem-list" class="list-stack"></div></div></div><div id="kin-resize-handle" class="resize-grip" title="Drag corner to resize" aria-label="Resize Kin Companion"></div>`;
-    document.getElementById("app").appendChild(el);
-    mountedEl = el;
-    host.makeDraggableResizable(el, q("#kin-drag-handle"), q("#kin-resize-handle"));
-    bindPanelEvents(el);
-    return el;
-  }
-  function renderAvatar() {
-    if (!mountedEl) return;
-    const box = q("#kin-avatar-box"), kin = getActiveKin(), url = kin ? avatarsByKin.get(kin.id) : null;
-    box.replaceChildren();
-    if (url) {
-      const img = document.createElement("img");
-      img.src = url; img.alt = kin.name || "Kin";
-      img.style.cssText = "width:100%;height:100%;border-radius:50%;object-fit:cover;";
-      box.appendChild(img);
-    } else box.textContent = (kin?.name || "K").slice(0, 1).toUpperCase();
-  }
+
   function syncVisibility() {
     const on = isEnabled(), $id = (id) => document.getElementById(id);
-    for (const id of ["btn-kin-companion", "btn-info-ask-kin", "btn-info-remind-kin"]) $id(id)?.classList.toggle("hidden", !on);
-    $id("app")?.classList.toggle("has-kin-btn", on);
-    if (!on && mountedEl && host.isPanelOpen(mountedEl)) host.setPanelOpen(mountedEl, false);
-    const togInt = $id("tog-kin-integration"), togAuto = $id("tog-kin-auto-actions"), stat = $id("kin-integration-status");
-    if (togInt) { togInt.disabled = !isEmbeddedInKindroid() || !kins.length; togInt.checked = on; }
-    if (togAuto) togAuto.checked = host.getState().toggles.kinAutoActions !== false;
-    if (stat) stat.textContent = !isEmbeddedInKindroid() ? "Standalone mode: Kin Companion disabled outside Kindroid." : !kins.length ? "No Kins attached yet. Disabled until connected in Apps settings." : on ? `Connected to ${kins.length} Kin${kins.length > 1 ? "s" : ""} (${kins.map((k) => k.name).join(", ")}).` : "Opted out by user.";
-  }
-  function switchTab(tab) {
-    activeTab = tab;
-    if (!mountedEl) return;
-    q("#tab-kin-messages").classList.toggle("active", tab === "messages");
-    q("#tab-kin-reminders").classList.toggle("active", tab === "reminders");
-    q("#kin-messages-pane").classList.toggle("hidden", tab !== "messages");
-    q("#kin-reminders-pane").classList.toggle("hidden", tab !== "reminders");
-    if (tab === "reminders") { loadRemindersAndRender(); syncReminderFormUi(); } else renderMessages();
-  }
-  async function renderPanel() {
-    mountDom();
-    const sel = q("#kin-select");
-    sel.replaceChildren(...kins.map((k) => mkOpt(k.id, k.name)));
-    if (activeKinId) sel.value = activeKinId;
-    renderAvatar();
-    await ensureKinChatLoaded(activeKinId);
-    renderMessages();
-    syncReminderDestinations();
-    syncReminderFormUi();
-  }
-  async function renderMessages() {
-    if (!mountedEl || !activeKinId) return;
-    const doc = await ensureKinChatLoaded(activeKinId), tSel = q("#kin-thread-select");
-    if (!Object.hasOwn(doc.threads, activeThreadId)) activeThreadId = "main";
-    tSel.replaceChildren(...Object.values(doc.threads).map((t) => mkOpt(t.id, t.title)));
-    tSel.value = activeThreadId;
-    q("#btn-kin-del-thread").disabled = activeThreadId === "main";
-    const list = q("#kin-msg-list"); list.replaceChildren();
-    const thread = doc.threads[activeThreadId];
-    if (!thread.messages.length) {
-      const e = mk("div", "muted-small", thread.kind === "subject" ? `Start discussing ${thread.title} with ${getActiveKin()?.name || "your Kin"}.` : `Ask ${getActiveKin()?.name || "your Kin"} what's visible tonight or to slew/search the sky.`);
-      e.style.padding = "10px"; list.appendChild(e); return;
+    for (const id of ["btn-kin-companion", "btn-info-ask-kin", "btn-info-remind-kin"]) {
+      $id(id)?.classList.toggle("hidden", !on);
     }
-    const autoApply = host.getState().toggles.kinAutoActions !== false;
-    for (const m of thread.messages) {
-      const card = mk("div", `kin-msg ${m.role === "user" ? "kin-msg-user" : "kin-msg-kin"}`), meta = mk("div", "kin-msg-meta");
-      const del = mk("button", "kin-msg-del", "✕"); del.title = "Delete message";
-      del.addEventListener("click", async () => { thread.messages = thread.messages.filter((x) => x.id !== m.id); await saveKinChat(activeKinId); renderMessages(); });
-      meta.append(mk("span", null, `${m.role === "user" ? "You" : getActiveKin()?.name || "Kin"} • ${new Date(m.ts || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`), del);
+    $id("app")?.classList.toggle("has-kin-btn", on);
+    if (!on) {
+      if (mountedEl && host.isPanelOpen(mountedEl)) host.setPanelOpen(mountedEl, false);
+      for (const k of [...detachedChats.keys()]) reattachChat(k, { silent: true });
+    }
+    const togInt = $id("tog-kin-integration"), stat = $id("kin-integration-status");
+    if (togInt) {
+      togInt.disabled = !isEmbeddedInKindroid() || !kins.length;
+      togInt.checked = on;
+    }
+    if (stat) {
+      stat.textContent = !isEmbeddedInKindroid()
+        ? "Standalone mode: Kin Companion disabled outside Kindroid."
+        : !kins.length
+        ? "No Kins attached yet. Disabled until connected in Apps settings."
+        : on
+        ? `Connected to ${kins.length} Kin${kins.length > 1 ? "s" : ""} (${kins.map((k) => k.name).join(", ")}). Open Kins window ⚙ for Integration Options.`
+        : "Opted out by user.";
+    }
+  }
+
+  /* ------------------------------------------------------------------------ */
+  /* Message Card Rendering & Sending                                         */
+  /* ------------------------------------------------------------------------ */
+
+  function renderMessagesInto(listEl, doc, kinId, chatId) {
+    if (!listEl) return;
+    listEl.replaceChildren();
+    const msgs = doc?.messages || [];
+    const kinName = getKinName(kinId);
+    if (!msgs.length) {
+      const e = mk(
+        "div",
+        "muted-small",
+        doc?.kind === "subject"
+          ? `Start discussing ${doc.title} with ${kinName}.`
+          : `Ask ${kinName} what's visible tonight or to slew/search the sky.`
+      );
+      e.style.padding = "10px";
+      listEl.appendChild(e);
+      return;
+    }
+
+    const autoApply = kinSettings.autoApplyActions !== false;
+    for (const m of msgs) {
+      const card = mk("div", `kin-msg ${m.role === "user" ? "kin-msg-user" : "kin-msg-kin"}`);
+      const meta = mk("div", "kin-msg-meta");
+      const del = mk("button", "kin-msg-del", "✕");
+      del.type = "button";
+      del.title = "Delete message";
+      del.addEventListener("click", async () => {
+        doc.messages = doc.messages.filter((x) => x.id !== m.id);
+        await chatStore.saveChatDoc(doc);
+        refreshChatViews(kinId, chatId);
+      });
+      meta.append(
+        mk("span", null, `${m.role === "user" ? "You" : kinName} • ${new Date(m.ts || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`),
+        del
+      );
       card.append(meta, mk("div", null, m.text));
       if (m.searchUsed?.query || m.actions?.length) {
         const chips = mk("div", "kin-chips");
-        if (m.searchUsed?.query) chips.appendChild(mk("span", "kin-chip", `🔍 ${m.searchUsed.scope}: "${m.searchUsed.query}" (${m.searchUsed.count})`));
+        if (m.searchUsed?.query) {
+          chips.appendChild(mk("span", "kin-chip", `🔍 ${m.searchUsed.scope}: "${m.searchUsed.query}" (${m.searchUsed.count})`));
+        }
         for (const act of m.actions || []) {
           const b = mk("button", "kin-chip", autoApply ? `✓ ${act.type}` : `▶ Apply ${act.type}`);
-          b.addEventListener("click", () => host.executeUiAction(act)); chips.appendChild(b);
+          b.type = "button";
+          b.addEventListener("click", () => host.executeUiAction(act));
+          chips.appendChild(b);
         }
         if (m.undoSnap) {
           const u = mk("button", "kin-chip", "↩ Undo");
-          u.addEventListener("click", () => { host.restoreViewSnapshot(m.undoSnap); host.showToast("Reverted Kin action."); });
+          u.type = "button";
+          u.addEventListener("click", () => {
+            host.restoreViewSnapshot(m.undoSnap);
+            host.showToast("Reverted Kin action.");
+          });
           chips.appendChild(u);
         }
         card.appendChild(chips);
       }
-      list.appendChild(card);
+      listEl.appendChild(card);
     }
-    list.scrollTop = list.scrollHeight;
+    listEl.scrollTop = listEl.scrollHeight;
   }
-  async function sendChatMessage() {
-    if (!mountedEl || sendingChat || !activeKinId) return;
-    const inp = q("#kin-chat-input"), sendBtn = q("#btn-kin-send"), text = inp.value.trim();
+
+  async function sendChatMessage(kinId, chatId, inpEl, sendBtn) {
+    const key = chatIndexKey(kinId, chatId);
+    if (!kinId || sendingKeys.has(key)) return;
+    const text = inpEl.value.trim();
     if (!text) return;
-    const targetKinId = activeKinId, targetKinName = getActiveKin()?.name || "Kin", targetThreadId = activeThreadId;
-    const doc = await ensureKinChatLoaded(targetKinId);
-    const thread = Object.hasOwn(doc.threads, targetThreadId) ? doc.threads[targetThreadId] : doc.threads.main;
-    thread.messages.push({ id: uid(), role: "user", text, ts: Date.now() });
-    if (thread.messages.length > MAX_MSGS) thread.messages = thread.messages.slice(-MAX_MSGS);
-    inp.value = ""; renderMessages(); await saveKinChat(targetKinId);
-    sendingChat = true; sendBtn.disabled = true; sendBtn.textContent = "Thinking…";
+
+    const kinName = getKinName(kinId);
+    let doc;
+    try {
+      doc = await chatStore.loadChatDoc(kinId, chatId);
+    } catch (err) {
+      host.showToast(err.message);
+      return;
+    }
+
+    doc.messages.push({ id: uid(), role: "user", text, ts: Date.now() });
+    doc.unsummarizedCount = Number(doc.unsummarizedCount || 0) + 1;
+    doc.unsummarizedChars = Number(doc.unsummarizedChars || 0) + text.length;
+    if (doc.messages.length > DETACHED_CHAT_CAP) doc.messages = doc.messages.slice(-DETACHED_CHAT_CAP);
+
+    inpEl.value = "";
+    refreshChatViews(kinId, chatId);
+    await chatStore.saveChatDoc(doc);
+
+    sendingKeys.add(key);
+    if (sendBtn) { sendBtn.disabled = true; sendBtn.textContent = "Thinking…"; }
     try {
       const res = await submitMailboxJob("kin_chat_ask", {
-        kinId: targetKinId, kinName: targetKinName, userMessage: text,
-        threadKind: thread.kind || "main", threadMeta: thread.subject || null,
-        history: thread.messages.slice(-8), skyContext: host.getSkyContext()
+        kinId,
+        kinName,
+        userMessage: text,
+        threadKind: doc.kind || "main",
+        threadMeta: doc.subject || null,
+        history: doc.messages.slice(-8),
+        skyContext: host.getSkyContext()
       });
       const actions = Array.isArray(res?.actions) ? res.actions : [];
       let undoSnap = null;
-      if (actions.length && host.getState().toggles.kinAutoActions !== false) {
+      if (actions.length && kinSettings.autoApplyActions !== false) {
         undoSnap = host.captureViewSnapshot();
         for (const a of actions) await host.executeUiAction(a);
       }
+      const replyText = res?.reply || "I couldn't respond just now.";
       const searchUsed = res?.searchUsed?.query ? { scope: res.searchUsed.scope, query: res.searchUsed.query, count: res.searchUsed.count || 0 } : null;
-      thread.messages.push({ id: uid(), role: "kin", text: res?.reply || "I couldn't respond just now.", actions, searchUsed, undoSnap, ts: Date.now() });
-      if (thread.messages.length > MAX_MSGS) thread.messages = thread.messages.slice(-MAX_MSGS);
-      await saveKinChat(targetKinId);
-      if (activeKinId === targetKinId) renderMessages();
-    } catch (err) { host.showToast(`Kin reply failed: ${err.message}`); }
-    finally { sendingChat = false; sendBtn.disabled = false; sendBtn.textContent = "Send"; }
-  }
-  function syncReminderDestinations() {
-    if (!mountedEl) return;
-    const kin = getActiveKin(), opts = [mkOpt("main", `1-on-1 Main Chat (${kin?.name || "Kin"})`)];
-    for (const g of kin?.groups || []) opts.push(mkOpt(`group:${g.id}`, `Group: ${g.name}`));
-    q("#rem-dest").replaceChildren(...opts);
-  }
-  function syncReminderFormUi() {
-    if (!mountedEl) return;
-    const type = q("#rem-trigger-type").value, deliv = q("#rem-delivery").value, rec = q("#rem-recurrence").value;
-    const reg = q("#rem-region-mode").value, isGroup = q("#rem-dest").value.startsWith("group:");
-    q("#rem-row-target").classList.toggle("hidden", type === "visible_count");
-    q("#rem-row-count").classList.toggle("hidden", type !== "visible_count");
-    q("#rem-row-lead").classList.toggle("hidden", type !== "event_before");
-    q("#rem-rec-extra").classList.toggle("hidden", rec === "once" || rec === "forever");
-    q("#rem-rec-count").classList.toggle("hidden", rec !== "count");
-    q("#rem-rec-until").classList.toggle("hidden", rec !== "until_date");
-    q("#rem-region-box").classList.toggle("hidden", reg === "none");
-    q("#rem-region-cardinal").classList.toggle("hidden", reg !== "cardinal");
-    q("#rem-az-min").classList.toggle("hidden", reg !== "custom");
-    q("#rem-az-max").classList.toggle("hidden", reg !== "custom");
-    const nowOpt = q('#rem-delivery option[value="now"]');
-    if (nowOpt) nowOpt.disabled = isGroup;
-    if (isGroup && deliv === "now") q("#rem-delivery").value = "soon";
-    const warnEl = q("#rem-delivery-warn"), curDeliv = q("#rem-delivery").value;
-    if (isGroup && deliv === "now") { warnEl.textContent = "Group chats only support 'Reach out soon' or 'Memory only'."; warnEl.classList.remove("hidden"); }
-    else if (curDeliv === "now") { warnEl.textContent = "Kindroid limits '--reach-out now' to 12/day per account and honors quiet hours."; warnEl.classList.remove("hidden"); }
-    else warnEl.classList.add("hidden");
-  }
-  async function loadRemindersAndRender() {
-    const store = await readKinFile(REMINDERS_PATH);
-    reminders = Array.isArray(store?.reminders) ? store.reminders : [];
-    renderRemindersList();
-  }
-  function renderRemindersList() {
-    if (!mountedEl) return;
-    const box = q("#kin-rem-list"); box.replaceChildren();
-    if (!reminders.length) { box.appendChild(mk("div", "muted-small", "No sky reminders yet. Create one above to schedule via the orchestrator.")); return; }
-    for (const r of reminders) {
-      const card = mk("div", "kin-rem-card"), head = mk("div");
-      head.style.cssText = "display:flex;justify-content:space-between;gap:6px;align-items:center;";
-      head.append(mk("strong", null, r.title || r.targetQuery || r.eventQuery || r.triggerType), mk("span", "muted-small", r.enabled ? "Active" : "Paused"));
-      const nextStr = r.nextEventIso ? new Date(r.nextEventIso).toLocaleString() : "Scanning";
-      const sub1 = mk("div", "muted-small", `${r.detail || r.triggerType} • Next: ${nextStr}`);
-      const sub2 = mk("div", "muted-small", `Delivery: ${r.delivery} • ${r.recurrence}${r.lastStatus ? ` • ${r.lastStatus}` : ""}`);
-      const row = mk("div", "btn-row");
-      const tog = mk("button", "mini-btn", r.enabled ? "Pause" : "Enable");
-      tog.addEventListener("click", async () => {
-        tog.disabled = true;
-        try {
-          r.enabled = !r.enabled;
-          await writeKinFile(REMINDERS_PATH, { version: 1, updatedAtMs: Date.now(), reminders });
-          await submitMailboxJob("kin_reminders_sync", {});
-          await loadRemindersAndRender();
-        } catch (err) { host.showToast(`Reminder update failed: ${err.message}`); tog.disabled = false; }
-      });
-      const editBtn = mk("button", "mini-btn", "Edit");
-      editBtn.addEventListener("click", () => populateReminderForm(r));
-      const del = mk("button", "mini-btn danger", "Delete");
-      del.addEventListener("click", async () => {
-        del.disabled = true;
-        try {
-          reminders = reminders.filter((x) => x.id !== r.id);
-          await writeKinFile(REMINDERS_PATH, { version: 1, updatedAtMs: Date.now(), reminders });
-          await submitMailboxJob("kin_reminders_sync", {});
-          renderRemindersList();
-        } catch (err) { host.showToast(`Delete failed: ${err.message}`); del.disabled = false; }
-      });
-      row.append(tog, editBtn, del);
-      card.append(head, sub1, sub2, row);
-      box.appendChild(card);
+
+      doc.messages.push({ id: uid(), role: "kin", text: replyText, actions, searchUsed, undoSnap, ts: Date.now() });
+      doc.unsummarizedCount = Number(doc.unsummarizedCount || 0) + 1;
+      doc.unsummarizedChars = Number(doc.unsummarizedChars || 0) + replyText.length;
+      if (doc.messages.length > DETACHED_CHAT_CAP) doc.messages = doc.messages.slice(-DETACHED_CHAT_CAP);
+      await chatStore.saveChatDoc(doc);
+
+      const det = detachedChats.get(key);
+      if (det && det.minimized) {
+        det.unread = true;
+        syncBubbleAppearance(det);
+      }
+      chatStore.notifyChatActivity(kinId, chatId, kinName, kinSettings);
+      refreshChatViews(kinId, chatId);
+    } catch (err) {
+      host.showToast(`Kin reply failed: ${err.message}`);
+    } finally {
+      sendingKeys.delete(key);
+      if (sendBtn) { sendBtn.disabled = false; sendBtn.textContent = "Send"; }
     }
   }
-  function populateReminderForm(r) {
-    if (!mountedEl) return;
-    editingReminderId = r.id; q("#kin-rem-form-title").textContent = "Edit Sky Reminder"; q("#btn-kin-rem-cancel").classList.remove("hidden");
-    q("#rem-trigger-type").value = r.triggerType || "object_best_vis";
-    q("#rem-dest").value = r.destination?.type === "group" && r.destination.groupId ? `group:${r.destination.groupId}` : "main";
-    q("#rem-target-query").value = r.targetQuery || r.eventQuery || "";
-    q("#rem-min-count").value = String(r.minCount || 3); q("#rem-count-cat").value = r.category || "any";
-    q("#rem-lead-min").value = String(r.leadMinutes || 30); q("#rem-delivery").value = r.delivery || "soon";
-    q("#rem-recurrence").value = r.recurrence || "once";
-    q("#rem-rec-count").value = String(r.remainingCount || 5);
-    q("#rem-rec-until").value = r.untilIso || "";
-    q("#rem-use-light").checked = r.useLightSettings !== false;
-    q("#rem-region-mode").value = r.skyRegion?.enabled ? (r.skyRegion.mode || "custom") : "none";
-    if (r.skyRegion?.cardinal) q("#rem-region-cardinal").value = r.skyRegion.cardinal;
-    if (Number.isFinite(r.skyRegion?.minAz)) q("#rem-az-min").value = String(Math.round(r.skyRegion.minAz));
-    if (Number.isFinite(r.skyRegion?.maxAz)) q("#rem-az-max").value = String(Math.round(r.skyRegion.maxAz));
-    if (Number.isFinite(r.skyRegion?.minAlt)) q("#rem-alt-min").value = String(Math.round(r.skyRegion.minAlt));
-    syncReminderFormUi();
+
+  async function refreshChatViews(kinId, chatId) {
+    const key = chatIndexKey(kinId, chatId);
+    const det = detachedChats.get(key);
+    let doc = null;
+    try {
+      doc = await chatStore.loadChatDoc(kinId, chatId, { createIfMissing: false });
+    } catch {}
+    if (det && det.msgsEl && doc) {
+      renderMessagesInto(det.msgsEl, doc, kinId, chatId);
+    }
+    if (mountedEl && activeKinId === kinId && activeThreadId === chatId) {
+      await renderMainChatArea();
+    }
+    if (sidebarOpen) renderSidebarList();
   }
-  async function saveReminderFromForm() {
+
+  /* ------------------------------------------------------------------------ */
+  /* Unified Slide-Over Sidebar & Bulk Deletion                               */
+  /* ------------------------------------------------------------------------ */
+
+  function setSidebarOpen(open) {
+    sidebarOpen = Boolean(open);
     if (!mountedEl) return;
-    const type = q("#rem-trigger-type").value, rawQ = q("#rem-target-query").value.trim();
-    if (type !== "visible_count" && !rawQ) { host.showToast("Enter an object or event name."); return; }
-    const destVal = q("#rem-dest").value, isGroup = destVal.startsWith("group:"), regMode = q("#rem-region-mode").value, rec = q("#rem-recurrence").value, st = host.getState();
-    const rem = {
-      id: editingReminderId || uid(), enabled: true, kinId: activeKinId,
-      title: type === "visible_count" ? `${q("#rem-min-count").value}+ ${q("#rem-count-cat").value}` : rawQ,
-      triggerType: type, targetQuery: rawQ, eventQuery: rawQ, minCount: Number(q("#rem-min-count").value) || 3,
-      category: q("#rem-count-cat").value, leadMinutes: Number(q("#rem-lead-min").value) || 30,
-      useLightSettings: q("#rem-use-light").checked,
-      location: { name: st.location.name, lat: st.location.lat, lon: st.location.lon, tz: st.location.tz || null, equipmentMode: st.equipmentMode },
-      bortle: st.bortle,
-      skyRegion: { enabled: regMode !== "none", mode: regMode === "none" ? "custom" : regMode, cardinal: q("#rem-region-cardinal").value, minAz: Number(q("#rem-az-min").value) || 0, maxAz: Number(q("#rem-az-max").value) || 360, minAlt: Number(q("#rem-alt-min").value) || 0, maxAlt: 90 },
-      recurrence: rec, remainingCount: rec === "count" ? Math.max(1, Number(q("#rem-rec-count").value) || 5) : null,
-      untilIso: rec === "until_date" ? q("#rem-rec-until").value : null,
-      delivery: isGroup && q("#rem-delivery").value === "now" ? "soon" : q("#rem-delivery").value,
-      destination: isGroup ? { type: "group", groupId: destVal.slice(6) } : { type: "main" }, nextWakeIso: null
+    q("#kin-sidebar").classList.toggle("is-open", sidebarOpen);
+    q("#kin-sidebar-backdrop").classList.toggle("hidden", !sidebarOpen);
+    if (sidebarOpen) {
+      sidebarLimit = SIDEBAR_PAGE_SIZE;
+      renderSidebarList();
+      q("#kin-sidebar-search")?.focus();
+    }
+  }
+
+  function renderSidebarList() {
+    if (!mountedEl || !activeKinId) return;
+    const searchVal = q("#kin-sidebar-search")?.value || "";
+    const { items, total, hasMore, allFilteredKeys } = chatStore.listChatsForKin(activeKinId, {
+      search: searchVal,
+      offset: 0,
+      limit: sidebarLimit
+    });
+
+    const bulkControls = q("#kin-bulk-bar");
+    bulkControls.classList.toggle("hidden", !bulkDeleteMode);
+    q("#btn-kin-bulk-mode").textContent = bulkDeleteMode ? "Done" : "Select / Delete";
+
+    const chkAll = q("#chk-kin-check-all");
+    const deletableKeys = allFilteredKeys;
+    const allChecked = deletableKeys.length > 0 && deletableKeys.every((k) => selectedDeleteKeys.has(k));
+    chkAll.checked = allChecked;
+    chkAll.disabled = deletableKeys.length === 0;
+
+    let selectedInScope = 0;
+    for (const k of selectedDeleteKeys) if (deletableKeys.includes(k)) selectedInScope++;
+    const delBtn = q("#btn-kin-bulk-delete");
+    delBtn.textContent = `Delete (${selectedInScope})`;
+    delBtn.disabled = selectedInScope === 0;
+
+    const list = q("#kin-sidebar-list");
+    list.replaceChildren();
+    if (!items.length) {
+      const e = mk("div", "muted-small", searchVal ? `No chats matching "${searchVal}".` : "No chats yet.");
+      e.style.padding = "10px";
+      list.appendChild(e);
+      return;
+    }
+
+    for (const meta of items) {
+      const k = chatIndexKey(meta.kinId, meta.chatId);
+      const isMain = meta.chatId === "main";
+      const isDetached = detachedChats.has(k);
+      const row = mk("div", `kin-sb-item${activeThreadId === meta.chatId ? " active" : ""}`);
+
+      if (bulkDeleteMode && !isMain) {
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = selectedDeleteKeys.has(k);
+        cb.addEventListener("click", (ev) => ev.stopPropagation());
+        cb.addEventListener("change", () => {
+          if (cb.checked) selectedDeleteKeys.add(k);
+          else selectedDeleteKeys.delete(k);
+          renderSidebarList();
+        });
+        row.appendChild(cb);
+      }
+
+      const icon = mk("span", "kin-sb-icon", subjectBadgeIcon(meta.subjectKind));
+      const info = mk("div", "kin-sb-info");
+      const title = mk("strong", null, meta.title || meta.chatId);
+      const timeTxt = meta.lastMessageAtMs ? new Date(meta.lastMessageAtMs).toLocaleDateString() : "Empty";
+      const sub = mk("div", "muted-small", `${meta.messageCount || 0} msg${meta.messageCount === 1 ? "" : "s"} • ${timeTxt}${isDetached ? " • Detached" : ""}`);
+      info.append(title, sub);
+      row.append(icon, info);
+
+      row.addEventListener("click", async () => {
+        if (bulkDeleteMode && !isMain) {
+          if (selectedDeleteKeys.has(k)) selectedDeleteKeys.delete(k);
+          else selectedDeleteKeys.add(k);
+          renderSidebarList();
+          return;
+        }
+        activeThreadId = meta.chatId;
+        setSidebarOpen(false);
+        await renderMainChatArea();
+      });
+      list.appendChild(row);
+    }
+
+    if (hasMore) {
+      const moreBtn = mk("button", "mini-btn accent", `Load more (${total - items.length} left)…`);
+      moreBtn.type = "button";
+      moreBtn.style.alignSelf = "center";
+      moreBtn.addEventListener("click", () => {
+        sidebarLimit += SIDEBAR_PAGE_SIZE;
+        renderSidebarList();
+      });
+      list.appendChild(moreBtn);
+    }
+  }
+
+  /* ------------------------------------------------------------------------ */
+  /* Detached Chat Boxes & Edge-Snapping Avatar Bubbles                       */
+  /* ------------------------------------------------------------------------ */
+
+  function repositionBubbles() {
+    const app = document.getElementById("app");
+    const vw = app?.clientWidth || window.innerWidth || 390;
+    const vh = app?.clientHeight || window.innerHeight || 640;
+    const leftSlots = [];
+    const rightSlots = [];
+    for (const d of detachedChats.values()) {
+      if (!d.minimized || !d.bubbleEl) continue;
+      if (d.side === "left") leftSlots.push(d);
+      else rightSlots.push(d);
+    }
+    const placeStack = (arr, isLeft) => {
+      const size = 48, gap = 10;
+      const startY = Math.max(66, Math.round((vh - arr.length * (size + gap)) * 0.5));
+      arr.forEach((d, idx) => {
+        const top = Math.max(58, Math.min(vh - 76 - size, startY + idx * (size + gap)));
+        d.bubbleEl.style.top = `${top}px`;
+        d.bubbleEl.style.left = isLeft ? "8px" : `${Math.max(8, vw - size - 8)}px`;
+        d.bubbleEl.style.right = "auto";
+      });
     };
-    const idx = reminders.findIndex((x) => x.id === rem.id);
-    if (idx >= 0) reminders[idx] = rem; else reminders.unshift(rem);
-    editingReminderId = null; q("#kin-rem-form-title").textContent = "New Sky Reminder"; q("#btn-kin-rem-cancel").classList.add("hidden");
-    await writeKinFile(REMINDERS_PATH, { version: 1, updatedAtMs: Date.now(), reminders });
-    host.showToast("Scheduling reminder…");
-    try { await submitMailboxJob("kin_reminders_sync", {}); await loadRemindersAndRender(); host.showToast("Reminder scheduled!"); }
-    catch (err) { host.showToast(`Schedule sync failed: ${err.message}`); }
+    placeStack(leftSlots, true);
+    placeStack(rightSlots, false);
   }
+
+  function syncBubbleAppearance(det) {
+    if (!det.bubbleEl) return;
+    det.bubbleEl.classList.toggle("hidden", !det.minimized);
+    det.unreadEl?.classList.toggle("hidden", !det.unread);
+    if (det.minimized) repositionBubbles();
+  }
+
+  function minimizeDetached(key) {
+    const det = detachedChats.get(key);
+    if (!det || det.minimized) return;
+    if (det.boxEl) {
+      const r = det.boxEl.getBoundingClientRect();
+      const vw = window.innerWidth || 390;
+      det.side = r.left + r.width * 0.5 < vw * 0.5 ? "left" : "right";
+      det.boxEl.classList.add("hidden");
+    }
+    det.minimized = true;
+    syncBubbleAppearance(det);
+  }
+
+  function expandDetached(key) {
+    const det = detachedChats.get(key);
+    if (!det) return;
+    const isMobile = (window.innerWidth || 390) < 640;
+    if (isMobile) {
+      for (const [otherKey, other] of detachedChats.entries()) {
+        if (otherKey !== key && !other.minimized) minimizeDetached(otherKey);
+      }
+    }
+    suppressOutsideMinUntil = Date.now() + 260;
+    det.minimized = false;
+    det.unread = false;
+    syncBubbleAppearance(det);
+    if (det.boxEl) {
+      det.boxEl.classList.remove("hidden");
+      clampFloatingBox(det.boxEl);
+      host.windowManager?.bringToFront(det.boxEl);
+      det.inputEl?.focus();
+    }
+    refreshChatViews(det.kinId, det.chatId);
+  }
+
+  function reattachChat(key, { silent = false } = {}) {
+    const det = detachedChats.get(key);
+    if (!det) return;
+    detachedChats.delete(key);
+    if (det.boxEl) {
+      host.windowManager?.unregisterWindow(det.boxEl);
+      det.boxEl.remove();
+    }
+    if (det.bubbleEl) {
+      host.windowManager?.unregisterWindow(det.bubbleEl);
+      det.bubbleEl.remove();
+    }
+    repositionBubbles();
+    if (!silent && mountedEl && activeKinId === det.kinId && activeThreadId === det.chatId) {
+      renderMainChatArea();
+    }
+    if (sidebarOpen) renderSidebarList();
+  }
+
+  async function detachChat(kinId, chatId) {
+    const key = chatIndexKey(kinId, chatId);
+    if (detachedChats.has(key)) {
+      expandDetached(key);
+      return;
+    }
+    if (detachedChats.size >= MAX_DETACHED) {
+      host.showToast(`Maximum of ${MAX_DETACHED} detached chats reached. Reattach one first.`);
+      return;
+    }
+    const isMobile = (window.innerWidth || 390) < 640;
+    if (isMobile) {
+      for (const [k, other] of detachedChats.entries()) {
+        if (!other.minimized) minimizeDetached(k);
+      }
+    }
+
+    const doc = await chatStore.loadChatDoc(kinId, chatId);
+    const kinName = getKinName(kinId);
+    const subjectKind = doc.subjectKind || doc.subject?.kind || (chatId === "main" ? "main" : "object");
+
+    // Floating lean detached chat window
+    const box = mk("aside", "kin-detached-box");
+    const app = document.getElementById("app");
+    const vw = app?.clientWidth || 390, vh = app?.clientHeight || 640;
+    const bw = Math.min(340, vw - 20), bh = Math.min(380, vh - 110);
+    const offset = detachedChats.size * 16;
+    box.style.width = `${bw}px`;
+    box.style.height = `${bh}px`;
+    box.style.left = `${Math.max(8, Math.round((vw - bw) * 0.5 + offset - 16))}px`;
+    box.style.top = `${Math.max(54, Math.round((vh - bh) * 0.5 + offset - 16))}px`;
+
+    const head = mk("div", "kin-head kin-detached-head");
+    const left = mk("div", "kin-head-left");
+    const grip = mk("span", "drag-grip", "⋮⋮");
+    const avatarBox = mk("div", "kin-avatar kin-avatar-sm");
+    const titleWrap = mk("div", "kin-detached-title-wrap");
+    titleWrap.append(mk("strong", null, `${subjectBadgeIcon(subjectKind)} ${doc.title || "Chat"}`), mk("div", "muted-small", kinName));
+    left.append(grip, avatarBox, titleWrap);
+
+    const headBtns = mk("div", "btn-row");
+    const minBtn = mk("button", "icon-btn kin-sm-icon", "−");
+    minBtn.type = "button"; minBtn.title = "Minimize to edge bubble";
+    const reBtn = mk("button", "icon-btn kin-sm-icon", "↙");
+    reBtn.type = "button"; reBtn.title = "Reattach to Kins window";
+    headBtns.append(minBtn, reBtn);
+    head.append(left, headBtns);
+
+    const msgsEl = mk("div", "kin-msgs kin-detached-msgs");
+    const compose = mk("div", "kin-compose");
+    const inp = mk("input", "input-dark input-compact");
+    inp.type = "text"; inp.placeholder = `Message ${kinName}...`;
+    const sendBtn = mk("button", "mini-btn accent", "Send");
+    sendBtn.type = "button";
+    compose.append(inp, sendBtn);
+
+    const resizer = mk("div", "resize-grip");
+    box.append(head, msgsEl, compose, resizer);
+    app.appendChild(box);
+
+    // Minimized circular edge bubble
+    const bubble = mk("button", "kin-bubble hidden");
+    bubble.type = "button";
+    bubble.title = `${kinName}: ${doc.title}`;
+    const bAvatar = mk("div", "kin-bubble-avatar");
+    const bBadge = mk("span", "kin-bubble-badge", subjectBadgeIcon(subjectKind));
+    const bUnread = mk("span", "kin-bubble-unread hidden");
+    bubble.append(bAvatar, bBadge, bUnread);
+    app.appendChild(bubble);
+
+    const detEntry = {
+      key, kinId, chatId, title: doc.title, subjectKind,
+      minimized: false, unread: false, side: "right",
+      boxEl: box, boxAvatarEl: avatarBox, msgsEl, inputEl: inp, sendBtn,
+      bubbleEl: bubble, bubbleAvatarEl: bAvatar, unreadEl: bUnread
+    };
+    detachedChats.set(key, detEntry);
+
+    host.makeDraggableResizable(box, head, resizer);
+    host.windowManager?.registerWindow(box);
+    host.windowManager?.registerWindow(bubble);
+    host.windowManager?.bringToFront(box);
+
+    ensureAvatar(kinId);
+    renderAvatarInto(avatarBox, kinId);
+    renderAvatarInto(bAvatar, kinId);
+    renderMessagesInto(msgsEl, doc, kinId, chatId);
+
+    minBtn.addEventListener("click", (ev) => { ev.stopPropagation(); minimizeDetached(key); });
+    reBtn.addEventListener("click", (ev) => { ev.stopPropagation(); reattachChat(key); });
+    bubble.addEventListener("click", (ev) => { ev.stopPropagation(); expandDetached(key); });
+    sendBtn.addEventListener("click", () => sendChatMessage(kinId, chatId, inp, sendBtn));
+    inp.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); sendChatMessage(kinId, chatId, inp, sendBtn); } });
+
+    suppressOutsideMinUntil = Date.now() + 260;
+    await renderMainChatArea();
+    if (sidebarOpen) renderSidebarList();
+  }
+
+  function clampFloatingBox(el) {
+    if (!el || el.classList.contains("hidden")) return;
+    const vw = window.innerWidth || 390, vh = window.innerHeight || 640;
+    const r = el.getBoundingClientRect();
+    const w = Math.max(240, Math.min(vw - 16, r.width || 320));
+    const h = Math.max(200, Math.min(vh - 16, r.height || 340));
+    el.style.width = `${Math.round(w)}px`;
+    el.style.height = `${Math.round(h)}px`;
+    const curL = parseFloat(el.style.left) || 8, curT = parseFloat(el.style.top) || 8;
+    el.style.left = `${Math.round(Math.max(8, Math.min(vw - w - 8, curL)))}px`;
+    el.style.top = `${Math.round(Math.max(8, Math.min(vh - h - 8, curT)))}px`;
+  }
+
+  if (typeof document !== "undefined") {
+    document.addEventListener("pointerdown", (ev) => {
+      if (Date.now() < suppressOutsideMinUntil) return;
+      if (ev.target.closest(".app-modal, .kin-detached-box, .kin-bubble, .resize-grip")) return;
+      for (const [k, d] of detachedChats.entries()) {
+        if (!d.minimized) minimizeDetached(k);
+      }
+    });
+  }
+
+  /* ------------------------------------------------------------------------ */
+  /* Export & Integration Options Screens                                     */
+  /* ------------------------------------------------------------------------ */
+
+  async function runExport(scope, format) {
+    q("#kin-export-menu")?.classList.add("hidden");
+    if (!activeKinId) return;
+    try {
+      host.showToast("Preparing chat export...");
+      const { filename, body, count } = await chatStore.buildChatExport({
+        scope,
+        format,
+        activeKinId,
+        activeChatId: activeThreadId,
+        kins
+      });
+      if (!count) { host.showToast("No chats found to export."); return; }
+      const saveRes = await saveKinFile(filename, body);
+      if (saveRes.ok) {
+        host.showToast(`Exported ${filename}`);
+      } else {
+        host.showExportFallbackModal({ filename, content: body });
+      }
+    } catch (err) {
+      host.showToast(`Export failed: ${err.message}`);
+    }
+  }
+
+  function populateOptionsForm() {
+    if (!mountedEl) return;
+    const s = kinSettings;
+    q("#opt-auto-actions").checked = s.autoApplyActions !== false;
+    q("#opt-sum-enabled").checked = s.summarization.enabled !== false;
+    q("#opt-sum-idle").value = String(s.summarization.inactivityMinutes);
+    q("#opt-sum-msgs").value = String(s.summarization.checkpointMessages);
+    q("#opt-sum-chars").value = String(s.summarization.checkpointChars);
+    q("#opt-sum-ttl").value = String(s.summarization.ttlHours);
+    q("#opt-sum-slots").value = String(s.summarization.maxSlotsPerKin);
+
+    const ageSel = q("#opt-ret-age");
+    if (s.retention.maxChatAgeDays === null) {
+      ageSel.value = "unlimited";
+    } else if (["30", "90", "180", "365"].includes(String(s.retention.maxChatAgeDays))) {
+      ageSel.value = String(s.retention.maxChatAgeDays);
+    } else {
+      ageSel.value = "custom";
+      q("#opt-ret-age-custom").value = String(s.retention.maxChatAgeDays);
+    }
+    q("#opt-ret-age-custom").classList.toggle("hidden", ageSel.value !== "custom");
+
+    const bytesSel = q("#opt-ret-bytes");
+    if (s.retention.maxStorageBytes === null) {
+      bytesSel.value = "unlimited";
+    } else if (["1048576", "2097152", "5242880", "10485760"].includes(String(s.retention.maxStorageBytes))) {
+      bytesSel.value = String(s.retention.maxStorageBytes);
+    } else {
+      bytesSel.value = "custom";
+      q("#opt-ret-bytes-custom").value = String(Math.max(1, Math.round(s.retention.maxStorageBytes / 1048576)));
+    }
+    q("#opt-ret-bytes-custom").classList.toggle("hidden", bytesSel.value !== "custom");
+    q("#opt-ret-unlimited-warn").classList.toggle("hidden", ageSel.value !== "unlimited" && bytesSel.value !== "unlimited");
+
+    q("#opt-rem-delivery").value = s.reminderDefaults?.delivery || "soon";
+    q("#opt-rem-light").checked = s.reminderDefaults?.useLightSettings !== false;
+  }
+
+  async function saveOptionsFromForm() {
+    const ageSel = q("#opt-ret-age").value;
+    const maxChatAgeDays = ageSel === "unlimited" ? null : ageSel === "custom" ? Number(q("#opt-ret-age-custom").value) || 90 : Number(ageSel);
+    const bytesSel = q("#opt-ret-bytes").value;
+    const maxStorageBytes = bytesSel === "unlimited" ? null : bytesSel === "custom" ? (Number(q("#opt-ret-bytes-custom").value) || 2) * 1048576 : Number(bytesSel);
+
+    kinSettings = await saveKinSettingsSafe({
+      version: 1,
+      autoApplyActions: q("#opt-auto-actions").checked,
+      summarization: {
+        enabled: q("#opt-sum-enabled").checked,
+        inactivityMinutes: Number(q("#opt-sum-idle").value),
+        checkpointMessages: Number(q("#opt-sum-msgs").value),
+        checkpointChars: Number(q("#opt-sum-chars").value),
+        ttlHours: Number(q("#opt-sum-ttl").value),
+        maxSlotsPerKin: Number(q("#opt-sum-slots").value)
+      },
+      retention: { maxChatAgeDays, maxStorageBytes },
+      reminderDefaults: {
+        delivery: q("#opt-rem-delivery").value,
+        useLightSettings: q("#opt-rem-light").checked
+      }
+    });
+    host.showToast("Integration options saved.");
+  }
+
+  function setOptionsView(open) {
+    inOptionsView = Boolean(open);
+    if (!mountedEl) return;
+    q("#kin-main-tabs").classList.toggle("hidden", inOptionsView);
+    q("#kin-body-wrap").classList.toggle("hidden", inOptionsView);
+    q("#kin-options-pane").classList.toggle("hidden", !inOptionsView);
+    if (inOptionsView) populateOptionsForm();
+  }
+
+  /* ------------------------------------------------------------------------ */
+  /* DOM Mount, Main Chat Area, & Loading State                               */
+  /* ------------------------------------------------------------------------ */
+
+  function mountDom() {
+    if (mountedEl) return mountedEl;
+    const el = document.createElement("aside");
+    el.id = "kin-panel";
+    el.className = "kin-sheet anim-panel";
+    el.setAttribute("aria-hidden", "true");
+    el.inert = true;
+    el.innerHTML = `
+      <div id="kin-drag-handle" class="kin-head" title="Drag to move">
+        <div class="kin-head-left">
+          <span class="drag-grip" aria-hidden="true">⋮⋮</span>
+          <div id="kin-avatar-box" class="kin-avatar">K</div>
+          <select id="kin-select" class="input-dark input-compact" style="max-width:160px;"></select>
+        </div>
+        <div class="btn-row" style="flex-wrap:nowrap;">
+          <button id="btn-kin-options" type="button" class="icon-btn" title="Integration Options" aria-label="Integration Options">⚙</button>
+          <button id="close-kin-panel" type="button" class="icon-btn" title="Close" aria-label="Close Kin Companion">✕</button>
+        </div>
+      </div>
+      <div id="kin-loading-overlay" class="kin-loading-overlay hidden">
+        <span class="vis-spinner"></span>
+        <span id="kin-loading-text" class="muted-small">Loading Kin Companion...</span>
+      </div>
+      <div id="kin-error-banner" class="kin-err-banner hidden">
+        <span id="kin-error-text"></span>
+        <button id="btn-kin-retry-load" type="button" class="mini-btn accent">Retry</button>
+      </div>
+      <div id="kin-main-tabs" class="tab-bar">
+        <button id="tab-kin-messages" type="button" class="tab-btn active">Messages</button>
+        <button id="tab-kin-reminders" type="button" class="tab-btn">Reminders</button>
+      </div>
+      <div id="kin-body-wrap" class="kin-body">
+        <div id="kin-messages-pane" class="kin-pane kin-pane-rel">
+          <div class="kin-toolbar">
+            <button id="btn-kin-switcher" type="button" class="mini-btn kin-switcher-btn" title="Open chats sidebar">
+              <span>☰</span><span id="kin-switcher-label" class="kin-switcher-label">Main Chat</span><span>▾</span>
+            </button>
+            <button id="btn-kin-detach" type="button" class="mini-btn" title="Detach chat into floating window">⧉ Detach</button>
+            <div class="kin-export-wrap">
+              <button id="btn-kin-export" type="button" class="mini-btn" title="Export chats">⬇ Export</button>
+              <div id="kin-export-menu" class="kin-export-menu hidden">
+                <div class="muted-small" style="padding:2px 6px;">This Chat</div>
+                <button type="button" data-exp="single:txt">TXT Transcript</button>
+                <button type="button" data-exp="single:json">JSON Data</button>
+                <div class="muted-small" style="padding:4px 6px 2px;">All for Active Kin</div>
+                <button type="button" data-exp="kin:txt">Kin Chats (TXT)</button>
+                <button type="button" data-exp="kin:json">Kin Chats (JSON)</button>
+                <div class="muted-small" style="padding:4px 6px 2px;">All Kins</div>
+                <button type="button" data-exp="all:txt">All Kins (TXT)</button>
+                <button type="button" data-exp="all:json">All Kins (JSON)</button>
+              </div>
+            </div>
+          </div>
+          <div id="kin-detached-placeholder" class="kin-detached-placeholder hidden">
+            <div class="muted-small">This chat is currently detached in a floating window.</div>
+            <div class="btn-row" style="justify-content:center;">
+              <button id="btn-kin-reattach-cur" type="button" class="mini-btn accent">↙ Reattach Chat</button>
+              <button id="btn-kin-focus-cur" type="button" class="mini-btn">Focus Window</button>
+            </div>
+          </div>
+          <div id="kin-msg-list" class="kin-msgs"></div>
+          <div id="kin-compose-row" class="kin-compose">
+            <input id="kin-chat-input" type="text" class="input-dark" placeholder="Ask your Kin about tonight's sky..." />
+            <button id="btn-kin-send" type="button" class="mini-btn accent">Send</button>
+          </div>
+          <div id="kin-sidebar-backdrop" class="kin-sidebar-backdrop hidden"></div>
+          <div id="kin-sidebar" class="kin-sidebar">
+            <div class="kin-sb-head">
+              <strong>Chats</strong>
+              <button id="btn-kin-bulk-mode" type="button" class="mini-btn">Select / Delete</button>
+              <button id="btn-kin-sb-close" type="button" class="mini-btn">✕</button>
+            </div>
+            <input id="kin-sidebar-search" type="text" class="input-dark input-compact" placeholder="Search chats..." />
+            <div id="kin-bulk-bar" class="kin-bulk-bar hidden">
+              <label class="toggle"><input id="chk-kin-check-all" type="checkbox" /><span>Check all</span></label>
+              <button id="btn-kin-bulk-delete" type="button" class="mini-btn danger">Delete (0)</button>
+            </div>
+            <div id="kin-sidebar-list" class="list-stack kin-sb-list"></div>
+          </div>
+        </div>
+        <div id="kin-reminders-pane" class="kin-pane hidden"></div>
+      </div>
+      <div id="kin-options-pane" class="kin-pane hidden">
+        <div class="coord-row" style="align-items:center;justify-content:space-between;">
+          <button id="btn-kin-opt-back" type="button" class="mini-btn">← Back</button>
+          <strong style="font-size:13px;">Integration Options</strong>
+          <button id="btn-kin-opt-save" type="button" class="mini-btn accent">Save</button>
+        </div>
+        <section class="card">
+          <h3>Behavior</h3>
+          <label class="toggle"><input id="opt-auto-actions" type="checkbox" checked /> Auto-apply Kin map actions (slew, select, time, filters)</label>
+        </section>
+        <section class="card">
+          <h3>AI Chat Memory Summaries (kin tell)</h3>
+          <label class="toggle mb-8"><input id="opt-sum-enabled" type="checkbox" checked /> Enable automatic chat summaries</label>
+          <div class="coord-row mb-8">
+            <label class="muted-small" style="flex:1;">Inactivity (min)<input id="opt-sum-idle" type="number" min="1" max="240" class="input-dark input-compact" /></label>
+            <label class="muted-small" style="flex:1;">Checkpoint msgs<input id="opt-sum-msgs" type="number" min="2" max="200" class="input-dark input-compact" /></label>
+          </div>
+          <div class="coord-row mb-8">
+            <label class="muted-small" style="flex:1;">Checkpoint chars<input id="opt-sum-chars" type="number" min="500" max="40000" step="250" class="input-dark input-compact" /></label>
+            <label class="muted-small" style="flex:1;">TTL hours (1-168)<input id="opt-sum-ttl" type="number" min="1" max="168" class="input-dark input-compact" /></label>
+          </div>
+          <label class="muted-small">Max summary slots per Kin (1-10)<input id="opt-sum-slots" type="number" min="1" max="10" class="input-dark input-compact" /></label>
+        </section>
+        <section class="card">
+          <h3>Chat Retention &amp; Storage</h3>
+          <div class="coord-row mb-8">
+            <select id="opt-ret-age" class="input-dark input-compact">
+              <option value="30">Max Age: 30 days</option>
+              <option value="90">Max Age: 90 days</option>
+              <option value="180">Max Age: 180 days</option>
+              <option value="365">Max Age: 1 year</option>
+              <option value="custom">Custom days...</option>
+              <option value="unlimited">Unlimited</option>
+            </select>
+            <input id="opt-ret-age-custom" type="number" min="1" max="3650" placeholder="Days" class="input-dark input-compact hidden" style="max-width:85px;" />
+          </div>
+          <div class="coord-row mb-8">
+            <select id="opt-ret-bytes" class="input-dark input-compact">
+              <option value="1048576">Max Storage: 1 MB</option>
+              <option value="2097152">Max Storage: 2 MB</option>
+              <option value="5242880">Max Storage: 5 MB</option>
+              <option value="10485760">Max Storage: 10 MB</option>
+              <option value="custom">Custom MB...</option>
+              <option value="unlimited">Unlimited</option>
+            </select>
+            <input id="opt-ret-bytes-custom" type="number" min="1" max="100" placeholder="MB" class="input-dark input-compact hidden" style="max-width:85px;" />
+          </div>
+          <div id="opt-ret-unlimited-warn" class="kin-warn hidden">Unlimited chat retention/storage keeps all transcripts indefinitely and may increase Kindroid credit usage.</div>
+        </section>
+        <section class="card">
+          <h3>Reminder Defaults &amp; History</h3>
+          <div class="coord-row mb-8">
+            <select id="opt-rem-delivery" class="input-dark input-compact">
+              <option value="soon">Default: Within ~1h</option>
+              <option value="now">Default: Exact time (1-on-1)</option>
+              <option value="memory">Default: Memory only</option>
+            </select>
+            <label class="toggle"><input id="opt-rem-light" type="checkbox" checked /> Filter by lights/weather</label>
+          </div>
+          <div class="btn-row">
+            <button id="btn-opt-export-txt" type="button" class="mini-btn">Export All (TXT)</button>
+            <button id="btn-opt-export-json" type="button" class="mini-btn">Export All (JSON)</button>
+            <button id="btn-kin-clear-one" type="button" class="mini-btn danger">Clear This Kin</button>
+            <button id="btn-kin-clear-all" type="button" class="mini-btn danger">Clear All Kins</button>
+          </div>
+        </section>
+      </div>
+      <div id="kin-resize-handle" class="resize-grip" title="Drag corner to resize" aria-label="Resize Kin Companion"></div>
+    `;
+    document.getElementById("app").appendChild(el);
+    mountedEl = el;
+    host.makeDraggableResizable(el, q("#kin-drag-handle"), q("#kin-resize-handle"));
+    host.windowManager?.registerWindow(el);
+
+    remindersUi = createRemindersUi({
+      container: q("#kin-reminders-pane"),
+      host,
+      getActiveKin,
+      getKinSettings: () => kinSettings
+    });
+    bindPanelEvents();
+    return el;
+  }
+
+  function setLoading(on, text = "Loading Kin Companion...") {
+    loadingInitial = Boolean(on);
+    if (!mountedEl) return;
+    q("#kin-loading-overlay").classList.toggle("hidden", !on);
+    q("#kin-loading-text").textContent = text;
+  }
+
+  function switchTab(tab) {
+    activeTab = tab;
+    if (!mountedEl) return;
+    setOptionsView(false);
+    q("#tab-kin-messages").classList.toggle("active", tab === "messages");
+    q("#tab-kin-reminders").classList.toggle("active", tab === "reminders");
+    q("#kin-messages-pane").classList.toggle("hidden", tab !== "messages");
+    q("#kin-reminders-pane").classList.toggle("hidden", tab !== "reminders");
+    if (tab === "reminders") {
+      remindersUi?.syncDestinations();
+      remindersUi?.loadAndRender();
+    } else {
+      renderMainChatArea();
+    }
+  }
+
+  async function renderMainChatArea() {
+    if (!mountedEl || !activeKinId) return;
+    q("#kin-error-banner").classList.toggle("hidden", !globalError);
+    if (globalError) q("#kin-error-text").textContent = globalError;
+
+    const key = chatIndexKey(activeKinId, activeThreadId);
+    const meta = chatStore.getIndexMeta(activeKinId, activeThreadId);
+    let doc = null;
+    try {
+      doc = await chatStore.loadChatDoc(activeKinId, activeThreadId);
+      globalError = null;
+      q("#kin-error-banner").classList.add("hidden");
+    } catch (err) {
+      globalError = err instanceof StorageReadError ? `${err.message}. Existing chat was not overwritten.` : err.message;
+      q("#kin-error-text").textContent = globalError;
+      q("#kin-error-banner").classList.remove("hidden");
+      return;
+    }
+
+    q("#kin-switcher-label").textContent = doc?.title || meta?.title || (activeThreadId === "main" ? "Main Chat" : activeThreadId);
+    const isDetached = detachedChats.has(key);
+    q("#kin-detached-placeholder").classList.toggle("hidden", !isDetached);
+    q("#kin-msg-list").classList.toggle("hidden", isDetached);
+    q("#kin-compose-row").classList.toggle("hidden", isDetached);
+    q("#btn-kin-detach").disabled = isDetached;
+
+    if (!isDetached) {
+      renderMessagesInto(q("#kin-msg-list"), doc, activeKinId, activeThreadId);
+    }
+  }
+
+  async function hydrateAndRenderPanel() {
+    mountDom();
+    globalError = null;
+    const sel = q("#kin-select");
+    sel.replaceChildren(...kins.map((k) => mkOpt(k.id, k.name)));
+    if (activeKinId) sel.value = activeKinId;
+    renderAvatarInto(q("#kin-avatar-box"), activeKinId);
+    try {
+      kinSettings = await loadKinSettingsSafe();
+      await chatStore.ensureIndexLoaded();
+      if (activeKinId) await chatStore.loadChatDoc(activeKinId, activeThreadId);
+    } catch (err) {
+      globalError = `${err.message}. Tap Retry to reload without losing saved data.`;
+    }
+    remindersUi?.syncDestinations();
+    if (activeTab === "reminders") await remindersUi?.loadAndRender();
+    else await renderMainChatArea();
+    if (inOptionsView) populateOptionsForm();
+  }
+
   function bindPanelEvents() {
     q("#close-kin-panel").addEventListener("click", () => host.setPanelOpen(mountedEl, false));
+    q("#btn-kin-options").addEventListener("click", () => setOptionsView(!inOptionsView));
+    q("#btn-kin-opt-back").addEventListener("click", () => setOptionsView(false));
+    q("#btn-kin-opt-save").addEventListener("click", saveOptionsFromForm);
+    q("#btn-kin-retry-load").addEventListener("click", async () => {
+      setLoading(true, "Retrying storage read...");
+      try { await hydrateAndRenderPanel(); } finally { setLoading(false); }
+    });
+
     q("#tab-kin-messages").addEventListener("click", () => switchTab("messages"));
     q("#tab-kin-reminders").addEventListener("click", () => switchTab("reminders"));
-    q("#kin-select").addEventListener("change", async (e) => { activeKinId = e.target.value; activeThreadId = "main"; await loadAvatarForKin(activeKinId); renderPanel(); });
-    q("#kin-thread-select").addEventListener("change", (e) => { activeThreadId = e.target.value; renderMessages(); });
-    q("#btn-kin-del-thread").addEventListener("click", async () => {
-      if (activeThreadId === "main" || !activeKinId) return;
-      const doc = await ensureKinChatLoaded(activeKinId); delete doc.threads[activeThreadId]; activeThreadId = "main"; await saveKinChat(activeKinId); renderMessages();
+    q("#kin-select").addEventListener("change", async (e) => {
+      activeKinId = e.target.value;
+      activeThreadId = "main";
+      selectedDeleteKeys.clear();
+      setSidebarOpen(false);
+      await ensureAvatar(activeKinId);
+      await hydrateAndRenderPanel();
     });
-    q("#btn-kin-clear-menu").addEventListener("click", () => q("#kin-clear-confirm").classList.toggle("hidden"));
-    q("#btn-kin-clear-cancel").addEventListener("click", () => q("#kin-clear-confirm").classList.add("hidden"));
+
+    q("#btn-kin-switcher").addEventListener("click", () => setSidebarOpen(!sidebarOpen));
+    q("#btn-kin-sb-close").addEventListener("click", () => setSidebarOpen(false));
+    q("#kin-sidebar-backdrop").addEventListener("click", () => setSidebarOpen(false));
+    q("#kin-sidebar-search").addEventListener("input", () => { sidebarLimit = SIDEBAR_PAGE_SIZE; renderSidebarList(); });
+
+    const sbList = q("#kin-sidebar-list");
+    sbList.addEventListener("scroll", () => {
+      if (sbList.scrollTop + sbList.clientHeight >= sbList.scrollHeight - 24) {
+        const { hasMore } = chatStore.listChatsForKin(activeKinId, { search: q("#kin-sidebar-search").value, limit: sidebarLimit });
+        if (hasMore) { sidebarLimit += SIDEBAR_PAGE_SIZE; renderSidebarList(); }
+      }
+    });
+
+    q("#btn-kin-bulk-mode").addEventListener("click", () => {
+      bulkDeleteMode = !bulkDeleteMode;
+      selectedDeleteKeys.clear();
+      renderSidebarList();
+    });
+
+    q("#chk-kin-check-all").addEventListener("change", (e) => {
+      const searchVal = q("#kin-sidebar-search").value;
+      const { allFilteredKeys } = chatStore.listChatsForKin(activeKinId, { search: searchVal, offset: 0, limit: 9999 });
+      if (e.target.checked) { for (const k of allFilteredKeys) selectedDeleteKeys.add(k); }
+      else { for (const k of allFilteredKeys) selectedDeleteKeys.delete(k); }
+      renderSidebarList();
+    });
+
+    q("#btn-kin-bulk-delete").addEventListener("click", async () => {
+      const searchVal = q("#kin-sidebar-search").value;
+      const { allFilteredKeys } = chatStore.listChatsForKin(activeKinId, { search: searchVal, offset: 0, limit: 9999 });
+      const targets = allFilteredKeys.filter((k) => selectedDeleteKeys.has(k));
+      if (!targets.length) return;
+      const ok = await host.showConfirmDialog({
+        title: "Delete Selected Chats",
+        message: `Permanently delete ${targets.length} selected chat${targets.length === 1 ? "" : "s"} and retract any associated Kin memory summaries?`,
+        confirmLabel: `Delete ${targets.length}`,
+        danger: true
+      });
+      if (!ok) return;
+      for (const k of targets) reattachChat(k, { silent: true });
+      await chatStore.deleteChats(targets);
+      selectedDeleteKeys.clear();
+      bulkDeleteMode = false;
+      if (activeThreadId !== "main" && targets.includes(chatIndexKey(activeKinId, activeThreadId))) {
+        activeThreadId = "main";
+      }
+      renderSidebarList();
+      await renderMainChatArea();
+      host.showToast(`Deleted ${targets.length} chat${targets.length === 1 ? "" : "s"}.`);
+    });
+
+    q("#btn-kin-detach").addEventListener("click", () => {
+      if (activeKinId) detachChat(activeKinId, activeThreadId);
+    });
+    q("#btn-kin-reattach-cur").addEventListener("click", () => {
+      if (activeKinId) reattachChat(chatIndexKey(activeKinId, activeThreadId));
+    });
+    q("#btn-kin-focus-cur").addEventListener("click", () => {
+      if (activeKinId) expandDetached(chatIndexKey(activeKinId, activeThreadId));
+    });
+
+    q("#btn-kin-export").addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      q("#kin-export-menu").classList.toggle("hidden");
+    });
+    q("#kin-export-menu").addEventListener("click", (ev) => {
+      const btn = ev.target.closest("button[data-exp]");
+      if (!btn) return;
+      const [scope, fmt] = btn.dataset.exp.split(":");
+      runExport(scope, fmt);
+    });
+    mountedEl.addEventListener("click", (ev) => {
+      if (!ev.target.closest(".kin-export-wrap")) q("#kin-export-menu")?.classList.add("hidden");
+    });
+
+    q("#btn-kin-send").addEventListener("click", () => sendChatMessage(activeKinId, activeThreadId, q("#kin-chat-input"), q("#btn-kin-send")));
+    q("#kin-chat-input").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); sendChatMessage(activeKinId, activeThreadId, q("#kin-chat-input"), q("#btn-kin-send")); }
+    });
+
+    // Integration Options controls
+    for (const id of ["#opt-ret-age", "#opt-ret-bytes"]) {
+      q(id).addEventListener("change", () => {
+        q("#opt-ret-age-custom").classList.toggle("hidden", q("#opt-ret-age").value !== "custom");
+        q("#opt-ret-bytes-custom").classList.toggle("hidden", q("#opt-ret-bytes").value !== "custom");
+        q("#opt-ret-unlimited-warn").classList.toggle("hidden", q("#opt-ret-age").value !== "unlimited" && q("#opt-ret-bytes").value !== "unlimited");
+      });
+    }
+    q("#btn-opt-export-txt").addEventListener("click", () => runExport("all", "txt"));
+    q("#btn-opt-export-json").addEventListener("click", () => runExport("all", "json"));
+
     q("#btn-kin-clear-one").addEventListener("click", async () => {
-      q("#kin-clear-confirm").classList.add("hidden");
       if (!activeKinId) return;
-      chatByKin.set(activeKinId, { version: 1, kinId: activeKinId, threads: { main: { id: "main", kind: "main", title: "Main Chat", messages: [] } } });
-      activeThreadId = "main"; await saveKinChat(activeKinId); renderMessages(); host.showToast("Cleared active Kin's chat history.");
+      const kinName = getKinName(activeKinId);
+      const ok = await host.showConfirmDialog({
+        title: `Clear ${kinName} History`,
+        message: `Delete all object/event chats and clear Main Chat messages for ${kinName}?`,
+        confirmLabel: "Clear Kin History",
+        danger: true
+      });
+      if (!ok) return;
+      for (const k of [...detachedChats.keys()]) if (k.startsWith(`${activeKinId}::`)) reattachChat(k, { silent: true });
+      await chatStore.clearKinChats(activeKinId);
+      activeThreadId = "main";
+      await renderMainChatArea();
+      host.showToast(`Cleared ${kinName}'s chat history.`);
     });
+
     q("#btn-kin-clear-all").addEventListener("click", async () => {
-      q("#kin-clear-confirm").classList.add("hidden");
-      for (const k of kins) { chatByKin.set(k.id, { version: 1, kinId: k.id, threads: { main: { id: "main", kind: "main", title: "Main Chat", messages: [] } } }); await saveKinChat(k.id); }
-      activeThreadId = "main"; renderMessages(); host.showToast("Cleared chat history for all Kins.");
+      const ok = await host.showConfirmDialog({
+        title: "Clear All Kins History",
+        message: "Permanently delete all Stargazer chats across every connected Kin?",
+        confirmLabel: "Clear All Kins",
+        danger: true
+      });
+      if (!ok) return;
+      for (const k of [...detachedChats.keys()]) reattachChat(k, { silent: true });
+      await chatStore.clearAllChats(kins);
+      activeThreadId = "main";
+      await renderMainChatArea();
+      host.showToast("Cleared chat history for all Kins.");
     });
-    q("#btn-kin-send").addEventListener("click", sendChatMessage);
-    q("#kin-chat-input").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); sendChatMessage(); } });
-    for (const sel of ["#rem-trigger-type", "#rem-dest", "#rem-delivery", "#rem-recurrence", "#rem-region-mode"]) q(sel).addEventListener("change", syncReminderFormUi);
-    q("#btn-rem-use-view").addEventListener("click", () => {
-      const cam = host.getState().camera, half = Math.min(85, Math.max(8, cam.fov * 0.5));
-      q("#rem-region-mode").value = "custom";
-      q("#rem-az-min").value = String(Math.round((cam.az - half + 360) % 360));
-      q("#rem-az-max").value = String(Math.round((cam.az + half) % 360));
-      q("#rem-alt-min").value = String(Math.max(0, Math.round(cam.alt - half * 0.7)));
-      syncReminderFormUi(); host.showToast("Captured current sky view bounds.");
-    });
-    q("#btn-kin-rem-cancel").addEventListener("click", () => { editingReminderId = null; q("#kin-rem-form-title").textContent = "New Sky Reminder"; q("#btn-kin-rem-cancel").classList.add("hidden"); });
-    q("#btn-rem-save").addEventListener("click", saveReminderFromForm);
   }
+
   return {
     async init() {
       onAttachedKinsChanged((d) => { if (d?.ok) applyKinsData(d.kins, d.current, false); });
+      const { readKinFile } = await import("./kin_bridge.js");
       const cached = await readKinFile("cache/kins.json");
       if (cached?.kins?.length) applyKinsData(cached.kins, null, true);
       await refreshKins({ withGroups: false, fallbackBackend: true });
     },
-    isEnabled, syncVisibility,
-    async open(tab = "messages") { if (!isEnabled()) return; mountDom(); await refreshKins({ withGroups: true }); await renderPanel(); switchTab(tab); host.setPanelOpen(mountedEl, true); },
+    isEnabled,
+    syncVisibility,
+    onViewportResize() {
+      for (const d of detachedChats.values()) {
+        if (!d.minimized) clampFloatingBox(d.boxEl);
+      }
+      repositionBubbles();
+    },
+    async open(tab = "messages") {
+      if (!isEnabled()) return;
+      mountDom();
+      host.setPanelOpen(mountedEl, true);
+      host.windowManager?.bringToFront(mountedEl);
+      setOptionsView(false);
+      activeTab = tab;
+      setLoading(true, "Loading Kins, chats & settings...");
+      try {
+        await refreshKins({ withGroups: true });
+        await ensureAvatar(activeKinId);
+        await hydrateAndRenderPanel();
+        switchTab(tab);
+      } finally {
+        setLoading(false);
+      }
+    },
     async openForSubject(item) {
       if (!isEnabled() || !item) return;
       await this.open("messages");
-      const doc = await ensureKinChatLoaded(activeKinId), tid = subjectIdFor(item);
-      if (!Object.hasOwn(doc.threads, tid)) {
-        pruneThreads(doc);
-        doc.threads[tid] = { id: tid, kind: "subject", title: item.name || item.id || item.hip || "Object", subject: { kind: item.kind, name: item.name || item.id, mag: item.mag ?? null, ra: item.ra ?? null, dec: item.dec ?? null, summary: item.summary || null }, messages: [] };
-        await saveKinChat(activeKinId);
+      try {
+        const doc = await chatStore.ensureSubjectChat(activeKinId, item);
+        activeThreadId = doc.chatId;
+        await renderMainChatArea();
+        q("#kin-chat-input")?.focus();
+      } catch (err) {
+        host.showToast(err.message);
       }
-      activeThreadId = tid; renderMessages(); q("#kin-chat-input")?.focus();
     },
     async openReminderForSubject(item) {
       if (!isEnabled() || !item) return;
       await this.open("reminders");
-      q("#rem-trigger-type").value = item.kind === "event" ? "event_before" : "object_best_vis";
-      q("#rem-target-query").value = item.name || item.id || "";
-      syncReminderFormUi();
+      remindersUi?.openCreateForSubject(item);
     },
     close() { if (mountedEl) host.setPanelOpen(mountedEl, false); },
     isOpen() { return Boolean(mountedEl && host.isPanelOpen(mountedEl)); }
