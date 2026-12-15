@@ -4,7 +4,7 @@
  */
 import fs from "node:fs";
 import { kinEnd, debugLog } from "./kin_cli.js";
-import { handleSkyReport, handleLookupObject, handleSkyEvents } from "./actions.js";
+import { handleSkyReport, handleLookupObject, handleSkyEvents, handleManageReminders, handleObservingLog } from "./actions.js";
 import { runOrchestrator } from "./orchestrator.js";
 function readStdinJson() {
   try {
@@ -20,18 +20,30 @@ async function main() {
   debugLog("trigger", ev);
   try {
     if (ev.trigger === "action") {
+      const ctx = { kinId: ev.kin || null, groupId: ev.group || null };
       if (ev.action === "sky_report") {
-        const result = await handleSkyReport(ev.input || {});
+        const result = await handleSkyReport(ev.input || {}, {}, ctx);
         await kinEnd(result);
         return;
       }
       if (ev.action === "lookup_object") {
-        const result = await handleLookupObject(ev.input || {});
+        const result = await handleLookupObject(ev.input || {}, {}, ctx);
         await kinEnd(result);
         return;
       }
       if (ev.action === "sky_events") {
-        const result = await handleSkyEvents(ev.input || {});
+        const result = await handleSkyEvents(ev.input || {}, {}, ctx);
+        await kinEnd(result);
+        return;
+      }
+      if (ev.action === "manage_reminders") {
+        const result = await handleManageReminders(ev.input || {}, {}, ctx);
+        if (result && typeof result === "object") await kinEnd(result.text, { nextIso: result.nextIso });
+        else await kinEnd(result);
+        return;
+      }
+      if (ev.action === "observing_log") {
+        const result = await handleObservingLog(ev.input || {}, {}, ctx);
         await kinEnd(result);
         return;
       }

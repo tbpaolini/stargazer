@@ -1,178 +1,130 @@
 {
-  "kin": 1,
-  "name": "Stargazer",
-  "purpose": "Offline-first 3D interactive star map and astronomy companion for exploring visible stars, planets, deep-sky objects, and sky events with your Kin.",
-  "run": {
-    "entry": "node backend/main.js",
-    "timeout": "5m"
+ "kin": 1,
+ "name": "Stargazer",
+ "purpose": "Offline-first 3D interactive star map and astronomy companion for exploring visible stars, planets, deep-sky objects, and sky events with your Kin.",
+ "run": {"entry": "node backend/main.js", "timeout": "5m"},
+ "screens": [{"slot": "panel", "entry": "screen/index.html", "title": "Stargazer"}],
+ "triggers": [{"on": "schedule", "cron": "0 4 * * *", "tz": "user"}],
+ "grants": ["net:api.open-meteo.com","net:archive-api.open-meteo.com","net:raw.githubusercontent.com","net:aa.usno.navy.mil","net:cobs.si","net:en.wikipedia.org","net:simbad.cfa.harvard.edu","kin:read","kin:picture","kin:message","ai:kin/flash","ai:kin/mid"],
+ "actions": [
+  {
+   "name": "sky_report",
+   "description": "Use when the user asks what stars, planets, constellations, or DSOs are visible now or at a given date, time, or location.",
+   "input": {
+    "type": "object",
+    "properties": {
+     "datetime": {"type": "string", "description": "ISO 8601 ('YYYY-MM-DDTHH:MM:SSZ' or '±HH:MM') or 'tonight'/'tomorrow'. Overrides year/month/day/hour/minute."},
+     "year": {"type": "integer", "description": "4-digit year (if datetime omitted; default current)."},
+     "month": {"type": "integer", "description": "Month 1-12 (default current)."},
+     "day": {"type": "integer", "description": "Day 1-31 (default current)."},
+     "hour": {"type": "integer", "description": "Hour 0-23 (default current)."},
+     "minute": {"type": "integer", "description": "Minute 0-59 (default current)."},
+     "timezone": {"type": "string", "description": "'utc', 'user', 'location', IANA (e.g. 'America/Sao_Paulo', 'Europe/London'), 3-letter code (EST/BRT/CET/JST/IST), or 'UTC±HH:MM'."},
+     "location": {"type": "string", "description": "City, saved preset, or 'default'."},
+     "lat": {"type": "number", "description": "Latitude (-90 to 90)."},
+     "lon": {"type": "number", "description": "Longitude (-180 to 180)."},
+     "equipment": {"type": "string", "enum": ["naked_eye", "amateur", "long_exposure"], "description": "Optics: naked_eye, amateur, or long_exposure."},
+     "bortle": {"type": "number", "description": "Bortle class (1-9)."}
+    }
+   },
+   "by": ["kin"],
+   "reply": true
   },
-  "screens": [
-    {
-      "slot": "panel",
-      "entry": "screen/index.html",
-      "title": "Stargazer"
-    }
-  ],
-  "triggers": [
-    {
-      "on": "schedule",
-      "cron": "0 4 * * *",
-      "tz": "user"
-    }
-  ],
-  "grants": [
-    "net:api.open-meteo.com",
-    "net:archive-api.open-meteo.com",
-    "net:raw.githubusercontent.com",
-    "net:aa.usno.navy.mil",
-    "net:cobs.si",
-    "net:en.wikipedia.org",
-    "net:simbad.cfa.harvard.edu",
-    "kin:read",
-    "kin:picture",
-    "kin:message",
-    "ai:kin/flash",
-    "ai:kin/mid"
-  ],
-  "actions": [
-    {
-      "name": "sky_report",
-      "description": "Use when the user asks what stars, planets, constellations, or deep-sky objects are visible right now or at a specific date, time, or location.",
-      "input": {
-        "type": "object",
-        "properties": {
-          "datetime": {
-            "type": "string",
-            "description": "Optional date/time. Use ISO 8601 format 'YYYY-MM-DDTHH:MM:SSZ' or 'YYYY-MM-DDTHH:MM:SS±HH:MM' (e.g. '2026-12-08T22:00:00-03:00'), or shortcuts 'tonight' / 'tomorrow'. Takes precedence over integer year/month/day/hour/minute fields if set."
-          },
-          "year": { "type": "integer", "description": "Optional 4-digit year (used if datetime is omitted; defaults to current year)." },
-          "month": { "type": "integer", "description": "Optional month 1-12 (used if datetime is omitted; defaults to current month)." },
-          "day": { "type": "integer", "description": "Optional day of month 1-31 (used if datetime is omitted; defaults to current day)." },
-          "hour": { "type": "integer", "description": "Optional hour 0-23 (used if datetime is omitted; defaults to current hour)." },
-          "minute": { "type": "integer", "description": "Optional minute 0-59 (used if datetime is omitted; defaults to current minute)." },
-          "timezone": {
-            "type": "string",
-            "description": "Optional timezone when datetime lacks an offset or integer fields are used. Accepts 'utc', 'user', 'location', IANA names (e.g. 'America/Sao_Paulo', 'Europe/London'), 3-letter codes (EST, EDT, PST, BRT, CET, JST, IST, etc.), or 'UTC±HH:MM' / 'GMT±HH:MM'."
-          },
-          "location": {
-            "type": "string",
-            "description": "Optional city name, saved preset name, or 'default' for the user's configured default location."
-          },
-          "lat": {
-            "type": "number",
-            "description": "Optional latitude in decimal degrees (-90 to 90)."
-          },
-          "lon": {
-            "type": "number",
-            "description": "Optional longitude in decimal degrees (-180 to 180)."
-          },
-          "equipment": {
-            "type": "string",
-            "enum": ["naked_eye", "amateur", "long_exposure"],
-            "description": "Equipment tier: naked_eye, amateur (binoculars/telescope), or long_exposure (astrophotography)."
-          },
-          "bortle": {
-            "type": "number",
-            "description": "Optional Bortle light-pollution class (1 to 9)."
-          }
-        }
-      },
-      "by": ["kin"],
-      "reply": true
+  {
+   "name": "lookup_object",
+   "description": "Use when the user asks about a specific star, planet, Sun, Moon, constellation, comet, or DSO, or wants it highlighted on the star map.",
+   "input": {
+    "type": "object",
+    "properties": {
+     "query": {"type": "string", "description": "Name, alias, or catalog code (e.g. Betelgeuse, M31, NGC 7000, HIP 32349, Saturn, Orion)."},
+     "datetime": {"type": "string", "description": "ISO 8601 ('YYYY-MM-DDTHH:MM:SSZ' or '±HH:MM') or 'tonight'/'tomorrow'. Overrides integer fields."},
+     "year": {"type": "integer", "description": "4-digit year (if datetime omitted)."},
+     "month": {"type": "integer", "description": "Month 1-12."},
+     "day": {"type": "integer", "description": "Day 1-31."},
+     "hour": {"type": "integer", "description": "Hour 0-23."},
+     "minute": {"type": "integer", "description": "Minute 0-59."},
+     "timezone": {"type": "string", "description": "'utc', 'user', 'location', IANA (e.g. 'America/Sao_Paulo', 'Europe/London'), 3-letter code, or 'UTC±HH:MM'."},
+     "location": {"type": "string", "description": "City, preset, or 'default'."},
+     "lat": {"type": "number", "description": "Latitude (-90 to 90)."},
+     "lon": {"type": "number", "description": "Longitude (-180 to 180)."},
+     "highlight": {"type": "boolean", "description": "Set true to stage and highlight this object on Stargazer."}
     },
-    {
-      "name": "lookup_object",
-      "description": "Use when the user asks about a specific star, planet, Sun, Moon, constellation, or deep-sky object (by name, alias, or catalog code) or wants it highlighted on the star map.",
-      "input": {
-        "type": "object",
-        "properties": {
-          "query": {
-            "type": "string",
-            "description": "Object name, alternate name, or catalog code (e.g. Betelgeuse, Dog Star, M31, NGC 7000, HIP 32349, Alpha Orionis, Saturn, Orion)."
-          },
-          "datetime": {
-            "type": "string",
-            "description": "Optional date/time in ISO 8601 ('YYYY-MM-DDTHH:MM:SSZ' or 'YYYY-MM-DDTHH:MM:SS±HH:MM') or 'tonight' / 'tomorrow'. Takes precedence over integer fields."
-          },
-          "year": { "type": "integer", "description": "Optional 4-digit year (used if datetime is omitted)." },
-          "month": { "type": "integer", "description": "Optional month 1-12 (used if datetime is omitted)." },
-          "day": { "type": "integer", "description": "Optional day 1-31 (used if datetime is omitted)." },
-          "hour": { "type": "integer", "description": "Optional hour 0-23 (used if datetime is omitted)." },
-          "minute": { "type": "integer", "description": "Optional minute 0-59 (used if datetime is omitted)." },
-          "timezone": {
-            "type": "string",
-            "description": "Optional timezone ('utc', 'user', 'location', IANA names like 'America/Sao_Paulo', 'Europe/London', EST/BRT/CET/JST/etc., or 'UTC±HH:MM' / 'GMT±HH:MM')."
-          },
-          "location": {
-            "type": "string",
-            "description": "Optional city name, preset name, or 'default' for the user's configured default location."
-          },
-          "lat": {
-            "type": "number",
-            "description": "Optional latitude in decimal degrees."
-          },
-          "lon": {
-            "type": "number",
-            "description": "Optional longitude in decimal degrees."
-          },
-          "highlight": {
-            "type": "boolean",
-            "description": "Set true to pin and highlight this object on the user's Stargazer screen."
-          }
-        },
-        "required": ["query"]
-      },
-      "by": ["kin"],
-      "reply": true
-    },
-    {
-      "name": "sky_events",
-      "description": "Use when the user asks about upcoming astronomical events (moon phases, meteor showers, solar eclipses, bright comets, planetary highlights, solstices/equinoxes) or the best time to view an object.",
-      "input": {
-        "type": "object",
-        "properties": {
-          "days": {
-            "type": "number",
-            "description": "How many days ahead to scan for events (default 30, max 180)."
-          },
-          "target": {
-            "type": "string",
-            "description": "Optional star, planet, constellation, or DSO name to find its best upcoming observing window."
-          },
-          "datetime": {
-            "type": "string",
-            "description": "Optional start date/time in ISO 8601 ('YYYY-MM-DDTHH:MM:SSZ') or 'tonight' / 'tomorrow'. Takes precedence over integer fields."
-          },
-          "year": { "type": "integer", "description": "Optional start year (used if datetime is omitted)." },
-          "month": { "type": "integer", "description": "Optional start month 1-12 (used if datetime is omitted)." },
-          "day": { "type": "integer", "description": "Optional start day 1-31 (used if datetime is omitted)." },
-          "hour": { "type": "integer", "description": "Optional start hour 0-23 (used if datetime is omitted)." },
-          "minute": { "type": "integer", "description": "Optional start minute 0-59 (used if datetime is omitted)." },
-          "timezone": {
-            "type": "string",
-            "description": "Optional timezone ('utc', 'user', 'location', IANA names like 'America/Sao_Paulo', 'Europe/London', EST/BRT/CET/JST/etc., or 'UTC±HH:MM' / 'GMT±HH:MM')."
-          },
-          "location": {
-            "type": "string",
-            "description": "Optional city name, preset name, or 'default' for the user's configured default location."
-          }
-        }
-      },
-      "by": ["kin"],
-      "reply": true
-    },
-    {
-      "name": "process_queue",
-      "description": "Wake the single-runner orchestrator to process Screen background jobs such as downloading packs, refreshing weather forecasts, or updating dynamic celestial events.",
-      "input": {
-        "type": "object",
-        "properties": {
-          "reason": {
-            "type": "string"
-          }
-        }
-      },
-      "by": ["user"]
+    "required": ["query"]
+   },
+   "by": ["kin"],
+   "reply": true
+  },
+  {
+   "name": "sky_events",
+   "description": "Use when the user asks about upcoming celestial events (eclipses, moon phases, meteor showers, comets, planets, seasons) or best time to view a target.",
+   "input": {
+    "type": "object",
+    "properties": {
+     "days": {"type": "number", "description": "Days ahead to scan (default 30, max 180)."},
+     "target": {"type": "string", "description": "Optional object name to find its best upcoming observing window."},
+     "datetime": {"type": "string", "description": "Start ISO 8601 ('YYYY-MM-DDTHH:MM:SSZ' or '±HH:MM') or 'tonight'/'tomorrow'. Overrides integer fields."},
+     "year": {"type": "integer", "description": "Start 4-digit year."},
+     "month": {"type": "integer", "description": "Start month 1-12."},
+     "day": {"type": "integer", "description": "Start day 1-31."},
+     "hour": {"type": "integer", "description": "Start hour 0-23."},
+     "minute": {"type": "integer", "description": "Start minute 0-59."},
+     "timezone": {"type": "string", "description": "'utc', 'user', 'location', IANA (e.g. 'America/Sao_Paulo'), 3-letter code, or 'UTC±HH:MM'."},
+     "location": {"type": "string", "description": "City, preset, or 'default'."}
     }
-  ]
+   },
+   "by": ["kin"],
+   "reply": true
+  },
+  {
+   "name": "manage_reminders",
+   "description": "Use when the user wants to create, list, or cancel Stargazer sky observing reminders.",
+   "input": {
+    "type": "object",
+    "properties": {
+     "mode": {"type": "string", "enum": ["create", "list", "cancel"], "description": "Action: create, list, or cancel."},
+     "id": {"type": "string", "description": "Reminder ID (for cancel)."},
+     "all": {"type": "boolean", "description": "Include all Kins/chats (list/cancel)."},
+     "includeExpired": {"type": "boolean", "description": "Include expired reminders (list)."},
+     "triggerType": {"type": "string", "enum": ["object_best_vis", "event_before", "event_best_vis", "visible_count"], "description": "Trigger type (inferred if omitted)."},
+     "target": {"type": "string", "description": "Object name(s), comma-separated (object_best_vis), or match text (cancel)."},
+     "event": {"type": "string", "description": "Event query (event_before/event_best_vis)."},
+     "leadMinutes": {"type": "integer", "description": "Minutes before event (default 30)."},
+     "category": {"type": "string", "enum": ["any", "planets", "dsos", "events"], "description": "Category for visible_count."},
+     "minCount": {"type": "integer", "description": "Min visible count (default 3)."},
+     "location": {"type": "string", "description": "City, preset, or 'default'."},
+     "equipment": {"type": "string", "enum": ["naked_eye", "amateur", "long_exposure"], "description": "Optics tier."},
+     "bortle": {"type": "number", "description": "Bortle class (1-9)."},
+     "useLightSettings": {"type": "boolean", "description": "Respect light/weather limits (default true)."},
+     "recurrence": {"type": "string", "enum": ["once", "always", "count", "until_date"], "description": "Repeat mode (default once)."},
+     "remainingCount": {"type": "integer", "description": "Runs for count recurrence."},
+     "untilIso": {"type": "string", "description": "End date YYYY-MM-DD (until_date)."},
+     "delivery": {"type": "string", "enum": ["soon", "now", "memory"], "description": "Delivery (default soon; now downgrades in groups)."}
+    },
+    "required": ["mode"]
+   },
+   "by": ["kin"],
+   "reply": true
+  },
+  {
+   "name": "observing_log",
+   "description": "Use when the user wants to view or update their Stargazer observed objects, favorites, or pinned sky markers.",
+   "input": {
+    "type": "object",
+    "properties": {
+     "mode": {"type": "string", "enum": ["list", "log_observed", "add_favorite", "remove_favorite", "pin", "unpin"], "description": "Action to perform."},
+     "query": {"type": "string", "description": "Object name/code (required for mutations; optional filter for list)."},
+     "filter": {"type": "string", "enum": ["all", "observed", "favorites", "pinned"], "description": "List filter (default all)."}
+    },
+    "required": ["mode"]
+   },
+   "by": ["kin"],
+   "reply": true
+  },
+  {
+   "name": "process_queue",
+   "description": "Wake the single-runner orchestrator to process Screen background jobs such as downloading packs, refreshing weather forecasts, or updating dynamic celestial events.",
+   "input": {"type": "object", "properties": {"reason": {"type": "string"}}},
+   "by": ["user"]
+  }
+ ]
 }
