@@ -1,12 +1,12 @@
 /**
- * @file Kin action handlers (`sky_report`, `lookup_object`, `sky_events`, `manage_reminders`, `observing_log`) and timezone/date parsing.
+ * @file Kin action handlers (`sky_report`, `lookup_object`, `sky_events`, `manage_reminders`, `observing_log`, `app_chat_history`) and timezone/date parsing.
  */
 import { filesGetJson, filesPut } from "./kin_cli.js";
 import { loadAllCatalogs, resolveLocation, searchCelestialObjects } from "./catalog_loader.js";
 import { getWeatherForDate, fetchAndCacheWeather, lookupTimezoneForCoords } from "./weather.js";
 import { getCachedEvents } from "./events_updater.js";
 import { loadReminders, saveReminders, computeNextReminderWindow, getEarliestNextWakeIso, isReminderExpired, MAX_REMINDERS, formatNoWindowStatus } from "./reminders.js";
-import { loadChatIndex, loadKinSettings } from "./chat_store.js";
+import { loadChatIndex, loadChatDoc, loadKinSettings } from "./chat_store.js";
 import { getEarliestSummaryWakeIso } from "./chat_summarizer.js";
 import { pickEarliestWakeIso } from "./orchestrator.js";
 import { PACK_CONFIG } from "../screen/pack_config.js";
@@ -927,4 +927,148 @@ export async function handleObservingLog(input = {}, deps = {}, ctx = {}) {
  });
  await filesPut("state/observing_log.json", log);
  return `Pinned ${name} (${log.pinned.length}/${maxPinned}).`;
+}
+
+/* -------------------------------------------------------------------------- */
+/* In-App Kin Chat History Retrieval (`app_chat_history`)                     */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Format a single in-app message line with timestamp, speaker, text snippet, and compact UI actions tag.
+ * @param {object} msg Stored chat message object.
+ * @param {number} [maxTextLen] Maximum characters for message text.
+ * @returns {string} Formatted single-line transcript entry.
+ */
+function formatAppChatLine(msg, maxTextLen = 450) {
+ const ts = Number.isFinite(Number(msg?.ts)) ? fmtDateShort(new Date(Number(msg.ts))) : "—";
+ const speaker = msg?.role === "user" ? "User" : "Kin";
+ const body = String(msg?.text || "").replace(/\s+/g, " ").trim().slice(0, maxTextLen);
+ const actTypes = Array.isArray(msg?.actions) ? msg.actions.map((a) => a?.type).filter(Boolean) : [];
+ const actTag = actTypes.length ? ` [actions: ${actTypes.join(", ")}]` : "";
+ return `[${ts}] ${speaker}: ${body}${actTag}`;
+}
+
+/**
+ * Resolve a target thread metadata entry for a single Kin by ID, `"main"`, or title match.
+ * @param {Array<object>} kinChats Kin's threads sorted by `lastMessageAtMs` descending.
+ * @param {string} rawChat Optional raw `chat` parameter from action input.
+ * @returns {object|null} Matching thread entry or null if no match.
+ */
+function resolveKinChatEntry(kinChats, rawChat) {
+ const q = String(rawChat || "").trim();
+ if (!q) return kinChats[0] || null;
+ const low = q.toLowerCase();
+ const norm = normalizeSearchText(q);
+ const exactId = kinChats.find((c) => c.chatId === q || (low === "main" && c.chatId === "main"));
+ if (exactId) return exactId;
+ const exactTitle = kinChats.find((c) => normalizeSearchText(c.title || "") === norm);
+ if (exactTitle) return exactTitle;
+ return kinChats.find((c) => normalizeSearchText(c.title || "").includes(norm) || normalizeSearchText(c.chatId || "").includes(norm)) || null;
+}
+
+/**
+ * Retrieve, paginate, or search a calling Kin's own in-app Stargazer chat messages (`mode: "list" | "read" | "search"`).
+ * Strictly scoped to `ctx.kinId` (usable in both 1-on-1 and group chats) so one Kin cannot read another Kin's threads.
+ * @param {object} [input] Action input (`mode`, `chat`, `query`, `limit`, `offset`).
+ * @param {object} [deps] Optional dependency overrides.
+ * @param {object} [ctx] Trigger context (`{ kinId, groupId }`).
+ * @returns {Promise<string>} Formatted thread list, paginated transcript, or search matches (<= 3,900 chars).
+ */
+export async function handleAppChatHistory(input = {}, deps = {}, ctx = {}) {
+ const kinId = typeof ctx?.kinId === "string" ? ctx.kinId.trim() : "";
+ if (!kinId) {
+  return "Cannot access Stargazer chat history without a calling Kin context.";
+ }
+ const mode = String(input.mode || "").trim().toLowerCase();
+ if (!["list", "read", "search"].includes(mode)) {
+  throw new Error(`Invalid app_chat_history mode "${input.mode}". Use 'list', 'read', or 'search'.`);
+ }
+
+ const index = await loadChatIndex();
+ const kinChats = Object.values(index.chats || {})
+  .filter((c) => c && c.kinId === kinId)
+  .sort((a, b) => Number(b.lastMessageAtMs || 0) - Number(a.lastMessageAtMs || 0));
+
+ if (!kinChats.length) {
+  return "No in-app Stargazer chats found for this Kin.";
+ }
+
+ if (mode === "list") {
+  const limit = Math.max(1, Math.min(30, Math.round(Number(input.limit) || 15)));
+  const lines = [`STARGAZER CHATS (${kinChats.length}):`];
+  for (const c of kinChats.slice(0, limit)) {
+   const lastTxt = Number.isFinite(Number(c.lastMessageAtMs)) && c.lastMessageAtMs > 0 ? fmtDateShort(new Date(c.lastMessageAtMs)) : "never";
+   const count = Number.isFinite(Number(c.messageCount)) ? c.messageCount : 0;
+   lines.push(`- [${c.chatId}] ${c.title || c.chatId} (${c.kind || "subject"}, ${count} msg${count === 1 ? "" : "s"}, last ${lastTxt})`);
+  }
+  return lines.join("\n").slice(0, 3900);
+ }
+
+ if (mode === "read") {
+  const entry = resolveKinChatEntry(kinChats, input.chat);
+  if (!entry) {
+   const avail = kinChats.slice(0, 6).map((c) => `${c.title || c.chatId} [${c.chatId}]`).join(", ");
+   return `No Stargazer chat found matching "${input.chat}". Available chats: ${avail}.`;
+  }
+  const doc = await loadChatDoc(entry.kinId, entry.chatId, entry.filePath);
+  const msgs = Array.isArray(doc?.messages) ? doc.messages : [];
+  const summaryLine = doc?.summaryText ? `Summary: ${String(doc.summaryText).replace(/\s+/g, " ").trim().slice(0, 320)}` : "";
+  if (!msgs.length) {
+   return [`STARGAZER CHAT [${entry.chatId}] "${entry.title || entry.chatId}": No messages yet.`, ...(summaryLine ? [summaryLine] : [])].join("\n").slice(0, 3900);
+  }
+
+  const limit = Math.max(1, Math.min(40, Math.round(Number(input.limit) || 15)));
+  const offset = Math.max(0, Math.round(Number(input.offset) || 0));
+  const end = Math.max(0, msgs.length - offset);
+  const start = Math.max(0, end - limit);
+  if (start >= end) {
+   return `No older messages in "${entry.title || entry.chatId}" at offset=${offset} (total ${msgs.length} messages).`;
+  }
+
+  const slice = msgs.slice(start, end);
+  const headerLines = [
+   `STARGAZER CHAT [${entry.chatId}] "${entry.title || entry.chatId}" (${start + 1}-${end} of ${msgs.length}):`,
+   ...(summaryLine ? [summaryLine] : [])
+  ];
+  const msgLines = slice.map((m) => formatAppChatLine(m));
+  const footerLines = start > 0
+   ? [`Older messages available: call app_chat_history with mode="read", chat="${entry.chatId}", offset=${offset + slice.length}.`]
+   : [];
+
+  // Trim oldest lines in the selected slice first if total exceeds 3,900 chars, keeping header, newest messages, and footer intact
+  while (msgLines.length > 1 && [...headerLines, ...msgLines, ...footerLines].join("\n").length > 3900) {
+   msgLines.shift();
+  }
+  return [...headerLines, ...msgLines, ...footerLines].join("\n").slice(0, 3900);
+ }
+
+ // mode === "search"
+ const query = String(input.query || "").trim();
+ if (!query) {
+  return "Provide a non-empty 'query' to search your Stargazer chats.";
+ }
+ const limit = Math.max(1, Math.min(30, Math.round(Number(input.limit) || 15)));
+ const qNorm = normalizeSearchText(query);
+ const hits = [];
+ const candidates = kinChats.filter((c) => Number(c.messageCount ?? 1) > 0).slice(0, 25);
+ for (const c of candidates) {
+  if (hits.length >= limit) break;
+  const doc = await loadChatDoc(c.kinId, c.chatId, c.filePath);
+  const msgs = Array.isArray(doc?.messages) ? doc.messages : [];
+  for (let i = msgs.length - 1; i >= 0; i--) {
+   const m = msgs[i];
+   if (normalizeSearchText(m?.text || "").includes(qNorm)) {
+    hits.push(`- [${c.chatId} | ${c.title || c.chatId}] ${formatAppChatLine(m, 240)}`);
+    if (hits.length >= limit) break;
+   }
+  }
+ }
+ if (!hits.length) {
+  return `No messages matching "${query}" found in your Stargazer chats.`;
+ }
+ const header = `CHAT SEARCH "${query}" (${hits.length} match${hits.length === 1 ? "" : "es"}):`;
+ while (hits.length > 1 && [header, ...hits].join("\n").length > 3900) {
+  hits.pop();
+ }
+ return [header, ...hits].join("\n").slice(0, 3900);
 }
