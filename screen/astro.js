@@ -1,17 +1,47 @@
+/**
+ * @file Core astronomical ephemeris, coordinate transform, eclipse geometry,
+ * comet orbital mechanics, and realistic sky-visibility engine for Stargazer.
+ * Pure, dependency-free ES module shared by both the Screen UI and backend.
+ */
 const DEG = Math.PI / 180;
 const RAD = 180 / Math.PI;
+/**
+ * Normalize an angle in degrees into [0, 360).
+ * @param {number} d Angle in degrees.
+ * @returns {number} Normalized angle in [0, 360).
+ */
 export function normDeg(d) {
  return ((d % 360) + 360) % 360;
 }
+/**
+ * Normalize a time/RA angle in hours into [0, 24).
+ * @param {number} h Value in hours.
+ * @returns {number} Normalized value in [0, 24).
+ */
 export function normHours(h) {
  return ((h % 24) + 24) % 24;
 }
+/**
+ * Convert a JavaScript Date to Julian Date (JD).
+ * @param {Date} [date=new Date()] UTC Date instance.
+ * @returns {number} Julian Date.
+ */
 export function julianDate(date = new Date()) {
  return date.getTime() / 86400000 + 2440587.5;
 }
+/**
+ * Convert a Julian Date (JD) back to a JavaScript Date.
+ * @param {number} jd Julian Date.
+ * @returns {Date} Corresponding UTC Date.
+ */
 export function dateFromJd(jd) {
  return new Date((jd - 2440587.5) * 86400000);
 }
+/**
+ * Compute Greenwich Mean Sidereal Time (GMST) in hours using the IAU 1982 polynomial.
+ * @param {number} jd Julian Date.
+ * @returns {number} GMST in hours [0, 24).
+ */
 export function gmst(jd) {
  const T = (jd - 2451545.0) / 36525.0;
  const deg =
@@ -21,6 +51,12 @@ export function gmst(jd) {
   (T * T * T) / 38710000.0;
  return normDeg(deg) / 15.0;
 }
+/**
+ * Compute Local Mean Sidereal Time (LMST) in hours.
+ * @param {number} jd Julian Date.
+ * @param {number} lonDeg Observer east longitude in degrees.
+ * @returns {number} LMST in hours [0, 24).
+ */
 export function lmst(jd, lonDeg) {
  return normHours(gmst(jd) + lonDeg / 15.0);
 }
@@ -30,16 +66,36 @@ const COMPASS_POINTS = [
  "S", "SSW", "SW", "WSW",
  "W", "WNW", "NW", "NNW"
 ];
+/**
+ * Map an azimuth in degrees to a 16-point cardinal compass label.
+ * @param {number} azDeg Azimuth in degrees (0=N, 90=E).
+ * @returns {string} Compass label (e.g., "N", "SSW").
+ */
 export function compassLabel(azDeg) {
  const idx = Math.round(normDeg(azDeg) / 22.5) % 16;
  return COMPASS_POINTS[idx];
 }
+/**
+ * Bennett's atmospheric refraction correction in degrees (standard pressure/temp).
+ * @param {number} trueAltDeg Geometric (unrefracted) altitude in degrees.
+ * @returns {number} Refraction lift in degrees (>= 0).
+ */
 export function refractionDeg(trueAltDeg) {
  if (trueAltDeg < -1.5) return 0;
  const h = Math.max(-1.0, trueAltDeg);
  const arcmin = 1.02 / Math.tan((h + 10.3 / (h + 5.11)) * DEG);
  return Math.max(0, arcmin / 60.0);
 }
+/**
+ * Convert Equatorial coordinates (RA/Dec) to local Horizontal coordinates (Alt/Az).
+ * @param {number} raHours Right ascension in hours.
+ * @param {number} decDeg Declination in degrees.
+ * @param {number} latDeg Observer latitude in degrees.
+ * @param {number} lonDeg Observer longitude in degrees.
+ * @param {Date} [date=new Date()] Observation timestamp.
+ * @param {boolean} [applyRefraction=true] Whether to add atmospheric refraction.
+ * @returns {{alt:number,trueAlt:number,az:number,compass:string,haHours:number}} Horizontal position.
+ */
 export function equatorialToHorizontal(raHours, decDeg, latDeg, lonDeg, date = new Date(), applyRefraction = true) {
  const jd = julianDate(date);
  const lst = lmst(jd, lonDeg);
@@ -55,6 +111,15 @@ export function equatorialToHorizontal(raHours, decDeg, latDeg, lonDeg, date = n
  const alt = applyRefraction ? trueAlt + refractionDeg(trueAlt) : trueAlt;
  return { alt, trueAlt, az, compass: compassLabel(az), haHours: haDeg / 15.0 };
 }
+/**
+ * Convert local Horizontal coordinates (Alt/Az) back to Equatorial (RA/Dec).
+ * @param {number} altDeg Altitude in degrees.
+ * @param {number} azDeg Azimuth in degrees.
+ * @param {number} latDeg Observer latitude in degrees.
+ * @param {number} lonDeg Observer longitude in degrees.
+ * @param {Date} [date=new Date()] Observation timestamp.
+ * @returns {{ra:number,dec:number}} Equatorial RA (hours) and Dec (degrees).
+ */
 export function horizontalToEquatorial(altDeg, azDeg, latDeg, lonDeg, date = new Date()) {
  const jd = julianDate(date);
  const lst = lmst(jd, lonDeg);
@@ -69,21 +134,41 @@ export function horizontalToEquatorial(altDeg, azDeg, latDeg, lonDeg, date = new
  const ra = normHours(lst - haDeg / 15.0);
  return { ra, dec };
 }
+/**
+ * Mean obliquity of the ecliptic in radians at Julian centuries T from J2000.0.
+ * @param {number} T Julian centuries since J2000.0.
+ * @returns {number} Obliquity angle in radians.
+ */
 export function obliquityRad(T) {
  const epsDeg = 23.439291 - 0.0130042 * T - 1.64e-7 * T * T;
  return epsDeg * DEG;
 }
+/**
+ * Convert ecliptic (lon, lat) to equatorial (RA, Dec) using pole-safe cosine form
+ * (avoids `tan(±90°)` singularities near the ecliptic poles).
+ * @param {number} lonDeg Ecliptic longitude in degrees.
+ * @param {number} latDeg Ecliptic latitude in degrees.
+ * @param {number} T Julian centuries since J2000.0.
+ * @returns {{ra:number,dec:number}} Equatorial RA (hours) and Dec (degrees).
+ */
 export function eclipticToEquatorial(lonDeg, latDeg, T) {
  const lon = lonDeg * DEG;
  const lat = latDeg * DEG;
  const eps = obliquityRad(T);
- const sinDec = Math.sin(lat) * Math.cos(eps) + Math.cos(lat) * Math.sin(eps) * Math.sin(lon);
+ const cl = Math.cos(lat);
+ const sinDec = Math.sin(lat) * Math.cos(eps) + cl * Math.sin(eps) * Math.sin(lon);
  const dec = Math.asin(Math.max(-1, Math.min(1, sinDec))) * RAD;
- const y = Math.sin(lon) * Math.cos(eps) - Math.tan(lat) * Math.sin(eps);
- const x = Math.cos(lon);
+ const y = cl * Math.sin(lon) * Math.cos(eps) - Math.sin(lat) * Math.sin(eps);
+ const x = cl * Math.cos(lon);
  const ra = normDeg(Math.atan2(y, x) * RAD) / 15.0;
  return { ra, dec };
 }
+/**
+ * Convert IAU 1958 Galactic coordinates (l, b) to Equatorial J2000 (RA, Dec).
+ * @param {number} lDeg Galactic longitude in degrees.
+ * @param {number} bDeg Galactic latitude in degrees.
+ * @returns {{ra:number,dec:number}} Equatorial RA (hours) and Dec (degrees).
+ */
 export function galacticToEquatorial(lDeg, bDeg) {
  const l = lDeg * DEG;
  const b = bDeg * DEG;
@@ -97,11 +182,18 @@ export function galacticToEquatorial(lDeg, bDeg) {
  const ra = normDeg((Math.atan2(y, x) + raNGP) * RAD) / 15.0;
  return { ra, dec };
 }
+/** Row-major 3x3 rotation matrix from Equatorial J2000 unit vectors to Galactic unit vectors. */
 export const EQ_TO_GAL = [
  [-0.0548755604, -0.8734370902, -0.4838350155],
  [ 0.4941094279, -0.4448296300,  0.7469822445],
  [-0.8676661490, -0.1980763734,  0.4559837762]
 ];
+/**
+ * Convert Equatorial J2000 (RA, Dec) to Galactic coordinates (l, b).
+ * @param {number} raHours Right ascension in hours.
+ * @param {number} decDeg Declination in degrees.
+ * @returns {{l:number,b:number}} Galactic longitude [0, 360) and latitude [-90, 90] in degrees.
+ */
 export function equatorialToGalactic(raHours, decDeg) {
  const ra = raHours * 15 * DEG, dec = decDeg * DEG, cd = Math.cos(dec);
  const x = cd * Math.cos(ra), y = cd * Math.sin(ra), z = Math.sin(dec);
@@ -110,6 +202,11 @@ export function equatorialToGalactic(raHours, decDeg) {
  const gz = EQ_TO_GAL[2][0] * x + EQ_TO_GAL[2][1] * y + EQ_TO_GAL[2][2] * z;
  return { l: normDeg(Math.atan2(gy, gx) * RAD), b: Math.asin(Math.max(-1, Math.min(1, gz))) * RAD };
 }
+/**
+ * Compute apparent geocentric Sun position (low-precision Meeus Ch. 25, ~0.01° accuracy).
+ * @param {Date} [date=new Date()] Observation timestamp.
+ * @returns {{ra:number,dec:number,lonDeg:number,distAU:number,mag:number}} Solar ephemeris.
+ */
 export function sunPosition(date = new Date()) {
  const jd = julianDate(date);
  const T = (jd - 2451545.0) / 36525.0;
@@ -146,6 +243,12 @@ export function sunPosition(date = new Date()) {
   credit: "Meeus Solar Ephemeris"
  };
 }
+/**
+ * Compute geocentric lunar position, distance, illumination, and phase name using
+ * Meeus Chapront ELP-2000 truncated periodic series.
+ * @param {Date} [date=new Date()] Observation timestamp.
+ * @returns {{ra:number,dec:number,lonDeg:number,latDeg:number,distKm:number,illumination:number,phaseAngle:number,phaseName:string,elongLon:number,mag:number}} Lunar ephemeris.
+ */
 export function moonPosition(date = new Date()) {
  const jd = julianDate(date);
  const T = (jd - 2451545.0) / 36525.0;
@@ -260,6 +363,15 @@ export function moonPosition(date = new Date()) {
   credit: "Meeus Lunar Ephemeris (ELP2000-lite)"
  };
 }
+/**
+ * Apply diurnal parallax to geocentric lunar coordinates for an observer on the WGS-84 sphere.
+ * Essential for accurate local solar eclipse contact and obscuration calculations.
+ * @param {Date} [date=new Date()] Observation timestamp.
+ * @param {number} [latDeg=0] Observer latitude in degrees.
+ * @param {number} [lonDeg=0] Observer longitude in degrees.
+ * @param {object|null} [precompMoon=null] Optional precomputed `moonPosition(date)` result.
+ * @returns {{ra:number,dec:number,distKm:number,angRadiusDeg:number,elongLon:number}} Topocentric lunar state.
+ */
 export function topocentricMoonPosition(date = new Date(), latDeg = 0, lonDeg = 0, precompMoon = null) {
  const m = precompMoon || moonPosition(date);
  const lst = lmst(julianDate(date), lonDeg) * 15 * DEG;
@@ -280,8 +392,16 @@ export function topocentricMoonPosition(date = new Date(), latDeg = 0, lonDeg = 
   elongLon: m.elongLon
  };
 }
+/**
+ * Compute exact fractional area of a target disk (radius rT) overlapped by an
+ * occulting disk (radius rO) separated by center distance `sep`.
+ * @param {number} sep Angular separation between disk centers.
+ * @param {number} rT Target disk angular radius.
+ * @param {number} rO Occulting disk angular radius.
+ * @returns {number} Overlap fraction in [0, 1].
+ */
 function circleOverlapFraction(sep, rT, rO) {
- if (sep >= rT + rO) return 0;
+ if (rT <= 0 || rO <= 0 || sep >= rT + rO) return 0;
  if (sep <= Math.abs(rO - rT)) return rO >= rT ? 1 : (rO * rO) / (rT * rT);
  const s2 = sep * sep, rT2 = rT * rT, rO2 = rO * rO;
  const a1 = Math.acos(Math.max(-1, Math.min(1, (s2 + rT2 - rO2) / (2 * sep * rT))));
@@ -289,6 +409,13 @@ function circleOverlapFraction(sep, rT, rO) {
  const tri = 0.5 * Math.sqrt(Math.max(0, (-sep + rT + rO) * (sep + rT - rO) * (sep - rT + rO) * (sep + rT + rO)));
  return Math.max(0, Math.min(1, (rT2 * a1 + rO2 * a2 - tri) / (Math.PI * rT2)));
 }
+/**
+ * Evaluate instantaneous topocentric solar eclipse state at a given time and location.
+ * @param {Date} [date=new Date()] Observation timestamp.
+ * @param {number} [latDeg=0] Observer latitude in degrees.
+ * @param {number} [lonDeg=0] Observer longitude in degrees.
+ * @returns {{isEclipsed:boolean,obscuration:number,isTotal:boolean,isAnnular:boolean,sunAlt:number|null,sepDeg?:number}} Eclipse state.
+ */
 export function solarEclipseState(date = new Date(), latDeg = 0, lonDeg = 0) {
  const gm = moonPosition(date);
  if (Math.min(gm.elongLon, 360 - gm.elongLon) > 4.5) {
@@ -318,6 +445,13 @@ export function solarEclipseState(date = new Date(), latDeg = 0, lonDeg = 0) {
   moonDec: tm.dec
  };
 }
+/**
+ * Refine maximum local solar eclipse obscuration around an approximate eclipse date.
+ * @param {Date} approxDate Approximate global eclipse peak.
+ * @param {number} latDeg Observer latitude in degrees.
+ * @param {number} lonDeg Observer longitude in degrees.
+ * @returns {{visible:boolean,maxObscuration:number,peakDate:Date|null,isTotal:boolean,isAnnular:boolean,sunAlt:number|null}} Local eclipse summary.
+ */
 export function findLocalSolarEclipse(approxDate, latDeg, lonDeg) {
  const t0 = findMoonPhaseDate(new Date(approxDate.getTime() - 18 * 3600000), 0, 2) || approxDate;
  const baseMs = t0.getTime();
@@ -343,6 +477,12 @@ export function findLocalSolarEclipse(approxDate, latDeg, lonDeg) {
   maxSunAlt: bestAlt
  };
 }
+/**
+ * Find the Earth surface point (lat, lon) and timestamp near greatest solar eclipse
+ * by projecting the Moon-to-Sun axis onto the terrestrial sphere.
+ * @param {Date} approxDate Approximate global eclipse peak.
+ * @returns {{lat:number,lon:number,peakDate:Date,maxObscuration:number,isTotal:boolean,isAnnular:boolean}} Greatest-eclipse coordinates & time.
+ */
 export function findGreatestSolarEclipsePoint(approxDate) {
  const t0 = findMoonPhaseDate(new Date(approxDate.getTime() - 18 * 3600000), 0, 2) || approxDate;
  const s = sunPosition(t0), m = moonPosition(t0), RE = 6371;
@@ -366,6 +506,13 @@ export function findGreatestSolarEclipsePoint(approxDate) {
  const lon = ((raP - gmst(julianDate(t0)) * 15) % 360 + 540) % 360 - 180;
  return { lat: Number(lat.toFixed(2)), lon: Number(lon.toFixed(2)), date: t0, central: disc >= 0 };
 }
+/**
+ * Evaluate instantaneous lunar eclipse umbral and penumbral obscuration at a location.
+ * @param {Date} [date=new Date()] Observation timestamp.
+ * @param {number} [latDeg=0] Observer latitude in degrees.
+ * @param {number} [lonDeg=0] Observer longitude in degrees.
+ * @returns {{isEclipsed:boolean,umbralObs:number,penumbralObs:number,isTotal:boolean,isPartial:boolean,isPenumbral:boolean,moonAlt:number|null}} Lunar eclipse state.
+ */
 export function lunarEclipseState(date = new Date(), latDeg = 0, lonDeg = 0) {
  const gm = moonPosition(date);
  if (Math.abs(((gm.elongLon - 180 + 540) % 360) - 180) > 5.5) {
@@ -397,6 +544,13 @@ export function lunarEclipseState(date = new Date(), latDeg = 0, lonDeg = 0) {
   centrality: Number(centrality.toFixed(3)), sepDeg: sep, rMoon: rM, rUmbra, rPenumbra, antiRa, antiDec, moonAlt: mh.alt
  };
 }
+/**
+ * Scan around an approximate lunar eclipse date to find maximum local visibility and phase.
+ * @param {Date} approxDate Approximate global eclipse peak.
+ * @param {number} latDeg Observer latitude in degrees.
+ * @param {number} lonDeg Observer longitude in degrees.
+ * @returns {{visible:boolean,maxUmbralObs:number,maxPenumbralObs:number,peakDate:Date|null,isTotal:boolean,isPartial:boolean,isPenumbral:boolean,moonAlt:number|null}} Local lunar eclipse summary.
+ */
 export function findLocalLunarEclipse(approxDate, latDeg, lonDeg) {
  const t0 = findMoonPhaseDate(new Date(approxDate.getTime() - 18 * 3600000), 180, 2) || approxDate;
  const baseMs = t0.getTime();
@@ -509,11 +663,24 @@ function helioEclipticXYZ(el, T, extra = null) {
  const r = Math.hypot(x, y, z);
  return { x, y, z, r };
 }
+/**
+ * Compute Earth's heliocentric ecliptic Cartesian coordinates (AU) at a given Date.
+ * @param {Date} [date=new Date()] Observation timestamp.
+ * @returns {{x:number,y:number,z:number,r:number}} Heliocentric ecliptic vector in AU.
+ */
 export function earthHelioEcliptic(date = new Date()) {
  const jd = julianDate(date);
  const T = (jd - 2451545.0) / 36525.0;
  return helioEclipticXYZ(EARTH_EL, T);
 }
+/**
+ * Solve two-body comet heliocentric/geocentric position and apparent magnitude from
+ * MPC orbital elements. Dispatches between Barker's parabolic equation (|e-1| <= 1e-4),
+ * Newton-Raphson elliptical Kepler solver (e < 1), and hyperbolic Kepler solver (e > 1).
+ * @param {{q:number,e:number,periJd:number,omegaDeg?:number,nodeDeg?:number,inclDeg?:number,H?:number,G?:number,name?:string}} orbit Orbital elements.
+ * @param {Date} [date=new Date()] Observation timestamp.
+ * @returns {{ra:number,dec:number,distAU:number,helioAU:number,mag:number,elongation:number}|null} Geocentric comet ephemeris or null on invalid elements.
+ */
 export function cometPosition(orbit, date = new Date()) {
  if (!orbit || !Number.isFinite(orbit.tpJd) || !Number.isFinite(orbit.q) || !Number.isFinite(orbit.e)) {
   return null;
@@ -540,7 +707,7 @@ export function cometPosition(orbit, date = new Date()) {
   for (let i = 0; i < 10; i++) {
    const f = E - e * Math.sin(E) - M;
    const fp = 1 - e * Math.cos(E);
-   const dE = f / fp;
+   const dE = f / (Math.abs(fp) < 1e-8 ? 1e-8 : fp);
    E -= dE;
    if (Math.abs(dE) < 1e-9) break;
   }
@@ -625,6 +792,12 @@ export function cometPosition(orbit, date = new Date()) {
   mag
  };
 }
+/**
+ * Compute geocentric positions, distances, apparent magnitudes, phases, and
+ * elongations for all 7 major planets (Mercury through Neptune).
+ * @param {Date} [date=new Date()] Observation timestamp.
+ * @returns {Array<{id:string,name:string,kind:string,ra:number,dec:number,distAU:number,helioAU:number,mag:number,phase:number,elongation:number,color:string,angularDiamArcsec:number}>} Planet ephemerides.
+ */
 export function planetPositions(date = new Date()) {
  const jd = julianDate(date);
  const T = (jd - 2451545.0) / 36525.0;
@@ -673,6 +846,17 @@ export function planetPositions(date = new Date()) {
  }
  return results;
 }
+/**
+ * Compute rise, upper transit, and set times for a celestial coordinate on the
+ * given UTC date, classifying circumpolar ("always_up") and never-rising ("always_down") cases.
+ * @param {number} raHours Right ascension in hours.
+ * @param {number} decDeg Declination in degrees.
+ * @param {number} latDeg Observer latitude in degrees.
+ * @param {number} lonDeg Observer longitude in degrees.
+ * @param {Date} [date=new Date()] Reference UTC date.
+ * @param {number} [altThresholdDeg=-0.5667] Horizon altitude threshold in degrees.
+ * @returns {{status:string,rise:Date|null,transit:Date,set:Date|null,maxAlt:number,minAlt:number}} Rise/transit/set times & status.
+ */
 export function riseTransitSet(raHours, decDeg, latDeg, lonDeg, date = new Date(), altThresholdDeg = -0.5667) {
  const latRad = latDeg * DEG;
  const decRad = decDeg * DEG;
@@ -714,6 +898,13 @@ export function riseTransitSet(raHours, decDeg, latDeg, lonDeg, date = new Date(
   neverRises: false
  };
 }
+/**
+ * Compute sunrise, sunset, civil/nautical/astronomical twilight times, and polar day/night flags.
+ * @param {Date} date Reference date.
+ * @param {number} latDeg Observer latitude in degrees.
+ * @param {number} lonDeg Observer longitude in degrees.
+ * @returns {{sunrise:Date|null,sunset:Date|null,civilDawn:Date|null,civilDusk:Date|null,nauticalDawn:Date|null,nauticalDusk:Date|null,astroDawn:Date|null,astroDusk:Date|null,polarDay:boolean,polarNight:boolean}} Solar & twilight schedule.
+ */
 export function sunTimes(date, latDeg, lonDeg) {
  const sun = sunPosition(date);
  const std = riseTransitSet(sun.ra, sun.dec, latDeg, lonDeg, date, -0.833);
@@ -734,10 +925,20 @@ export function sunTimes(date, latDeg, lonDeg) {
   polarNight: std.neverRises
  };
 }
+/**
+ * Estimate stellar effective temperature (Kelvin) from B-V color index (Ballesteros formula).
+ * @param {number} bv Johnson B-V color index.
+ * @returns {number} Effective temperature in Kelvin.
+ */
 export function bvToKelvin(bv) {
  const x = Number.isFinite(bv) ? Math.max(-0.4, Math.min(2.2, bv)) : 0.65;
  return Math.round(4600 * (1 / (0.92 * x + 1.7) + 1 / (0.92 * x + 0.62)));
 }
+/**
+ * Convert a star's B-V color index into an sRGB color triplet for rendering.
+ * @param {number} bv Johnson B-V color index.
+ * @returns {{r:number,g:number,b:number}} RGB color channels in [0, 255].
+ */
 export function bvToRgb(bv) {
  const x = Number.isFinite(bv) ? Math.max(-0.4, Math.min(2.0, bv)) : 0.65;
  let r, g, b;
@@ -803,6 +1004,14 @@ export const BORTLE_LABELS = {
  8: "City Sky",
  9: "Inner-City Sky"
 };
+/**
+ * Compute the effective Naked-Eye / Equipment Limiting Magnitude (NELM) combining
+ * Bortle dark-sky baseline, optical aid bonus, solar twilight/daylight attenuation
+ * (reduced during solar eclipses), lunar glare (reduced during lunar eclipses),
+ * Open-Meteo cloud attenuation, and optional manual override.
+ * @param {object} params Atmospheric, optical, and toggle inputs.
+ * @returns {{nelm:number,bortleNelm:number,daylightFactor:number,daylightLoss:number,moonlightLoss:number,cloudLoss:number,skyState:string}} Limiting magnitude breakdown.
+ */
 export function effectiveLimitingMag({
  bortle = 4,
  sunAlt = -30,
@@ -928,6 +1137,15 @@ function findMoonPhaseDate(startDate, targetDeg, maxDays = 32) {
  }
  return null;
 }
+/**
+ * Generate offline astronomical events (major meteor showers, lunar phases,
+ * planetary oppositions/elongations, seasons, and eclipses) across a date window.
+ * @param {Date} [startDate=new Date()] Window start date.
+ * @param {number} [days=30] Number of days to scan.
+ * @param {number} [latDeg=0] Observer latitude in degrees.
+ * @param {number} [lonDeg=0] Observer longitude in degrees.
+ * @returns {{moonPhases:Array<object>,showers:Array<object>,planets:Array<object>,seasons:Array<object>,eclipses:Array<object>}} Categorized event lists.
+ */
 export function upcomingEvents(startDate = new Date(), days = 30, latDeg = 0, lonDeg = 0) {
  const clampedDays = Math.max(1, Math.min(732, days));
  const startMs = startDate.getTime();
@@ -1054,6 +1272,11 @@ export function upcomingEvents(startDate = new Date(), days = 30, latDeg = 0, lo
  }
  return { moonPhases, showers, planets, seasons, eclipses };
 }
+/**
+ * Format Right Ascension in hours as `HHh MMm SSs`.
+ * @param {number} raHours Right ascension in hours.
+ * @returns {string} Formatted RA string.
+ */
 export function formatRa(raHours) {
  const totalSec = Math.round(normHours(raHours) * 3600) % 86400;
  const h = Math.floor(totalSec / 3600);
@@ -1061,6 +1284,11 @@ export function formatRa(raHours) {
  const s = totalSec % 60;
  return `${String(h).padStart(2, "0")}h ${String(m).padStart(2, "0")}m ${String(s).padStart(2, "0")}s`;
 }
+/**
+ * Format Declination in degrees as `±DD° MM' SS"`.
+ * @param {number} decDeg Declination in degrees.
+ * @returns {string} Formatted Dec string.
+ */
 export function formatDec(decDeg) {
  const sign = decDeg < 0 ? "-" : "+";
  const totalSec = Math.round(Math.abs(decDeg) * 3600);

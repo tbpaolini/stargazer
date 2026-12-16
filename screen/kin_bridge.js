@@ -58,7 +58,7 @@ if (typeof window !== "undefined") {
     clearTimeout(entry.timer);
     entry.resolve(msg);
   });
-  window.addEventListener("pagehide", revokeAllKinAvatarUrls);
+  window.addEventListener("pagehide", (ev) => { if (!ev?.persisted) revokeAllKinAvatarUrls(); });
   window.addEventListener("beforeunload", revokeAllKinAvatarUrls);
 }
 
@@ -113,7 +113,7 @@ export async function getAttachedKins({ fresh = false } = {}) {
       const idx = pendingKins.findIndex((p) => p.timer === timer);
       if (idx >= 0) pendingKins.splice(idx, 1);
       resolve({ ok: false, kins: [], current: null, timeout: true });
-    }, 2000);
+    }, 4000);
     pendingKins.push({ resolve, timer });
     window.parent.postMessage({ kin: "kins" }, "*");
   });
@@ -237,15 +237,32 @@ export async function readKinFile(path, timeoutMs = 6000) {
   return res.body;
 }
 
+const MAX_KIN_WRITE_BYTES = 5 * 1024 * 1024;
+const MAX_KIN_SAVE_BYTES = 100 * 1024 * 1024;
+
 /**
- * Write a string or JSON-serializable object via `files.write`.
- * @param {string} path Relative target path.
+ * Write a string or JSON-serializable object via `files.write`, enforcing Kindroid's 5 MB file cap and path safety.
+ * @param {string} path Relative target path inside program storage.
  * @param {string|object} bodyObj Data to store.
+ * @param {number} [timeoutMs] Host acknowledgement timeout in milliseconds (default 8000).
  * @returns {Promise<boolean>} True if host acknowledged write.
  */
-export async function writeKinFile(path, bodyObj) {
-  const body = typeof bodyObj === "string" ? bodyObj : JSON.stringify(bodyObj);
-  const res = await sendKinRequest({ kin: "files.write", path, body }, 4500);
+export async function writeKinFile(path, bodyObj, timeoutMs = 8000) {
+  if (typeof path !== "string" || !path || path.startsWith("/") || path.includes("\\") || path.includes("\0") || /(?:^|\/)\.\.(?:\/|$)/.test(path)) {
+    return false;
+  }
+  let body;
+  try {
+    body = typeof bodyObj === "string" ? bodyObj : JSON.stringify(bodyObj);
+  } catch {
+    return false;
+  }
+  if (typeof body !== "string") return false;
+  if (body.length > MAX_KIN_WRITE_BYTES) return false;
+  if (body.length > 1600000 && typeof TextEncoder !== "undefined" && new TextEncoder().encode(body).byteLength > MAX_KIN_WRITE_BYTES) {
+    return false;
+  }
+  const res = await sendKinRequest({ kin: "files.write", path, body }, timeoutMs);
   return Boolean(res.ok);
 }
 
@@ -273,42 +290,61 @@ export async function openExternalUrl(url) {
  * @returns {Promise<{ok: boolean, mode: string, timeout?: boolean}>} Save result.
  */
 export async function saveKinFile(name, body) {
+  const safeName = String(name || "stargazer_export.txt").replace(/[/\\:\0]/g, "_").slice(0, 120) || "stargazer_export.txt";
+  const byteSize = body instanceof Blob ? body.size : (typeof TextEncoder !== "undefined" ? new TextEncoder().encode(String(body ?? "")).byteLength : String(body ?? "").length);
+  if (byteSize > MAX_KIN_SAVE_BYTES) return { ok: false, mode: isIframe ? "kindroid" : "browser", oversized: true };
   if (!isIframe) {
+    let url = null;
     try {
-      const mime = String(name).endsWith(".json")
+      const mime = safeName.endsWith(".json")
         ? "application/json;charset=utf-8"
-        : String(name).endsWith(".txt")
+        : safeName.endsWith(".txt")
         ? "text/plain;charset=utf-8"
-        : String(name).endsWith(".csv")
+        : safeName.endsWith(".csv")
         ? "text/csv;charset=utf-8"
         : "application/octet-stream";
-      const url = URL.createObjectURL(body instanceof Blob ? body : new Blob([String(body)], { type: mime }));
+      url = URL.createObjectURL(body instanceof Blob ? body : new Blob([String(body)], { type: mime }));
       const a = document.createElement("a");
       a.href = url;
-      a.download = name;
+      a.download = safeName;
       document.body.appendChild(a);
       a.click();
       a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      const revokeTarget = url;
+      setTimeout(() => { try { URL.revokeObjectURL(revokeTarget); } catch {} }, 10000);
       return { ok: true, mode: "browser" };
     } catch {
+      if (url) try { URL.revokeObjectURL(url); } catch {}
       return { ok: false, mode: "browser" };
     }
   }
-  const res = await sendKinRequest({ kin: "save", name, body }, 60000);
+  const t0 = Date.now();
+  const res = await sendKinRequest({ kin: "save", name: safeName, body }, 60000);
+  const elapsedMs = Date.now() - t0;
+  // On desktop, cancelling a save dialog blocks both `save` and `open` for the session; fast (<250ms) rejections on mobile indicate unsupported save rather than interactive Cancel
+  if (!res.ok && !res.timeout && elapsedMs >= 250) {
+    openBlockedByHost = true;
+  }
   return { ok: Boolean(res.ok), mode: "kindroid", timeout: Boolean(res.timeout) };
 }
 
+/**
+ * Wake the single-runner backend orchestrator via `process_queue` unless it is already running or rate-limited.
+ * @returns {Promise<void>}
+ */
 function maybeWakeOrchestrator() {
   if (wakePromise) return wakePromise;
   const now = Date.now();
   if (now < actionRateLimitedUntilMs || now - lastActionTriggerMs < 3000) return Promise.resolve();
   wakePromise = (async () => {
     try {
-      const presence = await readKinFile("presence/orchestrator.json");
+      const presRes = await readKinJson("presence/orchestrator.json", 4000);
+      if (!presRes.ok && presRes.timeout) return;
+      const presence = presRes.data;
       if (presence?.status === "running" && Date.now() - (presence.updated_at_ms || 0) < 25000) return;
       lastActionTriggerMs = Date.now();
       const res = await sendKinRequest({ kin: "action", name: "process_queue", input: { reason: "screen_job" } }, 35000);
+      if (res.timeout) lastActionTriggerMs = Date.now();
       if (!res.ok && String(res.summary || "").toLowerCase().includes("hour")) actionRateLimitedUntilMs = Date.now() + 60000;
     } finally { wakePromise = null; }
   })();
@@ -344,13 +380,15 @@ export async function submitMailboxJob(type, payload = {}, onProgress = null) {
       if (!res.ok) throw new Error(res.error || "Job failed");
       return res.data;
     }
-    const prog = await readKinFile(progPath);
-    if (prog?.detail) {
-      sawProg = true;
-      if (onProgress) onProgress(prog);
-    } else if (!rewoke && !sawProg && Date.now() - start > 10000) {
-      rewoke = true;
-      maybeWakeOrchestrator();
+    if (onProgress || (!sawProg && !rewoke)) {
+      const prog = await readKinFile(progPath);
+      if (prog?.detail) {
+        sawProg = true;
+        if (onProgress) onProgress(prog);
+      } else if (!rewoke && !sawProg && Date.now() - start > 10000) {
+        rewoke = true;
+        maybeWakeOrchestrator();
+      }
     }
   }
   throw new Error("Timed out waiting for background runner.");

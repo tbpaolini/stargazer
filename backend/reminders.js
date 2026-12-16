@@ -1,7 +1,7 @@
 /**
  * @file Backend Kin reminders scheduler: location resolution, multi-object window evaluation, overcast deferral, and 30-day expired cleanup.
  */
-import { filesGetJson, filesPut, kinTell, debugLog } from "./kin_cli.js";
+import { filesGetJson, filesGetJsonSafe, filesPut, enqueueWrite, kinTell, debugLog } from "./kin_cli.js";
 import { loadAllCatalogs, searchCelestialObjects } from "./catalog_loader.js";
 import { getCachedEvents } from "./events_updater.js";
 import { fetchAndCacheWeather, selectWeatherFromPayload } from "./weather.js";
@@ -52,7 +52,11 @@ const VALID_EQUIP_MODES = new Set(["naked_eye", "amateur", "long_exposure"]);
  * @returns {Promise<{version: number, updatedAtMs?: number, reminders: Array<object>}>} Reminder store object.
  */
 export async function loadReminders() {
-  const store = await filesGetJson(REMINDERS_PATH);
+  const rd = await filesGetJsonSafe(REMINDERS_PATH);
+  if (!rd.ok) {
+    throw new Error(`Failed to read ${REMINDERS_PATH}: ${rd.stderr || rd.code}`);
+  }
+  const store = rd.data;
   return store && Array.isArray(store.reminders) ? store : { version: 1, reminders: [] };
 }
 
@@ -135,9 +139,12 @@ export function resolveReminderLocation(reminder, settings = {}) {
   if (!raw) {
     raw = reminder?.location?.lat != null ? reminder.location : settings?.location || { name: "Default", lat: 40.71, lon: -74.01 };
   }
-  const lat = Number(raw.lat), lon = Number(raw.lon);
-  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
-  const bortle = Number.isFinite(Number(raw.bortle)) ? Number(raw.bortle) : (Number.isFinite(Number(reminder?.bortle)) ? Number(reminder.bortle) : (Number.isFinite(Number(settings?.bortle)) ? Number(settings.bortle) : 5));
+  const rawLat = Number(raw.lat), rawLon = Number(raw.lon);
+  if (!Number.isFinite(rawLat) || !Number.isFinite(rawLon)) return null;
+  const lat = Math.max(-90, Math.min(90, rawLat));
+  const normLon = (((rawLon + 180) % 360) + 360) % 360 - 180;
+  const lon = normLon === -180 ? 180 : normLon;
+  const bortle = Number.isFinite(Number(raw.bortle)) ? Math.max(1, Math.min(9, Math.round(Number(raw.bortle)))) : (Number.isFinite(Number(reminder?.bortle)) ? Math.max(1, Math.min(9, Math.round(Number(reminder.bortle)))) : (Number.isFinite(Number(settings?.bortle)) ? Math.max(1, Math.min(9, Math.round(Number(settings.bortle)))) : 5));
   const explicitEquip = VALID_EQUIP_MODES.has(reminder?.equipmentMode) ? reminder.equipmentMode : null;
   const rawEquip = VALID_EQUIP_MODES.has(raw?.equipmentMode) ? raw.equipmentMode : null;
   const cfgEquip = VALID_EQUIP_MODES.has(settings?.equipmentMode) ? settings.equipmentMode : "naked_eye";
@@ -515,8 +522,12 @@ export async function processDueReminders({ nowMs = Date.now(), fetchFn = fetch,
 
   const weatherByLoc = new Map();
   const unifiedByLoc = new Map();
+  const normLonKey = (lon) => {
+    const n = (((Number(lon) + 180) % 360) + 360) % 360 - 180;
+    return (n === -180 ? 180 : n).toFixed(1);
+  };
   const getWeatherForLoc = async (loc) => {
-    const lk = `${Number(loc.lat).toFixed(1)},${Number(loc.lon).toFixed(1)}`;
+    const lk = `${Number(loc.lat).toFixed(1)},${normLonKey(loc.lon)}`;
     if (weatherByLoc.has(lk)) return weatherByLoc.get(lk);
     let wp = null;
     try { wp = await fetchAndCacheWeather(loc.lat, loc.lon, { forceRefresh: forceRecompute, fetchFn }); } catch (err) { debugLog("rem_weather_warn", { error: err.message }); }
@@ -542,7 +553,7 @@ export async function processDueReminders({ nowMs = Date.now(), fetchFn = fetch,
 
     const getUnified = () => {
       const startMs = Math.max(nowMs + 60000, Number(r.searchAfterMs || 0));
-      const uk = `${loc.lat.toFixed(1)},${loc.lon.toFixed(1)},${Math.floor(startMs / 86400000)}`;
+      const uk = `${loc.lat.toFixed(1)},${normLonKey(loc.lon)},${Math.floor(startMs / 86400000)}`;
       if (!unifiedByLoc.has(uk)) unifiedByLoc.set(uk, buildUnifiedEvents(new Date(startMs), { lat: loc.lat, lon: loc.lon, dynamicEvents, startDate: new Date(startMs - 48 * 3600000), days: 182 }));
       return unifiedByLoc.get(uk);
     };
@@ -613,6 +624,25 @@ export async function processDueReminders({ nowMs = Date.now(), fetchFn = fetch,
     }
   }
 
-  if (changed) await saveReminders({ reminders });
-  return { fired, deferred, pruned, checked: reminders.length, earliestNextWakeIso: getEarliestNextWakeIso(reminders, nowMs) };
+  let finalReminders = reminders;
+  if (changed) {
+    const updatedById = new Map(reminders.map((r) => [r.id, r]));
+    const prunedIds = new Set(rawReminders.filter((r) => !updatedById.has(r.id)).map((r) => r.id));
+    await enqueueWrite(REMINDERS_PATH, (prev) => {
+      const latest = Array.isArray(prev?.reminders) ? prev.reminders : [];
+      const seen = new Set();
+      const merged = [];
+      for (const cur of latest) {
+        if (!cur || prunedIds.has(cur.id)) continue;
+        seen.add(cur.id);
+        merged.push(updatedById.has(cur.id) ? updatedById.get(cur.id) : cur);
+      }
+      for (const r of reminders) {
+        if (!seen.has(r.id)) merged.push(r);
+      }
+      finalReminders = merged.slice(0, MAX_REMINDERS);
+      return { version: 1, updatedAtMs: Date.now(), reminders: finalReminders };
+    });
+  }
+  return { fired, deferred, pruned, checked: finalReminders.length, earliestNextWakeIso: getEarliestNextWakeIso(finalReminders, nowMs) };
 }

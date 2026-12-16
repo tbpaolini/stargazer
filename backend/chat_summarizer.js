@@ -1,15 +1,16 @@
 /**
  * @file Incremental AI chat summarizer (`kin/flash` -> `kin/mid` fallback) and `kin tell` memory slot manager.
  */
-import { kinTell, debugLog } from "./kin_cli.js";
+import { kinTell, filesGetJson, enqueueWrite, debugLog } from "./kin_cli.js";
 import {
+  CHAT_INDEX_PATH,
+  SUMMARY_SLOTS_PATH,
+  chatStoragePath,
   deterministicSummaryKey,
   loadKinSettings,
   loadChatIndex,
   loadChatDoc,
-  saveChatDoc,
-  loadSummarySlots,
-  saveSummarySlots
+  saveChatDoc
 } from "./chat_store.js";
 
 /* -------------------------------------------------------------------------- */
@@ -73,7 +74,8 @@ export function splitUnsummarizedBatches(messages, kinName = "Kin", maxChars = M
   let cur = "";
   for (const m of messages || []) {
     if (!m || typeof m !== "object") continue;
-    const tsStr = m.ts ? new Date(m.ts).toISOString().slice(0, 16).replace("T", " ") : "";
+    const d = m.ts ? new Date(Number(m.ts)) : null;
+    const tsStr = d && !Number.isNaN(d.getTime()) ? d.toISOString().slice(0, 16).replace("T", " ") : "";
     const speaker = m.role === "user" ? "User" : kinName;
     const line = `${tsStr ? `[${tsStr}] ` : ""}${speaker}: ${String(m.text || "").replace(/\s+/g, " ").trim()}`;
     if (!cur) {
@@ -150,6 +152,7 @@ export async function summarizeChatIncremental({
     return { ok: true, skipped: true, reason: "up_to_date" };
   }
 
+  // Roll sequentially through bounded transcript batches, sticking on `kin/mid` if `kin/flash` fails
   const batches = splitUnsummarizedBatches(delta, kinName, MAX_BATCH_INPUT_CHARS);
   let activeModel = PRIMARY_SUMMARY_MODEL;
   let runningSummary = String(doc.summaryText || "").trim();
@@ -176,41 +179,89 @@ export async function summarizeChatIncremental({
 
   const finalText = String(runningSummary || "").replace(/\s+/g, " ").trim().slice(0, MAX_TELL_CHARS);
   const key = deterministicSummaryKey(kinId, chatId);
+  const chatKey = `${kinId}::${chatId}`;
+
+  // Guard against resurrection: if the subject chat was deleted while the AI call was in flight, retract and abort
+  const latestIdx = await loadChatIndex();
+  if (chatId !== "main" && !latestIdx.chats?.[chatKey]) {
+    try { await tellFn("", { kinId, key, ttlHours: 0 }); } catch {}
+    return { ok: true, skipped: true, reason: "deleted_during_summary" };
+  }
+
   const ttlHours = Math.max(1, Math.min(168, Number(settings.summarization.ttlHours) || 12));
   const tellRes = await tellFn(finalText, { kinId, key, ttlHours, reachOut: null });
   if (!tellRes?.ok) {
     throw new Error(tellRes?.stderr || `kin tell failed (${tellRes?.code ?? "?"})`);
   }
 
-  // Track active memory slots for this Kin and evict oldest entries beyond maxSlotsPerKin
-  const slots = await loadSummarySlots();
+  // Atomically update active memory slots for this Kin and evict oldest entries beyond maxSlotsPerKin
   const maxSlots = Math.max(1, Math.min(10, Number(settings.summarization.maxSlotsPerKin) || 3));
-  const kinSlots = Array.isArray(slots.byKin[kinId]) ? slots.byKin[kinId] : [];
-  const chatKey = `${kinId}::${chatId}`;
-  const filtered = kinSlots.filter((s) => s && s.key !== key && s.chatKey !== chatKey);
-  filtered.push({ key, chatKey, updatedAtMs: nowMs });
+  const toEvict = [];
+  await enqueueWrite(SUMMARY_SLOTS_PATH, (prev) => {
+    const byKin = prev && typeof prev === "object" && prev.byKin && typeof prev.byKin === "object" ? { ...prev.byKin } : {};
+    const kinSlots = Array.isArray(byKin[kinId]) ? byKin[kinId] : [];
+    const filtered = kinSlots.filter((s) => s && s.key !== key && s.chatKey !== chatKey);
+    filtered.push({ key, chatKey, updatedAtMs: nowMs });
+    while (filtered.length > maxSlots) {
+      const oldest = filtered.shift();
+      if (oldest?.key && oldest.key !== key) toEvict.push(oldest.key);
+    }
+    byKin[kinId] = filtered;
+    return { version: 1, byKin };
+  });
 
   const evictedKeys = [];
-  while (filtered.length > maxSlots) {
-    const oldest = filtered.shift();
-    if (oldest?.key && oldest.key !== key) {
-      try {
-        await tellFn("", { kinId, key: oldest.key, ttlHours: 0 });
-        evictedKeys.push(oldest.key);
-      } catch (err) {
-        debugLog("slot_evict_err", { kinId, key: oldest.key, error: err?.message });
-      }
+  for (const oldKey of toEvict) {
+    try {
+      await tellFn("", { kinId, key: oldKey, ttlHours: 0 });
+      evictedKeys.push(oldKey);
+    } catch (err) {
+      debugLog("slot_evict_err", { kinId, key: oldKey, error: err?.message });
     }
   }
-  slots.byKin[kinId] = filtered;
-  await saveSummarySlots(slots);
 
-  doc.summaryText = finalText;
-  doc.summarizedUpToMsgId = delta[delta.length - 1]?.id || null;
-  doc.summarizedAtMs = nowMs;
-  doc.unsummarizedCount = 0;
-  doc.unsummarizedChars = 0;
-  await saveChatDoc(doc);
+  // Merge checkpoint into the latest chat shard so messages sent during the AI call are preserved
+  const summarizedUpToId = delta[delta.length - 1]?.id || null;
+  const shardPath = doc.filePath || chatStoragePath(kinId, chatId);
+  let mergedDoc = null;
+  await enqueueWrite(shardPath, (fresh) => {
+    const base = fresh && typeof fresh === "object" && Array.isArray(fresh.messages) ? fresh : doc;
+    const upIdx = summarizedUpToId ? base.messages.findIndex((m) => m && m.id === summarizedUpToId) : base.messages.length - 1;
+    const trailing = upIdx >= 0 ? base.messages.slice(upIdx + 1) : [];
+    mergedDoc = {
+      ...base,
+      version: 2,
+      kinId,
+      chatId,
+      filePath: shardPath,
+      summaryText: finalText,
+      summarizedUpToMsgId: summarizedUpToId,
+      summarizedAtMs: nowMs,
+      unsummarizedCount: trailing.length,
+      unsummarizedChars: trailing.reduce((s, m) => s + String(m?.text || "").length, 0)
+    };
+    return mergedDoc;
+  });
+  if (mergedDoc) {
+    await enqueueWrite(CHAT_INDEX_PATH, (prev) => {
+      const cur = prev && typeof prev === "object" && prev.chats ? prev : { version: 2, updatedAtMs: Date.now(), migratedKins: [], chats: {} };
+      const existing = cur.chats[chatKey] || {};
+      cur.updatedAtMs = Date.now();
+      cur.chats[chatKey] = {
+        ...existing,
+        kinId,
+        chatId,
+        filePath: shardPath,
+        kind: mergedDoc.kind || (chatId === "main" ? "main" : "subject"),
+        title: String(mergedDoc.title || existing.title || (chatId === "main" ? "Main Chat" : chatId)),
+        messageCount: mergedDoc.messages.length,
+        unsummarizedCount: mergedDoc.unsummarizedCount,
+        unsummarizedChars: mergedDoc.unsummarizedChars,
+        summarizedAtMs: nowMs
+      };
+      return cur;
+    });
+  }
 
   return { ok: true, skipped: false, modelUsed: activeModel, batches: batches.length, key, evictedKeys, summaryLength: finalText.length };
 }
@@ -245,10 +296,14 @@ export async function sweepIdleChatsForSummary({ nowMs = Date.now(), fetchFn = f
     .sort((a, b) => Number(a.lastMessageAtMs || 0) - Number(b.lastMessageAtMs || 0))
     .slice(0, maxPerSweep);
 
+  const cachedKins = await filesGetJson("cache/kins.json");
+  const kinNameById = new Map((Array.isArray(cachedKins?.kins) ? cachedKins.kins : []).map((k) => [String(k.id), String(k.name || "Kin")]));
+
   let processed = 0, errors = 0;
   for (const c of candidates) {
     try {
-      const r = await summarizeChatIncremental({ kinId: c.kinId, chatId: c.chatId, force: false, nowMs, fetchFn, tellFn });
+      const kinName = kinNameById.get(String(c.kinId)) || "Kin";
+      const r = await summarizeChatIncremental({ kinId: c.kinId, chatId: c.chatId, kinName, force: false, nowMs, fetchFn, tellFn });
       if (!r.skipped) processed++;
     } catch (err) {
       errors++;

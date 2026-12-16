@@ -1,3 +1,8 @@
+/**
+ * @file Multi-name astronomical object & global city search utilities.
+ * Supports NFD accent folding, Bayer/Flamsteed Greek & constellation genitive expansion,
+ * common alias lookup, Damerau-Levenshtein typo tolerance, and live visibility tagging.
+ */
 import { OBJECT_ALIASES } from "./data_aliases.js";
 import {
  equatorialToHorizontal,
@@ -7,6 +12,11 @@ import {
  cometPosition,
  effectiveLimitingMag
 } from "./astro.js";
+/**
+ * Normalize text for accent-insensitive, case-insensitive search matching.
+ * @param {unknown} str Input string.
+ * @returns {string} Folded lowercase trimmed string.
+ */
 export function normalizeSearchText(str) {
  return String(str || "")
   .normalize("NFD")
@@ -61,6 +71,13 @@ export const CON_GENITIVE_MAP = {
  Tuc: "Tucanae", UMa: "Ursae Majoris", UMi: "Ursae Minoris", Vel: "Velorum",
  Vir: "Virginis", Vol: "Volantis", Vul: "Vulpeculae"
 };
+/**
+ * Expand a Bayer/Flamsteed designation (e.g., "Alp Ori") into full Greek name,
+ * Greek symbol, and constellation genitive variants ("Alpha Orionis", "α Ori", etc.).
+ * @param {string} bf Bayer/Flamsteed code.
+ * @param {string} con 3-letter IAU constellation abbreviation.
+ * @returns {string[]} Expanded searchable alias strings.
+ */
 export function expandBayerFlamsteed(bf, con) {
  const raw = String(bf || "").trim();
  if (!raw) return [];
@@ -84,6 +101,13 @@ export function expandBayerFlamsteed(bf, con) {
  }
  return out;
 }
+/**
+ * Collect all searchable aliases (proper names, catalog codes, Bayer/Flamsteed
+ * expansions, and curated `OBJECT_ALIASES`) for a celestial object.
+ * @param {object} obj Star, DSO, planet, comet, or constellation record.
+ * @param {{includeCodes?:boolean}} [opts] Whether to include HIP/HD/NGC/IC/Messier codes.
+ * @returns {string[]} Deduplicated alias list.
+ */
 export function getObjectAliases(obj, { includeCodes = true } = {}) {
  if (!obj) return [];
  const primary = obj.name || obj.messier || obj.id || "";
@@ -162,6 +186,14 @@ function getObjNorm(obj) {
  objNormCache.set(obj, cached);
  return cached;
 }
+/**
+ * Compute bounded Damerau-Levenshtein edit distance (supporting adjacent transpositions)
+ * with early exit when distance exceeds `maxDist`.
+ * @param {string} a First string.
+ * @param {string} b Second string.
+ * @param {number} [maxDist=2] Maximum allowed edit distance.
+ * @returns {number} Edit distance, or `maxDist + 1` if exceeded.
+ */
 export function damerauLevenshtein(a, b, maxDist = 2) {
  const s1 = String(a || "");
  const s2 = String(b || "");
@@ -223,6 +255,14 @@ function minFuzzyDistance(q, termNorms, maxDist) {
  }
  return best;
 }
+/**
+ * Search global city catalogs across name, ASCII name, state/province, country name,
+ * and 2-letter ISO code with exact, prefix, substring, and fuzzy typo fallback.
+ * @param {Array<object>} cities City records.
+ * @param {string} [query=""] User search query.
+ * @param {{limit?:number}} [opts] Maximum results to return.
+ * @returns {Array<object>} Ranked matching city records.
+ */
 export function searchCitiesWithFuzzy(cities, query = "", { limit = 15 } = {}) {
  const q = normalizeSearchText(query).slice(0, 120);
  if (!q) {
@@ -299,6 +339,13 @@ export function searchCitiesWithFuzzy(cities, query = "", { limit = 15 } = {}) {
   hint: out.length ? "" : `No matching cities found for "${query.trim()}". Try another city, state/province, country, or ISO code.`
  };
 }
+/**
+ * Evaluate whether a celestial object is currently above the horizon and brighter
+ * than the active effective limiting magnitude (NELM).
+ * @param {object} obj Celestial object record.
+ * @param {object} ctx Observer context (`lat`, `lon`, `date`, `lim`, `horizonOn`, `toggles`).
+ * @returns {{visible:boolean,alt:number,az:number,reason:string}} Current visibility assessment.
+ */
 export function evaluateObjectVisibility(
  obj,
  date,
@@ -336,6 +383,15 @@ export function evaluateObjectVisibility(
    (kind === "star" && mag <= 1.5));
  return { ...h, visible, reason, intense };
 }
+/**
+ * Search stars, DSOs, Solar System bodies, comets, and constellations with exact,
+ * alias, prefix, substring, and Damerau-Levenshtein fuzzy ranking, plus optional
+ * live visibility annotations.
+ * @param {object} catalogs Object pools (`stars`, `dsos`, `planets`, `constellations`, `sun`, `moon`, `comets`).
+ * @param {string} [query=""] User search query.
+ * @param {object} [opts] Result `limit` and optional visibility context.
+ * @returns {Array<object>} Ranked matching celestial objects.
+ */
 export function searchObjectsWithFuzzy(
  query,
  catalogs,

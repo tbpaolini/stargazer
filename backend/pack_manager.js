@@ -1,3 +1,6 @@
+/**
+ * @file Runtime catalog pack downloader, 4-point SHA-256/byte/decompression verifier, USTAR unpacker, and 4.5 MB `.partN` chunk splitter.
+ */
 import zlib from "node:zlib";
 import crypto from "node:crypto";
 import { filesGet, filesGetJson, filesPut, filesRm, debugLog } from "./kin_cli.js";
@@ -20,6 +23,11 @@ const LOCAL_MANIFEST = {
  bundle: PACK_CONFIG.bundle,
  files: PACK_CONFIG.files
 };
+/**
+ * Compute lowercase hex SHA-256 digest for a Buffer or UTF-8 string.
+ * @param {Buffer|string} bufOrStr Payload to hash.
+ * @returns {string} 64-character hex SHA-256 digest.
+ */
 export function sha256Hex(bufOrStr) {
  const buf = Buffer.isBuffer(bufOrStr) ? bufOrStr : Buffer.from(String(bufOrStr), "utf8");
  return crypto.createHash("sha256").update(buf).digest("hex");
@@ -27,6 +35,11 @@ export function sha256Hex(bufOrStr) {
 function isHex64(val) {
  return typeof val === "string" && /^[0-9a-f]{64}$/i.test(val);
 }
+/**
+ * Validate that an optional custom pack base URL is HTTPS on an allowed non-private host.
+ * @param {string} rawUrl Candidate base URL string.
+ * @returns {string} Normalized base URL without trailing slash.
+ */
 export function validateCustomBaseUrl(rawUrl) {
  const clean = String(rawUrl || "").trim().replace(/\/+$/, "");
  if (/(?:^|\/)\.\.(?:\/|$)|%2e%2e|\\/i.test(clean)) {
@@ -66,6 +79,13 @@ function fetchWithTimeout(fetchFn, url, opts = {}, timeoutMs = 30000) {
  }
  return fetchFn(url, merged);
 }
+/**
+ * Stream/read an HTTP response body into a Buffer while enforcing a hard `maxBytes` ceiling against zip/payload bombs.
+ * @param {Response} res Fetch response object.
+ * @param {number} maxBytes Hard byte limit.
+ * @param {string} [label] Diagnostic label for error messages.
+ * @returns {Promise<Buffer>} Bounded response bytes.
+ */
 export async function readResponseBytesBounded(res, maxBytes, label = "response") {
  const clHeader = res?.headers && typeof res.headers.get === "function" ? res.headers.get("content-length") : null;
  if (clHeader !== null && clHeader !== undefined) {
@@ -166,6 +186,13 @@ function splitUtf8Chunks(text, maxChunkBytes) {
  }
  return chunks;
 }
+/**
+ * Persist a catalog TSV to `kin files`, transparently splitting files exceeding `maxChunkBytes` (4.5 MB) into `.partN` + `.chunks.json`.
+ * @param {string} targetPath Logical target path (e.g. `packs/stars_amateur.tsv`).
+ * @param {string} text UTF-8 file contents.
+ * @param {object} [opts] Chunking options (`maxChunkBytes`).
+ * @returns {Promise<{chunked: boolean, parts: number, bytes: number}>} Write metadata.
+ */
 export async function writePackFile(targetPath, text, { maxChunkBytes = MAX_SINGLE_FILE_BYTES } = {}) {
  const buf = Buffer.from(text, "utf8");
  const metaPath = `${targetPath}.chunks.json`;
@@ -195,6 +222,11 @@ export async function writePackFile(targetPath, text, { maxChunkBytes = MAX_SING
  await filesRm(targetPath);
  return { chunked: true, parts: partPaths, totalBytes: buf.byteLength };
 }
+/**
+ * Read a catalog pack file from `kin files`, transparently reassembling `.chunks.json` `.partN` shards when split.
+ * @param {string} targetPath Logical pack path.
+ * @returns {Promise<string|null>} Reassembled UTF-8 text or null if missing/incomplete.
+ */
 export async function readPackFile(targetPath) {
  const meta = await filesGetJson(`${targetPath}.chunks.json`);
  if (meta && meta.chunked === true) {
@@ -210,6 +242,11 @@ export async function readPackFile(targetPath) {
  }
  return filesGet(targetPath);
 }
+/**
+ * Remove a pack file and any associated `.chunks.json` / `.partN` shard files from `kin files`.
+ * @param {string} targetPath Logical pack path.
+ * @returns {Promise<void>}
+ */
 export async function removePackFile(targetPath) {
  const metaPath = `${targetPath}.chunks.json`;
  const meta = await filesGetJson(metaPath);
@@ -220,6 +257,11 @@ export async function removePackFile(targetPath) {
  await filesRm(metaPath);
  await filesRm(targetPath);
 }
+/**
+ * Schema-validate a remote or bundled pack manifest (hashes, bounded sizes, path-traversal checks).
+ * @param {object} manifest Candidate manifest object.
+ * @returns {object} Validated manifest object.
+ */
 export function validateManifestSchema(manifest) {
  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) {
   throw new Error("Invalid manifest: expected JSON object");
@@ -302,6 +344,11 @@ export function validateManifestSchema(manifest) {
   files: cleanFiles
  };
 }
+/**
+ * Resolve the active pack source (bundled tamper-hardened default vs optional custom base URL manifest).
+ * @param {object} [opts] Resolution options (`settings`, `useCustomBaseUrl`, `baseUrl`, `refreshRemoteManifest`, `fetchFn`).
+ * @returns {Promise<{mode: string, baseUrl: string, manifest: object}>} Active pack source configuration.
+ */
 export async function resolveActivePackSource({
  settings = null,
  useCustomBaseUrl = null,
@@ -374,6 +421,12 @@ export async function resolveActivePackSource({
   fromCache: false
  };
 }
+/**
+ * Verify local UTF-8 pack text against its expected byte length and SHA-256 digest.
+ * @param {string} text Local file text.
+ * @param {{rawBytes: number, rawSha256: string}} spec Expected file integrity spec.
+ * @returns {boolean} True when both size and SHA-256 match.
+ */
 export function verifyLocalFile(text, spec) {
  if (typeof text !== "string" || !spec || !spec.rawBytes || !spec.rawSha256) {
   return false;
@@ -382,6 +435,12 @@ export function verifyLocalFile(text, spec) {
  if (buf.byteLength !== spec.rawBytes) return false;
  return sha256Hex(buf) === spec.rawSha256;
 }
+/**
+ * Enforce 4-point validation (`gzBytes`, `gzSha256`, bounded `gunzipSync`, `rawBytes`, `rawSha256`) on a `.tsv.gz` payload.
+ * @param {Buffer} gzBuffer Compressed gzip bytes.
+ * @param {object} spec File manifest spec.
+ * @returns {string} Verified uncompressed UTF-8 TSV text.
+ */
 export function verifyAndUnpackGz(gzBuffer, spec) {
  if (!Buffer.isBuffer(gzBuffer)) {
   throw new Error("Expected Buffer for compressed pack");
@@ -406,6 +465,11 @@ export function verifyAndUnpackGz(gzBuffer, spec) {
  }
  return rawBuffer.toString("utf8");
 }
+/**
+ * Parse a USTAR tar buffer into a filename -> UTF-8 text map while rejecting path traversal and oversized entries.
+ * @param {Buffer} tarBuffer Uncompressed tar archive bytes.
+ * @returns {Record<string, string>} Extracted file map.
+ */
 export function extractUstarTar(tarBuffer) {
  if (!Buffer.isBuffer(tarBuffer)) {
   throw new Error("Expected Buffer for tar archive");
@@ -465,6 +529,13 @@ export function extractUstarTar(tarBuffer) {
  }
  return entries;
 }
+/**
+ * Enforce 4-point validation on the full `stargazer_pack.tar.gz` bundle and every extracted catalog TSV.
+ * @param {Buffer} tarGzBuffer Compressed `.tar.gz` bundle bytes.
+ * @param {object} [bundleSpec] Bundle integrity spec.
+ * @param {object} [fileSpecs] Per-file integrity specs.
+ * @returns {Record<string, string>} Verified TSV texts keyed by catalog key.
+ */
 export function verifyAndUnpackTarGz(tarGzBuffer, bundleSpec = PACK_CONFIG.bundle, fileSpecs = PACK_CONFIG.files) {
  if (!Buffer.isBuffer(tarGzBuffer)) {
   throw new Error("Expected Buffer for .tar.gz bundle");
@@ -505,6 +576,12 @@ export function verifyAndUnpackTarGz(tarGzBuffer, bundleSpec = PACK_CONFIG.bundl
  }
  return verifiedTexts;
 }
+/**
+ * Inspect local pack files in `kin files` and partition them into verified `valid` texts vs `missingOrCorrupt` keys.
+ * @param {string[]} [keys] Catalog keys to inspect.
+ * @param {object} [manifest] Active manifest for integrity comparison.
+ * @returns {Promise<{valid: Record<string, string>, missingOrCorrupt: string[]}>} Inspection result.
+ */
 export async function inspectLocalPackFiles(
  keys = Object.keys(PACK_CONFIG.files),
  manifest = LOCAL_MANIFEST
@@ -527,6 +604,11 @@ export async function inspectLocalPackFiles(
  );
  return { valid, invalidKeys };
 }
+/**
+ * Verify local pack files and fetch either the full `.tar.gz` bundle (when all missing) or targeted `.tsv.gz` repairs.
+ * @param {object} [opts] Sync options (`keys`, `settings`, `useCustomBaseUrl`, `baseUrl`, `forceRedownload`, `refreshRemoteManifest`, `fetchFn`, `onProgress`).
+ * @returns {Promise<{installed: boolean, downloaded: string[], mode: string, texts: Record<string, string>}>} Sync outcome.
+ */
 export async function ensurePackFiles({
  keys = null,
  settings = null,
@@ -640,6 +722,10 @@ export async function ensurePackFiles({
   texts: valid
  };
 }
+/**
+ * Delete all installed runtime pack TSVs, chunk parts, and `packs/status.json` from `kin files`.
+ * @returns {Promise<{removed: boolean}>} Removal confirmation.
+ */
 export async function removeAllPackFiles() {
  const pathsToRemove = new Set(Object.values(PACK_CONFIG.files).map((s) => s.targetPath));
  const cachedCustom = await filesGetJson(CUSTOM_MANIFEST_PATH);

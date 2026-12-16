@@ -1,3 +1,6 @@
+/**
+ * @file Annual 52x48 visibility window heatmap calculator, cache manager, hover/tap inspector, and CSV/JSON exporter.
+ */
 import {
  equatorialToHorizontal,
  sunPosition,
@@ -15,6 +18,14 @@ const RAD = 180 / Math.PI;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 export const CHART_PAD = { l: 36, r: 8, t: 8, b: 20 };
 const memCache = new Map();
+/**
+ * Compute great-circle angular separation in degrees between two equatorial positions.
+ * @param {number} ra1Hours First right ascension in hours.
+ * @param {number} dec1Deg First declination in degrees.
+ * @param {number} ra2Hours Second right ascension in hours.
+ * @param {number} dec2Deg Second declination in degrees.
+ * @returns {number} Angular separation in degrees [0, 180].
+ */
 export function angularSeparationDeg(ra1Hours, dec1Deg, ra2Hours, dec2Deg) {
  const a1 = ra1Hours * 15 * DEG;
  const d1 = dec1Deg * DEG;
@@ -23,6 +34,12 @@ export function angularSeparationDeg(ra1Hours, dec1Deg, ra2Hours, dec2Deg) {
  const cosSep = Math.max(-1, Math.min(1, Math.sin(d1) * Math.sin(d2) + Math.cos(d1) * Math.cos(d2) * Math.cos(a1 - a2)));
  return Math.acos(cosSep) * RAD;
 }
+/**
+ * Build a deterministic cache key for an annual visibility chart given object, location, optics, timezone, and year.
+ * @param {object} obj Celestial object record.
+ * @param {object} params Location, optics, timezone offset, and calendar year.
+ * @returns {string} Versioned cache key.
+ */
 export function chartCacheKey(
  obj,
  { lat, lon, bortle, equipmentMode, manualMagLimit = null, tzOffsetMin = 0, year }
@@ -40,6 +57,14 @@ function getSolarBodyPositionAt(obj, date) {
  }
  return obj;
 }
+/**
+ * Compute a 52-week x 48-slot (30-min) annual visibility heatmap grid for an object,
+ * evaluating solar twilight, lunar glare, Bortle light pollution, and altitude.
+ * Yields periodically so the UI remains responsive.
+ * @param {object} obj Celestial object record.
+ * @param {object} [opts] Location, optics, timezone offset, year, and optional `onProgress` callback.
+ * @returns {Promise<object>} Computed chart data including `grid`, `bestScore`, and metadata.
+ */
 export async function computeAnnualVisibilityGrid(
  obj,
  {
@@ -163,10 +188,25 @@ export async function computeAnnualVisibilityGrid(
   data: Array.from(grid).join("")
  };
 }
+/**
+ * Load a cached annual visibility grid or compute it asynchronously and persist to `cache/vis_charts.json`.
+ * Uses `readKinJson` when provided so transient read failures never overwrite existing cached charts.
+ * @param {object} obj Target celestial object.
+ * @param {object} opts Location, optics, Bortle, timezone, and year parameters.
+ * @param {object} [io] Persistence & progress callbacks (`readKinFile`, `readKinJson`, `writeKinFile`, `isEmbedded`, `onStatus`).
+ * @returns {Promise<object>} Computed or cached visibility chart data.
+ */
+/**
+ * Fetch an annual visibility chart from memory or `cache/vis_charts.json`, or compute
+ * and persist it safely (skipping cache write if the underlying read failed).
+ * @param {object} obj Celestial object record.
+ * @param {object} params Location, optics, timezone, year, and progress callback.
+ * @returns {Promise<object>} Visibility chart data.
+ */
 export async function getOrComputeVisibilityChart(
  obj,
  opts,
- { readKinFile = null, writeKinFile = null, isEmbedded = false, onStatus = null } = {}
+ { readKinFile = null, readKinJson = null, writeKinFile = null, isEmbedded = false, onStatus = null } = {}
 ) {
  const key = chartCacheKey(obj, opts);
  if (memCache.has(key)) {
@@ -180,9 +220,16 @@ export async function getOrComputeVisibilityChart(
   memCache.set(k, val);
  };
  let persisted = null;
- if (isEmbedded && readKinFile) {
+ let readFailed = false;
+ if (isEmbedded && (readKinJson || readKinFile)) {
   if (onStatus) onStatus("loading", "Loading cached chart...");
-  persisted = await readKinFile(VIS_CACHE_PATH);
+  if (readKinJson) {
+   const res = await readKinJson(VIS_CACHE_PATH);
+   if (!res.ok) readFailed = true;
+   else if (!res.missing) persisted = res.data;
+  } else {
+   persisted = await readKinFile(VIS_CACHE_PATH);
+  }
   if (persisted && persisted.version === VERSION && persisted.entries && Object.hasOwn(persisted.entries, key)) {
    const hit = persisted.entries[key];
    cacheSet(key, hit);
@@ -199,7 +246,7 @@ export async function getOrComputeVisibilityChart(
  });
  const entry = { ...computed, updatedAtMs: Date.now() };
  cacheSet(key, entry);
- if (isEmbedded && writeKinFile) {
+ if (isEmbedded && writeKinFile && !readFailed) {
   const entries =
    persisted?.version === VERSION && persisted.entries && typeof persisted.entries === "object"
     ? { ...persisted.entries }
@@ -223,6 +270,12 @@ function slotToTimeLabel(slotIdx) {
  const mm = String(totalMin % 60).padStart(2, "0");
  return `${hh}:${mm}`;
 }
+/**
+ * Extract contiguous observable time intervals (score > 0) for a given week row.
+ * @param {object} chartData Visibility chart data.
+ * @param {number} weekIdx Week index [0, 51].
+ * @returns {Array<{startSlot:number,endSlot:number,peakScore:number}>} Observable windows.
+ */
 export function extractDayWindows(chartData, weekIdx) {
  const wk = Math.max(0, Math.min((chartData.weeks || WEEKS) - 1, weekIdx));
  const slots = chartData.slots || SLOTS;
@@ -254,6 +307,13 @@ export function extractDayWindows(chartData, weekIdx) {
   noLpRanges: collectRanges(2)
  };
 }
+/**
+ * Return human-readable date, local time, visibility rating, and score for a chart cell.
+ * @param {object} chartData Visibility chart data.
+ * @param {number} weekIdx Week index [0, 51].
+ * @param {number} slotIdx 30-minute slot index [0, 47] starting at 12:00 local.
+ * @returns {{dateLabel:string,timeLabel:string,score:number,rating:string}|null} Cell summary.
+ */
 export function inspectChartPoint(chartData, weekIdx, slotIdx) {
  if (!chartData || !chartData.data) return null;
  const weeks = chartData.weeks || WEEKS;
@@ -279,6 +339,14 @@ export function inspectChartPoint(chartData, weekIdx, slotIdx) {
   noLpRanges: day.noLpRanges
  };
 }
+/**
+ * Map a pointer's client coordinates onto the corresponding `(weekIdx, slotIdx)` heatmap cell.
+ * @param {HTMLCanvasElement} canvas Heatmap canvas element.
+ * @param {number} clientX Pointer client X.
+ * @param {number} clientY Pointer client Y.
+ * @param {object} chartData Visibility chart data.
+ * @returns {{weekIdx:number,slotIdx:number}|null} Hit cell or null if outside plot area.
+ */
 export function getChartCellFromPoint(canvas, clientX, clientY, chartData) {
  if (!canvas || !chartData) return null;
  const rect = canvas.getBoundingClientRect();
@@ -302,6 +370,13 @@ export function getChartCellFromPoint(canvas, clientX, clientY, chartData) {
  );
  return { week, slot };
 }
+/**
+ * Serialize a visibility chart into a CSV spreadsheet (weeks x 30-min local time slots).
+ * @param {object} obj Celestial object record.
+ * @param {object} chartData Visibility chart data.
+ * @param {{locationName?:string,tzLabel?:string}} [opts] Header metadata.
+ * @returns {string} CSV document.
+ */
 export function buildVisibilityChartCsv(obj, chartData, { locationName = "", tzLabel = "UTC" } = {}) {
  const name = obj?.name || obj?.messier || obj?.id || "Object";
  const esc = (v) => {
@@ -330,6 +405,13 @@ export function buildVisibilityChartCsv(obj, chartData, { locationName = "", tzL
  }
  return lines.join("\n");
 }
+/**
+ * Serialize a visibility chart into a structured JSON export string.
+ * @param {object} obj Celestial object record.
+ * @param {object} chartData Visibility chart data.
+ * @param {{locationName?:string,tzLabel?:string}} [opts] Metadata options.
+ * @returns {string} Pretty-printed JSON string.
+ */
 export function buildVisibilityChartJson(obj, chartData, { locationName = "", tzLabel = "UTC" } = {}) {
  const slots = chartData.slots || SLOTS;
  const weeks = [];
@@ -377,6 +459,13 @@ export function buildVisibilityChartJson(obj, chartData, { locationName = "", tz
   2
  );
 }
+/**
+ * Render the 52x48 annual visibility heatmap, axes, month labels, current-date crosshair,
+ * and optional hover highlight onto a 2D canvas.
+ * @param {HTMLCanvasElement} canvas Target canvas.
+ * @param {object} chartData Visibility chart data.
+ * @param {object} [opts] Hover cell, nightVision mode, and current date marker.
+ */
 export function renderVisibilityChart(
  canvas,
  chartData,

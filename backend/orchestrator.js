@@ -1,7 +1,7 @@
 /**
  * @file Single-runner orchestrator loop for Screen mailbox jobs, dynamic `--next` wakes, and daily cron housekeeping.
  */
-import { filesGetJson, filesPut, filesLs, filesRm, kinEnd, debugLog } from "./kin_cli.js";
+import { filesGetJson, filesGetJsonSafe, filesPut, filesLs, filesRm, kinEnd, debugLog } from "./kin_cli.js";
 import { TaskScheduler } from "./scheduler.js";
 import {
   sha256Hex,
@@ -56,7 +56,7 @@ export function classifyJobPriority(reqType, payload = null) {
     return { lane: "default", basePriority: 95, agingRate: 5, keys: ["kin_io"] };
   }
   if (reqType === "kin_delete_chats") {
-    return { lane: "default", basePriority: 90, agingRate: 5, keys: ["kin_io"] };
+    return { lane: "default", basePriority: 90, agingRate: 5, keys: ["kin_io", "kin_chat_meta"] };
   }
   if (reqType === "remove_amateur_pack") {
     return { lane: "default", basePriority: 90, agingRate: 2, keys: ["pack_io"] };
@@ -72,7 +72,7 @@ export function classifyJobPriority(reqType, payload = null) {
   }
   if (reqType === "kin_summarize_chat") {
     const sumKey = payload?.kinId ? `kin_sum_${payload.kinId}` : "kin_sum";
-    return { lane: "default", basePriority: 70, agingRate: 3, keys: [sumKey] };
+    return { lane: "default", basePriority: 70, agingRate: 3, keys: [sumKey, "kin_chat_meta"] };
   }
   return { lane: "default", basePriority: 50, agingRate: 2, keys: ["pack_io"] };
 }
@@ -118,8 +118,9 @@ async function processJobRequest(reqPath, preloadedReq = null, deps = {}) {
       data = await getWeather(lat, lon, { forceRefresh: true, fetchFn });
     } else if (req.type === "fetch_historical_weather") {
       const { lat, lon, targetIso } = req.payload || {};
-      if (!Number.isFinite(lat) || !Number.isFinite(lon) || !targetIso) throw new Error("Missing params for historical weather");
-      data = await getWeatherForDate(lat, lon, new Date(targetIso), { fetchFn });
+      const targetMs = targetIso ? Date.parse(targetIso) : NaN;
+      if (!Number.isFinite(lat) || !Number.isFinite(lon) || !Number.isFinite(targetMs)) throw new Error("Missing or invalid params for historical weather");
+      data = await getWeatherForDate(lat, lon, new Date(targetMs), { fetchFn });
     } else if (req.type === "lookup_timezone") {
       const { lat, lon } = req.payload || {};
       if (!Number.isFinite(lat) || !Number.isFinite(lon)) throw new Error("Missing lat/lon for timezone lookup");
@@ -154,20 +155,48 @@ function parseReqPaths(allFiles) {
   return allFiles.filter((p) => /^jobs\/req_.*\.json$/.test(p)).sort();
 }
 
-async function pruneStaleJobFiles(nowMs = Date.now()) {
+/**
+ * Prune stale `jobs/res_*` and `jobs/prog_*` mailbox files oldest-first.
+ * Parses embedded base-36 timestamps directly from standard job filenames to avoid unnecessary reads,
+ * and skips files on transient read errors rather than deleting potentially active jobs.
+ * @param {number} [nowMs] Reference epoch milliseconds.
+ * @param {number} [maxSweep] Maximum stale candidates processed per sweep.
+ * @returns {Promise<number>} Number of pruned files.
+ */
+export async function pruneStaleJobFiles(nowMs = Date.now(), maxSweep = 100) {
+  let pruned = 0;
   try {
     const all = await filesLs("jobs");
-    const staleCandidates = all.filter((p) => /^jobs\/(?:res|prog)_.*\.json$/.test(p)).slice(0, 20);
-    for (const p of staleCandidates) {
-      const doc = await filesGetJson(p);
+    const candidates = all
+      .filter((p) => /^jobs\/(?:res|prog)_.*\.json$/.test(p))
+      .map((p) => {
+        const m = p.match(/^jobs\/(?:res|prog)_([0-9a-z]+)_[0-9a-z0-9_-]+\.json$/i);
+        const parsedTs = m ? parseInt(m[1], 36) : NaN;
+        const validTs = Number.isFinite(parsedTs) && parsedTs > 1577836800000 && parsedTs < 4102444800000 ? parsedTs : null;
+        return { p, ts: validTs };
+      })
+      .sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0))
+      .slice(0, maxSweep);
+
+    for (const item of candidates) {
+      if (item.ts !== null) {
+        if (nowMs - item.ts > STALE_JOB_AGE_MS) {
+          if (await filesRm(item.p)) pruned++;
+        }
+        continue;
+      }
+      const rd = await filesGetJsonSafe(item.p);
+      if (!rd.ok && !rd.parseError) continue; // Skip on transient CLI/timeout read error
+      const doc = rd.data;
       const ts = doc?.finishedAtMs || doc?.updatedAtMs || 0;
-      if (!doc || (Number.isFinite(ts) && nowMs - ts > STALE_JOB_AGE_MS)) {
-        await filesRm(p);
+      if (rd.parseError || rd.missing || !doc || (Number.isFinite(ts) && nowMs - ts > STALE_JOB_AGE_MS)) {
+        if (await filesRm(item.p)) pruned++;
       }
     }
   } catch (err) {
     debugLog("prune_jobs_err", { error: err?.message });
   }
+  return pruned;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -232,6 +261,33 @@ export function pickEarliestWakeIso(candidates) {
     }
   }
   return bestIso;
+}
+
+/**
+ * Compute the unified earliest `kin end --next` wake timestamp across pending mailbox jobs,
+ * scheduled reminders, and idle unsummarized chats so no exit path clobbers an earlier wake.
+ * @param {number} [nowMs] Reference epoch milliseconds.
+ * @returns {Promise<string|null>} Earliest ISO wake timestamp or null if no wake is needed.
+ */
+export async function computeUnifiedNextWakeIso(nowMs = Date.now()) {
+  let jobNext = null, remNext = null, sumNext = null;
+  try {
+    const pendingReqs = parseReqPaths(await filesLs("jobs"));
+    if (pendingReqs.length > 0) jobNext = new Date(nowMs + 60000).toISOString();
+  } catch (err) {
+    debugLog("job_next_err", { error: err?.message });
+  }
+  try {
+    remNext = getEarliestNextWakeIso((await loadReminders()).reminders, nowMs);
+  } catch (err) {
+    debugLog("rem_next_err", { error: err?.message });
+  }
+  try {
+    sumNext = getEarliestSummaryWakeIso(await loadChatIndex(), await loadKinSettings(), nowMs);
+  } catch (err) {
+    debugLog("sum_next_err", { error: err?.message });
+  }
+  return pickEarliestWakeIso([jobNext, remNext, sumNext]);
 }
 
 /**
@@ -313,7 +369,7 @@ export async function runOrchestrator(
       } catch (err) {
         debugLog("cron_reminders_err", { error: err?.message });
       }
-      await pruneStaleJobFiles();
+      await pruneStaleJobFiles(Date.now(), 100);
     } else if (triggerEvent.trigger === "wake") {
       try {
         reminderReport = await processDueReminders({ nowMs: Date.now(), fetchFn, forceRecompute: false });
@@ -357,6 +413,9 @@ export async function runOrchestrator(
     }
 
     const remaining = parseReqPaths(await filesLs("jobs")).filter((p) => !dispatchedReqs.has(p));
+    if (remaining.length === 0 && triggerEvent.trigger !== "schedule") {
+      await pruneStaleJobFiles(Date.now(), 25);
+    }
     let remNext = null, sumNext = null;
     try { remNext = getEarliestNextWakeIso((await loadReminders()).reminders, Date.now()); } catch (err) { debugLog("rem_next_err", { error: err?.message }); }
     try { sumNext = getEarliestSummaryWakeIso(await loadChatIndex(), await loadKinSettings(), Date.now()); } catch (err) { debugLog("sum_next_err", { error: err?.message }); }

@@ -1,5 +1,5 @@
 /**
- * Configuration & bundled 4-point integrity manifest for Stargazer downloadable packs.
+ * @file Configuration & bundled 4-point integrity manifest for Stargazer downloadable packs.
  * Both the combined .tar.gz bundle and individual .tsv.gz files are verified against
  * these bundled byte sizes and SHA-256 hashes (preventing remote manifest tampering).
  */

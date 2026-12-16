@@ -5,7 +5,12 @@
 import fs from "node:fs";
 import { kinEnd, debugLog } from "./kin_cli.js";
 import { handleSkyReport, handleLookupObject, handleSkyEvents, handleManageReminders, handleObservingLog, handleAppChatHistory } from "./actions.js";
-import { runOrchestrator } from "./orchestrator.js";
+import { runOrchestrator, computeUnifiedNextWakeIso } from "./orchestrator.js";
+
+/**
+ * Read and parse the Kindroid trigger JSON payload from stdin.
+ * @returns {object} Parsed trigger event or empty object on parse/empty stdin.
+ */
 function readStdinJson() {
   try {
     const raw = fs.readFileSync(0, "utf8").trim();
@@ -15,6 +20,23 @@ function readStdinJson() {
     return {};
   }
 }
+
+/**
+ * End a Kin-callable action run while preserving the earliest active `--next` wake across jobs, reminders, and chat summaries.
+ * @param {string|{text: string, nextIso?: string|null}} result Action handler output.
+ * @returns {Promise<void>}
+ */
+async function endActionWithWake(result) {
+  const isObj = result && typeof result === "object";
+  const text = isObj ? result.text : result;
+  const nextIso = isObj && "nextIso" in result ? result.nextIso : await computeUnifiedNextWakeIso();
+  await kinEnd(text, { nextIso });
+}
+
+/**
+ * Main single-runner entrypoint routing Kindroid `action`, `wake`, and `schedule` triggers.
+ * @returns {Promise<void>}
+ */
 async function main() {
   const ev = readStdinJson();
   debugLog("trigger", ev);
@@ -22,34 +44,27 @@ async function main() {
     if (ev.trigger === "action") {
       const ctx = { kinId: ev.kin || null, groupId: ev.group || null };
       if (ev.action === "sky_report") {
-        const result = await handleSkyReport(ev.input || {}, {}, ctx);
-        await kinEnd(result);
+        await endActionWithWake(await handleSkyReport(ev.input || {}, {}, ctx));
         return;
       }
       if (ev.action === "lookup_object") {
-        const result = await handleLookupObject(ev.input || {}, {}, ctx);
-        await kinEnd(result);
+        await endActionWithWake(await handleLookupObject(ev.input || {}, {}, ctx));
         return;
       }
       if (ev.action === "sky_events") {
-        const result = await handleSkyEvents(ev.input || {}, {}, ctx);
-        await kinEnd(result);
+        await endActionWithWake(await handleSkyEvents(ev.input || {}, {}, ctx));
         return;
       }
       if (ev.action === "manage_reminders") {
-        const result = await handleManageReminders(ev.input || {}, {}, ctx);
-        if (result && typeof result === "object") await kinEnd(result.text, { nextIso: result.nextIso });
-        else await kinEnd(result);
+        await endActionWithWake(await handleManageReminders(ev.input || {}, {}, ctx));
         return;
       }
       if (ev.action === "observing_log") {
-        const result = await handleObservingLog(ev.input || {}, {}, ctx);
-        await kinEnd(result);
+        await endActionWithWake(await handleObservingLog(ev.input || {}, {}, ctx));
         return;
       }
       if (ev.action === "app_chat_history") {
-        const result = await handleAppChatHistory(ev.input || {}, {}, ctx);
-        await kinEnd(result);
+        await endActionWithWake(await handleAppChatHistory(ev.input || {}, {}, ctx));
         return;
       }
       if (ev.action === "process_queue") {
@@ -63,7 +78,7 @@ async function main() {
       await runOrchestrator(ev);
       return;
     }
-    await kinEnd("Stargazer ready.");
+    await kinEnd("Stargazer ready.", { nextIso: await computeUnifiedNextWakeIso() });
   } catch (err) {
     debugLog("fatal error", { message: err.message });
     await kinEnd(`Stargazer error: ${err.message}`, { failed: true });

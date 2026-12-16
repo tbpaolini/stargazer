@@ -1,14 +1,14 @@
 /**
  * @file Kin action handlers (`sky_report`, `lookup_object`, `sky_events`, `manage_reminders`, `observing_log`, `app_chat_history`) and timezone/date parsing.
  */
-import { filesGetJson, filesPut } from "./kin_cli.js";
+import { filesGetJson, filesGetJsonSafe, filesPut, enqueueWrite } from "./kin_cli.js";
 import { loadAllCatalogs, resolveLocation, searchCelestialObjects } from "./catalog_loader.js";
 import { getWeatherForDate, fetchAndCacheWeather, lookupTimezoneForCoords } from "./weather.js";
 import { getCachedEvents } from "./events_updater.js";
-import { loadReminders, saveReminders, computeNextReminderWindow, getEarliestNextWakeIso, isReminderExpired, MAX_REMINDERS, formatNoWindowStatus } from "./reminders.js";
+import { REMINDERS_PATH, loadReminders, computeNextReminderWindow, getEarliestNextWakeIso, isReminderExpired, MAX_REMINDERS, formatNoWindowStatus } from "./reminders.js";
 import { loadChatIndex, loadChatDoc, loadKinSettings } from "./chat_store.js";
 import { getEarliestSummaryWakeIso } from "./chat_summarizer.js";
-import { pickEarliestWakeIso } from "./orchestrator.js";
+import { pickEarliestWakeIso, computeUnifiedNextWakeIso } from "./orchestrator.js";
 import { PACK_CONFIG } from "../screen/pack_config.js";
 import { resolveIanaOffsetMinutes } from "../screen/events_engine.js";
 import { getObjectAliases, normalizeSearchText } from "../screen/search_utils.js";
@@ -201,10 +201,11 @@ export function resolveActionDateTime(input = {}, settings = null, loc = null, n
  return { date: nowDate, tzLabel: tzInfo.label, tzFallbackUtc: Boolean(tzInfo.fallbackToUtc) };
 }
 function fmtUtcTime(d) {
- if (!d) return "—";
+ if (!(d instanceof Date) || Number.isNaN(d.getTime())) return "—";
  return d.toISOString().slice(11, 16) + " UTC";
 }
 function fmtDateShort(d) {
+ if (!(d instanceof Date) || Number.isNaN(d.getTime())) return "—";
  return d.toISOString().slice(0, 16).replace("T", " ") + " UTC";
 }
 async function loadContext(input, deps = {}, opts = {}) {
@@ -361,12 +362,17 @@ export async function handleSkyReport(input = {}, deps = {}, ctx = {}) {
    : equipmentMode === "amateur"
    ? "Amateur Optics"
    : "Naked Eye";
+ const sunLine = sTimes.polarDay
+  ? "Sun: Polar Day (Midnight Sun — stays above horizon)"
+  : sTimes.polarNight
+  ? `Sun: Polar Night (stays below horizon) | Astro Dusk ${fmtUtcTime(sTimes.astroDusk)} | Astro Dawn ${fmtUtcTime(sTimes.astroDawn)}`
+  : `Sun: Rise ${fmtUtcTime(sTimes.sunrise)} | Set ${fmtUtcTime(sTimes.sunset)} | Astro Dusk ${fmtUtcTime(sTimes.astroDusk)} | Astro Dawn ${fmtUtcTime(sTimes.astroDawn)}`;
  const lines = [
   `SKY REPORT — ${loc.name} (${loc.lat.toFixed(2)}°, ${loc.lon.toFixed(2)}°) at ${fmtDateShort(date)}`,
   ...(tzFallbackUtc ? ["Timezone Note: Location timezone unavailable — using UTC."] : []),
   `Conditions: ${skyState} | Bortle ${loc.bortle} (LP ${useLightPollution ? "ON" : "OFF"}) | Mode: ${modeLabel} | Est. Limiting Mag: ${lim.nelm}`,
   weatherLine,
-  `Sun: Rise ${fmtUtcTime(sTimes.sunrise)} | Set ${fmtUtcTime(sTimes.sunset)} | Astro Dusk ${fmtUtcTime(sTimes.astroDusk)} | Astro Dawn ${fmtUtcTime(sTimes.astroDawn)}`,
+  sunLine,
   `Moon: ${moon.phaseName} (${Math.round(moon.illumination * 100)}% lit) — ${moonH.alt > 0 ? `Up at Alt ${moonH.alt.toFixed(1)}° ${moonH.compass}` : `Below horizon (Alt ${moonH.alt.toFixed(1)}°)`} | Rise ${fmtUtcTime(moonRts.rise)} / Set ${fmtUtcTime(moonRts.set)}`
  ];
  if (cloudsBlocking) {
@@ -653,16 +659,24 @@ function objectKeyForBackend(obj) {
  return obj.kind === "star" ? `star:${obj.hip || obj.hr || obj.name}` : `${obj.kind}:${obj.id || obj.name}`;
 }
 
+/**
+ * Merge earliest wake across pending mailbox jobs, reminders, and chat summaries.
+ * @param {Array<object>} reminders Updated reminders array.
+ * @param {number} nowMs Reference epoch milliseconds.
+ * @returns {Promise<string|null>} Earliest ISO wake timestamp or null.
+ */
 async function computeMergedWakeIso(reminders, nowMs) {
- let sumNext = null;
- try {
-  sumNext = getEarliestSummaryWakeIso(await loadChatIndex(), await loadKinSettings(), nowMs);
- } catch {
-  sumNext = null;
- }
- return pickEarliestWakeIso([getEarliestNextWakeIso(reminders, nowMs), sumNext]);
+ const unified = await computeUnifiedNextWakeIso(nowMs);
+ return pickEarliestWakeIso([getEarliestNextWakeIso(reminders, nowMs), unified]);
 }
 
+/**
+ * Determine whether a reminder falls within the calling Kin / group scope.
+ * @param {object} r Reminder record.
+ * @param {object} ctx Trigger context (`{ kinId, groupId }`).
+ * @param {boolean} includeAll When true, bypass scope filtering.
+ * @returns {boolean} True if reminder is visible/actionable in scope.
+ */
 function reminderMatchesScope(r, ctx, includeAll) {
  if (includeAll) return true;
  if (ctx?.groupId) {
@@ -709,18 +723,26 @@ export async function handleManageReminders(input = {}, deps = {}, ctx = {}) {
   if (!idRaw && !qRaw) return "Provide a reminder `id` or target/title substring to cancel.";
   const showAll = input.all === true;
   const normQ = normalizeSearchText(qRaw);
-  let idx = idRaw ? reminders.findIndex((r) => r.id === idRaw && reminderMatchesScope(r, ctx, showAll)) : -1;
-  if (idx < 0 && normQ) {
-   idx = reminders.findIndex((r) => {
-    if (!reminderMatchesScope(r, ctx, showAll)) return false;
-    const hay = [r.title, r.targetQuery, r.eventQuery, ...(r.targets || []).map((t) => t.name || t.query)].filter(Boolean).map(normalizeSearchText);
-    return hay.some((h) => h.includes(normQ));
-   });
-  }
-  if (idx < 0) return `No matching reminder found for "${idRaw || qRaw}".`;
-  const [removed] = reminders.splice(idx, 1);
-  await saveReminders({ reminders });
-  const nextIso = await computeMergedWakeIso(reminders, nowMs);
+  let removed = null;
+  let finalList = reminders;
+  await enqueueWrite(REMINDERS_PATH, (prev) => {
+   const list = Array.isArray(prev?.reminders) ? prev.reminders.slice() : [];
+   let idx = idRaw ? list.findIndex((r) => r.id === idRaw && reminderMatchesScope(r, ctx, showAll)) : -1;
+   if (idx < 0 && normQ) {
+    idx = list.findIndex((r) => {
+     if (!reminderMatchesScope(r, ctx, showAll)) return false;
+     const hay = [r.title, r.targetQuery, r.eventQuery, ...(r.targets || []).map((t) => t.name || t.query)].filter(Boolean).map(normalizeSearchText);
+     return hay.some((h) => h.includes(normQ));
+    });
+   }
+   if (idx < 0) return undefined;
+   [removed] = list.splice(idx, 1);
+   finalList = list;
+   return { version: 1, updatedAtMs: Date.now(), reminders: list };
+  });
+  if (!removed) return `No matching reminder found for "${idRaw || qRaw}".`;
+  const wakeRefMs = deps.nowDate ? deps.nowDate.getTime() : Date.now();
+  const nextIso = await computeMergedWakeIso(finalList, wakeRefMs);
   return { text: `Cancelled reminder [${removed.id}] "${removed.title || removed.targetQuery || removed.eventQuery || removed.triggerType}".`, nextIso };
  }
 
@@ -819,9 +841,23 @@ export async function handleManageReminders(input = {}, deps = {}, ctx = {}) {
  if (win) Object.assign(rem, win);
  else Object.assign(rem, { nextWakeIso: null, nextEventIso: null, nextEventEndIso: null, detail: null, lastStatus: formatNoWindowStatus(rem, nowMs + 60000) });
 
- reminders.unshift(rem);
- await saveReminders({ reminders });
- const nextIso = await computeMergedWakeIso(reminders, nowMs);
+ let capExceeded = false;
+ let finalList = reminders;
+ await enqueueWrite(REMINDERS_PATH, (prev) => {
+  const list = Array.isArray(prev?.reminders) ? prev.reminders.slice() : [];
+  if (list.length >= MAX_REMINDERS) {
+   capExceeded = true;
+   return undefined;
+  }
+  list.unshift(rem);
+  finalList = list;
+  return { version: 1, updatedAtMs: Date.now(), reminders: list };
+ });
+ if (capExceeded) {
+  return `Reminder limit (${MAX_REMINDERS}) reached. Cancel an existing reminder first.`;
+ }
+ const wakeRefMs = deps.nowDate ? deps.nowDate.getTime() : Date.now();
+ const nextIso = await computeMergedWakeIso(finalList, wakeRefMs);
  const parts = [
   `Created reminder [${rem.id}] "${rem.title}" (${loc.name}, ${delivery}${downgraded ? " — downgraded from 'now' for group/unscoped chat" : ""}).`,
   rem.nextEventIso ? `Next window: ${fmtDateShort(new Date(rem.nextEventIso))}${rem.detail ? ` (${rem.detail})` : ""}.` : `Status: ${rem.lastStatus}.`
@@ -832,6 +868,7 @@ export async function handleManageReminders(input = {}, deps = {}, ctx = {}) {
 
 /**
  * List or mutate Stargazer's persistent observing log (`observed`, `favorites`, `pinned`).
+ * Uses safe reads and atomic `enqueueWrite` mutations to prevent read-modify-write data loss.
  * @param {object} [input] Action input (`mode`, `query`, `filter`).
  * @param {object} [deps] Optional test/dependency overrides (`nowDate`, `fetchFn`, `autoDownload`).
  * @param {object} [ctx] Trigger context (`{ kinId, groupId }`).
@@ -839,16 +876,18 @@ export async function handleManageReminders(input = {}, deps = {}, ctx = {}) {
  */
 export async function handleObservingLog(input = {}, deps = {}, ctx = {}) {
  const mode = String(input.mode || "").trim().toLowerCase();
- const rawDoc = (await filesGetJson("state/observing_log.json")) || {};
  const settings = (await filesGetJson("state/settings.json")) || {};
  const maxPinned = Math.max(1, Math.min(50, Math.round(Number(settings.maxPinnedObjects) || 10)));
- const log = {
-  favorites: Array.isArray(rawDoc.favorites) ? rawDoc.favorites : [],
-  observed: Array.isArray(rawDoc.observed) ? rawDoc.observed : [],
-  pinned: Array.isArray(rawDoc.pinned) ? rawDoc.pinned : (Array.isArray(rawDoc.pinnedObjects) ? rawDoc.pinnedObjects : [])
- };
+ const normalizeLogDoc = (rawDoc) => ({
+  favorites: Array.isArray(rawDoc?.favorites) ? rawDoc.favorites.slice() : [],
+  observed: Array.isArray(rawDoc?.observed) ? rawDoc.observed.slice() : [],
+  pinned: Array.isArray(rawDoc?.pinned) ? rawDoc.pinned.slice() : (Array.isArray(rawDoc?.pinnedObjects) ? rawDoc.pinnedObjects.slice() : [])
+ });
 
  if (mode === "list") {
+  const rd = await filesGetJsonSafe("state/observing_log.json");
+  if (!rd.ok) throw new Error(`Failed to read state/observing_log.json: ${rd.stderr || rd.code}`);
+  const log = normalizeLogDoc(rd.data);
   const filter = String(input.filter || "all").toLowerCase();
   const qNorm = normalizeSearchText(input.query || "");
   const match = (e) => !qNorm || normalizeSearchText(e.name || "").includes(qNorm) || normalizeSearchText(e.key || "").includes(qNorm);
@@ -873,21 +912,30 @@ export async function handleObservingLog(input = {}, deps = {}, ctx = {}) {
  const qNorm = normalizeSearchText(query);
 
  if (mode === "remove_favorite" || mode === "unpin") {
-  const arr = mode === "remove_favorite" ? log.favorites : log.pinned;
-  let idx = arr.findIndex((x) => normalizeSearchText(x.name || "") === qNorm || normalizeSearchText(x.key || "") === qNorm);
-  if (idx < 0) idx = arr.findIndex((x) => normalizeSearchText(x.name || "").includes(qNorm) || normalizeSearchText(x.key || "").includes(qNorm));
-  if (idx < 0) {
+  // Pre-resolve catalog fallback key if needed outside enqueueWrite so no slow I/O runs inside the lock
+  let fallbackKey = "";
+  const rdPreview = await filesGetJsonSafe("state/observing_log.json");
+  if (!rdPreview.ok) throw new Error(`Failed to read state/observing_log.json: ${rdPreview.stderr || rdPreview.code}`);
+  const previewArr = mode === "remove_favorite" ? normalizeLogDoc(rdPreview.data).favorites : normalizeLogDoc(rdPreview.data).pinned;
+  const hasDirect = previewArr.some((x) => normalizeSearchText(x.name || "").includes(qNorm) || normalizeSearchText(x.key || "").includes(qNorm));
+  if (!hasDirect) {
    const catalogs = await loadAllCatalogs({ includeAmateurStars: true, includeAmateurDso: true, includeCities: false, autoDownload: deps.autoDownload !== false, settings, fetchFn: deps.fetchFn || fetch });
    const hit = searchCelestialObjects(query, catalogs, deps.nowDate || new Date(), 1)[0];
-   if (hit) {
-    const k = objectKeyForBackend(hit);
-    idx = arr.findIndex((x) => (x.key || objectKeyForBackend(x)) === k);
-   }
+   if (hit) fallbackKey = objectKeyForBackend(hit);
   }
-  if (idx < 0) return `"${query}" is not in ${mode === "remove_favorite" ? "Favorites" : "Pinned"}.`;
-  const [rem] = arr.splice(idx, 1);
-  await filesPut("state/observing_log.json", log);
-  return `${mode === "remove_favorite" ? "Removed from Favorites" : "Unpinned"}: ${rem.name || query}.`;
+  let reply = `"${query}" is not in ${mode === "remove_favorite" ? "Favorites" : "Pinned"}.`;
+  await enqueueWrite("state/observing_log.json", (prev) => {
+   const log = normalizeLogDoc(prev);
+   const arr = mode === "remove_favorite" ? log.favorites : log.pinned;
+   let idx = arr.findIndex((x) => normalizeSearchText(x.name || "") === qNorm || normalizeSearchText(x.key || "") === qNorm);
+   if (idx < 0) idx = arr.findIndex((x) => normalizeSearchText(x.name || "").includes(qNorm) || normalizeSearchText(x.key || "").includes(qNorm));
+   if (idx < 0 && fallbackKey) idx = arr.findIndex((x) => (x.key || objectKeyForBackend(x)) === fallbackKey);
+   if (idx < 0) return undefined;
+   const [rem] = arr.splice(idx, 1);
+   reply = `${mode === "remove_favorite" ? "Removed from Favorites" : "Unpinned"}: ${rem.name || query}.`;
+   return log;
+  });
+  return reply;
  }
 
  if (!["log_observed", "add_favorite", "pin"].includes(mode)) {
@@ -905,28 +953,32 @@ export async function handleObservingLog(input = {}, deps = {}, ctx = {}) {
  const key = objectKeyForBackend(hit);
  const name = hit.name || hit.messier || hit.id || hit.bf || (hit.hip ? `HIP ${hit.hip}` : query);
 
- if (mode === "log_observed") {
-  if (log.observed.some((x) => x.key === key)) return `${name} is already logged as Observed.`;
-  log.observed.push({ key, name, ra: hit.ra, dec: hit.dec, date: date.toISOString() });
-  await filesPut("state/observing_log.json", log);
-  return `Logged as Observed: ${name} (${date.toISOString().slice(0, 10)}). Total observed: ${log.observed.length}.`;
- }
- if (mode === "add_favorite") {
-  if (log.favorites.some((x) => x.key === key)) return `${name} is already in Favorites.`;
-  log.favorites.push({ key, name, ra: hit.ra, dec: hit.dec });
-  await filesPut("state/observing_log.json", log);
-  return `Added to Favorites: ${name}. Total favorites: ${log.favorites.length}.`;
- }
- // mode === "pin"
- if (log.pinned.some((p) => (p.key || objectKeyForBackend(p)) === key)) return `${name} is already pinned.`;
- if (log.pinned.length >= maxPinned) return `Pinned limit (${maxPinned}) reached. Unpin an object before pinning ${name}.`;
- log.pinned.push({
-  key, kind: hit.kind, id: hit.id, hip: hit.hip, hr: hit.hr, name,
-  planetName: hit.planetName, eventType: hit.eventType, dateIso: hit.dateIso,
-  ...(hit.orbit ? { orbit: hit.orbit } : {}), ra: hit.ra, dec: hit.dec
+ let reply = "";
+ await enqueueWrite("state/observing_log.json", (prev) => {
+  const log = normalizeLogDoc(prev);
+  if (mode === "log_observed") {
+   if (log.observed.some((x) => x.key === key)) { reply = `${name} is already logged as Observed.`; return undefined; }
+   log.observed.push({ key, name, ra: hit.ra, dec: hit.dec, date: date.toISOString() });
+   reply = `Logged as Observed: ${name} (${date.toISOString().slice(0, 10)}). Total observed: ${log.observed.length}.`;
+   return log;
+  }
+  if (mode === "add_favorite") {
+   if (log.favorites.some((x) => x.key === key)) { reply = `${name} is already in Favorites.`; return undefined; }
+   log.favorites.push({ key, name, ra: hit.ra, dec: hit.dec });
+   reply = `Added to Favorites: ${name}. Total favorites: ${log.favorites.length}.`;
+   return log;
+  }
+  if (log.pinned.some((p) => (p.key || objectKeyForBackend(p)) === key)) { reply = `${name} is already pinned.`; return undefined; }
+  if (log.pinned.length >= maxPinned) { reply = `Pinned limit (${maxPinned}) reached. Unpin an object before pinning ${name}.`; return undefined; }
+  log.pinned.push({
+   key, kind: hit.kind, id: hit.id, hip: hit.hip, hr: hit.hr, name,
+   planetName: hit.planetName, eventType: hit.eventType, dateIso: hit.dateIso,
+   ...(hit.orbit ? { orbit: hit.orbit } : {}), ra: hit.ra, dec: hit.dec
+  });
+  reply = `Pinned ${name} (${log.pinned.length}/${maxPinned}).`;
+  return log;
  });
- await filesPut("state/observing_log.json", log);
- return `Pinned ${name} (${log.pinned.length}/${maxPinned}).`;
+ return reply;
 }
 
 /* -------------------------------------------------------------------------- */

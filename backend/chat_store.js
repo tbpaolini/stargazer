@@ -2,7 +2,7 @@
  * @file Sharded chat storage, Integration Options persistence, summary slot tracking, and retention pruning.
  */
 import crypto from "node:crypto";
-import { filesGetJson, filesPut, filesRm, filesLsWithSizes, enqueueWrite, kinTell, debugLog } from "./kin_cli.js";
+import { filesGetJson, filesGetJsonSafe, filesPut, filesRm, filesLsWithSizes, enqueueWrite, kinTell, debugLog } from "./kin_cli.js";
 
 /* -------------------------------------------------------------------------- */
 /* Constants & Settings Normalization                                         */
@@ -145,7 +145,11 @@ export function deterministicSummaryKey(kinId, chatId) {
  * @returns {Promise<{version: number, updatedAtMs: number, migratedKins: string[], chats: Record<string, object>}>} Index object.
  */
 export async function loadChatIndex() {
-  const doc = await filesGetJson(CHAT_INDEX_PATH);
+  const rd = await filesGetJsonSafe(CHAT_INDEX_PATH);
+  if (!rd.ok) {
+    throw new Error(`Failed to read ${CHAT_INDEX_PATH}: ${rd.stderr || rd.code}`);
+  }
+  const doc = rd.data;
   if (doc && typeof doc === "object" && doc.chats && typeof doc.chats === "object") {
     return {
       version: 2,
@@ -180,7 +184,14 @@ export async function saveChatIndex(index) {
  * @returns {Promise<object|null>} Parsed chat document or null if missing.
  */
 export async function loadChatDoc(kinId, chatId, explicitPath = null) {
-  const target = explicitPath || chatStoragePath(kinId, chatId);
+  if (explicitPath !== null && explicitPath !== undefined) {
+    const p = String(explicitPath);
+    if (!p.startsWith("kin_chat/") || p.includes("..") || p.includes("\\") || p.includes("\0")) {
+      throw new Error(`Invalid chat shard path: ${p}`);
+    }
+    return await filesGetJson(p);
+  }
+  const target = chatStoragePath(kinId, chatId);
   return await filesGetJson(target);
 }
 
@@ -244,38 +255,52 @@ export async function saveSummarySlots(slots) {
   });
 }
 
+/**
+ * Retract active `kin tell` summary memory slots for deleted or cleared chat keys.
+ * Serializes updates to `kin_chat/summary_slots.json` via `enqueueWrite`.
+ * @param {string[]} chatKeys Composite `<kinId>::<chatId>` keys whose slots should be retracted.
+ * @param {Function} [tellFn] `kinTell` implementation.
+ * @returns {Promise<string[]>} List of retracted deterministic slot keys.
+ */
 async function retractSlotsForChatKeys(chatKeys, tellFn = kinTell) {
   if (!chatKeys.length) return [];
   const keySet = new Set(chatKeys);
-  const slots = await loadSummarySlots();
-  const retracted = [];
-  let changed = false;
-  for (const [kinId, list] of Object.entries(slots.byKin)) {
-    if (!Array.isArray(list)) continue;
-    const kept = [];
-    for (const item of list) {
-      if (item && keySet.has(item.chatKey)) {
-        changed = true;
-        try {
-          await tellFn("", { kinId, key: item.key, ttlHours: 0 });
-          retracted.push(item.key);
-        } catch (err) {
-          debugLog("retract_slot_err", { kinId, key: item.key, error: err?.message });
+  const toRetract = [];
+  await enqueueWrite(SUMMARY_SLOTS_PATH, (prev) => {
+    const byKin = prev && typeof prev === "object" && prev.byKin && typeof prev.byKin === "object" ? { ...prev.byKin } : {};
+    let changed = false;
+    for (const [kinId, list] of Object.entries(byKin)) {
+      if (!Array.isArray(list)) continue;
+      const kept = [];
+      for (const item of list) {
+        if (item && keySet.has(item.chatKey)) {
+          changed = true;
+          toRetract.push({ kinId, key: item.key });
+        } else {
+          kept.push(item);
         }
-      } else {
-        kept.push(item);
       }
+      byKin[kinId] = kept;
     }
-    slots.byKin[kinId] = kept;
+    return changed ? { version: 1, byKin } : undefined;
+  });
+  const retracted = [];
+  for (const { kinId, key } of toRetract) {
+    try {
+      await tellFn("", { kinId, key, ttlHours: 0 });
+      retracted.push(key);
+    } catch (err) {
+      debugLog("retract_slot_err", { kinId, key, error: err?.message });
+    }
   }
-  if (changed) await saveSummarySlots(slots);
   return retracted;
 }
 
 /**
- * Delete specified chat shards, update `kin_chat/index.json`, and retract active memory summaries.
+ * Delete specified chat shards, update `kin_chat/index.json` atomically, and retract active memory summaries.
  * @param {string[]} chatKeys Array of `<kinId>::<chatId>` keys to delete.
- * @param {object} [opts] Optional dependency overrides.
+ * @param {object} [opts] Optional deletion & dependency overrides.
+ * @param {string[]} [opts.retractOnlyKeys] Chat keys whose summary slots should be retracted without removing shards.
  * @param {Function} [opts.tellFn] `kinTell` implementation.
  * @returns {Promise<{deleted: number, retractedKeys: string[]}>} Deletion summary.
  */
@@ -284,8 +309,8 @@ export async function deleteChatsBackend(chatKeys = [], { retractOnlyKeys = [], 
   const retractOnly = (Array.isArray(retractOnlyKeys) ? retractOnlyKeys : []).map(String).filter(Boolean);
   if (!keys.length && !retractOnly.length) return { deleted: 0, retractedKeys: [] };
   const idx = await loadChatIndex();
-  let deleted = 0;
   const targetsToRetract = [...retractOnly];
+  const rmKeySet = new Set(keys);
 
   for (const k of keys) {
     const meta = idx.chats[k];
@@ -295,14 +320,23 @@ export async function deleteChatsBackend(chatKeys = [], { retractOnlyKeys = [], 
     if (filePath) {
       await filesRm(filePath);
     }
-    if (Object.hasOwn(idx.chats, k)) {
-      delete idx.chats[k];
-      deleted++;
-    }
     targetsToRetract.push(k);
   }
 
-  if (deleted > 0) await saveChatIndex(idx);
+  let deleted = 0;
+  await enqueueWrite(CHAT_INDEX_PATH, (prev) => {
+    const cur = prev && typeof prev === "object" && prev.chats ? prev : { version: 2, updatedAtMs: Date.now(), migratedKins: [], chats: {} };
+    for (const k of rmKeySet) {
+      if (Object.hasOwn(cur.chats, k)) {
+        delete cur.chats[k];
+        deleted++;
+      }
+    }
+    if (!deleted) return undefined;
+    cur.updatedAtMs = Date.now();
+    return cur;
+  });
+
   const retractedKeys = await retractSlotsForChatKeys(targetsToRetract, tellFn);
   return { deleted, retractedKeys };
 }

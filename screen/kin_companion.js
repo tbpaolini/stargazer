@@ -1140,7 +1140,16 @@ export function createKinCompanion(host) {
   const src = remindersUi?.getReminders?.() || cachedReminders;
   const nowMs = Date.now();
   return src
-   .filter((r) => r && r.enabled !== false && r.status !== "expired" && !(r.recurrence === "once" && Number(r.firedCount || 0) >= 1 && !r.enabled) && !(r.recurrence === "until_date" && r.untilIso && Date.parse(r.untilIso) < nowMs))
+   .filter((r) => {
+    if (!r || r.enabled === false || r.status === "expired") return false;
+    if (r.recurrence === "once" && Number(r.firedCount || 0) >= 1 && !r.enabled) return false;
+    if (r.recurrence === "until_date" && r.untilIso) {
+     const u = String(r.untilIso).trim();
+     const uMs = /^\d{4}-\d{2}-\d{2}$/.test(u) ? Date.parse(`${u}T23:59:59.999Z`) : Date.parse(u);
+     if (Number.isFinite(uMs) && uMs < nowMs) return false;
+    }
+    return true;
+   })
    .slice(0, 5)
    .map((r) => ({ id: r.id, title: r.title || r.targetQuery || r.eventQuery || r.triggerType, nextEventIso: r.nextEventIso || null }));
  }
@@ -1161,16 +1170,20 @@ export function createKinCompanion(host) {
   if (act.mode === "cancel") {
    const idRaw = String(act.id || "").trim();
    const qNorm = normalizeSearchText(act.query || act.title || "");
-   let idx = idRaw ? list.findIndex((r) => r.id === idRaw) : -1;
+   const inKinScope = (r) => !activeKinId || !r.kinId || r.kinId === activeKinId;
+   let idx = idRaw ? list.findIndex((r) => r.id === idRaw && inKinScope(r)) : -1;
    if (idx < 0 && qNorm) {
-    idx = list.findIndex((r) => [r.title, r.targetQuery, r.eventQuery, ...(r.targets || []).map((t) => t.name || t.query)].filter(Boolean).map(normalizeSearchText).some((h) => h.includes(qNorm)));
+    idx = list.findIndex((r) => inKinScope(r) && [r.title, r.targetQuery, r.eventQuery, ...(r.targets || []).map((t) => t.name || t.query)].filter(Boolean).map(normalizeSearchText).some((h) => h.includes(qNorm)));
    }
    if (idx < 0) { host.showToast("No matching reminder found to cancel."); return; }
    const [removed] = list.splice(idx, 1);
-   cachedReminders = list;
    if (isEmbeddedInKindroid()) {
-    await writeKinFile(REMINDERS_PATH, { version: 1, updatedAtMs: Date.now(), reminders: list });
+    const wrote = await writeKinFile(REMINDERS_PATH, { version: 1, updatedAtMs: Date.now(), reminders: list });
+    if (!wrote) { host.showToast("Failed to save reminder cancellation."); return; }
+    cachedReminders = list;
     await submitMailboxJob("kin_reminders_sync", {});
+   } else {
+    cachedReminders = list;
    }
    await remindersUi?.refreshIfMounted?.();
    host.showToast(`Cancelled reminder: ${removed.title || removed.targetQuery || removed.eventQuery || removed.id}`);
@@ -1229,10 +1242,13 @@ export function createKinCompanion(host) {
    return;
   }
   list.unshift(rem);
-  cachedReminders = list;
   if (isEmbeddedInKindroid()) {
-   await writeKinFile(REMINDERS_PATH, { version: 1, updatedAtMs: Date.now(), reminders: list });
+   const wrote = await writeKinFile(REMINDERS_PATH, { version: 1, updatedAtMs: Date.now(), reminders: list });
+   if (!wrote) { host.showToast("Failed to save new reminder."); return; }
+   cachedReminders = list;
    await submitMailboxJob("kin_reminders_sync", {});
+  } else {
+   cachedReminders = list;
   }
   await remindersUi?.refreshIfMounted?.();
   const warnNote = feas.softWarnings.length ? ` (Note: ${feas.softWarnings[0]})` : "";
@@ -1242,9 +1258,8 @@ export function createKinCompanion(host) {
  return {
   async init() {
    onAttachedKinsChanged((d) => { if (d?.ok) applyKinsData(d.kins, d.current, false); });
-   const { readKinFile } = await import("./kin_bridge.js");
-   const cached = await readKinFile("cache/kins.json");
-   if (cached?.kins?.length) applyKinsData(cached.kins, null, true);
+   const cachedRes = await readKinJson("cache/kins.json");
+   if (cachedRes.ok && cachedRes.data?.kins?.length) applyKinsData(cachedRes.data.kins, null, true);
    await refreshKins({ withGroups: false, fallbackBackend: true });
    refreshRemindersCache();
   },

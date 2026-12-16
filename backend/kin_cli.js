@@ -112,6 +112,9 @@ function execKinRaw(args, stdinData = null, timeoutMs = 45000) {
 }
 
 async function runKinWithMockFallback(args, stdinData = null, timeoutMs = 45000) {
+  if (process.env.KIN_MOCK && !process.env.KIN_MOCK_USE_CLI) {
+    return handleLocalMock(args, stdinData);
+  }
   const res = await execKinRaw(args, stdinData, timeoutMs);
   return res.enoent && process.env.KIN_MOCK ? handleLocalMock(args, stdinData) : res;
 }
@@ -129,8 +132,11 @@ function handleLocalMock(args, stdinData) {
     const op = args[1], rel = args[2] || "", baseDir = mockFilesDir();
     fs.mkdirSync(baseDir, { recursive: true });
     if (op === "get") {
+      if (process.env.KIN_MOCK_FAIL_GET && rel === process.env.KIN_MOCK_FAIL_GET) {
+        return { code: 124, stdout: "", stderr: "kin CLI timed out" };
+      }
       const t = safeMockPath(rel);
-      return fs.existsSync(t) ? { code: 0, stdout: fs.readFileSync(t, "utf8"), stderr: "" } : { code: 1, stdout: "", stderr: "Not found" };
+      return fs.existsSync(t) ? { code: 0, stdout: fs.readFileSync(t, "utf8"), stderr: "" } : { code: 1, stdout: "", stderr: "404 Not found", notFound: true };
     }
     if (op === "put") {
       const t = safeMockPath(rel);
@@ -170,15 +176,56 @@ function handleLocalMock(args, stdinData) {
 /* Kindroid Storage (`kin files`)                                             */
 /* -------------------------------------------------------------------------- */
 
+function isNotFoundResult(res) {
+  if (!res || res.code === 0 || res.code === 75 || res.code === 124) return false;
+  if (res.notFound) return true;
+  const err = String(res.stderr || "");
+  return /\b404\b|not found|no such file|does not exist/i.test(err) && !/\b5\d\d\b|timeout|timed out|could not reach|econn|enotfound|rate/i.test(err);
+}
+
+/**
+ * Safely read raw UTF-8 text from `kin files`, distinguishing missing (`404`) from transient CLI/timeout errors.
+ * Retries exit code `75` (rate limit) with linear backoff.
+ * @param {string} relPath Relative path inside program storage.
+ * @returns {Promise<{ok: boolean, missing: boolean, code: number, data: string|null, stderr: string}>} Structured read result.
+ */
+export async function filesGetSafe(relPath) {
+  const p = validateRelPath(relPath);
+  let res = { code: 1, stdout: "", stderr: "read failed" };
+  for (let attempt = 0; attempt < 4; attempt++) {
+    res = await runKinWithMockFallback(["files", "get", p]);
+    if (res.code === 0) return { ok: true, missing: false, code: 0, data: res.stdout, stderr: "" };
+    if (res.code === 75) { await sleep(1100 * (attempt + 1)); continue; }
+    if (isNotFoundResult(res)) return { ok: true, missing: true, code: res.code, data: null, stderr: res.stderr || "" };
+    return { ok: false, missing: false, code: res.code, data: null, stderr: res.stderr || `kin files get ${p} failed (${res.code})` };
+  }
+  return { ok: false, missing: false, code: res.code, data: null, stderr: res.stderr || `kin files get ${p} rate-limited (75)` };
+}
+
+/**
+ * Safely read and parse a JSON file from `kin files`, distinguishing missing (`404`) from transient errors and corrupt JSON.
+ * @param {string} relPath Relative path inside program storage.
+ * @returns {Promise<{ok: boolean, missing: boolean, code: number, data: any|null, stderr: string, parseError?: boolean}>} Safe JSON read result.
+ */
+export async function filesGetJsonSafe(relPath) {
+  const rd = await filesGetSafe(relPath);
+  if (!rd.ok || rd.missing) return { ...rd, data: null };
+  if (!rd.data || !rd.data.trim()) return { ok: true, missing: true, code: 0, data: null, stderr: "" };
+  try {
+    return { ok: true, missing: false, code: 0, data: JSON.parse(rd.data), stderr: "" };
+  } catch {
+    return { ok: false, missing: false, code: 0, data: null, stderr: `Invalid JSON in ${relPath}`, parseError: true };
+  }
+}
+
 /**
  * Read raw UTF-8 text from `kin files`.
  * @param {string} relPath Relative path inside program storage.
  * @returns {Promise<string|null>} File contents or null if missing/unreadable.
  */
 export async function filesGet(relPath) {
-  const p = validateRelPath(relPath);
-  const res = await runKinWithMockFallback(["files", "get", p]);
-  return res.code === 0 ? res.stdout : null;
+  const rd = await filesGetSafe(relPath);
+  return rd.ok && !rd.missing ? rd.data : null;
 }
 
 /**
@@ -187,16 +234,15 @@ export async function filesGet(relPath) {
  * @returns {Promise<any|null>} Parsed JSON value or null if missing/invalid.
  */
 export async function filesGetJson(relPath) {
-  const t = await filesGet(relPath);
-  if (!t) return null;
-  try { return JSON.parse(t); } catch { return null; }
+  const rd = await filesGetJsonSafe(relPath);
+  return rd.ok && !rd.missing ? rd.data : null;
 }
 
 function enqueuePathOp(relPath, fn) {
   const p = validateRelPath(relPath);
   const prev = writeQueues.get(p) || Promise.resolve();
   const next = prev.catch(() => {}).then(() => fn(p));
-  const tracked = next.finally(() => {
+  const tracked = next.catch(() => {}).finally(() => {
     if (writeQueues.get(p) === tracked) writeQueues.delete(p);
   });
   writeQueues.set(p, tracked);
@@ -213,13 +259,19 @@ export function enqueueWrite(relPath, dataOrMutator) {
   return enqueuePathOp(relPath, async (p) => {
     let body;
     if (typeof dataOrMutator === "function") {
-      const updated = await dataOrMutator(await filesGetJson(p));
+      const rd = await filesGetJsonSafe(p);
+      if (!rd.ok) {
+        throw new Error(`enqueueWrite aborted on read error for ${p}: ${rd.stderr || rd.code}`);
+      }
+      const updated = await dataOrMutator(rd.missing ? null : rd.data);
       if (updated === undefined) return true;
       body = typeof updated === "string" ? updated : JSON.stringify(updated);
     } else {
       body = typeof dataOrMutator === "string" ? dataOrMutator : JSON.stringify(dataOrMutator);
     }
-    const tmpDir = process.env.KIN_MOCK ? path.join(ROOT_DIR, "tmp", "put") : path.join(os.tmpdir(), "stargazer_put");
+    const tmpDir = process.env.KIN_MOCK
+      ? path.join(path.dirname(path.resolve(process.env.KIN_MOCK)), "stargazer_put")
+      : path.join(os.tmpdir(), "stargazer_put");
     fs.mkdirSync(tmpDir, { recursive: true });
     const tmpFile = path.join(tmpDir, `${Date.now()}_${Math.random().toString(36).slice(2)}.tmp`);
     fs.writeFileSync(tmpFile, body, "utf8");
@@ -268,7 +320,7 @@ export function parseFilesLsEntries(stdout) {
       if (m) return { path: m[2].trim(), bytes: Number.parseInt(m[1], 10) || 0 };
       return { path: line, bytes: 0 };
     })
-    .filter(Boolean);
+    .filter((e) => e && e.path && e.path !== ".build" && !e.path.startsWith(".build/"));
 }
 
 /**
@@ -280,25 +332,35 @@ export function parseFilesLsLines(stdout) {
   return parseFilesLsEntries(stdout).map((e) => e.path);
 }
 
+async function runFilesLsRaw(prefix = "") {
+  const p = validateRelPath(prefix, true);
+  const args = p ? ["files", "ls", p] : ["files", "ls"];
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const res = await runKinWithMockFallback(args);
+    if (res.code === 0) return res;
+    if (res.code === 75) { await sleep(1100 * (attempt + 1)); continue; }
+    return res;
+  }
+  return { code: 75, stdout: "", stderr: "rate-limited" };
+}
+
 /**
- * List files under an optional prefix in `kin files`.
+ * List files under an optional prefix in `kin files` (excluding platform `.build/` artifacts).
  * @param {string} [prefix] Optional folder prefix.
  * @returns {Promise<string[]>} Matching file paths.
  */
 export async function filesLs(prefix = "") {
-  const p = validateRelPath(prefix, true);
-  const res = await runKinWithMockFallback(p ? ["files", "ls", p] : ["files", "ls"]);
+  const res = await runFilesLsRaw(prefix);
   return res.code === 0 ? parseFilesLsLines(res.stdout) : [];
 }
 
 /**
- * List files with byte sizes under an optional prefix in `kin files`.
+ * List files with byte sizes under an optional prefix in `kin files` (excluding platform `.build/` artifacts).
  * @param {string} [prefix] Optional folder prefix.
  * @returns {Promise<Array<{path: string, bytes: number}>>} Matching file entries with sizes.
  */
 export async function filesLsWithSizes(prefix = "") {
-  const p = validateRelPath(prefix, true);
-  const res = await runKinWithMockFallback(p ? ["files", "ls", p] : ["files", "ls"]);
+  const res = await runFilesLsRaw(prefix);
   return res.code === 0 ? parseFilesLsEntries(res.stdout) : [];
 }
 
@@ -425,7 +487,10 @@ export async function kinEnd(summary, { failed = false, nextIso = null } = {}) {
   if (failed) args.push("--failed");
   if (nextIso && !failed) {
     const tMs = Date.parse(String(nextIso));
-    if (Number.isFinite(tMs)) args.push("--next", new Date(tMs).toISOString());
+    if (Number.isFinite(tMs)) {
+      const safeMs = Math.max(Date.now() + 15000, tMs);
+      args.push("--next", new Date(safeMs).toISOString());
+    }
   }
   args.push(text);
   debugLog("kinEnd", { failed, nextIso, len: text.length });
