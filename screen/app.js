@@ -65,6 +65,7 @@ import {
 } from "./kin_bridge.js";
 import { SkyRenderer } from "./renderer.js";
 import { createKinCompanion } from "./kin_companion.js";
+import { createHelpWindow } from "./help_ui.js";
 const FEATURE_KIN_COMPANION = true;
 const FAVORITES_PAGE_SIZE = 15;
 const HISTORY_MIN_MS = Date.UTC(1940, 0, 1, 0, 0, 0);
@@ -226,6 +227,7 @@ let unifiedEventsKey = "";
 let lastHudCloudPct = null;
 let lastHudTimeText = "";
 let kinCompanion = null;
+let helpWindow = null;
 function syncHudLocationLabel() {
  const pct = state.toggles.weather && state.weather ? Math.round(state.weather.cloudCoverPct) : null;
  lastHudCloudPct = pct;
@@ -2885,6 +2887,10 @@ function bindEvents() {
  on("loc-pop-clear", "click", () => { $("loc-pop-input").value = ""; renderLocationPopover(); $("loc-pop-input").focus(); });
  on("btn-loc-pop-manage", "click", () => { setPanelOpen($("location-popover"), false); openConfigPanel("location"); });
  on("btn-settings", "click", () => openConfigPanel("settings"));
+ on("btn-open-help", "click", () => {
+  if (window.innerWidth < 600) setPanelOpen($("config-panel"), false);
+  helpWindow?.open();
+ });
  on("close-config", "click", () => setPanelOpen($("config-panel"), false));
  on("tab-cfg-settings", "click", () => openConfigPanel("settings"));
  on("tab-cfg-location", "click", () => openConfigPanel("location"));
@@ -3388,6 +3394,12 @@ async function boot() {
    showToast
   });
  }
+ helpWindow = createHelpWindow({
+  makeDraggableResizable: attachDragAndResize,
+  windowManager,
+  setPanelOpen,
+  isPanelOpen
+ });
  syncUiControls();
  const hasFreshBootWeather = Boolean(state.weather && state.weatherPayload && (!state.timeLive || Date.now() - Number(state.weatherPayload.fetchedAtMs || 0) < 45 * 60000));
  if (state.toggles.weather && !hasFreshBootWeather) refreshWeatherDirect();

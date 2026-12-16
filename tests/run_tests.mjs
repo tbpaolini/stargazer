@@ -2218,6 +2218,71 @@ await test("41. Pre-Release Hardening (Safe Read Guards, .build/ Filtering, Stri
   assert.ok(kinJson.purpose.length > 40 && kinJson.purpose.length <= 200, `kin.json purpose must be <= 200 chars (got ${kinJson.purpose.length})`);
 });
 
+await test("42. Comprehensive Help Pages, SVG Illustrations, A–Z Glossary & Credits", async () => {
+  const html = fs.readFileSync(path.join(ROOT, "screen", "index.html"), "utf8");
+  const css = fs.readFileSync(path.join(ROOT, "screen", "styles.css"), "utf8");
+  const appSrc = fs.readFileSync(path.join(ROOT, "screen", "app.js"), "utf8");
+  const helpContentSrc = fs.readFileSync(path.join(ROOT, "screen", "help_content.js"), "utf8");
+  const helpUiSrc = fs.readFileSync(path.join(ROOT, "screen", "help_ui.js"), "utf8");
+
+  // 1. Help button sits inside #config-panel header immediately to the left of #close-config
+  const cfgStart = html.indexOf('id="config-panel"');
+  const helpBtnIdx = html.indexOf('id="btn-open-help"', cfgStart);
+  const closeCfgIdx = html.indexOf('id="close-config"', cfgStart);
+  assert.ok(cfgStart > 0 && helpBtnIdx > cfgStart && closeCfgIdx > helpBtnIdx, "#btn-open-help must sit inside #config-panel to the left of #close-config");
+  assert.ok(appSrc.includes('createHelpWindow') && appSrc.includes('on("btn-open-help"'), "screen/app.js must wire createHelpWindow and #btn-open-help");
+
+  // 2. Module structure: 8 progressive pages, 6 SVG diagrams, A–Z glossary, and Credits
+  const { HELP_PAGES, HELP_GLOSSARY, HELP_CREDITS } = await import("../screen/help_content.js");
+  const { HELP_DIAGRAM_IDS } = await import("../screen/help_ui.js");
+
+  const expectedIds = ["welcome", "basics", "realism", "search_info", "events_guide", "kin_companion", "glossary", "credits"];
+  assert.deepEqual(HELP_PAGES.map((p) => p.id), expectedIds, "HELP_PAGES must contain the 8 progressive chapters in order");
+  assert.equal(HELP_DIAGRAM_IDS.length, 6, "HELP_DIAGRAM_IDS must define all 6 SVG diagrams");
+
+  const referencedDiagrams = new Set();
+  for (const p of HELP_PAGES) {
+    assert.ok(p.title && p.shortTitle && p.summary && Array.isArray(p.blocks) && p.blocks.length > 0);
+    for (const b of p.blocks) {
+      if (b.type === "diagram") {
+        assert.ok(HELP_DIAGRAM_IDS.includes(b.id), `Unknown diagram id: ${b.id}`);
+        assert.ok(helpUiSrc.includes(`"${b.id}"`), `help_ui.js must implement SVG builder for ${b.id}`);
+        referencedDiagrams.add(b.id);
+      }
+    }
+  }
+  assert.equal(referencedDiagrams.size, 6, "All 6 SVG diagrams must be embedded in HELP_PAGES");
+
+  // 3. Glossary completeness & alphabetical ordering
+  assert.ok(HELP_GLOSSARY.length >= 40, `Expected >= 40 glossary entries, got ${HELP_GLOSSARY.length}`);
+  for (let i = 1; i < HELP_GLOSSARY.length; i++) {
+    assert.ok(
+      HELP_GLOSSARY[i - 1].term.localeCompare(HELP_GLOSSARY[i].term, "en", { sensitivity: "base" }) <= 0,
+      `Glossary out of order: "${HELP_GLOSSARY[i - 1].term}" before "${HELP_GLOSSARY[i].term}"`
+    );
+  }
+
+  // 4. Credits accuracy (designer, code builder, and every data/scientific source + usage)
+  const teamJson = JSON.stringify(HELP_CREDITS.team);
+  assert.ok(teamJson.includes("Tiago Becerra Paolini") && teamJson.includes("App Designer"), "Credits must name Tiago Becerra Paolini as App Designer");
+  assert.ok(teamJson.includes("Gemini") && teamJson.includes("Neon") && teamJson.includes("Carbon") && teamJson.includes("Code Builder"), "Credits must name Gemini (Neon and Carbon models) as Code Builder");
+  const srcJson = JSON.stringify(HELP_CREDITS.sources);
+  for (const needle of ["HYG", "OpenNGC", "d3-celestial", "GeoNames", "Open-Meteo", "USNO", "COBS", "MPC", "Meeus", "IAU", "Bortle", "Ballesteros", "IMO", "Wikipedia", "SIMBAD"]) {
+    assert.ok(srcJson.includes(needle), `Credits sources must include ${needle}`);
+  }
+  for (const s of HELP_CREDITS.sources) {
+    assert.ok(s.name && s.origin && s.usage && s.usage.length > 20, `Credit source "${s.name}" must state where it is used`);
+  }
+
+  // 5. Security, offline safety & Night Vision styling hygiene
+  for (const [label, src] of [["help_content.js", helpContentSrc], ["help_ui.js", helpUiSrc]]) {
+    assert.equal(src.includes("innerHTML"), false, `${label} must not use innerHTML`);
+    assert.equal(src.includes("fetch("), false, `${label} must not call fetch()`);
+    assert.equal(src.includes("localStorage") || src.includes("sessionStorage"), false, `${label} must not use Web Storage`);
+  }
+  assert.ok(css.includes(".help-sheet") && css.includes(".help-svg") && css.includes(".app.night-vision .hsvg-bg"), "styles.css must style the Help window and Night Vision SVG overrides");
+});
+
 if (!process.exitCode) {
   console.log(`\nALL ${passed} TESTS PASSED!`);
 }
