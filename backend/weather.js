@@ -1,5 +1,31 @@
-import { filesGetJson, filesPut } from "./kin_cli.js";
+/**
+ * @file Open-Meteo current weather, 16-day hourly forecast, ERA5 historical archive (1940+), and timezone lookup client with bounded reads and caching.
+ */
+import { filesGetJson, filesPut, enqueueWrite } from "./kin_cli.js";
+import { readResponseBytesBounded } from "./pack_manager.js";
 import { isReliableIanaTz } from "../screen/events_engine.js";
+
+const MAX_WEATHER_JSON_BYTES = 2 * 1024 * 1024;
+
+function finiteNum(val, fallback = 0) {
+ if (val === null || val === undefined || val === "" || typeof val === "boolean") return fallback;
+ const n = Number(val);
+ return Number.isFinite(n) ? n : fallback;
+}
+
+function lonDeltaDeg(a, b) {
+ return Math.abs((((Number(a) - Number(b)) % 360) + 540) % 360 - 180);
+}
+
+async function readJsonBounded(res, url) {
+ if (typeof res.arrayBuffer === "function" || (res.body && typeof res.body.getReader === "function")) {
+  const buf = await readResponseBytesBounded(res, MAX_WEATHER_JSON_BYTES, url);
+  const parsed = JSON.parse(buf.toString("utf8"));
+  return parsed && typeof parsed === "object" ? parsed : null;
+ }
+ const parsed = await res.json();
+ return parsed && typeof parsed === "object" ? parsed : null;
+}
 function parseHourlyTimeMs(t) {
  if (typeof t === "number" && Number.isFinite(t)) return t * 1000;
  if (typeof t === "string") {
@@ -45,9 +71,9 @@ function interpolateHourlySlot(hourly, targetMs) {
  const idx = has0 ? i0 : i1;
  const f = has0 && has1 && t1 > t0 ? (targetMs - t0) / (t1 - t0) : 0;
  const lerp = (arr, def = 0) => {
-  const v0 = Number(arr?.[has0 ? i0 : i1] ?? def);
+  const v0 = finiteNum(arr?.[has0 ? i0 : i1], def);
   if (!has0 || !has1 || i0 === i1) return v0;
-  const v1 = Number(arr?.[i1] ?? v0);
+  const v1 = finiteNum(arr?.[i1], v0);
   return Number((v0 + (v1 - v0) * f).toFixed(1));
  };
  const precipMm = lerp(hourly.precipitation, 0);
@@ -79,6 +105,12 @@ const RECENT_PAST_DAYS = 7;
 const FORECAST_MAX_MS = 16 * 86400 * 1000;
 const HISTORY_MIN_MS = Date.UTC(1940, 0, 1, 0, 0, 0);
 const MAX_HISTORY_ENTRIES = 8;
+/**
+ * Estimate horizontal meteorological visibility in meters from precipitation and humidity.
+ * @param {number} [precipMm] Hourly precipitation in mm.
+ * @param {number} [humidityPct] Relative humidity percentage.
+ * @returns {number} Estimated visibility in meters.
+ */
 export function estimateVisibilityMeters(precipMm = 0, humidityPct = 60) {
  if (precipMm > 1.0) return 6000;
  if (precipMm > 0.2) return 10000;
@@ -86,16 +118,33 @@ export function estimateVisibilityMeters(precipMm = 0, humidityPct = 60) {
  if (humidityPct >= 82) return 14000;
  return 24000;
 }
+/**
+ * Rate stargazing observing conditions from cloud cover, visibility, and precipitation.
+ * @param {number} cloudPct Cloud cover percentage (0-100).
+ * @param {number} visibilityMeters Meteorological visibility in meters.
+ * @param {number} [precipMm] Precipitation in mm.
+ * @returns {string} Human-readable observing rating.
+ */
 export function rateObservingConditions(cloudPct, visibilityMeters, precipMm = 0) {
- if (precipMm > 0.2) return "Poor (Precipitation)";
- if (cloudPct <= 12 && visibilityMeters >= 16000) return "Excellent";
- if (cloudPct <= 30 && visibilityMeters >= 10000) return "Good";
- if (cloudPct <= 60) return "Fair (Partly Cloudy)";
- if (cloudPct <= 85) return "Poor (Mostly Cloudy)";
+ const c = finiteNum(cloudPct, 0);
+ const v = finiteNum(visibilityMeters, 24000);
+ const p = finiteNum(precipMm, 0);
+ if (p > 0.2) return "Poor (Precipitation)";
+ if (c <= 12 && v >= 16000) return "Excellent";
+ if (c <= 30 && v >= 10000) return "Good";
+ if (c <= 60) return "Fair (Partly Cloudy)";
+ if (c <= 85) return "Poor (Mostly Cloudy)";
  return "Overcast";
 }
+/**
+ * Select current or interpolated hourly weather conditions for `targetDate` from a cached Open-Meteo payload.
+ * @param {object|null} payload Cached `cache/weather.json` payload.
+ * @param {Date} [targetDate] Target observation timestamp.
+ * @param {number} [nowMs] Reference epoch milliseconds.
+ * @returns {object|null} Weather snapshot or null if out of range / invalid date.
+ */
 export function selectWeatherFromPayload(payload, targetDate = new Date(), nowMs = Date.now()) {
- if (!payload) return null;
+ if (!payload || !(targetDate instanceof Date) || Number.isNaN(targetDate.getTime())) return null;
  const targetMs = targetDate.getTime();
  const deltaMs = targetMs - nowMs;
  if (deltaMs < -RECENT_PAST_DAYS * 86400 * 1000 || deltaMs > FORECAST_MAX_MS) {
@@ -153,6 +202,13 @@ export function selectWeatherFromPayload(payload, targetDate = new Date(), nowMs
   source: pastSlot ? "Open-Meteo Recent Past (open-meteo.com)" : "Open-Meteo 16-day Forecast (open-meteo.com)"
  };
 }
+/**
+ * Resolve the IANA timezone name for a latitude/longitude via Open-Meteo.
+ * @param {number} lat Latitude in degrees.
+ * @param {number} lon Longitude in degrees.
+ * @param {object} [opts] Optional `{ fetchFn }`.
+ * @returns {Promise<string|null>} Validated IANA timezone string or null.
+ */
 export async function lookupTimezoneForCoords(lat, lon, { fetchFn = fetch } = {}) {
  const nLat = Number(lat), nLon = Number(lon);
  if (!Number.isFinite(nLat) || !Number.isFinite(nLon)) return null;
@@ -162,12 +218,19 @@ export async function lookupTimezoneForCoords(lat, lon, { fetchFn = fetch } = {}
    `&timezone=auto&forecast_days=1`;
   const res = await fetchFn(url, weatherFetchOpts());
   if (!res.ok) return null;
-  const json = await res.json();
+  const json = await readJsonBounded(res, url);
   return isReliableIanaTz(json?.timezone) ? json.timezone.trim() : null;
  } catch {
   return null;
  }
 }
+/**
+ * Fetch and cache Open-Meteo current + 16-day forecast + 7-day recent past weather into `cache/weather.json`.
+ * @param {number} lat Latitude in degrees.
+ * @param {number} lon Longitude in degrees.
+ * @param {object} [opts] Options (`forceRefresh`, `fetchFn`).
+ * @returns {Promise<object>} Weather payload with `fromCache` boolean.
+ */
 export async function fetchAndCacheWeather(lat, lon, { forceRefresh = false, fetchFn = fetch } = {}) {
  const nLat = Number(lat), nLon = Number(lon);
  if (!Number.isFinite(nLat) || !Number.isFinite(nLon)) {
@@ -178,7 +241,7 @@ export async function fetchAndCacheWeather(lat, lon, { forceRefresh = false, fet
   if (
    cached &&
    Math.abs((cached.lat ?? 999) - nLat) < 0.08 &&
-   Math.abs((cached.lon ?? 999) - nLon) < 0.08 &&
+   lonDeltaDeg(cached.lon ?? 999, nLon) < 0.08 &&
    Date.now() - (cached.fetchedAtMs || 0) < TTL_MS &&
    cached.hourly?.time?.length
   ) {
@@ -194,11 +257,12 @@ export async function fetchAndCacheWeather(lat, lon, { forceRefresh = false, fet
  if (!res.ok) {
   throw new Error(`Open-Meteo HTTP ${res.status}`);
  }
- const json = await res.json();
- const cur = json.current || {};
- const cloudCoverPct = Number(cur.cloud_cover ?? 0);
- const visibilityM = Number(cur.visibility ?? 24000);
- const precipMm = Number(cur.precipitation ?? 0);
+ const json = await readJsonBounded(res, url);
+ if (!json) throw new Error("Invalid JSON from Open-Meteo");
+ const cur = json.current && typeof json.current === "object" ? json.current : {};
+ const cloudCoverPct = finiteNum(cur.cloud_cover, 0);
+ const visibilityM = finiteNum(cur.visibility, 24000);
+ const precipMm = finiteNum(cur.precipitation, 0);
  const weather = {
   lat: Number(nLat.toFixed(3)),
   lon: Number(nLon.toFixed(3)),
@@ -207,20 +271,27 @@ export async function fetchAndCacheWeather(lat, lon, { forceRefresh = false, fet
   timezone: isReliableIanaTz(json.timezone) ? json.timezone.trim() : null,
   utcOffsetSeconds: Number.isFinite(json.utc_offset_seconds) ? json.utc_offset_seconds : null,
   cloudCoverPct,
-  cloudLowPct: Number(cur.cloud_cover_low ?? 0),
-  cloudMidPct: Number(cur.cloud_cover_mid ?? 0),
-  cloudHighPct: Number(cur.cloud_cover_high ?? 0),
+  cloudLowPct: finiteNum(cur.cloud_cover_low, 0),
+  cloudMidPct: finiteNum(cur.cloud_cover_mid, 0),
+  cloudHighPct: finiteNum(cur.cloud_cover_high, 0),
   visibilityKm: Number((visibilityM / 1000).toFixed(1)),
-  humidityPct: Number(cur.relative_humidity_2m ?? 0),
-  tempC: Number(cur.temperature_2m ?? 0),
+  humidityPct: finiteNum(cur.relative_humidity_2m, 0),
+  tempC: finiteNum(cur.temperature_2m, 0),
   precipMm,
   rating: rateObservingConditions(cloudCoverPct, visibilityM, precipMm),
-  hourly: json.hourly || null,
+  hourly: json.hourly && typeof json.hourly === "object" ? json.hourly : null,
   source: "Open-Meteo (open-meteo.com)"
  };
  await filesPut(CACHE_PATH, weather);
  return { ...weather, fromCache: false };
 }
+/**
+ * Fetch current weather conditions for a coordinate pair.
+ * @param {number} lat Latitude in degrees.
+ * @param {number} lon Longitude in degrees.
+ * @param {object} [opts] Options (`forceRefresh`, `fetchFn`).
+ * @returns {Promise<object>} Current weather object.
+ */
 export async function getWeather(lat, lon, opts = {}) {
  const payload = await fetchAndCacheWeather(lat, lon, opts);
  const selected = selectWeatherFromPayload(payload, new Date(), Date.now()) || payload;
@@ -249,6 +320,14 @@ function selectHourlyFromArchive(archivePayload, targetDate, lat, lon) {
   source: "Open-Meteo ERA5 Historical Archive (open-meteo.com)"
  };
 }
+/**
+ * Fetch and cache historical ERA5 weather (1940+) around `targetDate` via Open-Meteo Archive API.
+ * @param {number} lat Latitude in degrees.
+ * @param {number} lon Longitude in degrees.
+ * @param {Date} targetDate Historical UTC Date.
+ * @param {object} [opts] Optional `{ fetchFn }`.
+ * @returns {Promise<object|null>} Historical hourly weather snapshot or null if out of range.
+ */
 export async function fetchHistoricalWeather(lat, lon, targetDate, { fetchFn = fetch } = {}) {
  const nLat = Number(lat), nLon = Number(lon);
  const targetMs = targetDate?.getTime?.();
@@ -269,7 +348,7 @@ export async function fetchHistoricalWeather(lat, lon, targetDate, { fetchFn = f
  }
  for (const entry of Object.values(entries)) {
   if (!entry?.hourly?.time?.length) continue;
-  if (Math.abs((entry.lat ?? 999) - nLat) < 0.08 && Math.abs((entry.lon ?? 999) - nLon) < 0.08) {
+  if (Math.abs((entry.lat ?? 999) - nLat) < 0.08 && lonDeltaDeg(entry.lon ?? 999, nLon) < 0.08) {
    const hit = selectHourlyFromArchive(entry, targetDate, nLat, nLon);
    if (hit) return { ...hit, fromCache: true };
   }
@@ -282,26 +361,38 @@ export async function fetchHistoricalWeather(lat, lon, targetDate, { fetchFn = f
  if (!res.ok) {
   throw new Error(`Open-Meteo Archive HTTP ${res.status}`);
  }
- const json = await res.json();
- entries[cacheKey] = {
+ const json = await readJsonBounded(res, url);
+ if (!json) throw new Error("Invalid JSON from Open-Meteo Archive");
+ const newEntry = {
   lat: Number(nLat.toFixed(3)),
   lon: Number(nLon.toFixed(3)),
   utcOffsetSeconds: Number.isFinite(json.utc_offset_seconds) ? json.utc_offset_seconds : null,
-  hourly: json.hourly || null,
+  hourly: json.hourly && typeof json.hourly === "object" ? json.hourly : null,
   fetchedAtMs: Date.now()
  };
- const keys = Object.keys(entries);
- if (keys.length > MAX_HISTORY_ENTRIES) {
-  keys.sort((a, b) => (entries[a].fetchedAtMs || 0) - (entries[b].fetchedAtMs || 0));
-  while (keys.length > MAX_HISTORY_ENTRIES) {
-   delete entries[keys.shift()];
+ await enqueueWrite(HISTORY_CACHE_PATH, (prev) => {
+  const curEntries = prev?.entries && typeof prev.entries === "object" ? { ...prev.entries } : {};
+  curEntries[cacheKey] = newEntry;
+  const keys = Object.keys(curEntries);
+  if (keys.length > MAX_HISTORY_ENTRIES) {
+   keys.sort((a, b) => (curEntries[a].fetchedAtMs || 0) - (curEntries[b].fetchedAtMs || 0));
+   while (keys.length > MAX_HISTORY_ENTRIES) delete curEntries[keys.shift()];
   }
- }
- await filesPut(HISTORY_CACHE_PATH, { version: 1, entries });
- const selected = selectHourlyFromArchive(entries[cacheKey], targetDate, nLat, nLon);
+  return { version: 1, entries: curEntries };
+ });
+ const selected = selectHourlyFromArchive(newEntry, targetDate, nLat, nLon);
  return selected ? { ...selected, fromCache: false } : null;
 }
+/**
+ * Fetch weather for any date (16-day forecast, 7-day recent past, or 1940+ ERA5 historical archive).
+ * @param {number} lat Latitude in degrees.
+ * @param {number} lon Longitude in degrees.
+ * @param {Date} [targetDate] Target observation timestamp.
+ * @param {object} [opts] Options (`forceRefresh`, `fetchFn`).
+ * @returns {Promise<object|null>} Weather snapshot or null if invalid/out of range.
+ */
 export async function getWeatherForDate(lat, lon, targetDate = new Date(), opts = {}) {
+ if (!(targetDate instanceof Date) || Number.isNaN(targetDate.getTime())) return null;
  const targetMs = targetDate.getTime();
  const nowMs = Date.now();
  const deltaMs = targetMs - nowMs;

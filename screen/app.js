@@ -56,6 +56,7 @@ import {
  isEmbeddedInKindroid,
  canOpenExternalLinks,
  readKinFile,
+ readKinJson,
  readKinText,
  writeKinFile,
  openExternalUrl,
@@ -241,13 +242,14 @@ function getDisplayTzInfo(refDate = snapshot.date) {
 const getDisplayTzOffsetMinutes = (refDate = snapshot.date) => getDisplayTzInfo(refDate).offsetMin;
 const TZ_FALLBACK_MSG = "Location timezone unavailable — showing UTC";
 let tzLookupKey = "", tzLookupInFlight = false;
-const nearLoc = (a, lat, lon, eps) => a && Math.abs(a.lat - lat) < eps && Math.abs(a.lon - lon) < eps;
+const lonDiffDeg = (a, b) => Math.abs((((Number(a) - Number(b)) % 360) + 540) % 360 - 180);
+const nearLoc = (a, lat, lon, eps) => a && Number.isFinite(a.lat) && Number.isFinite(a.lon) && Math.abs(a.lat - lat) < eps && lonDiffDeg(a.lon, lon) < eps;
 function findNearestCityTz(lat, lon) {
  if (!Number.isFinite(lat) || !Number.isFinite(lon) || !catalogs.cities?.length) return null;
  let best = null, bestD = Infinity;
  for (const c of catalogs.cities) {
   if (!isReliableIanaTz(c.tz) || !nearLoc(c, lat, lon, 0.05)) continue;
-  const d = Math.abs(c.lat - lat) + Math.abs(c.lon - lon);
+  const d = Math.abs(c.lat - lat) + lonDiffDeg(c.lon, lon);
   if (d < bestD) { bestD = d; best = c.tz; }
  }
  return best;
@@ -877,95 +879,143 @@ async function verifyAndSyncPackFiles({ autoDownload = false, refreshRemoteManif
   packSyncInFlight = false;
  }
 }
-async function fetchSampleJson(url) {
- try {
-  const r = await fetch(url);
-  return r.ok ? await r.json() : null;
- } catch {
-  return null;
+const storageGuard = { settingsReadFailed: false, logReadFailed: false };
+
+function applyLoadedSettingsDoc(savedSettings) {
+ if (!savedSettings || typeof savedSettings !== "object") return;
+ const isLoc = (l) => l && typeof l === "object" && Number.isFinite(l.lat) && Number.isFinite(l.lon);
+ if (isLoc(savedSettings.location)) state.location = { ...savedSettings.location, lat: Math.max(-90, Math.min(90, savedSettings.location.lat)), lon: Math.max(-180, Math.min(180, savedSettings.location.lon)) };
+ if (isLoc(savedSettings.defaultLocation)) state.defaultLocation = { ...savedSettings.defaultLocation, lat: Math.max(-90, Math.min(90, savedSettings.defaultLocation.lat)), lon: Math.max(-180, Math.min(180, savedSettings.defaultLocation.lon)) };
+ if (["user", "utc", "location", "custom"].includes(savedSettings.timezoneMode)) state.timezoneMode = savedSettings.timezoneMode;
+ if (["naked_eye", "amateur", "long_exposure"].includes(savedSettings.equipmentMode)) state.equipmentMode = savedSettings.equipmentMode;
+ if (typeof savedSettings.alwaysOpenDefaultLocation === "boolean") state.alwaysOpenDefaultLocation = savedSettings.alwaysOpenDefaultLocation;
+ if (Number.isFinite(savedSettings.eventsMaxAgeDays)) state.eventsMaxAgeDays = Math.max(1, Math.min(90, Math.round(savedSettings.eventsMaxAgeDays)));
+ if (Number.isFinite(savedSettings.customTzOffsetMin)) state.customTzOffsetMin = Math.max(-720, Math.min(840, Math.round(savedSettings.customTzOffsetMin)));
+ if (Number.isFinite(savedSettings.bortle)) state.bortle = Math.max(1, Math.min(9, Math.round(savedSettings.bortle)));
+ if (Number.isFinite(savedSettings.fovReticleDeg)) state.fovReticleDeg = Math.max(0, Math.min(20, savedSettings.fovReticleDeg));
+ if (Number.isFinite(savedSettings.maxPinnedObjects)) state.maxPinnedObjects = Math.max(1, Math.min(50, Math.round(savedSettings.maxPinnedObjects)));
+ if (Array.isArray(savedSettings.presets)) state.presets = savedSettings.presets.filter(isLoc);
+ if (Array.isArray(savedSettings.recentLocations)) state.recentLocations = savedSettings.recentLocations.filter(isLoc).slice(0, 5);
+ if (savedSettings.manualMagLimit === null || (Number.isFinite(savedSettings.manualMagLimit) && savedSettings.manualMagLimit >= 1 && savedSettings.manualMagLimit <= 14)) {
+  state.manualMagLimit = savedSettings.manualMagLimit;
+ }
+ if (savedSettings.toggles && typeof savedSettings.toggles === "object" && !Array.isArray(savedSettings.toggles)) {
+  for (const k of Object.keys(state.toggles)) {
+   if (typeof savedSettings.toggles[k] === "boolean") state.toggles[k] = savedSettings.toggles[k];
+  }
+ }
+ if (savedSettings.camera && typeof savedSettings.camera === "object") {
+  if (Number.isFinite(savedSettings.camera.az)) state.camera.az = ((savedSettings.camera.az % 360) + 360) % 360;
+  if (Number.isFinite(savedSettings.camera.alt)) state.camera.alt = Math.max(-85, Math.min(89, savedSettings.camera.alt));
+  if (Number.isFinite(savedSettings.camera.fov)) state.camera.fov = Math.max(5, Math.min(120, savedSettings.camera.fov));
+ }
+ if (savedSettings.packSource && typeof savedSettings.packSource === "object") {
+  state.packSource = {
+   useCustomBaseUrl: Boolean(savedSettings.packSource.useCustomBaseUrl),
+   customBaseUrl: String(savedSettings.packSource.customBaseUrl || "").trim()
+  };
+ } else if (typeof savedSettings.packBaseUrlOverride === "string" && savedSettings.packBaseUrlOverride.trim()) {
+  state.packSource = {
+   useCustomBaseUrl: true,
+   customBaseUrl: savedSettings.packBaseUrlOverride.trim()
+  };
+ }
+ if (savedSettings.previewIso) {
+  const d = new Date(savedSettings.previewIso);
+  if (!Number.isNaN(d.getTime())) {
+   state.timeLive = false;
+   state.fixedTimeMs = d.getTime();
+   state.sliderBaseMs = d.getTime();
+   state.playbackSpeed = 0;
+   snapshot.date = d;
+  }
+ }
+ // Apply Default Location & its saved light profile on boot if configured
+ if (state.alwaysOpenDefaultLocation && state.defaultLocation) {
+  state.location = {
+   name: state.defaultLocation.name,
+   lat: state.defaultLocation.lat,
+   lon: state.defaultLocation.lon,
+   tz: state.defaultLocation.tz || null
+  };
+  if (state.defaultLocation.lightSettings) {
+   applyLightSettings(state.defaultLocation.lightSettings);
+  } else if (Number.isFinite(state.defaultLocation.bortle)) {
+   state.bortle = state.defaultLocation.bortle;
+  }
  }
 }
+
+function applyLoadedLogDoc(savedLog) {
+ if (!savedLog || typeof savedLog !== "object") return;
+ state.log = {
+  favorites: Array.isArray(savedLog.favorites) ? savedLog.favorites : [],
+  observed: Array.isArray(savedLog.observed) ? savedLog.observed : []
+ };
+ state.pinnedObjects = Array.isArray(savedLog.pinned) ? savedLog.pinned : (Array.isArray(savedLog.pinnedObjects) ? savedLog.pinnedObjects : []);
+}
+
+function updateStorageGuardBanner() {
+ const failed = [];
+ if (storageGuard.settingsReadFailed) failed.push("settings");
+ if (storageGuard.logReadFailed) failed.push("observing log");
+ if (failed.length) {
+  setStatusStrip(`Storage read failed (${failed.join(" & ")}) — saving paused to protect your data. Tap here to retry.`);
+ } else {
+  setStatusStrip("");
+ }
+}
+
+/**
+ * Retry any failed boot storage reads and re-enable persistence once reads succeed.
+ * @returns {Promise<void>}
+ */
+async function retryFailedStateReads() {
+ if (!isEmbeddedInKindroid() || (!storageGuard.settingsReadFailed && !storageGuard.logReadFailed)) return;
+ if (storageGuard.settingsReadFailed) {
+  const res = await readKinJson("state/settings.json", 8000);
+  if (res.ok) {
+   storageGuard.settingsReadFailed = false;
+   if (!res.missing && res.data) applyLoadedSettingsDoc(res.data);
+  }
+ }
+ if (storageGuard.logReadFailed) {
+  const res = await readKinJson("state/observing_log.json", 8000);
+  if (res.ok) {
+   storageGuard.logReadFailed = false;
+   if (!res.missing && res.data) applyLoadedLogDoc(res.data);
+  }
+ }
+ updateStorageGuardBanner();
+ syncUiControls();
+ if (!storageGuard.settingsReadFailed && !storageGuard.logReadFailed) {
+  showToast("Saved data restored — auto-save re-enabled.");
+ } else {
+  showToast("Storage read still unavailable. Try again shortly.");
+ }
+}
+
+/**
+ * Load persisted state and cached feeds concurrently on boot via safe `readKinJson` reads.
+ * Guards against overwriting user settings or observing logs if a transient read failure occurs.
+ * @returns {Promise<void>}
+ */
 async function loadSavedOrSampleState() {
- let savedSettings = await readKinFile("state/settings.json");
- let savedLog = await readKinFile("state/observing_log.json");
- const kinHl = await readKinFile("state/kin_highlight.json");
- const packStatus = await readKinFile("packs/status.json");
- const cachedWeather = await readKinFile("cache/weather.json");
- const cachedHist = await readKinFile("cache/weather_history.json");
- const cachedEvents = await readKinFile("cache/events.json");
- let usingSample = false;
- if (!isEmbeddedInKindroid()) {
-  if (!savedSettings) {
-   savedSettings = await fetchSampleJson("../sample/state/settings.json");
-   usingSample = Boolean(savedSettings);
-  }
-  if (!savedLog) {
-   savedLog = await fetchSampleJson("../sample/state/observing_log.json");
-  }
- }
- if (savedSettings && typeof savedSettings === "object") {
-  const isLoc = (l) => l && typeof l === "object" && Number.isFinite(l.lat) && Number.isFinite(l.lon);
-  if (isLoc(savedSettings.location)) state.location = { ...savedSettings.location, lat: Math.max(-90, Math.min(90, savedSettings.location.lat)), lon: Math.max(-180, Math.min(180, savedSettings.location.lon)) };
-  if (isLoc(savedSettings.defaultLocation)) state.defaultLocation = { ...savedSettings.defaultLocation, lat: Math.max(-90, Math.min(90, savedSettings.defaultLocation.lat)), lon: Math.max(-180, Math.min(180, savedSettings.defaultLocation.lon)) };
-  if (["user", "utc", "location", "custom"].includes(savedSettings.timezoneMode)) state.timezoneMode = savedSettings.timezoneMode;
-  if (["naked_eye", "amateur", "long_exposure"].includes(savedSettings.equipmentMode)) state.equipmentMode = savedSettings.equipmentMode;
-  if (typeof savedSettings.alwaysOpenDefaultLocation === "boolean") state.alwaysOpenDefaultLocation = savedSettings.alwaysOpenDefaultLocation;
-  if (Number.isFinite(savedSettings.eventsMaxAgeDays)) state.eventsMaxAgeDays = Math.max(1, Math.min(90, Math.round(savedSettings.eventsMaxAgeDays)));
-  if (Number.isFinite(savedSettings.customTzOffsetMin)) state.customTzOffsetMin = Math.max(-720, Math.min(840, Math.round(savedSettings.customTzOffsetMin)));
-  if (Number.isFinite(savedSettings.bortle)) state.bortle = Math.max(1, Math.min(9, Math.round(savedSettings.bortle)));
-  if (Number.isFinite(savedSettings.fovReticleDeg)) state.fovReticleDeg = Math.max(0, Math.min(20, savedSettings.fovReticleDeg));
-  if (Number.isFinite(savedSettings.maxPinnedObjects)) state.maxPinnedObjects = Math.max(1, Math.min(50, Math.round(savedSettings.maxPinnedObjects)));
-  if (Array.isArray(savedSettings.presets)) state.presets = savedSettings.presets.filter(isLoc);
-  if (Array.isArray(savedSettings.recentLocations)) state.recentLocations = savedSettings.recentLocations.filter(isLoc).slice(0, 5);
-  if (savedSettings.manualMagLimit === null || (Number.isFinite(savedSettings.manualMagLimit) && savedSettings.manualMagLimit >= 1 && savedSettings.manualMagLimit <= 14)) {
-   state.manualMagLimit = savedSettings.manualMagLimit;
-  }
-  if (savedSettings.toggles && typeof savedSettings.toggles === "object" && !Array.isArray(savedSettings.toggles)) {
-   for (const k of Object.keys(state.toggles)) {
-    if (typeof savedSettings.toggles[k] === "boolean") state.toggles[k] = savedSettings.toggles[k];
-   }
-  }
-  if (savedSettings.packSource && typeof savedSettings.packSource === "object") {
-   state.packSource = {
-    useCustomBaseUrl: Boolean(savedSettings.packSource.useCustomBaseUrl),
-    customBaseUrl: String(savedSettings.packSource.customBaseUrl || "").trim()
-   };
-  } else if (typeof savedSettings.packBaseUrlOverride === "string" && savedSettings.packBaseUrlOverride.trim()) {
-   state.packSource = {
-    useCustomBaseUrl: true,
-    customBaseUrl: savedSettings.packBaseUrlOverride.trim()
-   };
-  }
-  if (savedSettings.previewIso) {
-   const d = new Date(savedSettings.previewIso);
-   if (!Number.isNaN(d.getTime())) {
-    state.timeLive = false;
-    state.fixedTimeMs = d.getTime();
-    state.sliderBaseMs = d.getTime();
-    state.playbackSpeed = 0;
-   }
-  }
-  // Apply Default Location & its saved light profile on boot if configured
-  if (!usingSample && state.alwaysOpenDefaultLocation && state.defaultLocation) {
-   state.location = {
-    name: state.defaultLocation.name,
-    lat: state.defaultLocation.lat,
-    lon: state.defaultLocation.lon,
-    tz: state.defaultLocation.tz || null
-   };
-   if (state.defaultLocation.lightSettings) {
-    applyLightSettings(state.defaultLocation.lightSettings);
-   } else if (Number.isFinite(state.defaultLocation.bortle)) {
-    state.bortle = state.defaultLocation.bortle;
-   }
-  }
- }
- if (savedLog) {
-  state.log = {
-   favorites: Array.isArray(savedLog.favorites) ? savedLog.favorites : [],
-   observed: Array.isArray(savedLog.observed) ? savedLog.observed : []
-  };
-  state.pinnedObjects = Array.isArray(savedLog.pinned) ? savedLog.pinned : [];
+ const [settingsRes, logRes, kinHl, packStatus, cachedWeather, cachedHist, cachedEvents] = await Promise.all([
+  readKinJson("state/settings.json", 8000),
+  readKinJson("state/observing_log.json", 8000),
+  readKinFile("state/kin_highlight.json"),
+  readKinFile("packs/status.json"),
+  readKinFile("cache/weather.json"),
+  readKinFile("cache/weather_history.json"),
+  readKinFile("cache/events.json")
+ ]);
+ if (isEmbeddedInKindroid()) {
+  if (!settingsRes.ok) storageGuard.settingsReadFailed = true;
+  else if (!settingsRes.missing && settingsRes.data) applyLoadedSettingsDoc(settingsRes.data);
+  if (!logRes.ok) storageGuard.logReadFailed = true;
+  else if (!logRes.missing && logRes.data) applyLoadedLogDoc(logRes.data);
+  if (storageGuard.settingsReadFailed || storageGuard.logReadFailed) updateStorageGuardBanner();
  }
  if (kinHl && kinHl.name) {
   state.kinHighlight = kinHl;
@@ -973,9 +1023,10 @@ async function loadSavedOrSampleState() {
  if (cachedHist?.entries && typeof cachedHist.entries === "object") {
   state.weatherHistoryCache = cachedHist.entries;
  }
- if (cachedWeather && Math.abs((cachedWeather.lat ?? 999) - state.location.lat) < 0.2) {
+ if (cachedWeather && nearLoc(cachedWeather, state.location.lat, state.location.lon, 0.2)) {
   state.weatherPayload = cachedWeather;
-  selectWeatherForScreenDate(snapshot.date);
+  const effDate = state.timeLive ? snapshot.date : new Date(state.fixedTimeMs);
+  selectWeatherForScreenDate(effDate);
  }
  if (cachedEvents) {
   state.dynamicEvents = cachedEvents;
@@ -985,9 +1036,19 @@ async function loadSavedOrSampleState() {
  }
 }
 let saveTimer = null;
+let saveLogTimer = null;
+/**
+ * Debounce-persist user settings to `state/settings.json`, aborted when boot read failed.
+ * @returns {void}
+ */
 function scheduleSaveSettings() {
+ if (isEmbeddedInKindroid() && storageGuard.settingsReadFailed) {
+  showToast("Settings read failed on load — saving paused. Tap the top warning to retry.");
+  return;
+ }
  clearTimeout(saveTimer);
  saveTimer = setTimeout(() => {
+  if (isEmbeddedInKindroid() && storageGuard.settingsReadFailed) return;
   writeKinFile("state/settings.json", {
    location: state.location,
    defaultLocation: state.defaultLocation,
@@ -1011,12 +1072,24 @@ function scheduleSaveSettings() {
   });
  }, 350);
 }
+/**
+ * Debounce-persist `favorites`, `observed`, and `pinned` to `state/observing_log.json`, aborted when boot read failed.
+ * @returns {void}
+ */
 function saveObservingLog() {
- writeKinFile("state/observing_log.json", {
-  favorites: state.log.favorites,
-  observed: state.log.observed,
-  pinned: state.pinnedObjects
- });
+ if (isEmbeddedInKindroid() && storageGuard.logReadFailed) {
+  showToast("Observing log read failed on load — saving paused. Tap the top warning to retry.");
+  return;
+ }
+ clearTimeout(saveLogTimer);
+ saveLogTimer = setTimeout(() => {
+  if (isEmbeddedInKindroid() && storageGuard.logReadFailed) return;
+  writeKinFile("state/observing_log.json", {
+   favorites: state.log.favorites,
+   observed: state.log.observed,
+   pinned: state.pinnedObjects
+  });
+ }, 450);
 }
 function estimateVisKmBrowser(precipMm, humidityPct) {
  if (precipMm > 1.0) return 6;
@@ -1274,7 +1347,7 @@ async function refreshWeatherDirect() {
  }
 }
 function getUnifiedEvents(refDate = snapshot.date) {
- const key = `${refDate.toISOString().slice(0, 10)}|${state.location.lat.toFixed(1)}|${state.dynamicEvents?.updatedAtIso || ""}`;
+ const key = `${refDate.toISOString().slice(0, 10)}|${state.location.lat.toFixed(1)}|${state.location.lon.toFixed(1)}|${state.dynamicEvents?.updatedAtIso || ""}`;
  if (key !== unifiedEventsKey) {
   unifiedEventsKey = key;
   unifiedEventsCache = buildUnifiedEvents(refDate, {
@@ -1685,6 +1758,7 @@ async function loadOrRenderVisibilityChart() {
    },
    {
     readKinFile,
+    readKinJson,
     writeKinFile,
     isEmbedded: isEmbeddedInKindroid(),
     onStatus: (_stage, msg) => {
@@ -2559,7 +2633,7 @@ async function executeKinUiAction(act) {
     else if (!act.observed && oi >= 0) state.log.observed.splice(oi, 1);
    }
    saveObservingLog(); updateInfoSheet();
-   if (isPanelOpen($("tonight-panel"))) renderTonightGuide();
+   if (isPanelOpen($("tonight-panel"))) renderTonightAndLog();
    if (isPanelOpen($("search-panel")) && state.searchTab === "favorites") renderSearchPanel();
   }
  } else if (t === "manage_reminder") {
@@ -2577,12 +2651,15 @@ function bindEvents() {
  attachDragAndResize($("info-sheet"), $("info-drag-handle"), $("info-resize-handle"));
  windowManager.registerWindow($("info-sheet"));
  $("btn-confirm-ok")?.addEventListener("click", () => {
-  $("app-confirm-modal")?.classList.add("hidden");
+  const m = $("app-confirm-modal"); m?.classList.add("hidden"); m?.setAttribute("aria-hidden", "true");
   if (activeConfirmResolve) { const r = activeConfirmResolve; activeConfirmResolve = null; r(true); }
  });
  $("btn-confirm-cancel")?.addEventListener("click", () => {
-  $("app-confirm-modal")?.classList.add("hidden");
+  const m = $("app-confirm-modal"); m?.classList.add("hidden"); m?.setAttribute("aria-hidden", "true");
   if (activeConfirmResolve) { const r = activeConfirmResolve; activeConfirmResolve = null; r(false); }
+ });
+ $("hud-status-strip")?.addEventListener("click", () => {
+  if (storageGuard.settingsReadFailed || storageGuard.logReadFailed) retryFailedStateReads();
  });
  $("btn-export-copy")?.addEventListener("click", async () => {
   const ta = $("export-modal-text");
@@ -2592,7 +2669,9 @@ function bindEvents() {
    showToast("Copied export to clipboard!");
   } catch { ta.select(); showToast("Select text and press Ctrl/Cmd+C to copy."); }
  });
- $("btn-export-close")?.addEventListener("click", () => $("app-export-modal")?.classList.add("hidden"));
+ $("btn-export-close")?.addEventListener("click", () => {
+  const m = $("app-export-modal"); m?.classList.add("hidden"); m?.setAttribute("aria-hidden", "true");
+ });
  // Pointer & touch drag + pinch zoom on HUD canvas
  const canvas = $("hud-canvas");
  const pointers = new Map();
@@ -2989,8 +3068,11 @@ function bindEvents() {
   if (!lastVisChartData || !state.selectedObject) return;
   const slug = objectDisplayName(state.selectedObject).toLowerCase().replace(/[^a-z0-9]+/g, "_"), body = await getBody();
   if (!body) { showToast("Could not export chart image."); return; }
-  const res = await saveKinFile(`stargazer_${slug}_${lastVisChartData.year}.${ext}`, body);
-  showToast(res.ok ? `Visibility ${ext.toUpperCase()} saved!` : "File save was cancelled or unavailable on this device.");
+  const filename = `stargazer_${slug}_${lastVisChartData.year}.${ext}`;
+  const res = await saveKinFile(filename, body);
+  if (res.ok) showToast(`Visibility ${ext.toUpperCase()} saved!`);
+  else if (typeof body === "string") showExportFallbackModal({ filename, content: body });
+  else showToast("File save was cancelled or unavailable on this device.");
  };
  const visExportOpts = () => ({ locationName: state.location.name, tzLabel: formatTzLabel(getDisplayTzOffsetMinutes(), state.timezoneMode) });
  on("btn-vis-csv", "click", () => downloadVisExport("csv", () => buildVisibilityChartCsv(state.selectedObject, lastVisChartData, visExportOpts())));
@@ -3091,13 +3173,13 @@ function bindEvents() {
   const tr = catalogs.trivia[name] || catalogs.trivia[state.selectedObject.messier];
   const slug = tr?.w || encodeURIComponent(name.replace(/\s+/g, "_"));
   const ok = await openExternalUrl(`https://en.wikipedia.org/wiki/${slug}`);
-  if (!ok) syncUiControls();
+  if (!ok) { updateInfoSheet(); showToast("External links were cancelled or are unavailable in this session."); }
  });
  $("btn-info-simbad").addEventListener("click", async () => {
   if (!state.selectedObject) return;
   const ident = state.selectedObject.messier || (state.selectedObject.hip ? `HIP ${state.selectedObject.hip}` : objectDisplayName(state.selectedObject));
   const ok = await openExternalUrl(`https://simbad.cfa.harvard.edu/simbad/sim-id?Ident=${encodeURIComponent(ident)}`);
-  if (!ok) syncUiControls();
+  if (!ok) { updateInfoSheet(); showToast("External links were cancelled or are unavailable in this session."); }
  });
  // Location & Default Location & Presets bindings
  on("city-search-input", "input", (e) => renderCityResults(e.target.value));
@@ -3177,6 +3259,11 @@ let lastEphemerisMs = 0;
 let lastMapEventsMs = 0;
 let lastInfoTickMs = 0;
 function tick(nowMs) {
+ if (document.hidden) {
+  lastFrameMs = nowMs;
+  requestAnimationFrame(tick);
+  return;
+ }
  const dtSec = Math.min(0.1, (nowMs - lastFrameMs) / 1000);
  lastFrameMs = nowMs;
  let simDate;
@@ -3302,7 +3389,8 @@ async function boot() {
   });
  }
  syncUiControls();
- if (state.toggles.weather) refreshWeatherDirect();
+ const hasFreshBootWeather = Boolean(state.weather && state.weatherPayload && (!state.timeLive || Date.now() - Number(state.weatherPayload.fetchedAtMs || 0) < 45 * 60000));
+ if (state.toggles.weather && !hasFreshBootWeather) refreshWeatherDirect();
  if (!isReliableIanaTz(state.location?.tz)) ensureLocationTimezone();
  requestAnimationFrame(tick);
  // Non-blocking boot discovery & pack sync

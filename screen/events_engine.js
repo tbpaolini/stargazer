@@ -1,3 +1,8 @@
+/**
+ * @file Timezone resolution, date formatting, unified astronomical events engine
+ * (merging static ephemeris with USNO eclipses/phases/seasons and COBS bright comets),
+ * visibility evaluation, optimal viewing location finder, and event search.
+ */
 import {
  equatorialToHorizontal,
  sunPosition,
@@ -12,8 +17,18 @@ import {
  julianDate,
  PERIODIC_COMETS
 } from "./astro.js";
+/**
+ * @file Timezone resolution, date formatting, unified astronomical events engine
+ * (merging static ephemeris with USNO eclipses/phases/seasons and COBS bright comets),
+ * visibility evaluation, optimal viewing location finder, and event search.
+ */
 import { normalizeSearchText, damerauLevenshtein } from "./search_utils.js";
 const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/**
+ * Check whether a string is a valid non-Etc IANA timezone identifier (e.g., "America/Sao_Paulo").
+ * @param {unknown} tz Candidate timezone string.
+ * @returns {boolean} True when reliable IANA timezone.
+ */
 export function isReliableIanaTz(tz) {
  if (typeof tz !== "string") return false;
  const s = tz.trim();
@@ -32,6 +47,12 @@ function clampRefDateForIntl(refDate) {
  if (mon === 1 && day === 29 && !isLeap) day = 28;
  return new Date(Date.UTC(curYr, mon, day, d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds()));
 }
+/**
+ * Resolve UTC offset in minutes for an IANA timezone at a reference date (DST-aware).
+ * @param {string} ianaTz IANA timezone name.
+ * @param {Date} [refDate=new Date()] Reference timestamp.
+ * @returns {number|null} Offset in minutes east of UTC, or null if invalid.
+ */
 export function resolveIanaOffsetMinutes(ianaTz, refDate = new Date()) {
  if (!isReliableIanaTz(ianaTz)) return null;
  try {
@@ -51,6 +72,14 @@ export function resolveIanaOffsetMinutes(ianaTz, refDate = new Date()) {
   return null;
  }
 }
+/**
+ * Resolve active display timezone offset and label from user/location/utc/custom mode.
+ * @param {string} [mode="user"] Timezone mode ("user"|"location"|"utc"|"custom").
+ * @param {number} [customOffsetMin=0] Custom UTC offset in minutes.
+ * @param {string|null} [locationTz=null] Location IANA timezone if available.
+ * @param {Date} [refDate=new Date()] Reference timestamp.
+ * @returns {{offsetMin:number,label:string,iana:string|null}} Resolved timezone info.
+ */
 export function resolveTzInfo(mode = "user", customOffsetMin = 0, locationTz = null, refDate = new Date()) {
  const m = String(mode || "user").toLowerCase();
  if (m === "utc") return { offsetMin: 0, fallbackToUtc: false, ianaTz: "UTC" };
@@ -66,9 +95,22 @@ export function resolveTzInfo(mode = "user", customOffsetMin = 0, locationTz = n
  const d = refDate instanceof Date && !Number.isNaN(refDate.getTime()) ? refDate : new Date();
  return { offsetMin: -d.getTimezoneOffset(), fallbackToUtc: false, ianaTz: null };
 }
+/**
+ * Return only the resolved UTC offset in minutes for the given timezone mode.
+ * @param {string} [mode="user"] Timezone mode.
+ * @param {number} [customOffsetMin=0] Custom offset in minutes.
+ * @param {string|null} [locationTz=null] Location IANA timezone.
+ * @param {Date} [refDate=new Date()] Reference date.
+ * @returns {number} UTC offset in minutes.
+ */
 export function resolveTzOffsetMinutes(mode = "user", customOffsetMin = 0, locationTz = null, refDate = new Date()) {
  return resolveTzInfo(mode, customOffsetMin, locationTz, refDate).offsetMin;
 }
+/**
+ * Format a UTC offset in minutes as "UTC" or "UTC±HH" / "UTC±HH:MM".
+ * @param {number} offsetMin Offset in minutes east of UTC.
+ * @returns {string} Formatted offset string.
+ */
 export function formatUtcOffset(offsetMin) {
  const mins = Math.round(Number(offsetMin) || 0);
  if (mins === 0) return "UTC";
@@ -78,10 +120,21 @@ export function formatUtcOffset(offsetMin) {
  const m = String(abs % 60).padStart(2, "0");
  return `UTC${sign}${h}:${m}`;
 }
+/**
+ * Format a compact display label for a timezone offset and mode.
+ * @param {number} offsetMin Offset in minutes.
+ * @param {string} [mode="user"] Timezone mode.
+ * @returns {string} Label string.
+ */
 export function formatTzLabel(offsetMin, mode = "user") {
  if (mode === "utc") return "UTC";
  return formatUtcOffset(offsetMin);
 }
+/**
+ * Parse a user-entered UTC offset string (e.g., "-3", "UTC+5:30", "GMT-0400") into minutes.
+ * @param {string} str Raw offset string.
+ * @returns {number|null} Offset in minutes, or null if invalid.
+ */
 export function parseCustomTzString(str) {
  const raw = String(str || "").trim().toUpperCase();
  if (!raw) return null;
@@ -108,6 +161,13 @@ function shiftedUtcParts(date, offsetMin) {
   s: d.getUTCSeconds()
  };
 }
+/**
+ * Format a Date into a human-readable date/time string shifted by `offsetMin`.
+ * @param {Date} date UTC Date to format.
+ * @param {number} [offsetMin=0] Display UTC offset in minutes.
+ * @param {object} [opts] Formatting flags (`includeYear`, `includeTime`, `tzLabel`, `short`).
+ * @returns {string} Formatted date/time string.
+ */
 export function formatDateTimeInTz(
  date,
  offsetMin = 0,
@@ -124,12 +184,24 @@ export function formatDateTimeInTz(
  if (includeDate) return datePart;
  return timePart;
 }
+/**
+ * Format a Date as `YYYY-MM-DDTHH:MM` suitable for `<input type="datetime-local">` in a given offset.
+ * @param {Date} date UTC Date instance.
+ * @param {number} [offsetMin=0] Display UTC offset in minutes.
+ * @returns {string} Local datetime input value.
+ */
 export function toDatetimeInputInTz(date, offsetMin = 0) {
  if (!(date instanceof Date) || Number.isNaN(date.getTime())) return "";
  const p = shiftedUtcParts(date, offsetMin);
  const pad = (n) => String(n).padStart(2, "0");
  return `${String(p.y).padStart(4, "0")}-${pad(p.mon + 1)}-${pad(p.day)}T${pad(p.h)}:${pad(p.min)}`;
 }
+/**
+ * Parse a `YYYY-MM-DDTHH:MM` input value in the given UTC offset back into a UTC Date.
+ * @param {string} valStr Input string.
+ * @param {number} [offsetMin=0] Offset in minutes east of UTC.
+ * @returns {Date|null} Parsed UTC Date or null if invalid.
+ */
 export function parseDatetimeInputInTz(valStr, offsetMin = 0) {
  const m = String(valStr || "")
   .trim()
@@ -154,6 +226,14 @@ function lunarEclipseReason(ev, fallback = "Moon Above Horizon") {
   ? `Penumbral (${Math.round((ev.maxPenumbralObs || 0) * 100)}%)`
   : fallback;
 }
+/**
+ * Build a unified, deduplicated, chronologically sorted list of celestial events
+ * by combining offline ephemeris events with cached USNO eclipses/phases/seasons
+ * and COBS bright comets.
+ * @param {Date} [centerDate=new Date()] Anchor date.
+ * @param {object} [opts] Location, lookback/lookahead window, and dynamic `eventsCache`.
+ * @returns {Array<object>} Unified event list.
+ */
 export function buildUnifiedEvents(
  refDate = new Date(),
  { lat = 0, lon = 0, dynamicEvents = null, days = 180, startDate = null } = {}
@@ -473,6 +553,12 @@ export function buildUnifiedEvents(
  });
  return events;
 }
+/**
+ * Resolve an event's equatorial coordinates (RA/Dec) at a given timestamp.
+ * @param {object} ev Event record.
+ * @param {Date} [atDate=new Date()] Evaluation timestamp.
+ * @returns {{ra:number,dec:number,mag?:number}|null} Equatorial position or null.
+ */
 export function resolveEventPosition(ev, atDate = new Date()) {
  if (!ev) return null;
  if (ev.eventType === "meteor_shower" && Number.isFinite(ev.ra) && Number.isFinite(ev.dec)) {
@@ -501,6 +587,13 @@ export function resolveEventPosition(ev, atDate = new Date()) {
  }
  return null;
 }
+/**
+ * Evaluate whether an event is currently active, upcoming, and visible from a
+ * specific observer location, horizon setting, and limiting magnitude.
+ * @param {object} ev Event record.
+ * @param {object} [opts] Observer `lat`, `lon`, `nowDate`, `lim`, and `horizonOn`.
+ * @returns {object} Visibility status, altitude, azimuth, and explanatory reason.
+ */
 export function evaluateEventVisibility(
  ev,
  atDate = new Date(),
@@ -594,6 +687,12 @@ export function evaluateEventVisibility(
  }
  return { visible: true, activeNow, peakProximity, reason: "Available", alt, az, compass, pos };
 }
+/**
+ * Evaluate an event's visibility specifically at its peak/start timestamp for a given location.
+ * @param {object} ev Event record.
+ * @param {{lat?:number,lon?:number,lim?:object,horizonOn?:boolean}} [opts] Observer parameters.
+ * @returns {object} Visibility summary at event time.
+ */
 export function evaluateEventForLocation(ev, { lat = 0, lon = 0, lim = { nelm: 6.2 }, horizonOn = true } = {}) {
  const dt = ev.date || new Date();
  const pos = resolveEventPosition(ev, dt);
@@ -656,6 +755,13 @@ export function evaluateEventForLocation(ev, { lat = 0, lon = 0, lim = { nelm: 6
  }
  return { visible: true, activeNow: true, reason: "Visible", alt, az, compass, pos };
 }
+/**
+ * Determine the optimal viewing location and timestamp for an event (using greatest
+ * eclipse coordinates for solar eclipses, or scanning dark-sky cities for other events).
+ * @param {object} ev Event record.
+ * @param {Array<object>} [cities=[]] Candidate city records.
+ * @returns {{lat:number,lon:number,name:string,date:Date,tz?:string,reason?:string}|null} Best viewing target.
+ */
 export function findBestViewingLocationAndTime(ev, cities = []) {
  const normLon = (l) => (((l % 360) + 540) % 360) - 180;
  let lat = 0, lon = 0, date = ev.date || new Date(), fallback = "Optimal Sky";
@@ -713,6 +819,11 @@ export function findBestViewingLocationAndTime(ev, cities = []) {
  const label = bestCity ? [bestCity.n, bestCity.s, bestCity.c].filter(Boolean).join(", ") : fallback;
  return { lat, lon, date, label, tz: bestCity?.tz || null };
 }
+/**
+ * Map an internal eventType code to a human-readable badge label.
+ * @param {string} eventType Event category key.
+ * @returns {string} Display label.
+ */
 export function eventTypeLabel(eventType) {
  switch (eventType) {
   case "meteor_shower": return "Meteor Shower";
@@ -725,6 +836,13 @@ export function eventTypeLabel(eventType) {
   default: return "Celestial Event";
  }
 }
+/**
+ * Filter and rank events by substring and fuzzy Damerau-Levenshtein match on title/type/description.
+ * @param {Array<object>} events Event list.
+ * @param {string} [query=""] User search query.
+ * @param {{limit?:number}} [opts] Maximum results to return.
+ * @returns {Array<object>} Ranked matching events.
+ */
 export function searchEvents(events, query = "", { limit = 50 } = {}) {
  const qNorm = normalizeSearchText(query);
  if (!qNorm) return events.slice(0, limit);

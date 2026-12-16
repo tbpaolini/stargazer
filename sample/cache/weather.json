@@ -1,0 +1,18 @@
+{
+  "fetchedAt": "2026-07-15T07:00:00Z",
+  "lat": -22.91,
+  "lon": -68.2,
+  "cloudCoverPct": 0,
+  "visibilityMeters": 45000,
+  "humidityPct": 14,
+  "temperatureC": 1.8,
+  "rating": "Excellent",
+  "hourly": [
+    { "timeIso": "2026-07-15T05:00:00Z", "cloudCoverPct": 0, "visibilityMeters": 45000, "humidityPct": 15, "temperatureC": 2.4 },
+    { "timeIso": "2026-07-15T06:00:00Z", "cloudCoverPct": 0, "visibilityMeters": 45000, "humidityPct": 14, "temperatureC": 2.0 },
+    { "timeIso": "2026-07-15T07:00:00Z", "cloudCoverPct": 0, "visibilityMeters": 45000, "humidityPct": 14, "temperatureC": 1.8 },
+    { "timeIso": "2026-07-15T08:00:00Z", "cloudCoverPct": 0, "visibilityMeters": 45000, "humidityPct": 13, "temperatureC": 1.5 },
+    { "timeIso": "2026-07-15T09:00:00Z", "cloudCoverPct": 0, "visibilityMeters": 45000, "humidityPct": 13, "temperatureC": 1.2 },
+    { "timeIso": "2026-07-15T10:00:00Z", "cloudCoverPct": 0, "visibilityMeters": 45000, "humidityPct": 14, "temperatureC": 1.0 }
+  ]
+}

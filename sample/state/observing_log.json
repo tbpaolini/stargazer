@@ -1,10 +1,13 @@
 {
   "favorites": [
-    { "key": "star:27989", "name": "Betelgeuse", "ra": 5.9195, "dec": 7.407, "date": "2026-12-07T05:00:00Z" },
-    { "key": "dso:NGC 1976", "name": "Orion Nebula", "ra": 5.5881, "dec": -5.391, "date": "2026-12-07T05:00:00Z" }
+    { "key": "dso:NGC 5139", "name": "Omega Centauri", "ra": 13.4464, "dec": -47.4795, "date": "2026-07-15T07:30:00Z" },
+    { "key": "dso:NGC 6523", "name": "Lagoon Nebula", "ra": 18.0636, "dec": -24.3867, "date": "2026-07-15T07:30:00Z" }
   ],
   "observed": [
-    { "key": "star:32349", "name": "Sirius", "ra": 6.7525, "dec": -16.716, "date": "2026-12-07T05:00:00Z" },
-    { "key": "dso:NGC 224", "name": "Andromeda Galaxy", "ra": 0.7123, "dec": 41.269, "date": "2026-12-07T05:00:00Z" }
+    { "key": "star:80763", "name": "Antares", "ra": 16.4901, "dec": -26.432, "date": "2026-07-15T07:10:00Z" },
+    { "key": "star:71683", "name": "Alpha Centauri", "ra": 14.6601, "dec": -60.8351, "date": "2026-07-15T07:20:00Z" }
+  ],
+  "pinned": [
+    { "key": "dso:NGC 6523", "name": "Lagoon Nebula", "kind": "dso", "ra": 18.0636, "dec": -24.3867 }
   ]
 }

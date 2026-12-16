@@ -2,7 +2,16 @@
  * @file In-process async TaskScheduler with priority aging, disjoint resource keys, and exclusive/control lanes.
  */
 import { debugLog } from "./kin_cli.js";
+/**
+ * In-process async task scheduler enforcing bounded concurrency, priority aging,
+ * exclusive/control lanes, and disjoint resource lock keys.
+ */
 export class TaskScheduler {
+  /**
+   * Create a new TaskScheduler instance.
+   * @param {object} [opts] Scheduler configuration.
+   * @param {number} [opts.maxConcurrent] Maximum concurrent non-control tasks (default 3).
+   */
   constructor({ maxConcurrent = 3 } = {}) {
     this.maxConcurrent = maxConcurrent;
     this.queue = [];
@@ -30,10 +39,22 @@ export class TaskScheduler {
     this.queue.push(task);
     return task;
   }
+  /**
+   * Check whether any queued or in-flight tasks remain.
+   * @returns {boolean} True when work is queued or running.
+   */
   hasPendingOrActive() {
     return this.queue.length > 0 || this.inFlight.size > 0;
   }
+  /**
+   * Evaluate whether `task` can launch right now under lane, concurrency, duplicate-ID, and lock-key rules.
+   * @param {object} task Queued task entry.
+   * @param {boolean} [exclusiveBlocked] True if an earlier exclusive task is waiting to drain.
+   * @returns {boolean} True if task is eligible to start.
+   */
   _canRun(task, exclusiveBlocked = false) {
+    // Prevent duplicate task IDs from overwriting an active inFlight slot and leaking busyKeys
+    if (this.inFlight.has(task.id)) return false;
     if (task.lane === "control") return true;
     for (const t of this.inFlight.values()) {
       if (t.lane === "exclusive") return false;
@@ -45,6 +66,7 @@ export class TaskScheduler {
       if (t.lane !== "control") nonControlCount++;
     }
     if (nonControlCount >= this.maxConcurrent) return false;
+    // Mutual exclusion across tasks sharing any resource lock key
     for (const k of task.keys) {
       if (this.busyKeys.has(k)) return false;
     }

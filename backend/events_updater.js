@@ -1,3 +1,6 @@
+/**
+ * @file Dynamic celestial events updater fetching USNO eclipses/seasons/moon phases and COBS bright comets + MPC orbital elements.
+ */
 import { filesGetJson, filesPut, debugLog } from "./kin_cli.js";
 import { readResponseBytesBounded } from "./pack_manager.js";
 import { julianDate } from "../screen/astro.js";
@@ -46,6 +49,12 @@ function normalizeCometKey(str) {
   .replace(/\s+/g, " ")
   .trim();
 }
+/**
+ * Parse MPC-formatted comet orbital element rows into a multi-key lookup map.
+ * Rejects malformed or non-finite orbital parameters (`q <= 0`, `e < 0`, `NaN` angles/dates).
+ * @param {string} text Raw MPC elements text from COBS.
+ * @returns {Map<string, {orbit: object, designation: string}>} Lookup map keyed by designation/normalized name.
+ */
 export function parseMpcCometElements(text) {
  const map = new Map();
  if (!text) return map;
@@ -69,11 +78,17 @@ export function parseMpcCometElements(text) {
   const k = parseFloat(m[12]);
   // Strip trailing citation/ref column (separated by 2+ spaces)
   const rawName = m[13].replace(/\s{2,}.*$/, "").trim();
-  if (!Number.isFinite(yr) || !Number.isFinite(mo) || !Number.isFinite(dayFrac) || !Number.isFinite(q) || !Number.isFinite(e)) {
+  if (
+   !Number.isFinite(yr) || !Number.isFinite(mo) || !Number.isFinite(dayFrac) ||
+   !Number.isFinite(q) || q <= 0 || !Number.isFinite(e) || e < 0 ||
+   !Number.isFinite(omegaDeg) || !Number.isFinite(nodeDeg) || !Number.isFinite(inclDeg)
+  ) {
    continue;
   }
   const tpMs = Date.UTC(yr, mo - 1, 1, 0, 0, 0) + (dayFrac - 1) * 86400000;
+  if (!Number.isFinite(tpMs)) continue;
   const tpJd = julianDate(new Date(tpMs));
+  if (!Number.isFinite(tpJd)) continue;
   const orbit = {
    tpJd: Number(tpJd.toFixed(6)),
    q,
@@ -99,6 +114,11 @@ export function parseMpcCometElements(text) {
  }
  return map;
 }
+/**
+ * Fetch upcoming USNO eclipses/seasons/moon phases (current + next year) and COBS bright comets.
+ * @param {object} [opts] Fetch options (`nowDate`, `fetchFn`).
+ * @returns {Promise<object>} Normalized `version: 2` dynamic events payload.
+ */
 export async function fetchDynamicEvents({ nowDate = new Date(), fetchFn = fetch } = {}) {
  const year = nowDate.getUTCFullYear();
  const years = [year, year + 1];
@@ -113,13 +133,14 @@ export async function fetchDynamicEvents({ nowDate = new Date(), fetchFn = fetch
   tasks.push(
    fetchJsonSafe(`https://aa.usno.navy.mil/api/eclipses/solar/year?year=${yr}`, fetchFn)
     .then((ecJson) => {
-     for (const item of ecJson?.eclipses_in_year || []) {
-      if (!item?.year || !item?.month || !item?.day) continue;
+     const list = Array.isArray(ecJson?.eclipses_in_year) ? ecJson.eclipses_in_year : [];
+     for (const item of list) {
+      if (!item || !item.year || !item.month || !item.day) continue;
       const dateIso = parseUsnoUtcDateIso(item.year, item.month, item.day, "12:00");
       if (!dateIso) continue;
       eclipses.push({
        kind: "solar_eclipse",
-       name: item.event || `Solar Eclipse (${item.year}-${item.month}-${item.day})`,
+       name: String(item.event || `Solar Eclipse (${item.year}-${item.month}-${item.day})`),
        dateIso
       });
      }
@@ -130,13 +151,14 @@ export async function fetchDynamicEvents({ nowDate = new Date(), fetchFn = fetch
   tasks.push(
    fetchJsonSafe(`https://aa.usno.navy.mil/api/seasons?year=${yr}`, fetchFn)
     .then((seaJson) => {
-     for (const item of seaJson?.data || []) {
-      if (!item?.year || !item?.month || !item?.day) continue;
+     const list = Array.isArray(seaJson?.data) ? seaJson.data : [];
+     for (const item of list) {
+      if (!item || !item.year || !item.month || !item.day) continue;
       const dateIso = parseUsnoUtcDateIso(item.year, item.month, item.day, item.time || "12:00");
       if (!dateIso) continue;
       seasons.push({
        kind: "season",
-       name: item.phenom || "Season Event",
+       name: String(item.phenom || "Season Event"),
        dateIso
       });
      }
@@ -147,13 +169,14 @@ export async function fetchDynamicEvents({ nowDate = new Date(), fetchFn = fetch
   tasks.push(
    fetchJsonSafe(`https://aa.usno.navy.mil/api/moon/phases/year?year=${yr}`, fetchFn)
     .then((mpJson) => {
-     for (const item of mpJson?.phasedata || []) {
-      if (!item?.year || !item?.month || !item?.day) continue;
+     const list = Array.isArray(mpJson?.phasedata) ? mpJson.phasedata : [];
+     for (const item of list) {
+      if (!item || !item.year || !item.month || !item.day) continue;
       const dateIso = parseUsnoUtcDateIso(item.year, item.month, item.day, item.time || "12:00");
       if (!dateIso) continue;
       moonPhases.push({
        kind: "moon_phase",
-       name: item.phase || "Moon Phase",
+       name: String(item.phase || "Moon Phase"),
        dateIso
       });
      }
@@ -180,21 +203,22 @@ export async function fetchDynamicEvents({ nowDate = new Date(), fetchFn = fetch
     const objs = Array.isArray(cobsJson?.objects) ? cobsJson.objects : [];
     const bright = [];
     for (const c of objs) {
+     if (!c || typeof c !== "object") continue;
      const mag = parseFloat(c.current_mag);
      if (!Number.isFinite(mag) || mag > 14.0) continue;
-     const rawName = c.name || c.fullname || "Comet";
+     const rawName = String(c.name || c.fullname || "Comet");
      const match =
       elemMap.get(String(c.fullname || "").toLowerCase()) ||
-      elemMap.get(String(rawName).toLowerCase()) ||
+      elemMap.get(rawName.toLowerCase()) ||
       elemMap.get(normalizeCometKey(c.fullname || rawName)) ||
       elemMap.get(normalizeCometKey(rawName)) ||
       null;
      bright.push({
       kind: "comet",
-      name: c.fullname || c.name || "Comet",
-      designation: match?.designation || c.name || c.fullname || "",
+      name: String(c.fullname || c.name || "Comet"),
+      designation: String(match?.designation || c.name || c.fullname || ""),
       mag: Number(mag.toFixed(1)),
-      perihelion: c.perihelion_date || null,
+      perihelion: typeof c.perihelion_date === "string" ? c.perihelion_date : null,
       orbit: match ? { ...match.orbit, magFallback: Number(mag.toFixed(1)) } : null
      });
     }
@@ -225,9 +249,18 @@ export async function fetchDynamicEvents({ nowDate = new Date(), fetchFn = fetch
   partialErrors: errors
  };
 }
+/**
+ * Read cached dynamic events from `cache/events.json`.
+ * @returns {Promise<object|null>} Cached dynamic events object or null.
+ */
 export async function getCachedEvents() {
  return filesGetJson(EVENTS_CACHE_PATH);
 }
+/**
+ * Return cached dynamic events when fresh and matching `EVENTS_SCHEMA_VERSION`, otherwise fetch and cache.
+ * @param {object} [opts] Refresh options (`maxAgeDays`, `force`, `nowDate`, `fetchFn`).
+ * @returns {Promise<object>} Fresh or cached dynamic events payload (`fromCache` flag included).
+ */
 export async function ensureFreshEvents({
  maxAgeDays = DEFAULT_EVENTS_MAX_AGE_DAYS,
  force = false,

@@ -96,7 +96,10 @@ export async function loadKinSettingsSafe() {
  */
 export async function saveKinSettingsSafe(raw) {
   const norm = normalizeKinSettings(raw);
-  if (isEmbeddedInKindroid()) await writeKinFile(KIN_SETTINGS_PATH, norm);
+  if (isEmbeddedInKindroid()) {
+    const ok = await writeKinFile(KIN_SETTINGS_PATH, norm);
+    if (!ok) throw new Error("Could not save Kin Integration Options.");
+  }
   return norm;
 }
 
@@ -224,7 +227,8 @@ export function createChatStore({ submitMailboxJob = null, onSummaryEvent = null
     if (!index) return;
     index.updatedAtMs = Date.now();
     if (!isEmbeddedInKindroid()) return;
-    await enqueuePathWrite(CHAT_INDEX_PATH, () => writeKinFile(CHAT_INDEX_PATH, index));
+    const ok = await enqueuePathWrite(CHAT_INDEX_PATH, () => writeKinFile(CHAT_INDEX_PATH, index));
+    if (!ok) throw new Error("Failed to save chat index.");
   }
 
   async function ensureIndexLoaded(force = false) {
@@ -286,7 +290,11 @@ export function createChatStore({ submitMailboxJob = null, onSummaryEvent = null
     }
     if (!index.migratedKins.includes(kinId)) {
       index.migratedKins.push(kinId);
-      await persistIndex();
+      try {
+        await persistIndex();
+      } catch {
+        index.migratedKins = index.migratedKins.filter((id) => id !== kinId);
+      }
     }
   }
 

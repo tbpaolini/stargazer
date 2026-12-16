@@ -21,6 +21,22 @@ const EQUIP_MODES = new Set(["naked_eye", "amateur", "long_exposure"]);
 const REM_TRIGGERS = new Set(["object_best_vis", "event_before", "event_best_vis", "visible_count"]);
 const REM_CATS = new Set(["any", "planets", "dsos", "events"]);
 const REM_DELIVS = new Set(["soon", "now", "memory"]);
+/**
+ * Strictly convert a JSON field to a finite number, rejecting `null`, `undefined`, `""`, and booleans.
+ * Prevents JavaScript `Number(null) === 0` / `Number("") === 0` coercion bugs.
+ * @param {any} v Raw candidate value.
+ * @returns {number|null} Finite numeric value or null.
+ */
+function toFiniteNum(v) {
+ if (v === null || v === undefined || v === "" || typeof v === "boolean") return null;
+ const n = Number(v);
+ return Number.isFinite(n) ? n : null;
+}
+/**
+ * Extract the first balanced top-level JSON object literal from a raw LLM string.
+ * @param {string} str Raw reply text.
+ * @returns {object|null} Parsed JSON object or null.
+ */
 function extractFirstJsonObject(str) {
  let depth = 0, start = -1, inStr = false, esc = false;
  for (let i = 0; i < str.length; i++) {
@@ -52,10 +68,11 @@ export function sanitizeKinAction(a) {
  const t = a.type;
  if (t === "slew") {
   const out = { type: t };
-  if (Number.isFinite(Number(a.az))) out.az = ((Number(a.az) % 360) + 360) % 360;
-  if (Number.isFinite(Number(a.alt))) out.alt = Math.max(-85, Math.min(89, Number(a.alt)));
-  if (Number.isFinite(Number(a.fov))) out.fov = Math.max(5, Math.min(120, Number(a.fov)));
-  return out;
+  const az = toFiniteNum(a.az), alt = toFiniteNum(a.alt), fov = toFiniteNum(a.fov);
+  if (az !== null) out.az = ((az % 360) + 360) % 360;
+  if (alt !== null) out.alt = Math.max(-85, Math.min(89, alt));
+  if (fov !== null) out.fov = Math.max(5, Math.min(120, fov));
+  return (az !== null || alt !== null || fov !== null) ? out : null;
  }
  if (t === "select_object") {
   const q = String(a.query || "").trim().slice(0, 120);
@@ -76,8 +93,9 @@ export function sanitizeKinAction(a) {
   return q ? { type: t, query: q, ...(a.remove === true ? { remove: true } : {}) } : null;
  }
  if (t === "set_location") {
-  if (Number.isFinite(Number(a.lat)) && Number.isFinite(Number(a.lon))) {
-   return { type: t, name: String(a.name || "Custom Location").trim().slice(0, 80), lat: Math.max(-90, Math.min(90, Number(a.lat))), lon: Math.max(-180, Math.min(180, Number(a.lon))) };
+  const lat = toFiniteNum(a.lat), lon = toFiniteNum(a.lon);
+  if (lat !== null && lon !== null) {
+   return { type: t, name: String(a.name || "Custom Location").trim().slice(0, 80), lat: Math.max(-90, Math.min(90, lat)), lon: Math.max(-180, Math.min(180, lon)) };
   }
   const q = String(a.query || a.name || "").trim().slice(0, 120);
   return q ? { type: t, query: q } : null;
@@ -88,8 +106,8 @@ export function sanitizeKinAction(a) {
   return null;
  }
  if (t === "playback") {
-  const sp = Number(a.speed);
-  return Number.isFinite(sp) ? { type: t, speed: Math.max(-86400, Math.min(86400, Math.round(sp))) } : null;
+  const sp = toFiniteNum(a.speed);
+  return sp !== null ? { type: t, speed: Math.max(-86400, Math.min(86400, Math.round(sp))) } : null;
  }
  if (t === "toggle_filter") {
   const out = { type: t };
@@ -101,10 +119,14 @@ export function sanitizeKinAction(a) {
   const out = { type: t };
   let count = 0;
   if (typeof a.equipmentMode === "string" && EQUIP_MODES.has(a.equipmentMode)) { out.equipmentMode = a.equipmentMode; count++; }
-  if (a.bortle !== undefined && a.bortle !== null && Number.isFinite(Number(a.bortle))) { out.bortle = Math.max(1, Math.min(9, Math.round(Number(a.bortle)))); count++; }
-  if (a.fovReticleDeg !== undefined && a.fovReticleDeg !== null && Number.isFinite(Number(a.fovReticleDeg))) { out.fovReticleDeg = Math.max(0, Math.min(20, Number(a.fovReticleDeg))); count++; }
+  const bortle = toFiniteNum(a.bortle), ret = toFiniteNum(a.fovReticleDeg);
+  if (bortle !== null) { out.bortle = Math.max(1, Math.min(9, Math.round(bortle))); count++; }
+  if (ret !== null) { out.fovReticleDeg = Math.max(0, Math.min(20, ret)); count++; }
   if (a.manualMagLimit === null) { out.manualMagLimit = null; count++; }
-  else if (a.manualMagLimit !== undefined && Number.isFinite(Number(a.manualMagLimit))) { out.manualMagLimit = Math.max(1, Math.min(14, Number(a.manualMagLimit))); count++; }
+  else {
+   const mml = toFiniteNum(a.manualMagLimit);
+   if (mml !== null) { out.manualMagLimit = Math.max(1, Math.min(14, mml)); count++; }
+  }
   return count > 0 ? out : null;
  }
  if (t === "log_object") {
@@ -127,12 +149,14 @@ export function sanitizeKinAction(a) {
   if (title) out.title = title;
   if (query) out.query = query;
   if (mode === "cancel") return (id || query || title) ? out : null;
-  const trig = REM_TRIGGERS.has(a.triggerType) ? a.triggerType : (a.category || Number.isFinite(Number(a.minCount)) ? "visible_count" : "object_best_vis");
+  const minC = toFiniteNum(a.minCount);
+  const lead = toFiniteNum(a.leadMinutes);
+  const trig = REM_TRIGGERS.has(a.triggerType) ? a.triggerType : ((REM_CATS.has(a.category) || minC !== null) ? "visible_count" : "object_best_vis");
   out.triggerType = trig;
   if (trig !== "visible_count" && !query) return null;
-  if (Number.isFinite(Number(a.leadMinutes))) out.leadMinutes = Math.max(5, Math.min(1440, Math.round(Number(a.leadMinutes))));
+  if (lead !== null) out.leadMinutes = Math.max(5, Math.min(1440, Math.round(lead)));
   if (REM_CATS.has(a.category)) out.category = a.category;
-  if (Number.isFinite(Number(a.minCount))) out.minCount = Math.max(1, Math.min(50, Math.round(Number(a.minCount))));
+  if (minC !== null) out.minCount = Math.max(1, Math.min(50, Math.round(minC)));
   if (REM_DELIVS.has(a.delivery)) out.delivery = a.delivery;
   const rawRec = String(a.recurrence || "").toLowerCase();
   if (rawRec === "once") out.recurrence = "once";

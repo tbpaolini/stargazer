@@ -60,9 +60,9 @@ const {
   ensurePackFiles,
   CUSTOM_MANIFEST_PATH
 } = await import("../backend/pack_manager.js");
-const { runOrchestrator, classifyJobPriority } = await import("../backend/orchestrator.js");
+const { runOrchestrator, classifyJobPriority, pruneStaleJobFiles } = await import("../backend/orchestrator.js");
 const { TaskScheduler } = await import("../backend/scheduler.js");
-const { filesGet, filesGetJson, filesPut, filesLsWithSizes, parseFilesLsEntries, parseFilesLsLines, kinKins, parseKinKinsJson, kinAsk, kinTell } = await import("../backend/kin_cli.js");
+const { filesGet, filesGetJson, filesGetSafe, filesGetJsonSafe, enqueueWrite, filesPut, filesLsWithSizes, parseFilesLsEntries, parseFilesLsLines, kinKins, parseKinKinsJson, kinAsk, kinTell } = await import("../backend/kin_cli.js");
 const { getWeather, getWeatherForDate, fetchHistoricalWeather, selectWeatherFromPayload } = await import("../backend/weather.js");
 const { ensureFreshEvents, parseMpcCometElements, fetchDynamicEvents, EVENTS_CACHE_PATH, EVENTS_SCHEMA_VERSION } = await import("../backend/events_updater.js");
 const { resolveActionDateTime, parseTimezoneOffsetMinutes, handleSkyReport, handleSkyEvents, handleLookupObject, handleManageReminders, handleObservingLog, handleAppChatHistory } = await import("../backend/actions.js");
@@ -1118,14 +1118,16 @@ await test("28. Narrow-Screen Time/Location Pills, Interface Animations Toggle &
   assert.ok(appSrc.includes("uiAnimations: true") && appSrc.includes('"no-animations"'));
   assert.equal(sampleCfg.toggles.uiAnimations, true);
 
-  // 3. First-run light filters off (LP, Daylight, Weather) across app.js, HTML & sample/state/settings.json
+  // 3. First-run light filters off (LP, Daylight, Weather) in app.js & HTML; Atacama Milky Way preview in sample/state/settings.json
   assert.ok(appSrc.includes("lightPollution: false, daylight: false, weather: false"));
   assert.ok(html.includes('id="btn-env-toggle" class="pill-btn"') && html.includes(">Filters Off<"));
   assert.equal(html.includes('id="tog-lp" type="checkbox" checked'), false);
   assert.equal(html.includes('id="tog-daylight" type="checkbox" checked'), false);
-  assert.equal(sampleCfg.toggles.lightPollution, false);
-  assert.equal(sampleCfg.toggles.daylight, false);
-  assert.equal(sampleCfg.toggles.weather, false);
+  assert.equal(sampleCfg.toggles.lightPollution, true);
+  assert.equal(sampleCfg.toggles.daylight, true);
+  assert.equal(sampleCfg.toggles.weather, true);
+  assert.equal(sampleCfg.bortle, 1);
+  assert.equal(sampleCfg.camera?.az, 256);
 });
 
 await test("29. Pre-Baked Progressive 4K Milky Way Texture, RGBA8 sqrt Precision & WebGL Uniform Caching", () => {
@@ -1714,24 +1716,10 @@ await test("37. Manifest Grants, Screen Iframe Safety, UI Overhaul Wiring & Comp
   assert.ok(remUiSrc.includes("Exact time (1-on-1 only)") && remUiSrc.includes("Create new reminder...") && remUiSrc.includes("kin-rem-flash") && remUiSrc.includes("Reactivate") && remUiSrc.includes("checkReminderFeasibility"));
   assert.ok(css.includes(".kin-bubble-unread") && css.includes("@keyframes kinRemFlash") && css.includes(".kin-rem-create-btn"));
 
-  // Complete @file JSDoc audit on all new/modified modules
-  for (const rel of [
-    "backend/main.js",
-    "backend/actions.js",
-    "backend/kin_cli.js",
-    "backend/scheduler.js",
-    "backend/orchestrator.js",
-    "backend/kin_companion.js",
-    "backend/reminders.js",
-    "backend/chat_store.js",
-    "backend/chat_summarizer.js",
-    "screen/kin_bridge.js",
-    "screen/kin_chat_store.js",
-    "screen/kin_companion.js",
-    "screen/kin_reminders_ui.js",
-    "screen/reminder_feasibility.js",
-    "screen/app.js"
-  ]) {
+  // Complete @file JSDoc audit on all backend/*.js and non-data screen/*.js modules
+  const backendJs = fs.readdirSync(path.join(ROOT, "backend")).filter((f) => f.endsWith(".js")).map((f) => `backend/${f}`);
+  const screenJs = fs.readdirSync(path.join(ROOT, "screen")).filter((f) => f.endsWith(".js") && !f.startsWith("data_")).map((f) => `screen/${f}`);
+  for (const rel of [...backendJs, ...screenJs]) {
     const content = fs.readFileSync(path.join(ROOT, rel), "utf8");
     assert.ok(content.includes("@file"), `${rel} must include a @file JSDoc header`);
   }
@@ -2124,6 +2112,110 @@ await test("40. Main-Chat app_chat_history Action (Strict Kin Scoping, List, Rea
   assert.ok(searchAlpha.includes("Let's check M42 after midnight."));
   const searchLeak = await handleAppChatHistory({ mode: "search", query: "Secret Kin B" }, {}, { kinId: "kin_alpha" });
   assert.ok(searchLeak.includes("No messages matching"), "Search must never leak another Kin's messages");
+});
+
+await test("41. Pre-Release Hardening (Safe Read Guards, .build/ Filtering, Strict Numeric Coercion, Invalid-Date/Polar/Dateline Guards, Pure JSON sample/, & Manifest Purpose)", async () => {
+  // 1. filesGetSafe / filesGetJsonSafe distinguish 404 vs transient failure, and enqueueWrite aborts without clobbering
+  const missingRd = await filesGetJsonSafe("state/definitely_missing_test41.json");
+  assert.equal(missingRd.ok, true);
+  assert.equal(missingRd.missing, true);
+  assert.equal(missingRd.data, null);
+
+  await filesPut("state/settings.json", { bortle: 2, sentinel: "keep-me" });
+  process.env.KIN_MOCK_FAIL_GET = "state/settings.json";
+  try {
+    const failRd = await filesGetSafe("state/settings.json");
+    assert.equal(failRd.ok, false, "Transient read failure must return ok:false");
+    assert.equal(failRd.missing, false, "Transient read failure must not masquerade as missing");
+    await assert.rejects(
+      () => enqueueWrite("state/settings.json", () => ({ bortle: 9, sentinel: "clobbered" })),
+      /enqueueWrite aborted on read error/
+    );
+  } finally {
+    delete process.env.KIN_MOCK_FAIL_GET;
+  }
+  const intact = await filesGetJson("state/settings.json");
+  assert.equal(intact?.sentinel, "keep-me", "Failed read in enqueueWrite must never overwrite existing state");
+
+  // 2. parseFilesLsEntries filters out Kindroid internal .build/ artifacts
+  const lsParsed = parseFilesLsEntries("0\t.build\n120\t.build/manifest.json\n450\tkin_chat/index.json\n200\tstate/settings.json");
+  assert.deepEqual(lsParsed.map((e) => e.path), ["kin_chat/index.json", "state/settings.json"]);
+
+  // 3. Strict numeric coercion in sanitizeKinAction (rejects null, "", false -> 0)
+  const slewNull = sanitizeKinAction({ type: "slew", az: null, alt: "", fov: 60 });
+  assert.deepEqual(slewNull, { type: "slew", fov: 60 }, "slew must not coerce null/empty az/alt to 0");
+  const locNull = sanitizeKinAction({ type: "set_location", lat: null, lon: null, query: "Tokyo" });
+  assert.deepEqual(locNull, { type: "set_location", query: "Tokyo" }, "set_location must not jump to Null Island (0,0)");
+  const pbNull = sanitizeKinAction({ type: "playback", speed: null });
+  assert.equal(pbNull, null, "playback must reject null speed instead of coercing to 0");
+  const remNull = sanitizeKinAction({ type: "manage_reminder", mode: "create", query: "Sirius", minCount: null, leadMinutes: null });
+  assert.equal(remNull.triggerType, "object_best_vis");
+  assert.equal(remNull.minCount, undefined);
+  assert.equal(remNull.leadMinutes, undefined);
+
+  // 4. Invalid-date guard in handleManageReminders + Polar Day/Night annotation in handleSkyReport
+  await saveReminders({
+    version: 2,
+    reminders: [{
+      id: "rem_bad_date",
+      title: "Malformed Window",
+      enabled: true,
+      triggerType: "object_best_vis",
+      targets: [{ name: "Sirius", ra: 6.7525, dec: -16.7161, mag: -1.46 }],
+      delivery: "soon",
+      recurrence: "once",
+      nextEventIso: "not-a-valid-date",
+      status: "Scheduled",
+      kinId: "kin_a",
+      destination: { type: "main" },
+      locationSpec: { mode: "current", snapshot: { name: "Atacama", lat: -22.91, lon: -68.2 } }
+    }]
+  });
+  const badDateList = await handleManageReminders({ mode: "list" }, { nowDate: new Date("2026-07-15T07:30:00Z") }, { kinId: "kin_a" });
+  assert.ok(badDateList.includes("Malformed Window") && badDateList.includes("—"), "Malformed nextEventIso must not throw RangeError");
+
+  const polarDayRep = await handleSkyReport({ lat: 78.22, lon: 15.65, datetime: "2026-06-21T12:00:00Z", location: "Svalbard" }, { autoDownload: false });
+  assert.ok(polarDayRep.includes("Polar Day"), "Summer Svalbard sky_report should note Polar Day");
+  const polarNightRep = await handleSkyReport({ lat: 78.22, lon: 15.65, datetime: "2026-12-21T12:00:00Z", location: "Svalbard" }, { autoDownload: false });
+  assert.ok(polarNightRep.includes("Polar Night"), "Winter Svalbard sky_report should note Polar Night");
+
+  // 5. Coordinate clamping/wrapping, pole-safe eclipticToEquatorial, and stale job pruning
+  const clamped = resolveLocation({ lat: 95, lon: -185 }, [], {});
+  assert.equal(clamped.lat, 90);
+  assert.equal(clamped.lon, 175);
+  const poleEq = astro.eclipticToEquatorial(120, 90, 0);
+  assert.ok(Number.isFinite(poleEq.ra) && Number.isFinite(poleEq.dec), "eclipticToEquatorial must be finite at ±90° ecliptic pole");
+
+  const oldTs = (Date.now() - 48 * 3600000).toString(36);
+  await filesPut(`jobs/res_${oldTs}_stale1.json`, { ok: true, finishedAt: new Date(Date.now() - 48 * 3600000).toISOString() });
+  const prunedCount = await pruneStaleJobFiles(Date.now(), 25);
+  assert.ok(prunedCount >= 1, "pruneStaleJobFiles must remove expired jobs/res_* files");
+
+  // 6. Zero ../sample/ coupling in screen/app.js, storageGuard & renderTonightAndLog hygiene, pure JSON sample/, and manifest purpose <= 200 chars
+  const appSrc = fs.readFileSync(path.join(ROOT, "screen", "app.js"), "utf8");
+  assert.equal(appSrc.includes("../sample/"), false, "Live app must never reference ../sample/");
+  assert.ok(appSrc.includes("storageGuard") && appSrc.includes("retryFailedStateReads"), "screen/app.js must guard transient state read failures");
+  assert.ok(appSrc.includes("renderTonightAndLog(") && !appSrc.includes("renderTonightGuide("), "screen/app.js must not call undefined renderTonightGuide()");
+
+  const collectFiles = (dir) => {
+    const acc = [];
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) acc.push(...collectFiles(full));
+      else acc.push(full);
+    }
+    return acc;
+  };
+  const sampleFiles = collectFiles(path.join(ROOT, "sample"));
+  assert.ok(sampleFiles.length >= 4, "sample/ should contain settings, observing_log, weather, and events JSONs");
+  for (const sf of sampleFiles) {
+    assert.ok(sf.endsWith(".json"), `sample/ must remain strictly JSON (found ${path.relative(ROOT, sf)})`);
+    JSON.parse(fs.readFileSync(sf, "utf8"));
+  }
+
+  const kinJson = JSON.parse(fs.readFileSync(path.join(ROOT, "kin.json"), "utf8"));
+  assert.equal(typeof kinJson.purpose, "string");
+  assert.ok(kinJson.purpose.length > 40 && kinJson.purpose.length <= 200, `kin.json purpose must be <= 200 chars (got ${kinJson.purpose.length})`);
 });
 
 if (!process.exitCode) {

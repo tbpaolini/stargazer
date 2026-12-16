@@ -1,19 +1,33 @@
 {
   "location": {
-    "name": "Flagstaff Dark Sky, US",
-    "lat": 35.2,
-    "lon": -111.65
+    "name": "San Pedro de Atacama, CL",
+    "lat": -22.91,
+    "lon": -68.2,
+    "tz": "America/Santiago"
+  },
+  "defaultLocation": {
+    "name": "San Pedro de Atacama, CL",
+    "lat": -22.91,
+    "lon": -68.2,
+    "tz": "America/Santiago",
+    "bortle": 1
   },
   "presets": [
-    { "name": "Flagstaff Dark Sky, US", "lat": 35.2, "lon": -111.65, "bortle": 3 },
-    { "name": "San Pedro de Atacama, CL", "lat": -22.91, "lon": -68.2, "bortle": 1 },
-    { "name": "Tokyo, JP", "lat": 35.68, "lon": 139.77, "bortle": 9 }
+    { "name": "Flagstaff Dark Sky, US", "lat": 35.2, "lon": -111.65, "tz": "America/Phoenix", "bortle": 3 },
+    { "name": "San Pedro de Atacama, CL", "lat": -22.91, "lon": -68.2, "tz": "America/Santiago", "bortle": 1 },
+    { "name": "Tokyo, JP", "lat": 35.68, "lon": 139.77, "tz": "Asia/Tokyo", "bortle": 9 }
   ],
-  "bortle": 3,
+  "timezoneMode": "location",
+  "bortle": 1,
   "equipmentMode": "naked_eye",
   "manualMagLimit": null,
   "fovReticleDeg": 0,
-  "previewIso": "2026-12-08T05:00:00Z",
+  "previewIso": "2026-07-15T07:30:00Z",
+  "camera": {
+    "az": 256,
+    "alt": 22,
+    "fov": 88
+  },
   "toggles": {
     "constellations": true,
     "constellationLabels": true,
@@ -21,12 +35,13 @@
     "dsos": true,
     "milkyWay": true,
     "horizon": true,
-    "daylight": false,
+    "daylight": true,
     "sun": true,
     "moon": true,
     "planets": true,
-    "lightPollution": false,
-    "weather": false,
+    "events": true,
+    "lightPollution": true,
+    "weather": true,
     "uiAnimations": true,
     "altAzGrid": false,
     "eqGrid": false,

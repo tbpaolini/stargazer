@@ -1,3 +1,6 @@
+/**
+ * @file Catalog TSV parsers (`stars`, `dso`, `cities`), hybrid core + Amateur Pack loader, and location/object resolvers.
+ */
 import { debugLog } from "./kin_cli.js";
 import { inspectLocalPackFiles, ensurePackFiles, resolveActivePackSource } from "./pack_manager.js";
 import { PACK_CONFIG } from "../screen/pack_config.js";
@@ -12,6 +15,11 @@ import {
  searchObjectsWithFuzzy
 } from "../screen/search_utils.js";
 export { normalizeSearchText };
+/**
+ * Parse a tab-separated global cities catalog into normalized city records.
+ * @param {string} tsvText Raw TSV text (with header row).
+ * @returns {Array<object>} Parsed city entries (`n`, `a`, `s`, `cn`, `c`, `lat`, `lon`, `b`, `p`, `tz`).
+ */
 export function parseCitiesTsv(tsvText) {
  if (!tsvText) return [];
  const lines = tsvText.split(/\r?\n/);
@@ -43,6 +51,12 @@ function optFloat(v) {
  const n = parseFloat(v);
  return Number.isFinite(n) ? n : null;
 }
+/**
+ * Parse a tab-separated HYG star catalog into normalized star objects.
+ * @param {string} tsvText Raw TSV text (with header row).
+ * @param {string} [tier] Catalog tier tag (`"core"` or `"amateur"`).
+ * @returns {Array<object>} Parsed star objects.
+ */
 export function parseStarsTsv(tsvText, tier = "core") {
  if (!tsvText) return [];
  const lines = tsvText.split(/\r?\n/);
@@ -74,6 +88,12 @@ export function parseStarsTsv(tsvText, tier = "core") {
  }
  return stars;
 }
+/**
+ * Parse a tab-separated OpenNGC deep-sky catalog into normalized DSO objects.
+ * @param {string} tsvText Raw TSV text (with header row).
+ * @param {string} [tier] Catalog tier tag (`"core"` or `"amateur"`).
+ * @returns {Array<object>} Parsed deep-sky objects.
+ */
 export function parseDsoTsv(tsvText, tier = "core") {
  if (!tsvText) return [];
  const lines = tsvText.split(/\r?\n/);
@@ -111,6 +131,11 @@ export function parseDsoTsv(tsvText, tier = "core") {
  }
  return dsos;
 }
+/**
+ * Load static core catalogs and optionally merge verified runtime Amateur Pack / global cities TSVs.
+ * @param {object} [opts] Loader options (`includeAmateur`, `includeAmateurStars`, `includeAmateurDso`, `includeCities`, `autoDownload`, `settings`, `fetchFn`).
+ * @returns {Promise<{stars: Array<object>, dsos: Array<object>, constellations: Array<object>, cities: Array<object>, trivia: object, amateurLoaded: boolean, citiesPackLoaded: boolean}>} Merged catalogs bundle.
+ */
 export async function loadAllCatalogs({
  includeAmateur = true,
  includeAmateurStars = includeAmateur,
@@ -176,31 +201,73 @@ export async function loadAllCatalogs({
  }
  return { stars, dsos, constellations, cities, trivia, amateurLoaded, citiesPackLoaded };
 }
+/**
+ * Search a cities array with accent-folding and fuzzy fallback.
+ * @param {Array<object>} cities City catalog array.
+ * @param {string} [query] Search query string.
+ * @param {number} [limit] Maximum results to return.
+ * @returns {Array<object>} Matching city records.
+ */
 export function searchCitiesList(cities, query = "", limit = 15) {
  return searchCitiesWithFuzzy(cities, query, { limit }).results;
 }
+
+/**
+ * Find the nearest city's IANA timezone within ~0.05° (handling ±180° International Date Line wraparound).
+ * @param {number} lat Latitude in degrees.
+ * @param {number} lon Longitude in degrees.
+ * @param {Array<object>} [cities] Cities catalog.
+ * @returns {string|null} Matched IANA timezone or null.
+ */
 function backfillCityTz(lat, lon, cities = []) {
  if (!Number.isFinite(lat) || !Number.isFinite(lon) || !cities.length) return null;
  let best = null;
  let bestD = Infinity;
  for (const c of cities) {
   if (!c.tz) continue;
-  const d = Math.abs(c.lat - lat) + Math.abs(c.lon - lon);
-  if (Math.abs(c.lat - lat) < 0.05 && Math.abs(c.lon - lon) < 0.05 && d < bestD) {
+  const dLat = Math.abs(c.lat - lat);
+  const dLon = Math.abs((((c.lon - lon) % 360) + 540) % 360 - 180);
+  const d = dLat + dLon;
+  if (dLat < 0.05 && dLon < 0.05 && d < bestD) {
    bestD = d;
    best = c.tz;
   }
  }
  return best;
 }
+
+function clampCoordLat(v) {
+ return Math.max(-90, Math.min(90, Number(v)));
+}
+
+function clampCoordLon(v) {
+ const n = (((Number(v) + 180) % 360) + 360) % 360 - 180;
+ return n === -180 ? 180 : n;
+}
+
+/**
+ * Clamp a numeric Bortle class into `[1, 9]`.
+ * @param {any} val Raw Bortle input.
+ * @param {number} [fallback] Default Bortle class.
+ * @returns {number} Clamped integer Bortle class.
+ */
 function clampBortle(val, fallback = 5) {
  const n = Number(val);
  return Number.isFinite(n) ? Math.max(1, Math.min(9, Math.round(n))) : fallback;
 }
+
+/**
+ * Resolve observer location from explicit coordinates, city/preset/`"default"` name, or saved settings.
+ * Clamps all latitudes to `[-90, 90]` and normalizes longitudes to `(-180, 180]`.
+ * @param {object} [input] Action input (`lat`, `lon`, `location`, `bortle`).
+ * @param {object|null} [settings] Saved Stargazer settings.
+ * @param {Array<object>} [cities] Cities catalog for lookup and timezone backfill.
+ * @returns {{name: string, lat: number, lon: number, tz: string|null, bortle: number, lightSettings?: object|null}} Resolved location.
+ */
 export function resolveLocation(input = {}, settings = null, cities = []) {
  if (Number.isFinite(input.lat) && Number.isFinite(input.lon)) {
-  const lat = Math.max(-90, Math.min(90, input.lat));
-  const lon = Math.max(-180, Math.min(180, input.lon));
+  const lat = clampCoordLat(input.lat);
+  const lon = clampCoordLon(input.lon);
   return {
    name: input.location || `${lat.toFixed(2)}, ${lon.toFixed(2)}`,
    lat,
@@ -218,11 +285,12 @@ export function resolveLocation(input = {}, settings = null, cities = []) {
      "No default location is configured yet. Open Stargazer's Location panel to set a Default Location first."
     );
    }
+   const lat = clampCoordLat(def.lat), lon = clampCoordLon(def.lon);
    return {
     name: def.name || "Default Location",
-    lat: def.lat,
-    lon: def.lon,
-    tz: def.tz || backfillCityTz(def.lat, def.lon, cities),
+    lat,
+    lon,
+    tz: def.tz || backfillCityTz(lat, lon, cities),
     bortle: clampBortle(Number.isFinite(input.bortle) ? input.bortle : def.bortle ?? settings?.bortle ?? 4, 4),
     lightSettings: def.lightSettings || null
    };
@@ -232,11 +300,12 @@ export function resolveLocation(input = {}, settings = null, cities = []) {
    ? presets.find((p) => p && Number.isFinite(p.lat) && Number.isFinite(p.lon) && normalizeSearchText(p.name).includes(q))
    : null;
   if (presetMatch) {
+   const lat = clampCoordLat(presetMatch.lat), lon = clampCoordLon(presetMatch.lon);
    return {
     name: presetMatch.name,
-    lat: presetMatch.lat,
-    lon: presetMatch.lon,
-    tz: presetMatch.tz || backfillCityTz(presetMatch.lat, presetMatch.lon, cities),
+    lat,
+    lon,
+    tz: presetMatch.tz || backfillCityTz(lat, lon, cities),
     bortle: clampBortle(Number.isFinite(input.bortle) ? input.bortle : presetMatch.bortle ?? settings?.bortle ?? 5, 5),
     lightSettings: presetMatch.lightSettings || null
    };
@@ -247,19 +316,20 @@ export function resolveLocation(input = {}, settings = null, cities = []) {
    const parts = [m.n, m.s, m.cn || m.c].filter(Boolean);
    return {
     name: parts.join(", "),
-    lat: m.lat,
-    lon: m.lon,
+    lat: clampCoordLat(m.lat),
+    lon: clampCoordLon(m.lon),
     tz: m.tz || null,
     bortle: clampBortle(Number.isFinite(input.bortle) ? input.bortle : m.b, 5)
    };
   }
  }
  if (settings?.location && Number.isFinite(settings.location.lat) && Number.isFinite(settings.location.lon)) {
+  const lat = clampCoordLat(settings.location.lat), lon = clampCoordLon(settings.location.lon);
   return {
    name: settings.location.name || "Saved Location",
-   lat: settings.location.lat,
-   lon: settings.location.lon,
-   tz: settings.location.tz || backfillCityTz(settings.location.lat, settings.location.lon, cities),
+   lat,
+   lon,
+   tz: settings.location.tz || backfillCityTz(lat, lon, cities),
    bortle: clampBortle(Number.isFinite(input.bortle) ? input.bortle : settings.bortle ?? 4, 4)
   };
  }
@@ -271,6 +341,16 @@ export function resolveLocation(input = {}, settings = null, cities = []) {
   bortle: clampBortle(Number.isFinite(input.bortle) ? input.bortle : 3, 3)
  };
 }
+
+/**
+ * Search stars, planets, Sun/Moon, DSOs, constellations, and cached comets using multi-name & fuzzy matching.
+ * @param {string} query Object name, alias, Bayer/Flamsteed designation, or catalog code.
+ * @param {object} catalogs Loaded catalogs bundle.
+ * @param {Date} [date] Observation timestamp for Solar System & comet positions.
+ * @param {number} [limit] Maximum results to return.
+ * @param {object} [visOpts] Optional observer `{ lat, lon, lim }` for visibility scoring.
+ * @returns {Array<object>} Matched celestial object records.
+ */
 export function searchCelestialObjects(query, catalogs, date = new Date(), limit = 5, visOpts = {}) {
  const res = searchObjectsWithFuzzy(query, catalogs, date, {
   ...visOpts,

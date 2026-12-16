@@ -1,7 +1,7 @@
 {
  "kin": 1,
  "name": "Stargazer",
- "purpose": "Offline-first 3D interactive star map and astronomy companion for exploring visible stars, planets, deep-sky objects, and sky events with your Kin.",
+ "purpose": "Interactive 3D star map and astronomy companion to explore real-time skies, planets, constellations, and eclipses with your Kin, control the dome live, log sightings, and set sky reminders.",
  "run": {"entry": "node backend/main.js", "timeout": "5m"},
  "screens": [{"slot": "panel", "entry": "screen/index.html", "title": "Stargazer"}],
  "triggers": [{"on": "schedule", "cron": "0 4 * * *", "tz": "user"}],

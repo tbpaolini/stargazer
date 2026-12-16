@@ -1,3 +1,10 @@
+/**
+ * @file WebGL2 + 2D HUD stereographic planetarium renderer for Stargazer.
+ * Renders the atmospheric sky dome, progressively baked 4K Milky Way texture,
+ * GPU-accelerated starfield, coordinate grids, constellation stick figures,
+ * procedural DSOs, Solar System bodies, celestial events, and 3-segment
+ * leader-line callout labels.
+ */
 import {
  julianDate,
  lmst,
@@ -13,6 +20,7 @@ import { resolveEventPosition } from "./events_engine.js";
 const DEG = Math.PI / 180;
 const RAD = 180 / Math.PI;
 const TAU = Math.PI * 2;
+const CALLOUT_OFFSETS = [0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5, -6, 6, -7, 7, -8, 8, -9, 9];
 const fillArc = (ctx, x, y, r) => { ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill(); };
 const strokeArc = (ctx, x, y, r) => { ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.stroke(); };
 const radGrad = (ctx, x0, y0, r0, x1, y1, r1, stops) => {
@@ -20,16 +28,33 @@ const radGrad = (ctx, x0, y0, r0, x1, y1, r1, stops) => {
  for (const [o, c] of stops) g.addColorStop(o, c);
  return g;
 };
+/**
+ * Hermite smoothstep interpolation with degenerate-edge guard.
+ * @param {number} e0 Lower edge.
+ * @param {number} e1 Upper edge.
+ * @param {number} x Input value.
+ * @returns {number} Smoothly interpolated value in [0, 1].
+ */
 const smoothstep = (e0, e1, x) => {
+ if (e1 === e0) return x < e0 ? 0 : 1;
  const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
  return t * t * (3 - 2 * t);
 };
+/**
+ * De-overlap 2D sky labels by greedily placing higher-priority items first,
+ * falling back to stacked 3-segment leader-line callouts (horizontal stub ->
+ * diagonal arm -> underline beneath text) when natural positions collide.
+ * @param {Array<{text:string,ax:number,ay:number,x:number,y:number,w?:number,h?:number,priority?:number,foreground?:boolean,color?:string,font?:string}>} items Candidate labels.
+ * @param {number} width Viewport CSS width in px.
+ * @param {number} height Viewport CSS height in px.
+ * @param {{maxClusterCallouts?:number}} [opts] Per-90px-cell callout cap for background items.
+ * @returns {Array<{item:object,x:number,y:number,leader:{pts:number[][]}|null}>} Placed labels with optional 3-segment leader polylines.
+ */
 export function layoutSkyLabels(items, width, height, { maxClusterCallouts = 6 } = {}) {
  const sorted = [...(items || [])].sort((a, b) => (b.priority || 0) - (a.priority || 0) || a.ay - b.ay || a.ax - b.ax);
  const placed = [], out = [], clusterCounts = new Map();
  const minX = 8, maxX = Math.max(120, width - 8), minY = 44, maxY = Math.max(160, height - 54);
  const overlaps = (rx, ry, rw, rh) => placed.some((p) => rx - 3 < p.x + p.w && rx + rw + 3 > p.x && ry - 3 < p.y + p.h && ry + rh + 3 > p.y);
- const offsets = [0]; for (let k = 1; k <= 9; k++) offsets.push(-k, k);
  for (const item of sorted) {
   const w = Math.max(12, item.w || item.text.length * 6.5), h = item.h || 11, natBoxY = item.y - h;
   if (item.x >= minX && item.x + w <= maxX && natBoxY >= minY && natBoxY + h <= maxY && !overlaps(item.x, natBoxY, w, h)) {
@@ -41,7 +66,7 @@ export function layoutSkyLabels(items, width, height, { maxClusterCallouts = 6 }
   let chosen = null;
   for (const dir of prefRight ? [1, -1] : [-1, 1]) {
    const boxX = dir > 0 ? Math.min(maxX - w, item.ax + stub + 10) : Math.max(minX, item.ax - stub - 10 - w);
-   for (const step of offsets) {
+   for (const step of CALLOUT_OFFSETS) {
     const boxY = Math.max(minY, Math.min(maxY - h, item.ay - h * 0.5 + step * (h + 5)));
     if (!overlaps(boxX, boxY, w, h)) { chosen = { dir, boxX, boxY }; break; }
    }
@@ -52,16 +77,30 @@ export function layoutSkyLabels(items, width, height, { maxClusterCallouts = 6 }
   const { dir, boxX, boxY } = chosen, lineY = boxY + h + 1;
   placed.push({ x: boxX, y: boxY, w, h });
   clusterCounts.set(cKey, (clusterCounts.get(cKey) || 0) + 1);
+  // 4-point polyline: anchor -> horizontal stub -> diagonal to label baseline -> full underline
   out.push({ item, x: boxX, y: boxY + h - 1, leader: { pts: [[item.ax, item.ay], [item.ax + dir * stub, item.ay], [dir > 0 ? boxX : boxX + w, lineY], [dir > 0 ? boxX + w : boxX, lineY]] } });
  }
  return out;
 }
+/**
+ * Convert equatorial (RA hours, Dec deg) to a Cartesian unit vector.
+ * @param {number} raHours Right ascension in hours [0, 24).
+ * @param {number} decDeg Declination in degrees [-90, 90].
+ * @returns {[number,number,number]} Unit vector in equatorial frame.
+ */
 function eqToVec3(raHours, decDeg) {
  const ra = raHours * 15 * DEG;
  const dec = decDeg * DEG;
  const cd = Math.cos(dec);
  return [cd * Math.cos(ra), cd * Math.sin(ra), Math.sin(dec)];
 }
+/**
+ * Build column-major 3x3 matrix rotating Equatorial J2000 vectors to local ENU (East, North, Up).
+ * @param {number} lmstHours Local Mean Sidereal Time in hours.
+ * @param {number} latDeg Observer latitude in degrees.
+ * @param {Float32Array} [out] Optional preallocated 9-float output matrix.
+ * @returns {Float32Array} Column-major 3x3 matrix.
+ */
 function buildEqToEnuMatrix(lmstHours, latDeg, out = new Float32Array(9)) {
  const L = lmstHours * 15 * DEG;
  const phi = latDeg * DEG;
@@ -72,6 +111,12 @@ function buildEqToEnuMatrix(lmstHours, latDeg, out = new Float32Array(9)) {
  out[6] =   0; out[7] =       cP; out[8] =      sP;
  return out;
 }
+/**
+ * Build column-major 3x3 matrix mapping local ENU vectors to Galactic Cartesian vectors.
+ * @param {Float32Array} eqToEnu Column-major Equatorial-to-ENU matrix.
+ * @param {Float32Array} [out] Optional preallocated 9-float output matrix.
+ * @returns {Float32Array} Column-major 3x3 ENU-to-Galactic matrix.
+ */
 function buildEnuToGalMatrix(eqToEnu, out = new Float32Array(9)) {
  for (let i = 0; i < 3; i++) {
   const g = EQ_TO_GAL[i];
@@ -81,7 +126,15 @@ function buildEnuToGalMatrix(eqToEnu, out = new Float32Array(9)) {
  }
  return out;
 }
-function buildEnuToCamMatrix(camAzDeg, camAltDeg, outMat = new Float32Array(9)) {
+/**
+ * Build ENU-to-Camera orthonormal basis (Right, Up, Forward) and column-major 3x3 matrix.
+ * @param {number} camAzDeg Camera azimuth in degrees (0=N, 90=E).
+ * @param {number} camAltDeg Camera altitude in degrees [-88, 88].
+ * @param {Float32Array} [outMat] Optional preallocated 9-float matrix.
+ * @param {{R:number[],U:number[],F:number[],mat3:Float32Array}} [outBasis] Optional scratch basis object to avoid per-frame allocations.
+ * @returns {{R:number[],U:number[],F:number[],mat3:Float32Array}} Camera basis & matrix.
+ */
+function buildEnuToCamMatrix(camAzDeg, camAltDeg, outMat = new Float32Array(9), outBasis = null) {
  const az = camAzDeg * DEG;
  const alt = camAltDeg * DEG;
  const cAlt = Math.cos(alt), sAlt = Math.sin(alt);
@@ -89,6 +142,13 @@ function buildEnuToCamMatrix(camAzDeg, camAltDeg, outMat = new Float32Array(9)) 
  outMat[0] = cAz;  outMat[1] = -sAlt * sAz; outMat[2] = cAlt * sAz;
  outMat[3] = -sAz; outMat[4] = -sAlt * cAz; outMat[5] = cAlt * cAz;
  outMat[6] = 0;    outMat[7] = cAlt;        outMat[8] = sAlt;
+ if (outBasis) {
+  outBasis.R[0] = cAz; outBasis.R[1] = -sAz; outBasis.R[2] = 0;
+  outBasis.U[0] = -sAlt * sAz; outBasis.U[1] = -sAlt * cAz; outBasis.U[2] = cAlt;
+  outBasis.F[0] = cAlt * sAz; outBasis.F[1] = cAlt * cAz; outBasis.F[2] = sAlt;
+  outBasis.mat3 = outMat;
+  return outBasis;
+ }
  return {
   R: [cAz, -sAz, 0],
   U: [-sAlt * sAz, -sAlt * cAz, cAlt],
@@ -217,7 +277,17 @@ void main(){
  float intensity=(core+halo+spikes)*v_alpha;
  outColor=vec4(mix(v_col,vec3(1.0),core*(u_longExposure>0.5?0.25:0.55))*intensity,intensity);
 }`;
+/**
+ * Dual-canvas (WebGL2 + 2D HUD) stereographic sky renderer.
+ * Falls back gracefully to pure 2D canvas rendering if WebGL2 is unavailable
+ * or context is lost.
+ */
 export class SkyRenderer {
+ /**
+  * @param {HTMLCanvasElement} glCanvas WebGL2 background & starfield canvas.
+  * @param {HTMLCanvasElement} hudCanvas 2D overlay canvas (grids, labels, DSOs, planets).
+  * @param {object} state Shared mutable Stargazer application state.
+  */
  constructor(glCanvas, hudCanvas, state) {
   this.glCanvas = glCanvas;
   this.hudCanvas = hudCanvas;
@@ -231,6 +301,9 @@ export class SkyRenderer {
   this.starDataCpu = [];
   this._slewAnim = null;
   this._camToEnu = new Float32Array(9);
+  this._camBasis = { R: [0, 0, 0], U: [0, 0, 0], F: [0, 0, 0], mat3: null };
+  this._tmpEnu = [0, 0, 0];
+  this.quadVbo = null;
   this.mwTex = this.mwFbo = this.mwBakeProg = null;
   this.mwReadyMs = this.mwBakeStep = this.mwStrips = 0;
   if (glCanvas?.addEventListener) {
@@ -256,7 +329,11 @@ export class SkyRenderer {
     const sh = gl.createShader(type);
     gl.shaderSource(sh, src);
     gl.compileShader(sh);
-    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+     const log = gl.getShaderInfoLog(sh);
+     gl.deleteShader(sh);
+     throw new Error(log);
+    }
     return sh;
    };
    const link = (vsSrc, fsSrc) => {
@@ -264,7 +341,11 @@ export class SkyRenderer {
     gl.attachShader(prog, vs); gl.attachShader(prog, fs);
     gl.linkProgram(prog);
     gl.deleteShader(vs); gl.deleteShader(fs);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+     const log = gl.getProgramInfoLog(prog);
+     gl.deleteProgram(prog);
+     throw new Error(log);
+    }
     return prog;
    };
    this.skyProg = link(SKY_VERT, SKY_FRAG);
@@ -276,8 +357,8 @@ export class SkyRenderer {
    gl.uniform1i(this.skyU.u_mwTex, 0);
    this.quadVao = gl.createVertexArray();
    gl.bindVertexArray(this.quadVao);
-   const qBuf = gl.createBuffer();
-   gl.bindBuffer(gl.ARRAY_BUFFER, qBuf);
+   this.quadVbo = gl.createBuffer();
+   gl.bindBuffer(gl.ARRAY_BUFFER, this.quadVbo);
    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
    gl.enableVertexAttribArray(0);
    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
@@ -312,6 +393,12 @@ export class SkyRenderer {
    this.gl = null;
   }
  }
+ /**
+  * Progressively bake the 4K (or 2K) equirectangular Galactic Milky Way texture
+  * one vertical scissor strip per frame so startup stays stutter-free. Once all
+  * strips complete, generate mipmaps and free the temporary FBO and bake shader.
+  * @param {number} nowMs Current frame timestamp in ms.
+  */
  _stepMwBake(nowMs) {
   const gl = this.gl;
   if (!gl || !this.mwBakeProg || this.mwBakeStep >= this.mwStrips) return;
@@ -338,6 +425,10 @@ export class SkyRenderer {
    this.mwReadyMs = nowMs;
   }
  }
+ /**
+  * Upload the star catalog to a GPU vertex buffer (stride 7 floats: xyz, mag, rgb).
+  * @param {Array<{ra:number,dec:number,mag:number,bv?:number}>} stars Star records.
+  */
  uploadStars(stars) {
   this.starDataCpu = stars;
   this.starCount = stars.length;
@@ -373,6 +464,9 @@ export class SkyRenderer {
   gl.vertexAttribPointer(colLoc, 3, gl.FLOAT, false, stride, 4 * 4);
   gl.bindVertexArray(null);
  }
+ /**
+  * Synchronize both WebGL2 and 2D HUD canvas backing buffers with CSS viewport size and DPR.
+  */
  resize() {
   this.dpr = Math.min(window.devicePixelRatio || 1, 2);
   this.width = this.hudCanvas.clientWidth || window.innerWidth || 390;
@@ -385,6 +479,12 @@ export class SkyRenderer {
    this.gl.viewport(0, 0, this.glCanvas.width, this.glCanvas.height);
   }
  }
+ /**
+  * Smoothly animate the camera azimuth/altitude toward a target using cubic ease-out.
+  * @param {number} targetAz Target azimuth in degrees.
+  * @param {number} targetAlt Target altitude in degrees.
+  * @param {number} [durationMs=650] Animation duration in ms.
+  */
  slewTo(targetAz, targetAlt, durationMs = 650) {
   if (!Number.isFinite(targetAz) || !Number.isFinite(targetAlt)) return;
   const startAz = this.state.camera.az;
@@ -400,6 +500,11 @@ export class SkyRenderer {
    dAlt
   };
  }
+ /**
+  * Stereographic projection scale in CSS pixels: maps angular radius theta to
+  * `tan(theta / 2) * scale` so the shorter viewport edge spans `camera.fov`.
+  * @returns {number} Scale factor in px.
+  */
  _stereographicScale() {
   const minDim = Math.min(this.width, this.height);
   const fovRad = Math.max(5, Math.min(115, this.state.camera.fov)) * DEG;
@@ -422,6 +527,12 @@ export class SkyRenderer {
   const ca = Math.cos(alt);
   return this._projectVecEnu([ca * Math.sin(az), ca * Math.cos(az), Math.sin(alt)], camBasis, scale);
  }
+ _vecToEnu(x, y, z, eqToEnu, out) {
+  out[0] = eqToEnu[0] * x + eqToEnu[3] * y + eqToEnu[6] * z;
+  out[1] = eqToEnu[1] * x + eqToEnu[4] * y + eqToEnu[7] * z;
+  out[2] = eqToEnu[2] * x + eqToEnu[5] * y + eqToEnu[8] * z;
+  return out;
+ }
  _eqToEnuVec(raHours, decDeg, eqToEnu) {
   const [x, y, z] = eqToVec3(raHours, decDeg);
   return [
@@ -442,6 +553,12 @@ export class SkyRenderer {
   }
   return obj;
  }
+ /**
+  * Project a celestial object onto 2D screen coordinates and compute its Alt/Az.
+  * @param {object} obj Celestial object record (star, DSO, planet, sun, moon, or event).
+  * @param {object} snapshot Current frame ephemeris snapshot.
+  * @returns {{x:number,y:number,cz:number,alt:number,az:number,onScreen:boolean}|null} Screen projection or null if behind camera.
+  */
  projectObjectToScreen(obj, snapshot) {
   const resolved = this._resolveObjEq(obj, snapshot);
   if (!resolved || !Number.isFinite(resolved.ra) || !Number.isFinite(resolved.dec)) return null;
@@ -452,6 +569,12 @@ export class SkyRenderer {
   const h = equatorialToHorizontal(resolved.ra, resolved.dec, st.location.lat, st.location.lon, snapshot.date);
   return { x: pt.x, y: pt.y, cz: pt.cz, alt: h.alt, az: h.az, onScreen: pt.x >= 0 && pt.x <= this.width && pt.y >= 0 && pt.y <= this.height };
  }
+ /**
+  * Render one complete frame: WebGL2 sky dome + starfield followed by 2D HUD overlays
+  * (grids, constellations, DSOs, Solar System bodies, events, markers, and callouts).
+  * @param {number} nowMs High-resolution timestamp in ms (`performance.now()`).
+  * @param {object} snapshot Ephemeris & catalog snapshot for the active time/location.
+  */
  renderFrame(nowMs, snapshot) {
   const st = this.state;
   if (st.followObject) {
@@ -469,7 +592,7 @@ export class SkyRenderer {
   const jd = julianDate(snapshot.date);
   if (!this._eqToEnu) { this._eqToEnu = new Float32Array(9); this._enuToGal = new Float32Array(9); this._enuToCam = new Float32Array(9); }
   const eqToEnu = buildEqToEnuMatrix(lmst(jd, st.location.lon), st.location.lat, this._eqToEnu);
-  const camBasis = buildEnuToCamMatrix(st.camera.az, st.camera.alt, this._enuToCam), scale = this._stereographicScale();
+  const camBasis = buildEnuToCamMatrix(st.camera.az, st.camera.alt, this._enuToCam, this._camBasis), scale = this._stereographicScale();
   const sunHoriz = snapshot.sunHoriz, moonHoriz = snapshot.moonHoriz, cloudPct = st.weather?.cloudCoverPct ?? 0;
   const lim = effectiveLimitingMag({
    bortle: st.bortle, sunAlt: sunHoriz.alt, moonAlt: moonHoriz.alt, moonIllum: snapshot.moon.illumination,
@@ -556,10 +679,13 @@ export class SkyRenderer {
    ctx.lineWidth = 1.15;
    ctx.beginPath();
    for (const c of snapshot.constellations) {
-    for (const seg of c.lines) {
+    if (!c._segVecs) {
+     c._segVecs = c.lines.map((seg) => seg.map(([ra, dec]) => eqToVec3(ra, dec)));
+    }
+    for (const seg of c._segVecs) {
      let prev = null;
-     for (const [ra, dec] of seg) {
-      const enu = this._eqToEnuVec(ra, dec, eqToEnu);
+     for (const [ex, ey, ez] of seg) {
+      const enu = this._vecToEnu(ex, ey, ez, eqToEnu, this._tmpEnu);
       if (st.toggles.horizon && enu[2] < -0.05) {
        prev = null;
        continue;

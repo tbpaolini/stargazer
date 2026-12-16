@@ -510,8 +510,9 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
 
  async function persistAndSync(successMsg, listOverride = null) {
   const payloadList = listOverride || reminders;
-  await writeKinFile(REMINDERS_PATH, { version: 1, updatedAtMs: Date.now(), reminders: payloadList });
   if (isEmbeddedInKindroid()) {
+   const wrote = await writeKinFile(REMINDERS_PATH, { version: 1, updatedAtMs: Date.now(), reminders: payloadList });
+   if (!wrote) throw new Error("Failed to save reminders to storage.");
    await submitMailboxJob("kin_reminders_sync", {});
   }
   if (listOverride) reminders = listOverride;
