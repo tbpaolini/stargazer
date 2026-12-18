@@ -102,6 +102,61 @@ const mkOpt = (val, txt) => {
  return o;
 };
 
+const EMOJI_RUN_RE = /\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*/gu;
+
+/**
+ * Append plain text into a DOM element while wrapping Unicode emoji sequences in
+ * `<span class="nv-emoji">` so Night Vision red-channel filtering tints emojis cleanly.
+ * @param {HTMLElement} el Target container element.
+ * @param {string} text Raw text content.
+ */
+export function appendTextWithNvEmojis(el, text) {
+ const str = String(text ?? "");
+ if (!str) return;
+ EMOJI_RUN_RE.lastIndex = 0;
+ let last = 0;
+ let m;
+ while ((m = EMOJI_RUN_RE.exec(str)) !== null) {
+  if (m.index > last) el.appendChild(document.createTextNode(str.slice(last, m.index)));
+  const sp = document.createElement("span");
+  sp.className = "nv-emoji";
+  sp.textContent = m[0];
+  el.appendChild(sp);
+  last = m.index + m[0].length;
+ }
+ if (last < str.length) el.appendChild(document.createTextNode(str.slice(last)));
+}
+
+/**
+ * Return a local calendar date key (`YYYY-MM-DD`) for a timestamp.
+ * @param {number} tsMs Timestamp in milliseconds.
+ * @returns {string} Local calendar key.
+ */
+export function getLocalDateKey(tsMs) {
+ const d = new Date(Number.isFinite(Number(tsMs)) ? Number(tsMs) : Date.now());
+ const y = d.getFullYear();
+ const m = String(d.getMonth() + 1).padStart(2, "0");
+ const day = String(d.getDate()).padStart(2, "0");
+ return `${y}-${m}-${day}`;
+}
+
+/**
+ * Format a timestamp into a WhatsApp-style chat date divider label ("Today", "Yesterday", or localized date).
+ * @param {number} tsMs Message timestamp in milliseconds.
+ * @param {number} [nowMs=Date.now()] Reference "now" timestamp in milliseconds.
+ * @returns {string} Human-readable date pill text.
+ */
+export function formatChatDateLabel(tsMs, nowMs = Date.now()) {
+ const d = new Date(Number.isFinite(Number(tsMs)) ? Number(tsMs) : nowMs);
+ const now = new Date(nowMs);
+ const startMsg = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+ const startNow = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+ const diffDays = Math.round((startNow - startMsg) / 86400000);
+ if (diffDays === 0) return "Today";
+ if (diffDays === 1) return "Yesterday";
+ return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
 /* Kin Companion Controller                                                   */
 
 /**
@@ -150,6 +205,7 @@ export function createKinCompanion(host) {
  const listRenderLimits = new WeakMap();
  const listThreadKeys = new WeakMap();
  const listScrollBound = new WeakSet();
+ const listFloatTimers = new WeakMap();
 
  const q = (s) => mountedEl?.querySelector(s);
  const isEnabled = () => Boolean(isEmbeddedInKindroid() && host.getState().toggles.kinIntegration !== false);
@@ -261,6 +317,38 @@ export function createKinCompanion(host) {
 
   /* Message Card Rendering & Sending                                         */
  
+ function updateFloatingDatePill(listEl, showNow = true) {
+  const pill = listEl?.parentElement?.querySelector?.(".kin-float-date");
+  if (!pill) return;
+  const listRect = listEl.getBoundingClientRect();
+  let topLabel = "";
+  let inlineAtTop = false;
+  for (const child of listEl.children) {
+   const lbl = child.dataset?.dateLabel;
+   if (!lbl) continue;
+   const r = child.getBoundingClientRect();
+   if (r.bottom > listRect.top + 8) {
+    topLabel = lbl;
+    if (child.classList.contains("kin-date-divider") && r.top >= listRect.top - 4 && r.top <= listRect.top + 28) {
+     inlineAtTop = true;
+    }
+    break;
+   }
+  }
+  if (!topLabel || inlineAtTop || !showNow) {
+   pill.classList.remove("is-visible");
+   return;
+  }
+  pill.textContent = topLabel;
+  pill.classList.add("is-visible");
+  const prevT = listFloatTimers.get(listEl);
+  if (prevT) clearTimeout(prevT);
+  listFloatTimers.set(listEl, setTimeout(() => {
+   pill.classList.remove("is-visible");
+   listFloatTimers.delete(listEl);
+  }, 1200));
+ }
+
  function renderMessagesInto(listEl, doc, kinId, chatId, { preserveScroll = false, scrollToBottom = true } = {}) {
   if (!listEl) return;
   const threadKey = chatIndexKey(kinId, chatId);
@@ -282,6 +370,7 @@ export function createKinCompanion(host) {
   if (!listScrollBound.has(listEl)) {
    listScrollBound.add(listEl);
    listEl.addEventListener("scroll", () => {
+    updateFloatingDatePill(listEl, true);
     if (listEl.scrollTop > 48) return;
     const curLim = listRenderLimits.get(listEl) || CHAT_RENDER_BATCH;
     const curTotal = Number(listEl.dataset.totalMsgs || 0);
@@ -312,6 +401,7 @@ export function createKinCompanion(host) {
    );
    e.style.padding = "10px";
    listEl.appendChild(e);
+   updateFloatingDatePill(listEl, false);
    return;
   }
 
@@ -330,10 +420,25 @@ export function createKinCompanion(host) {
   }
 
   const autoApply = kinSettings.autoApplyActions !== false;
+  const nowMs = Date.now();
+  let lastDateKey = null;
   for (const m of visibleMsgs) {
+   let dateLabel = null;
+   if (!m.synthetic) {
+    const dk = getLocalDateKey(m.ts || nowMs);
+    dateLabel = formatChatDateLabel(m.ts || nowMs, nowMs);
+    if (dk !== lastDateKey) {
+     lastDateKey = dk;
+     const divEl = mk("div", "kin-date-divider", dateLabel);
+     divEl.dataset.dateKey = dk;
+     divEl.dataset.dateLabel = dateLabel;
+     listEl.appendChild(divEl);
+    }
+   }
    const card = mk("div", `kin-msg ${m.role === "user" ? "kin-msg-user" : "kin-msg-kin"}${m.synthetic ? " kin-msg-intro" : ""}`);
+   if (dateLabel) card.dataset.dateLabel = dateLabel;
    const meta = mk("div", "kin-msg-meta");
-   const tsLabel = m.synthetic ? kinName : `${m.role === "user" ? "You" : kinName} • ${new Date(m.ts || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+   const tsLabel = m.synthetic ? kinName : `${m.role === "user" ? "You" : kinName} • ${new Date(m.ts || nowMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
    meta.appendChild(mk("span", null, tsLabel));
    if (!m.synthetic) {
     const del = mk("button", "kin-msg-del", "✕");
@@ -346,11 +451,15 @@ export function createKinCompanion(host) {
     });
     meta.appendChild(del);
    }
-   card.append(meta, mk("div", null, m.text));
+   const bodyEl = mk("div");
+   appendTextWithNvEmojis(bodyEl, m.text);
+   card.append(meta, bodyEl);
    if (m.searchUsed?.query || m.actions?.length || m.undoSnap) {
     const chips = mk("div", "kin-chips");
     if (m.searchUsed?.query) {
-     chips.appendChild(mk("span", "kin-chip", `🔍 ${m.searchUsed.scope}: "${m.searchUsed.query}" (${m.searchUsed.count})`));
+     const sc = mk("span", "kin-chip");
+     appendTextWithNvEmojis(sc, `🔍 ${m.searchUsed.scope}: "${m.searchUsed.query}" (${m.searchUsed.count})`);
+     chips.appendChild(sc);
     }
     for (const act of m.actions || []) {
      const lbl = formatActionLabel(act);
@@ -386,6 +495,7 @@ export function createKinCompanion(host) {
   } else if (scrollToBottom) {
    listEl.scrollTop = listEl.scrollHeight;
   }
+  updateFloatingDatePill(listEl, false);
  }
 
  async function sendChatMessage(kinId, chatId, inpEl, sendBtn) {
@@ -586,10 +696,23 @@ export function createKinCompanion(host) {
 
   /* Detached Chat Boxes & Edge-Snapping Avatar Bubbles                       */
  
+ function getVisibleZoomRailRect(appEl) {
+  const zr = document.getElementById("zoom-rail");
+  if (!zr) return null;
+  const cs = typeof getComputedStyle === "function" ? getComputedStyle(zr) : null;
+  if (cs && (cs.display === "none" || cs.visibility === "hidden")) return null;
+  const r = zr.getBoundingClientRect();
+  if (!r || r.width < 2 || r.height < 2) return null;
+  const ar = appEl?.getBoundingClientRect?.() || { left: 0, top: 0 };
+  return { left: r.left - ar.left, top: r.top - ar.top, right: r.right - ar.left, bottom: r.bottom - ar.top, width: r.width, height: r.height };
+ }
+
  function repositionBubbles() {
   const app = document.getElementById("app");
   const vw = app?.clientWidth || window.innerWidth || 390;
   const vh = app?.clientHeight || window.innerHeight || 640;
+  const size = 48, gap = 10, minY = 58, maxY = Math.max(minY, vh - 76 - size);
+  const zoomRect = getVisibleZoomRailRect(app);
   const leftSlots = [];
   const rightSlots = [];
   for (const d of detachedChats.values()) {
@@ -597,18 +720,107 @@ export function createKinCompanion(host) {
    if (d.side === "left") leftSlots.push(d);
    else rightSlots.push(d);
   }
-  const placeStack = (arr, isLeft) => {
-   const size = 48, gap = 10;
-   const startY = Math.max(66, Math.round((vh - arr.length * (size + gap)) * 0.5));
-   arr.forEach((d, idx) => {
-    const top = Math.max(58, Math.min(vh - 76 - size, startY + idx * (size + gap)));
-    d.bubbleEl.style.top = `${top}px`;
-    d.bubbleEl.style.left = isLeft ? "8px" : `${Math.max(8, vw - size - 8)}px`;
-    d.bubbleEl.style.right = "auto";
-   });
+  const placeSide = (arr, isLeft) => {
+   if (!arr.length) return;
+   const defaultStart = Math.max(minY, Math.round((vh - arr.length * (size + gap)) * 0.5));
+   const items = arr.map((d, idx) => ({
+    d,
+    y: Number.isFinite(d.y) ? Math.max(minY, Math.min(maxY, d.y)) : Math.max(minY, Math.min(maxY, defaultStart + idx * (size + gap)))
+   }));
+   items.sort((a, b) => a.y - b.y);
+   // Resolve vertical overlap between bubbles on the same edge
+   for (let i = 1; i < items.length; i++) {
+    if (items[i].y < items[i - 1].y + size + gap) {
+     items[i].y = items[i - 1].y + size + gap;
+    }
+   }
+   if (items[items.length - 1].y > maxY) {
+    let cur = maxY;
+    for (let i = items.length - 1; i >= 0; i--) {
+     items[i].y = Math.max(minY, Math.min(items[i].y, cur));
+     cur = items[i].y - size - gap;
+    }
+   }
+   for (const it of items) {
+    let top = Math.round(Math.max(minY, Math.min(maxY, it.y)));
+    let left = isLeft ? 8 : Math.max(8, vw - size - 8);
+    // Avoid overlapping visible .zoom-rail on the right edge
+    if (!isLeft && zoomRect) {
+     const zTop = zoomRect.top - 8, zBot = zoomRect.bottom + 8;
+     const overlapsZoom = top + size > zTop && top < zBot;
+     if (overlapsZoom) {
+      const aboveY = Math.round(zTop - size);
+      const belowY = Math.round(zBot);
+      const canAbove = aboveY >= minY && !items.some((o) => o !== it && Math.abs(o.y - aboveY) < size + gap - 2);
+      const canBelow = belowY <= maxY && !items.some((o) => o !== it && Math.abs(o.y - belowY) < size + gap - 2);
+      if (canAbove && (!canBelow || Math.abs(top - aboveY) <= Math.abs(top - belowY))) {
+       top = aboveY;
+       it.y = top;
+      } else if (canBelow) {
+       top = belowY;
+       it.y = top;
+      } else {
+       left = Math.max(8, Math.round(zoomRect.left - size - 8));
+      }
+     }
+    }
+    it.d.bubbleEl.style.top = `${top}px`;
+    it.d.bubbleEl.style.left = `${left}px`;
+    it.d.bubbleEl.style.right = "auto";
+   }
   };
-  placeStack(leftSlots, true);
-  placeStack(rightSlots, false);
+  placeSide(leftSlots, true);
+  placeSide(rightSlots, false);
+ }
+
+ function attachBubbleDrag(det) {
+  const el = det.bubbleEl;
+  if (!el) return;
+  let dragging = false, moved = false, startX = 0, startY = 0, origL = 0, origT = 0;
+  el.addEventListener("pointerdown", (ev) => {
+   if (ev.button !== 0 && ev.pointerType === "mouse") return;
+   dragging = true;
+   moved = false;
+   startX = ev.clientX;
+   startY = ev.clientY;
+   origL = parseFloat(el.style.left) || 8;
+   origT = parseFloat(el.style.top) || 66;
+   try { el.setPointerCapture(ev.pointerId); } catch {}
+  });
+  el.addEventListener("pointermove", (ev) => {
+   if (!dragging) return;
+   const dx = ev.clientX - startX, dy = ev.clientY - startY;
+   if (!moved && Math.hypot(dx, dy) > 6) {
+    moved = true;
+    el.classList.add("is-dragging");
+   }
+   if (!moved) return;
+   const app = document.getElementById("app");
+   const vw = app?.clientWidth || window.innerWidth || 390;
+   const vh = app?.clientHeight || window.innerHeight || 640;
+   const nextL = Math.max(4, Math.min(vw - 52, origL + dx));
+   const nextT = Math.max(54, Math.min(vh - 72 - 48, origT + dy));
+   el.style.left = `${Math.round(nextL)}px`;
+   el.style.top = `${Math.round(nextT)}px`;
+  });
+  const finishDrag = (ev) => {
+   if (!dragging) return;
+   dragging = false;
+   try { el.releasePointerCapture(ev.pointerId); } catch {}
+   el.classList.remove("is-dragging");
+   if (moved) {
+    const app = document.getElementById("app");
+    const vw = app?.clientWidth || window.innerWidth || 390;
+    const curL = parseFloat(el.style.left) || origL;
+    const curT = parseFloat(el.style.top) || origT;
+    det.side = curL + 24 < vw * 0.5 ? "left" : "right";
+    det.y = curT;
+    det.suppressClickUntil = Date.now() + 260;
+    repositionBubbles();
+   }
+  };
+  el.addEventListener("pointerup", finishDrag);
+  el.addEventListener("pointercancel", finishDrag);
  }
 
  function syncBubbleAppearance(det) {
@@ -720,7 +932,11 @@ export function createKinCompanion(host) {
   headBtns.append(minBtn, reBtn);
   head.append(left, headBtns);
 
+  const msgsWrap = mk("div", "kin-msgs-wrap");
+  const floatDate = mk("div", "kin-float-date");
+  floatDate.setAttribute("aria-hidden", "true");
   const msgsEl = mk("div", "kin-msgs kin-detached-msgs");
+  msgsWrap.append(floatDate, msgsEl);
   const compose = mk("div", "kin-compose");
   const inp = mk("input", "input-dark input-compact");
   inp.type = "text"; inp.placeholder = `Message ${kinName}...`;
@@ -729,13 +945,13 @@ export function createKinCompanion(host) {
   compose.append(inp, sendBtn);
 
   const resizer = mk("div", "resize-grip");
-  box.append(head, msgsEl, compose, resizer);
+  box.append(head, msgsWrap, compose, resizer);
   app.appendChild(box);
 
   // Minimized circular edge bubble
   const bubble = mk("button", "kin-bubble hidden");
   bubble.type = "button";
-  bubble.title = `${kinName}: ${doc.title}`;
+  bubble.title = `${kinName}: ${doc.title} (drag to move)`;
   const bAvatar = mk("div", "kin-bubble-avatar");
   const bBadge = mk("span", "kin-bubble-badge", subjectBadgeIcon(subjectKind));
   const bUnread = mk("span", "kin-bubble-unread hidden");
@@ -744,11 +960,12 @@ export function createKinCompanion(host) {
 
   const detEntry = {
    key, kinId, chatId, title: doc.title, subjectKind,
-   minimized: false, unread: false, side: "right",
+   minimized: false, unread: false, side: "right", y: null, suppressClickUntil: 0,
    boxEl: box, boxAvatarEl: avatarBox, msgsEl, inputEl: inp, sendBtn,
    bubbleEl: bubble, bubbleAvatarEl: bAvatar, unreadEl: bUnread
   };
   detachedChats.set(key, detEntry);
+  attachBubbleDrag(detEntry);
 
   host.makeDraggableResizable(box, head, resizer);
   host.windowManager?.registerWindow(box);
@@ -762,7 +979,11 @@ export function createKinCompanion(host) {
 
   minBtn.addEventListener("click", (ev) => { ev.stopPropagation(); minimizeDetached(key); });
   reBtn.addEventListener("click", (ev) => { ev.stopPropagation(); reattachChat(key); });
-  bubble.addEventListener("click", (ev) => { ev.stopPropagation(); expandDetached(key); });
+  bubble.addEventListener("click", (ev) => {
+   ev.stopPropagation();
+   if (Date.now() < (detEntry.suppressClickUntil || 0)) return;
+   expandDetached(key);
+  });
   sendBtn.addEventListener("click", () => sendChatMessage(kinId, chatId, inp, sendBtn));
   inp.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); sendChatMessage(kinId, chatId, inp, sendBtn); } });
 
@@ -1053,7 +1274,10 @@ export function createKinCompanion(host) {
        <button id="btn-kin-focus-cur" type="button" class="mini-btn">Focus Window</button>
       </div>
      </div>
-     <div id="kin-msg-list" class="kin-msgs"></div>
+     <div id="kin-msg-wrap" class="kin-msgs-wrap">
+      <div class="kin-float-date" aria-hidden="true"></div>
+      <div id="kin-msg-list" class="kin-msgs"></div>
+     </div>
      <div id="kin-compose-row" class="kin-compose">
       <input id="kin-chat-input" type="text" class="input-dark" placeholder="Ask your Kin about tonight's sky..." />
       <button id="btn-kin-send" type="button" class="mini-btn accent">Send</button>
@@ -1230,7 +1454,7 @@ export function createKinCompanion(host) {
   q("#kin-switcher-label").textContent = doc?.title || meta?.title || (activeThreadId === "main" ? "Main Chat" : activeThreadId);
   const isDetached = detachedChats.has(key);
   q("#kin-detached-placeholder").classList.toggle("hidden", !isDetached);
-  q("#kin-msg-list").classList.toggle("hidden", isDetached);
+  q("#kin-msg-wrap")?.classList.toggle("hidden", isDetached);
   q("#kin-compose-row").classList.toggle("hidden", isDetached);
   q("#btn-kin-detach").disabled = isDetached;
 

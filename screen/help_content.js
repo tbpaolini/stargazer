@@ -294,7 +294,7 @@ export const HELP_PAGES = [
    { type: "list", items: [
     "Search Naturally: Type common names ('Betelgeuse', 'Andromeda'), popular nicknames ('Dog Star', 'Seven Sisters', 'North Star'), constellations ('Orion', 'Scorpius'), or catalog codes ('M42', 'NGC 7000', 'HIP 32349'). Small typos are forgiven automatically!",
     "Show Hidden Objects: By default, Search prioritizes targets currently visible in your sky. Check 'Show objects not currently visible' to find objects that are below the horizon or currently too faint.",
-    "Instant Slew: Tap any result to smoothly glide the sky camera straight to it and open its Info Sheet."
+    "Instant Slew & Tap-to-Inspect: Tap any search result to smoothly glide the sky camera straight to it and open its Info Sheet—or tap directly on any star, planet, galaxy, constellation line, or sky label on the dome."
    ] },
    { type: "heading", text: "Reading the Info Sheet" },
    { type: "p", text: "Whenever you select an object or event, a floating Info Sheet opens. You can drag it by its top bar, resize it from the bottom-right corner, and click any floating window to bring it to the front." },
@@ -372,7 +372,7 @@ export const HELP_PAGES = [
    { type: "list", items: [
     "Opening Kins: Tap the glowing '✦ Kins' button in the bottom dock (or '💬 Ask Kin' inside any object or event's Info Sheet) to open the draggable, resizable Kins window.",
     "Main Chat & Topic Subchats: Every Kin and AI assistant has a Main Chat plus dedicated subchats for specific stars, planets, DSOs, or events. Longer threads load recent messages first and automatically fetch older batches as you scroll up. Use the chat switcher button to search threads or bulk-delete old subchats.",
-    "Detached Chats & Edge Bubbles: Click Detach on any chat to pop it out into a lean floating window while keeping the sky wide open. Click Minimize (or click outside the detached box) to shrink it into an edge-snapping avatar bubble showing a subject badge and a red dot if a reply arrives while minimized.",
+    "Detached Chats & Draggable Edge Bubbles: Click Detach on any chat to pop it out into a lean floating window while keeping the sky wide open. Click Minimize (or click outside the detached box) to shrink it into a circular avatar bubble—drag it anywhere and release to snap it to the left or right edge (automatically clearing the zoom slider).",
     "Live Map Control & Undo: Your Kin or AI assistant can see what you're looking at and steer Stargazer—slewing to targets, zooming, changing time/location/optics/filters, pinning or logging objects, or (for Kins) creating/cancelling reminders. Every reversible action displays a clear label and an '↩ Undo' chip (including after manual Apply clicks) so you can revert with one tap."
    ] },
    { type: "heading", text: "Chat Memory Summaries, Options & Export" },

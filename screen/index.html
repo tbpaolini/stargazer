@@ -8,6 +8,7 @@
 </head>
 <body>
 <div id="app" class="app">
+<svg aria-hidden="true" width="0" height="0" style="position:absolute;pointer-events:none;"><defs><filter id="nv-red-filter" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="0.32 0.56 0.12 0 0  0.03 0.05 0.01 0 0  0.01 0.02 0.01 0 0  0 0 0 1 0"/></filter></defs></svg>
 <!-- Dual-layer Sky Viewport -->
 <canvas id="gl-canvas" class="sky-canvas"></canvas>
 <canvas id="hud-canvas" class="sky-canvas"></canvas>
@@ -212,14 +213,14 @@
 </details>
 <div id="info-credit" class="credit-line"></div>
 <div class="action-row">
-<button id="btn-info-jump-event" class="mini-btn accent hidden">⏱ Jump to Event Time</button>
-<button id="btn-info-jump-event-loc" class="mini-btn accent hidden">📍 Jump to Time &amp; Location</button>
-<button id="btn-info-pin" class="mini-btn accent">📌 Pin Object</button>
+<button id="btn-info-jump-event" class="mini-btn accent hidden"><span class="nv-emoji">⏱</span> Jump to Event Time</button>
+<button id="btn-info-jump-event-loc" class="mini-btn accent hidden"><span class="nv-emoji">📍</span> Jump to Time &amp; Location</button>
+<button id="btn-info-pin" class="mini-btn accent"><span class="nv-emoji">📌</span> <span id="btn-info-pin-lbl">Pin Object</span></button>
 <button id="btn-info-follow" class="mini-btn">Follow</button>
 <button id="btn-info-fav" class="mini-btn">☆ Favorite</button>
 <button id="btn-info-obs" class="mini-btn">✓ Observed</button>
-<button id="btn-info-ask-kin" class="mini-btn kin-mini hidden">💬 Ask Kin</button>
-<button id="btn-info-remind-kin" class="mini-btn kin-mini hidden">🔔 Remind</button>
+<button id="btn-info-ask-kin" class="mini-btn kin-mini hidden"><span class="nv-emoji">💬</span> Ask Kin</button>
+<button id="btn-info-remind-kin" class="mini-btn kin-mini hidden"><span class="nv-emoji">🔔</span> Remind</button>
 <button id="btn-info-wiki" class="mini-btn hidden">Wikipedia ↗</button>
 <button id="btn-info-simbad" class="mini-btn hidden">SIMBAD ↗</button>
 </div>

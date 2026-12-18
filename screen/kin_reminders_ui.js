@@ -156,8 +156,10 @@ export function createRemindersUi({
  let editingId = null;
  let activeSubTab = "active";
  let page = 1;
- let sortBy = "next_run";
- let sortDir = "asc";
+ const sortPrefs = {
+  active: { by: "next_run", dir: "asc" },
+  expired: { by: "last_run", dir: "desc" }
+ };
  let showAllKins = false;
  let flashReminderId = null;
  let reactivatingId = null;
@@ -572,22 +574,24 @@ export function createRemindersUi({
    ? [mkOpt("last_run", "Sort: Last run"), mkOpt("recent", "Sort: Recently added")]
    : [mkOpt("next_run", "Sort: Next run"), mkOpt("last_run", "Sort: Last run"), mkOpt("recent", "Sort: Recently added")];
   const allowed = opts.map((o) => o.value);
-  if (!allowed.includes(sortBy)) sortBy = allowed[0];
+  const pref = sortPrefs[activeSubTab] || (sortPrefs[activeSubTab] = { by: allowed[0], dir: activeSubTab === "expired" ? "desc" : "asc" });
+  if (!allowed.includes(pref.by)) pref.by = allowed[0];
   sortSelect.replaceChildren(...opts);
-  sortSelect.value = sortBy;
-  sortDirBtn.textContent = sortDir === "asc" ? "↑ Asc" : "↓ Desc";
+  sortSelect.value = pref.by;
+  sortDirBtn.textContent = pref.dir === "asc" ? "↑ Asc" : "↓ Desc";
  }
 
  function sortList(list) {
-  const mul = sortDir === "asc" ? 1 : -1;
-  const far = sortDir === "asc" ? Number.MAX_SAFE_INTEGER : -1;
+  const pref = sortPrefs[activeSubTab] || { by: "next_run", dir: "asc" };
+  const mul = pref.dir === "asc" ? 1 : -1;
+  const far = pref.dir === "asc" ? Number.MAX_SAFE_INTEGER : -1;
   return [...list].sort((a, b) => {
-   if (sortBy === "next_run") {
+   if (pref.by === "next_run") {
     const ta = a.nextEventIso ? Date.parse(a.nextEventIso) : far;
     const tb = b.nextEventIso ? Date.parse(b.nextEventIso) : far;
     return (ta - tb) * mul;
    }
-   if (sortBy === "last_run") {
+   if (pref.by === "last_run") {
     const ta = a.lastFiredIso ? Date.parse(a.lastFiredIso) : 0;
     const tb = b.lastFiredIso ? Date.parse(b.lastFiredIso) : 0;
     return (ta - tb) * mul;
@@ -1142,8 +1146,8 @@ export function createRemindersUi({
  showAllChk.addEventListener("change", () => { showAllKins = showAllChk.checked; page = 1; renderList(); });
  tabActiveBtn.addEventListener("click", () => { activeSubTab = "active"; page = 1; renderList(); });
  tabExpiredBtn.addEventListener("click", () => { activeSubTab = "expired"; page = 1; renderList(); });
- sortSelect.addEventListener("change", () => { sortBy = sortSelect.value; page = 1; renderList(); });
- sortDirBtn.addEventListener("click", () => { sortDir = sortDir === "asc" ? "desc" : "asc"; page = 1; renderList(); });
+ sortSelect.addEventListener("change", () => { sortPrefs[activeSubTab].by = sortSelect.value; page = 1; renderList(); });
+ sortDirBtn.addEventListener("click", () => { sortPrefs[activeSubTab].dir = sortPrefs[activeSubTab].dir === "asc" ? "desc" : "asc"; page = 1; renderList(); });
 
  clearExpBtn.addEventListener("click", async () => {
   const expIds = reminders.filter((r) => isExpiredRem(r)).map((r) => r.id);
