@@ -3,6 +3,7 @@
  */
 import crypto from "node:crypto";
 import { filesGetJson, filesGetJsonSafe, filesPut, filesRm, filesLsWithSizes, enqueueWrite, kinTell, debugLog } from "./kin_cli.js";
+import { DEFAULT_AI_PERSONALITY } from "../screen/ai_assistants.js";
 
 /* -------------------------------------------------------------------------- */
 /* Constants & Settings Normalization                                         */
@@ -15,6 +16,11 @@ export const KIN_SETTINGS_PATH = "state/kin_settings.json";
 export const DEFAULT_KIN_SETTINGS = {
   version: 1,
   autoApplyActions: true,
+  lastSelectedId: null,
+  assistants: {
+    sky_assistant: { personality: DEFAULT_AI_PERSONALITY, temperature: 0.65 },
+    sky_expert: { personality: DEFAULT_AI_PERSONALITY, temperature: 0.7 }
+  },
   summarization: {
     enabled: true,
     inactivityMinutes: 15,
@@ -50,9 +56,24 @@ export function normalizeKinSettings(raw) {
   const rem = r.reminderDefaults && typeof r.reminderDefaults === "object" ? r.reminderDefaults : {};
   const rawAge = ret.maxChatAgeDays;
   const rawBytes = ret.maxStorageBytes;
+  const ai = r.assistants && typeof r.assistants === "object" ? r.assistants : {};
+  const normAi = (rawAi, defTemp) => {
+    const o = rawAi && typeof rawAi === "object" ? rawAi : {};
+    const t = Number(o.temperature);
+    const p = typeof o.personality === "string" ? o.personality.trim().slice(0, 800) : "";
+    return {
+      personality: p || DEFAULT_AI_PERSONALITY,
+      temperature: Number.isFinite(t) ? Math.max(0, Math.min(1.2, Math.round(t * 20) / 20)) : defTemp
+    };
+  };
   return {
     version: 1,
     autoApplyActions: r.autoApplyActions !== false,
+    lastSelectedId: typeof r.lastSelectedId === "string" && r.lastSelectedId.trim() ? r.lastSelectedId.trim().slice(0, 80) : null,
+    assistants: {
+      sky_assistant: normAi(ai.sky_assistant, 0.65),
+      sky_expert: normAi(ai.sky_expert, 0.7)
+    },
     summarization: {
       enabled: s.enabled !== false,
       inactivityMinutes: clampInt(s.inactivityMinutes, 1, 240, DEFAULT_KIN_SETTINGS.summarization.inactivityMinutes),

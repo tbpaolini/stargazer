@@ -2,6 +2,7 @@
  * @file Incremental AI chat summarizer (`kin/flash` -> `kin/mid` fallback) and `kin tell` memory slot manager.
  */
 import { kinTell, filesGetJson, enqueueWrite, debugLog } from "./kin_cli.js";
+import { isAiAssistantId } from "../screen/ai_assistants.js";
 import {
   CHAT_INDEX_PATH,
   SUMMARY_SLOTS_PATH,
@@ -129,6 +130,7 @@ export async function summarizeChatIncremental({
   tellFn = kinTell
 } = {}) {
   if (!kinId || !chatId) return { ok: false, skipped: true, reason: "missing_ids" };
+  if (isAiAssistantId(kinId)) return { ok: true, skipped: true, reason: "ai_assistant" };
   const settings = await loadKinSettings();
   if (!force && !settings.summarization.enabled) return { ok: true, skipped: true, reason: "disabled" };
 
@@ -288,7 +290,7 @@ export async function sweepIdleChatsForSummary({ nowMs = Date.now(), fetchFn = f
   const maxChars = settings.summarization.checkpointChars;
 
   const candidates = Object.values(idx.chats)
-    .filter((c) => c && c.unsummarizedCount > 0 && (
+    .filter((c) => c && !isAiAssistantId(c.kinId) && c.unsummarizedCount > 0 && (
       nowMs - Number(c.lastMessageAtMs || 0) >= idleMs ||
       c.unsummarizedCount >= maxMsgs ||
       Number(c.unsummarizedChars || 0) >= maxChars
@@ -325,7 +327,7 @@ export function getEarliestSummaryWakeIso(index, settings, nowMs = Date.now()) {
   const idleMs = Math.max(60000, Number(settings.summarization.inactivityMinutes || 15) * 60000);
   let minMs = Infinity;
   for (const c of Object.values(index.chats)) {
-    if (!c || !(Number(c.unsummarizedCount) > 0) || !Number.isFinite(Number(c.lastMessageAtMs))) continue;
+    if (!c || isAiAssistantId(c.kinId) || !(Number(c.unsummarizedCount) > 0) || !Number.isFinite(Number(c.lastMessageAtMs))) continue;
     const dueMs = Number(c.lastMessageAtMs) + idleMs;
     if (dueMs < minMs) minMs = dueMs;
   }

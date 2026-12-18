@@ -12,6 +12,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { compileExpandedTriviaTsv } from "./trivia_sources.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -217,7 +218,7 @@ function buildStars(hygBuf) {
   fs.writeFileSync(path.join(SCREEN_DIR, "data_stars.js"), dataStarsSrc, "utf8");
   console.log(`[ok] data_stars.js: ${coreRows.length} stars (${dataStarsSrc.length} chars)`);
   console.log(`[ok] amateur_stars.tsv: ${amateurRows.length} stars (${amateurTsv.length} chars)`);
-  return amateurTsv;
+  return { coreTsv, amateurTsv };
 }
 
 const ICONIC_NON_MESSIER = new Set([
@@ -379,7 +380,7 @@ function buildDsos(ngcBuf) {
   fs.writeFileSync(path.join(SCREEN_DIR, "data_dso.js"), dataDsoSrc, "utf8");
   console.log(`[ok] data_dso.js: ${core.length} objects (${dataDsoSrc.length} chars)`);
   console.log(`[ok] amateur_dso.tsv: ${amateur.length} objects (${amateurTsv.length} chars)`);
-  return amateurTsv;
+  return { coreTsv, amateurTsv };
 }
 
 const CONSTELLATION_LORE = {
@@ -507,6 +508,7 @@ function buildConstellations(linesBuf, metaBuf) {
   const src = `export const CONSTELLATIONS = ${JSON.stringify(out)};\n`;
   fs.writeFileSync(path.join(SCREEN_DIR, "data_constellations.js"), src, "utf8");
   console.log(`[ok] data_constellations.js: ${out.length} constellations (${src.length} chars)`);
+  return out;
 }
 
 function buildCities(citiesZipBuf, admin1Buf, countryInfoBuf) {
@@ -971,6 +973,7 @@ function buildTrivia() {
   const src = `export const TRIVIA = ${JSON.stringify(trivia)};\n`;
   fs.writeFileSync(path.join(SCREEN_DIR, "data_trivia.js"), src, "utf8");
   console.log(`[ok] data_trivia.js: ${Object.keys(trivia).length} entries (${src.length} chars)`);
+  return trivia;
 }
 
 function sha256Hex(buf) {
@@ -1005,7 +1008,7 @@ function createUstarTar(entries) {
   return Buffer.concat(chunks);
 }
 
-function writeAmateurPack(amateurStarsTsv, amateurDsoTsv, citiesTsv) {
+function writeAmateurPack(amateurStarsTsv, amateurDsoTsv, citiesTsv, triviaTsv) {
   const files = [
     {
       key: "amateur_stars",
@@ -1027,12 +1030,19 @@ function writeAmateurPack(amateurStarsTsv, amateurDsoTsv, citiesTsv) {
       targetPath: "packs/cities.tsv",
       description: "Global cities (pop >= 50k), national capitals & dark-sky reserves",
       content: citiesTsv
+    },
+    {
+      key: "trivia",
+      name: "trivia.tsv",
+      targetPath: "packs/trivia.tsv",
+      description: "Expanded astronomical trivia for named stars, Messier/NGC/IC DSOs, 88 constellations & celestial events",
+      content: triviaTsv
     }
   ];
 
   const tarEntries = [];
   const manifest = {
-    version: "1.4.2",
+    version: "1.5.0",
     generatedAt: new Date().toISOString(),
     bundle: null,
     files: {}
@@ -1085,14 +1095,14 @@ function writeAmateurPack(amateurStarsTsv, amateurDsoTsv, citiesTsv) {
 
   // Preserve existing baseUrl in screen/pack_config.js and rewrite with bundled manifest
   const packConfigPath = path.join(ROOT, "screen", "pack_config.js");
-  let existingBaseUrl = "https://raw.githubusercontent.com/tbpaolini/stargazer_dist_pack/75995b95b37ab58205d84e3addfbe563d6dcec5d";
+  let existingBaseUrl = "https://raw.githubusercontent.com/tbpaolini/stargazer_dist_pack/6eebbf7df094f7bdb81261a73a2805e6cc118203";
   if (fs.existsSync(packConfigPath)) {
     const m = fs.readFileSync(packConfigPath, "utf8").match(/baseUrl:\s*"([^"]+)"/);
     if (m) existingBaseUrl = m[1];
   }
 
   const packConfigSrc = `/**
- * Configuration & bundled 4-point integrity manifest for Stargazer downloadable packs.
+ * @file Configuration & bundled 4-point integrity manifest for Stargazer downloadable packs.
  * Both the combined .tar.gz bundle and individual .tsv.gz files are verified against
  * these bundled byte sizes and SHA-256 hashes (preventing remote manifest tampering).
  */
@@ -1103,7 +1113,8 @@ export const PACK_CONFIG = {
     stars: "HYG Database v4 (Astronexus — Hipparcos, Yale Bright Star Catalog, Gliese)",
     dso: "OpenNGC (Mattia Verga — Messier, NGC, IC)",
     constellations: "IAU / d3-celestial",
-    cities: "GeoNames (CC-BY-4.0) + curated dark-sky reserves"
+    cities: "GeoNames (CC-BY-4.0) + curated dark-sky reserves",
+    trivia: "Wikipedia (CC-BY-SA-4.0), IAU & OpenNGC/HYG astronomical notes"
   },
   bundle: ${JSON.stringify(manifest.bundle, null, 2).replace(/\n/g, "\n  ")},
   files: ${JSON.stringify(manifest.files, null, 2).replace(/\n/g, "\n  ")}
@@ -1140,12 +1151,23 @@ async function main() {
     fetchWithFallback(SOURCES.countryInfo, "countryInfo.txt")
   ]);
 
-  const amateurStarsTsv = buildStars(hygBuf);
-  const amateurDsoTsv = buildDsos(ngcBuf);
-  buildConstellations(linesBuf, metaBuf);
+  const starsOut = buildStars(hygBuf);
+  const dsoOut = buildDsos(ngcBuf);
+  const constellations = buildConstellations(linesBuf, metaBuf);
   const citiesTsv = buildCities(citiesZipBuf, admin1Buf, countryInfoBuf);
-  buildTrivia();
-  writeAmateurPack(amateurStarsTsv, amateurDsoTsv, citiesTsv);
+  const coreTrivia = buildTrivia();
+  console.log("[build] Compiling expanded downloadable trivia pack (Wikipedia REST + curated fallbacks)...");
+  const triviaRes = await compileExpandedTriviaTsv({
+    coreTrivia,
+    coreStarsTsv: starsOut.coreTsv,
+    amateurStarsTsv: starsOut.amateurTsv,
+    coreDsoTsv: dsoOut.coreTsv,
+    amateurDsoTsv: dsoOut.amateurTsv,
+    constellations,
+    cacheDir: CACHE_DIR
+  });
+  console.log(`[ok] trivia.tsv: ${triviaRes.count} entries (${triviaRes.wikiHits} Wikipedia-enriched)`);
+  writeAmateurPack(starsOut.amateurTsv, dsoOut.amateurTsv, citiesTsv, triviaRes.tsv);
   reportCharBudget();
 }
 

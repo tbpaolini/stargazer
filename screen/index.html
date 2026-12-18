@@ -14,7 +14,7 @@
 <!-- Top Floating HUD -->
 <header class="hud-top">
 <div class="hud-row">
-<button id="btn-search" class="pill-btn" title="Search &amp; Go-To" aria-expanded="false">
+<button id="btn-search" class="pill-btn" title="Search &amp; Go-To" aria-label="Search sky objects" aria-expanded="false">
 <span class="icon">⌕</span><span class="search-btn-label">Search</span>
 </button>
 <button id="btn-location" class="pill-btn pill-grow" title="Quick Location &amp; Presets" aria-expanded="false">
@@ -60,9 +60,9 @@
 <input id="tm-slider" type="range" min="-720" max="720" value="0" step="5" class="slider" />
 </div>
 <div class="time-row time-controls">
-<button id="tm-rev" class="mini-btn" title="Reverse Playback">◀◀</button>
+<button id="tm-rev" class="mini-btn" title="Reverse Playback" aria-label="Step Backward">◀◀</button>
 <button id="tm-play" class="mini-btn accent">Play</button>
-<button id="tm-fwd" class="mini-btn" title="Fast Forward">▶▶</button>
+<button id="tm-fwd" class="mini-btn" title="Fast Forward" aria-label="Step Forward">▶▶</button>
 <span id="tm-speed-label" class="muted-small">Live</span>
 </div>
 </section>
@@ -398,16 +398,16 @@ Always open app at Default Location
 <input id="city-search-input" type="text" class="input-dark" placeholder="Type 3+ chars (city, state, country) or 2-letter ISO..." />
 </div>
 <div id="city-results" class="mini-list mb-8"></div>
-<div class="coord-row mb-8">
-<input id="manual-lat" type="number" step="0.01" class="input-dark" placeholder="Lat" />
-<input id="manual-lon" type="number" step="0.01" class="input-dark" placeholder="Lon" />
+<div class="coord-row mb-8" style="align-items:flex-end;">
+<label class="kin-rem-field" for="manual-lat"><span class="muted-small">Lat (°)</span><input id="manual-lat" type="number" step="0.01" class="input-dark" placeholder="-23.55" /></label>
+<label class="kin-rem-field" for="manual-lon"><span class="muted-small">Lon (°)</span><input id="manual-lon" type="number" step="0.01" class="input-dark" placeholder="-46.63" /></label>
 <button id="btn-apply-coords" class="mini-btn">Set</button>
 </div>
 </section>
 <section class="card">
 <h3>Saved Presets (with Light Settings)</h3>
 <div class="input-group mb-8">
-<input id="preset-name-input" type="text" class="input-dark" placeholder="Preset name (defaults to active location)" />
+<input id="preset-name-input" type="text" class="input-dark" placeholder="Preset name (optional)" />
 <button id="btn-save-preset" class="mini-btn accent">Save Preset</button>
 </div>
 <div id="presets-list" class="mini-list"></div>

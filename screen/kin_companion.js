@@ -24,12 +24,69 @@ import {
 import { createRemindersUi, REMINDERS_PATH } from "./kin_reminders_ui.js";
 import { searchObjectsWithFuzzy, normalizeSearchText } from "./search_utils.js";
 import { checkReminderFeasibility } from "./reminder_feasibility.js";
+import { AI_ASSISTANTS, AI_ASSISTANT_IDS, isAiAssistantId, getAiAssistant, buildAiAvatarSvg } from "./ai_assistants.js";
 
 /* Constants & Small Helpers                                                  */
 
 const MAX_DETACHED = 5;
 const SIDEBAR_PAGE_SIZE = 15;
 const DETACHED_CHAT_CAP = 120;
+const CHAT_RENDER_BATCH = 25;
+
+const FILTER_LABELS = {
+ lightPollution: "Light Pollution",
+ daylight: "Daylight",
+ weather: "Weather",
+ constellations: "Constellations",
+ constellationLabels: "Constellation Labels",
+ starLabels: "Star Labels",
+ dsos: "Deep-Sky Objects",
+ planets: "Planets",
+ events: "Events",
+ milkyWay: "Milky Way",
+ horizon: "Horizon",
+ altAzGrid: "Alt/Az Grid",
+ eqGrid: "Equatorial Grid",
+ ecliptic: "Ecliptic",
+ nightVision: "Night Vision"
+};
+
+/**
+ * Format a sanitized Kin/assistant UI action into a concise, human-readable label.
+ * @param {object} act Sanitized action object.
+ * @returns {string} Human-readable action description.
+ */
+export function formatActionLabel(act) {
+ if (!act || !act.type) return "Action";
+ const t = String(act.type).toLowerCase();
+ if (t === "slew") return "Slew sky";
+ if (t === "select_object") return act.query ? `Select ${act.query}` : "Select object";
+ if (t === "jump_event") return act.query ? `Jump to ${act.query}` : "Jump to event";
+ if (t === "set_location") return (act.name || act.query) ? `Set location: ${act.name || act.query}` : "Set location";
+ if (t === "set_time") return act.live ? "Return to live time" : "Set time";
+ if (t === "playback") return Number(act.speed) === 0 ? "Pause playback" : "Set playback speed";
+ if (t === "pin") {
+  if (act.clearAll) return "Clear all pins";
+  if (act.remove) return act.query ? `Unpin ${act.query}` : "Unpin object";
+  return act.query ? `Pin ${act.query}` : "Pin object";
+ }
+ if (t === "follow") return act.stop ? "Stop following" : (act.query ? `Follow ${act.query}` : "Follow object");
+ if (t === "toggle_filter") {
+  const keys = Object.keys(act).filter((k) => k !== "type" && typeof act[k] === "boolean");
+  if (keys.length === 1) return `Toggle ${FILTER_LABELS[keys[0]] || keys[0]}`;
+  return "Toggle filters";
+ }
+ if (t === "set_optics") return "Set optics";
+ if (t === "log_object") {
+  if (act.favorite === true && act.observed === undefined) return act.query ? `Favorite ${act.query}` : "Favorite object";
+  if (act.favorite === false && act.observed === undefined) return act.query ? `Unfavorite ${act.query}` : "Unfavorite object";
+  if (act.observed === true && act.favorite === undefined) return act.query ? `Mark ${act.query} observed` : "Mark observed";
+  if (act.observed === false && act.favorite === undefined) return act.query ? `Unmark ${act.query} observed` : "Unmark observed";
+  return act.query ? `Log ${act.query}` : "Log object";
+ }
+ if (t === "manage_reminder") return act.mode === "cancel" ? "Cancel reminder" : "Create reminder";
+ return t.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+}
 
 const uid = () => `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 const mk = (tag, cls, txt) => {
@@ -84,20 +141,28 @@ export function createKinCompanion(host) {
   }
  });
 
+ const listRenderLimits = new WeakMap();
+ const listThreadKeys = new WeakMap();
+ const listScrollBound = new WeakSet();
+
  const q = (s) => mountedEl?.querySelector(s);
- const isEnabled = () => Boolean(isEmbeddedInKindroid() && kins.length && host.getState().toggles.kinIntegration !== false);
- const getActiveKin = () => kins.find((k) => k.id === activeKinId) || kins[0] || null;
- const getKinName = (kid) => kins.find((k) => k.id === kid)?.name || "Kin";
+ const isEnabled = () => Boolean(isEmbeddedInKindroid() && host.getState().toggles.kinIntegration !== false);
+ const isValidSelectionId = (id) => Boolean(id && (isAiAssistantId(id) || kins.some((k) => k.id === id)));
+ const getActiveKin = () => {
+  if (isAiAssistantId(activeKinId)) return null;
+  return kins.find((k) => k.id === activeKinId) || kins[0] || null;
+ };
+ const getKinName = (kid) => getAiAssistant(kid)?.name || kins.find((k) => k.id === kid)?.name || "Kin";
 
   /* Avatars & Status Synchronization                                         */
  
  async function ensureAvatar(kinId) {
-  if (!kinId) return null;
+  if (!kinId || isAiAssistantId(kinId)) return null;
   if (avatarsByKin.has(kinId)) return avatarsByKin.get(kinId);
   const url = await getKinAvatarObjectUrl(kinId);
   if (url) {
    avatarsByKin.set(kinId, url);
-   renderAvatarInto(q("#kin-avatar-box"), kinId);
+   if (activeKinId === kinId) renderAvatarInto(q("#kin-avatar-box"), kinId);
    for (const d of detachedChats.values()) {
     if (d.kinId === kinId) {
      renderAvatarInto(d.boxAvatarEl, kinId);
@@ -110,9 +175,13 @@ export function createKinCompanion(host) {
 
  function renderAvatarInto(box, kinId) {
   if (!box) return;
+  box.replaceChildren();
+  if (isAiAssistantId(kinId)) {
+   const svg = buildAiAvatarSvg(kinId);
+   if (svg) { box.appendChild(svg); return; }
+  }
   const url = kinId ? avatarsByKin.get(kinId) : null;
   const name = getKinName(kinId);
-  box.replaceChildren();
   if (url) {
    const img = document.createElement("img");
    img.src = url;
@@ -124,6 +193,13 @@ export function createKinCompanion(host) {
   }
  }
 
+ function resolvePreferredSelectionId(current = null) {
+  if (isValidSelectionId(activeKinId)) return activeKinId;
+  if (isValidSelectionId(kinSettings.lastSelectedId)) return kinSettings.lastSelectedId;
+  if (typeof current === "string" && isValidSelectionId(current)) return current;
+  return kins[0]?.id || AI_ASSISTANT_IDS.SKY_ASSISTANT;
+ }
+
  function applyKinsData(list, current = null, replaceGroups = false) {
   if (!Array.isArray(list)) return;
   const prevGroups = new Map(kins.map((k) => [k.id, k.groups || []]));
@@ -132,10 +208,7 @@ export function createKinCompanion(host) {
    name: String(k.name || "Kin"),
    groups: replaceGroups || (Array.isArray(k.groups) && k.groups.length) ? (k.groups || []) : (prevGroups.get(String(k.id)) || [])
   }));
-  const curId = typeof current === "string" ? current : null;
-  if (!activeKinId || !kins.some((k) => k.id === activeKinId)) {
-   activeKinId = (curId && kins.some((k) => k.id === curId) ? curId : kins[0]?.id) || null;
-  }
+  activeKinId = resolvePreferredSelectionId(current);
   syncVisibility();
   if (activeKinId && isEnabled()) ensureAvatar(activeKinId);
  }
@@ -166,28 +239,64 @@ export function createKinCompanion(host) {
   }
   const togInt = $id("tog-kin-integration"), stat = $id("kin-integration-status");
   if (togInt) {
-   togInt.disabled = !isEmbeddedInKindroid() || !kins.length;
+   togInt.disabled = !isEmbeddedInKindroid();
    togInt.checked = on;
   }
   if (stat) {
    stat.textContent = !isEmbeddedInKindroid()
-    ? "Standalone mode: Kin Companion disabled outside Kindroid."
+    ? "Standalone mode: Companion disabled outside Kindroid."
+    : !on
+    ? "Opted out by user."
     : !kins.length
-    ? "No Kins attached yet. Disabled until connected in Apps settings."
-    : on
-    ? `Connected to ${kins.length} Kin${kins.length > 1 ? "s" : ""} (${kins.map((k) => k.name).join(", ")}). Open Kins window ⚙ for Integration Options.`
-    : "Opted out by user.";
+    ? "Sky Assistant & Sky Expert ready (no Kins attached yet — connect a Kin in Apps settings for Kin chat & reminders)."
+    : `Connected to ${kins.length} Kin${kins.length > 1 ? "s" : ""} (${kins.map((k) => k.name).join(", ")}) + Sky Assistant & Sky Expert.`;
   }
  }
 
   /* Message Card Rendering & Sending                                         */
  
- function renderMessagesInto(listEl, doc, kinId, chatId) {
+ function renderMessagesInto(listEl, doc, kinId, chatId, { preserveScroll = false, scrollToBottom = true } = {}) {
   if (!listEl) return;
+  const threadKey = chatIndexKey(kinId, chatId);
+  const prevThread = listThreadKeys.get(listEl);
+  if (prevThread !== threadKey) {
+   listThreadKeys.set(listEl, threadKey);
+   listRenderLimits.set(listEl, CHAT_RENDER_BATCH);
+  }
+  const prevHeight = listEl.scrollHeight;
+  const prevTop = listEl.scrollTop;
+
+  const assistant = getAiAssistant(kinId);
+  const storedMsgs = doc?.messages || [];
+  const introMsg = assistant && chatId === "main"
+   ? [{ id: `__intro_${assistant.key}`, role: "kin", text: assistant.introText, synthetic: true, ts: doc?.createdAtMs || Date.now() }]
+   : [];
+  const allMsgs = [...introMsg, ...storedMsgs];
+
+  if (!listScrollBound.has(listEl)) {
+   listScrollBound.add(listEl);
+   listEl.addEventListener("scroll", () => {
+    if (listEl.scrollTop > 48) return;
+    const curLim = listRenderLimits.get(listEl) || CHAT_RENDER_BATCH;
+    const curTotal = Number(listEl.dataset.totalMsgs || 0);
+    if (curLim >= curTotal) return;
+    listRenderLimits.set(listEl, curLim + CHAT_RENDER_BATCH);
+    const k = listEl.dataset.kinId, c = listEl.dataset.chatId;
+    if (k && c) {
+     chatStore.loadChatDoc(k, c, { createIfMissing: false }).then((freshDoc) => {
+      if (freshDoc) renderMessagesInto(listEl, freshDoc, k, c, { preserveScroll: true, scrollToBottom: false });
+     }).catch(() => {});
+    }
+   });
+  }
+
+  listEl.dataset.kinId = kinId;
+  listEl.dataset.chatId = chatId;
+  listEl.dataset.totalMsgs = String(allMsgs.length);
+
   listEl.replaceChildren();
-  const msgs = doc?.messages || [];
   const kinName = getKinName(kinId);
-  if (!msgs.length) {
+  if (!allMsgs.length) {
    const e = mk(
     "div",
     "muted-small",
@@ -200,40 +309,65 @@ export function createKinCompanion(host) {
    return;
   }
 
-  const autoApply = kinSettings.autoApplyActions !== false;
-  for (const m of msgs) {
-   const card = mk("div", `kin-msg ${m.role === "user" ? "kin-msg-user" : "kin-msg-kin"}`);
-   const meta = mk("div", "kin-msg-meta");
-   const del = mk("button", "kin-msg-del", "✕");
-   del.type = "button";
-   del.title = "Delete message";
-   del.addEventListener("click", async () => {
-    doc.messages = doc.messages.filter((x) => x.id !== m.id);
-    await chatStore.saveChatDoc(doc);
-    refreshChatViews(kinId, chatId);
+  const limit = listRenderLimits.get(listEl) || CHAT_RENDER_BATCH;
+  const hiddenCount = Math.max(0, allMsgs.length - limit);
+  const visibleMsgs = hiddenCount > 0 ? allMsgs.slice(allMsgs.length - limit) : allMsgs;
+
+  if (hiddenCount > 0) {
+   const loadBtn = mk("button", "mini-btn kin-load-older-btn", `↑ Load earlier messages (${hiddenCount} more)`);
+   loadBtn.type = "button";
+   loadBtn.addEventListener("click", () => {
+    listRenderLimits.set(listEl, limit + CHAT_RENDER_BATCH);
+    renderMessagesInto(listEl, doc, kinId, chatId, { preserveScroll: true, scrollToBottom: false });
    });
-   meta.append(
-    mk("span", null, `${m.role === "user" ? "You" : kinName} • ${new Date(m.ts || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`),
-    del
-   );
+   listEl.appendChild(loadBtn);
+  }
+
+  const autoApply = kinSettings.autoApplyActions !== false;
+  for (const m of visibleMsgs) {
+   const card = mk("div", `kin-msg ${m.role === "user" ? "kin-msg-user" : "kin-msg-kin"}${m.synthetic ? " kin-msg-intro" : ""}`);
+   const meta = mk("div", "kin-msg-meta");
+   const tsLabel = m.synthetic ? kinName : `${m.role === "user" ? "You" : kinName} • ${new Date(m.ts || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+   meta.appendChild(mk("span", null, tsLabel));
+   if (!m.synthetic) {
+    const del = mk("button", "kin-msg-del", "✕");
+    del.type = "button";
+    del.title = "Delete message";
+    del.addEventListener("click", async () => {
+     doc.messages = doc.messages.filter((x) => x.id !== m.id);
+     await chatStore.saveChatDoc(doc);
+     refreshChatViews(kinId, chatId);
+    });
+    meta.appendChild(del);
+   }
    card.append(meta, mk("div", null, m.text));
-   if (m.searchUsed?.query || m.actions?.length) {
+   if (m.searchUsed?.query || m.actions?.length || m.undoSnap) {
     const chips = mk("div", "kin-chips");
     if (m.searchUsed?.query) {
      chips.appendChild(mk("span", "kin-chip", `🔍 ${m.searchUsed.scope}: "${m.searchUsed.query}" (${m.searchUsed.count})`));
     }
     for (const act of m.actions || []) {
-     const b = mk("button", "kin-chip", autoApply ? `✓ ${act.type}` : `▶ Apply ${act.type}`);
+     const lbl = formatActionLabel(act);
+     const applied = autoApply || Boolean(m.appliedManual);
+     const b = mk("button", "kin-chip", applied ? `✓ ${lbl}` : `▶ Apply ${lbl}`);
      b.type = "button";
-     b.addEventListener("click", () => host.executeUiAction(act));
+     b.addEventListener("click", async () => {
+      const snap = host.captureViewSnapshot();
+      const receipt = await host.executeUiAction(act);
+      if (receipt?.reminderUndo) snap.reminderUndos = [receipt.reminderUndo];
+      m.undoSnap = snap;
+      m.appliedManual = true;
+      await chatStore.saveChatDoc(doc);
+      renderMessagesInto(listEl, doc, kinId, chatId, { preserveScroll: false, scrollToBottom: false });
+     });
      chips.appendChild(b);
     }
     if (m.undoSnap) {
      const u = mk("button", "kin-chip", "↩ Undo");
      u.type = "button";
-     u.addEventListener("click", () => {
-      host.restoreViewSnapshot(m.undoSnap);
-      host.showToast("Reverted Kin action.");
+     u.addEventListener("click", async () => {
+      await host.restoreViewSnapshot(m.undoSnap);
+      host.showToast("Reverted action.");
      });
      chips.appendChild(u);
     }
@@ -241,7 +375,11 @@ export function createKinCompanion(host) {
    }
    listEl.appendChild(card);
   }
-  listEl.scrollTop = listEl.scrollHeight;
+  if (preserveScroll) {
+   listEl.scrollTop = Math.max(0, listEl.scrollHeight - prevHeight + prevTop);
+  } else if (scrollToBottom) {
+   listEl.scrollTop = listEl.scrollHeight;
+  }
  }
 
  async function sendChatMessage(kinId, chatId, inpEl, sendBtn) {
@@ -271,27 +409,37 @@ export function createKinCompanion(host) {
   sendingKeys.add(key);
   if (sendBtn) { sendBtn.disabled = true; sendBtn.textContent = "Thinking…"; }
   try {
+   const assistant = getAiAssistant(kinId);
+   const aiConfig = assistant ? (kinSettings.assistants?.[assistant.key] || { personality: assistant.defaultPersonality, temperature: assistant.defaultTemperature }) : null;
    const res = await submitMailboxJob("kin_chat_ask", {
     kinId,
     kinName,
     userMessage: text,
     threadKind: doc.kind || "main",
     threadMeta: doc.subject || null,
-    history: doc.messages.slice(-8),
-    skyContext: host.getSkyContext()
+    history: doc.messages.slice(-10),
+    skyContext: host.getSkyContext(),
+    ...(aiConfig ? { aiConfig } : {})
    });
    const actions = Array.isArray(res?.actions) ? res.actions : [];
    let undoSnap = null;
    if (actions.length && kinSettings.autoApplyActions !== false) {
     undoSnap = host.captureViewSnapshot();
-    for (const a of actions) await host.executeUiAction(a);
+    const reminderUndos = [];
+    for (const a of actions) {
+     const receipt = await host.executeUiAction(a);
+     if (receipt?.reminderUndo) reminderUndos.push(receipt.reminderUndo);
+    }
+    if (reminderUndos.length) undoSnap.reminderUndos = reminderUndos;
    }
    const replyText = res?.reply || "I couldn't respond just now.";
    const searchUsed = res?.searchUsed?.query ? { scope: res.searchUsed.scope, query: res.searchUsed.query, count: res.searchUsed.count || 0 } : null;
 
    doc.messages.push({ id: uid(), role: "kin", text: replyText, actions, searchUsed, undoSnap, ts: Date.now() });
-   doc.unsummarizedCount = Number(doc.unsummarizedCount || 0) + 1;
-   doc.unsummarizedChars = Number(doc.unsummarizedChars || 0) + replyText.length;
+   if (!assistant) {
+    doc.unsummarizedCount = Number(doc.unsummarizedCount || 0) + 1;
+    doc.unsummarizedChars = Number(doc.unsummarizedChars || 0) + replyText.length;
+   }
    if (doc.messages.length > DETACHED_CHAT_CAP) doc.messages = doc.messages.slice(-DETACHED_CHAT_CAP);
    await chatStore.saveChatDoc(doc);
 
@@ -300,10 +448,10 @@ export function createKinCompanion(host) {
     det.unread = true;
     syncBubbleAppearance(det);
    }
-   chatStore.notifyChatActivity(kinId, chatId, kinName, kinSettings);
+   if (!assistant) chatStore.notifyChatActivity(kinId, chatId, kinName, kinSettings);
    refreshChatViews(kinId, chatId);
   } catch (err) {
-   host.showToast(`Kin reply failed: ${err.message}`);
+   host.showToast(`${kinName} reply failed: ${err.message}`);
   } finally {
    sendingKeys.delete(key);
    if (sendBtn) { sendBtn.disabled = false; sendBtn.textContent = "Send"; }
@@ -666,7 +814,25 @@ export function createKinCompanion(host) {
  function populateOptionsForm() {
   if (!mountedEl) return;
   const s = kinSettings;
+  const ai = getAiAssistant(activeKinId);
   q("#opt-auto-actions").checked = s.autoApplyActions !== false;
+
+  // Toggle AI Assistant vs. Kin-only Options sections
+  q("#opt-sec-ai").classList.toggle("hidden", !ai);
+  q("#opt-sec-summaries").classList.toggle("hidden", Boolean(ai));
+  q("#opt-sec-rem-defaults").classList.toggle("hidden", Boolean(ai));
+  q("#kin-opt-title").textContent = ai ? `${ai.name} Options` : "Integration Options";
+
+  if (ai) {
+   const cfg = s.assistants?.[ai.key] || { personality: ai.defaultPersonality, temperature: ai.defaultTemperature };
+   q("#opt-ai-about-summary").textContent = `About ${ai.name} & Limitations`;
+   q("#opt-ai-about-text").textContent = ai.aboutText;
+   q("#opt-ai-about-details").open = false;
+   q("#opt-ai-personality").value = cfg.personality;
+   q("#opt-ai-temp").value = String(cfg.temperature);
+   q("#opt-ai-temp-val").textContent = Number(cfg.temperature).toFixed(2);
+  }
+
   q("#opt-sum-enabled").checked = s.summarization.enabled !== false;
   q("#opt-sum-idle").value = String(s.summarization.inactivityMinutes);
   q("#opt-sum-msgs").value = String(s.summarization.checkpointMessages);
@@ -706,10 +872,23 @@ export function createKinCompanion(host) {
   const maxChatAgeDays = ageSel === "unlimited" ? null : ageSel === "custom" ? Number(q("#opt-ret-age-custom").value) || 90 : Number(ageSel);
   const bytesSel = q("#opt-ret-bytes").value;
   const maxStorageBytes = bytesSel === "unlimited" ? null : bytesSel === "custom" ? (Number(q("#opt-ret-bytes-custom").value) || 2) * 1048576 : Number(bytesSel);
+  const ai = getAiAssistant(activeKinId);
+  const nextAssistants = {
+   sky_assistant: { ...(kinSettings.assistants?.sky_assistant || {}) },
+   sky_expert: { ...(kinSettings.assistants?.sky_expert || {}) }
+  };
+  if (ai) {
+   nextAssistants[ai.key] = {
+    personality: q("#opt-ai-personality").value.trim() || ai.defaultPersonality,
+    temperature: Number(q("#opt-ai-temp").value)
+   };
+  }
 
   kinSettings = await saveKinSettingsSafe({
    version: 1,
    autoApplyActions: q("#opt-auto-actions").checked,
+   lastSelectedId: activeKinId || kinSettings.lastSelectedId || null,
+   assistants: nextAssistants,
    summarization: {
     enabled: q("#opt-sum-enabled").checked,
     inactivityMinutes: Number(q("#opt-sum-idle").value),
@@ -724,7 +903,7 @@ export function createKinCompanion(host) {
     useLightSettings: q("#opt-rem-light").checked
    }
   });
-  host.showToast("Integration options saved.");
+  host.showToast(ai ? `${ai.name} options saved.` : "Integration options saved.");
  }
 
  function setOptionsView(open) {
@@ -750,25 +929,26 @@ export function createKinCompanion(host) {
     <div class="kin-head-left">
      <span class="drag-grip" aria-hidden="true">⋮⋮</span>
      <div id="kin-avatar-box" class="kin-avatar">K</div>
-     <select id="kin-select" class="input-dark input-compact" style="max-width:160px;"></select>
+     <select id="kin-select" class="input-dark input-compact" style="max-width:170px;"></select>
     </div>
     <div class="btn-row" style="flex-wrap:nowrap;">
-     <button id="btn-kin-options" type="button" class="icon-btn" title="Integration Options" aria-label="Integration Options">⚙</button>
-     <button id="close-kin-panel" type="button" class="icon-btn" title="Close" aria-label="Close Kin Companion">✕</button>
+     <button id="btn-kin-options" type="button" class="icon-btn" title="Options" aria-label="Options">⚙</button>
+     <button id="close-kin-panel" type="button" class="icon-btn" title="Close" aria-label="Close Companion">✕</button>
     </div>
    </div>
-   <div id="kin-loading-overlay" class="kin-loading-overlay hidden">
-    <span class="vis-spinner"></span>
-    <span id="kin-loading-text" class="muted-small">Loading Kin Companion...</span>
-   </div>
-   <div id="kin-error-banner" class="kin-err-banner hidden">
-    <span id="kin-error-text"></span>
-    <button id="btn-kin-retry-load" type="button" class="mini-btn accent">Retry</button>
-   </div>
-   <div id="kin-main-tabs" class="tab-bar">
-    <button id="tab-kin-messages" type="button" class="tab-btn active">Messages</button>
-    <button id="tab-kin-reminders" type="button" class="tab-btn">Reminders</button>
-   </div>
+   <div class="kin-content-shell">
+    <div id="kin-loading-overlay" class="kin-loading-overlay hidden">
+     <span class="vis-spinner"></span>
+     <span id="kin-loading-text" class="muted-small">Loading Companion...</span>
+    </div>
+    <div id="kin-error-banner" class="kin-err-banner hidden">
+     <span id="kin-error-text"></span>
+     <button id="btn-kin-retry-load" type="button" class="mini-btn accent">Retry</button>
+    </div>
+    <div id="kin-main-tabs" class="tab-bar">
+     <button id="tab-kin-messages" type="button" class="tab-btn active">Messages</button>
+     <button id="tab-kin-reminders" type="button" class="tab-btn">Reminders</button>
+    </div>
    <div id="kin-body-wrap" class="kin-body">
     <div id="kin-messages-pane" class="kin-pane kin-pane-rel">
      <div class="kin-toolbar">
@@ -823,14 +1003,28 @@ export function createKinCompanion(host) {
    <div id="kin-options-pane" class="kin-pane hidden">
     <div class="coord-row" style="align-items:center;justify-content:space-between;">
      <button id="btn-kin-opt-back" type="button" class="mini-btn">← Back</button>
-     <strong style="font-size:13px;">Integration Options</strong>
+     <strong id="kin-opt-title" style="font-size:13px;">Integration Options</strong>
      <button id="btn-kin-opt-save" type="button" class="mini-btn accent">Save</button>
     </div>
-    <section class="card">
-     <h3>Behavior</h3>
-     <label class="toggle"><input id="opt-auto-actions" type="checkbox" checked /> Auto-apply Kin map actions (slew, select, time, filters)</label>
+    <section id="opt-sec-ai" class="card hidden">
+     <h3>Assistant Personality &amp; Creativity</h3>
+     <details id="opt-ai-about-details" class="kin-ai-info mb-8">
+      <summary id="opt-ai-about-summary">About this Assistant &amp; Limitations</summary>
+      <p id="opt-ai-about-text" class="muted-small" style="margin:6px 0 0;line-height:1.45;"></p>
+     </details>
+     <label class="muted-small" for="opt-ai-personality" style="display:block;margin-bottom:4px;">Personality</label>
+     <textarea id="opt-ai-personality" rows="3" maxlength="800" class="input-dark mb-8" style="width:100%;resize:vertical;font-family:inherit;"></textarea>
+     <div class="coord-row mb-8" style="align-items:center;justify-content:space-between;">
+      <label class="muted-small" for="opt-ai-temp">Temperature: <strong id="opt-ai-temp-val">0.65</strong></label>
+      <button id="btn-opt-ai-reset" type="button" class="mini-btn">Reset to default</button>
+     </div>
+     <input id="opt-ai-temp" type="range" min="0" max="1.2" step="0.05" value="0.65" class="slider" />
     </section>
     <section class="card">
+     <h3>Behavior</h3>
+     <label class="toggle"><input id="opt-auto-actions" type="checkbox" checked /> Auto-apply map actions (slew, select, time, filters)</label>
+    </section>
+    <section id="opt-sec-summaries" class="card">
      <h3>AI Chat Memory Summaries (kin tell)</h3>
      <label class="toggle mb-8"><input id="opt-sum-enabled" type="checkbox" checked /> Enable automatic chat summaries</label>
      <div class="coord-row mb-8">
@@ -869,7 +1063,7 @@ export function createKinCompanion(host) {
      </div>
      <div id="opt-ret-unlimited-warn" class="kin-warn hidden">Unlimited chat retention/storage keeps all transcripts indefinitely and may increase Kindroid credit usage.</div>
     </section>
-    <section class="card">
+    <section id="opt-sec-rem-defaults" class="card">
      <h3>Reminder Defaults &amp; History</h3>
      <div class="coord-row mb-8">
       <select id="opt-rem-delivery" class="input-dark input-compact">
@@ -879,15 +1073,19 @@ export function createKinCompanion(host) {
       </select>
       <label class="toggle"><input id="opt-rem-light" type="checkbox" checked /> Filter by lights/weather</label>
      </div>
+    </section>
+    <section class="card">
+     <h3>Chat Data &amp; Export</h3>
      <div class="btn-row">
       <button id="btn-opt-export-txt" type="button" class="mini-btn">Export All (TXT)</button>
       <button id="btn-opt-export-json" type="button" class="mini-btn">Export All (JSON)</button>
-      <button id="btn-kin-clear-one" type="button" class="mini-btn danger">Clear This Kin</button>
-      <button id="btn-kin-clear-all" type="button" class="mini-btn danger">Clear All Kins</button>
+      <button id="btn-kin-clear-one" type="button" class="mini-btn danger">Clear This Chat</button>
+      <button id="btn-kin-clear-all" type="button" class="mini-btn danger">Clear All History</button>
      </div>
     </section>
    </div>
-   <div id="kin-resize-handle" class="resize-grip" title="Drag corner to resize" aria-label="Resize Kin Companion"></div>
+   </div>
+   <div id="kin-resize-handle" class="resize-grip" title="Drag corner to resize" aria-label="Resize Companion"></div>
   `;
   document.getElementById("app").appendChild(el);
   mountedEl = el;
@@ -898,6 +1096,10 @@ export function createKinCompanion(host) {
    container: q("#kin-reminders-pane"),
    host,
    getActiveKin,
+   getKins: () => kins.slice(),
+   getAvatarUrl: (id) => avatarsByKin.get(id) || null,
+   ensureAvatar,
+   isActiveAiAssistant: () => isAiAssistantId(activeKinId),
    getKinSettings: () => kinSettings,
    onRemindersUpdated: (list) => { cachedReminders = Array.isArray(list) ? list.slice() : []; }
   });
@@ -962,13 +1164,30 @@ export function createKinCompanion(host) {
  async function hydrateAndRenderPanel() {
   mountDom();
   globalError = null;
-  const sel = q("#kin-select");
-  sel.replaceChildren(...kins.map((k) => mkOpt(k.id, k.name)));
-  if (activeKinId) sel.value = activeKinId;
-  renderAvatarInto(q("#kin-avatar-box"), activeKinId);
   try {
    kinSettings = await loadKinSettingsSafe();
    await chatStore.ensureIndexLoaded();
+  } catch (err) {
+   globalError = `${err.message}. Tap Retry to reload without losing saved data.`;
+  }
+  activeKinId = resolvePreferredSelectionId(activeKinId);
+  const sel = q("#kin-select");
+  sel.replaceChildren();
+  if (kins.length) {
+   const ogKins = document.createElement("optgroup");
+   ogKins.label = "Your Kins";
+   for (const k of kins) ogKins.appendChild(mkOpt(k.id, k.name));
+   sel.appendChild(ogKins);
+  }
+  const ogAi = document.createElement("optgroup");
+  ogAi.label = "AI Assistants";
+  for (const a of AI_ASSISTANTS) ogAi.appendChild(mkOpt(a.id, a.name));
+  sel.appendChild(ogAi);
+  if (activeKinId) sel.value = activeKinId;
+  renderAvatarInto(q("#kin-avatar-box"), activeKinId);
+  const inp = q("#kin-chat-input");
+  if (inp) inp.placeholder = `Ask ${getKinName(activeKinId)} about tonight's sky...`;
+  try {
    if (activeKinId) await chatStore.loadChatDoc(activeKinId, activeThreadId);
   } catch (err) {
    globalError = `${err.message}. Tap Retry to reload without losing saved data.`;
@@ -996,8 +1215,21 @@ export function createKinCompanion(host) {
    activeThreadId = "main";
    selectedDeleteKeys.clear();
    setSidebarOpen(false);
+   kinSettings = { ...kinSettings, lastSelectedId: activeKinId };
+   saveKinSettingsSafe(kinSettings).catch(() => {});
    await ensureAvatar(activeKinId);
    await hydrateAndRenderPanel();
+  });
+  q("#opt-ai-temp").addEventListener("input", (e) => {
+   q("#opt-ai-temp-val").textContent = Number(e.target.value).toFixed(2);
+  });
+  q("#btn-opt-ai-reset").addEventListener("click", () => {
+   const ai = getAiAssistant(activeKinId);
+   if (!ai) return;
+   q("#opt-ai-personality").value = ai.defaultPersonality;
+   q("#opt-ai-temp").value = String(ai.defaultTemperature);
+   q("#opt-ai-temp-val").textContent = Number(ai.defaultTemperature).toFixed(2);
+   host.showToast(`Reset ${ai.name} to default settings. Tap Save to apply.`);
   });
 
   q("#btn-kin-switcher").addEventListener("click", () => setSidebarOpen(!sidebarOpen));
@@ -1117,7 +1349,8 @@ export function createKinCompanion(host) {
    });
    if (!ok) return;
    for (const k of [...detachedChats.keys()]) reattachChat(k, { silent: true });
-   await chatStore.clearAllChats(kins);
+   const allEntities = [...kins, ...AI_ASSISTANTS.map((a) => ({ id: a.id, name: a.name }))];
+   await chatStore.clearAllChats(allEntities);
    activeThreadId = "main";
    await renderMainChatArea();
    host.showToast("Cleared chat history for all Kins.");
@@ -1187,7 +1420,7 @@ export function createKinCompanion(host) {
    }
    await remindersUi?.refreshIfMounted?.();
    host.showToast(`Cancelled reminder: ${removed.title || removed.targetQuery || removed.eventQuery || removed.id}`);
-   return;
+   return { reminderUndo: { mode: "restore", reminder: removed } };
   }
 
   if (list.length >= 100) { host.showToast("Reminder limit (100) reached."); return; }
@@ -1253,20 +1486,56 @@ export function createKinCompanion(host) {
   await remindersUi?.refreshIfMounted?.();
   const warnNote = feas.softWarnings.length ? ` (Note: ${feas.softWarnings[0]})` : "";
   host.showToast(`Scheduled reminder: ${rem.title}${warnNote}`);
+  return { reminderUndo: { mode: "delete", id: rem.id } };
+ }
+
+ /**
+  * Revert one or more reminder mutations recorded by `applyReminderAction()`.
+  * @param {Array<{mode: string, id?: string, reminder?: object}>} receipts Undo receipts.
+  * @returns {Promise<void>}
+  */
+ async function undoReminderActions(receipts = []) {
+  if (!Array.isArray(receipts) || !receipts.length) return;
+  const res = isEmbeddedInKindroid() ? await readKinJson(REMINDERS_PATH) : { ok: true, data: { reminders: cachedReminders } };
+  if (!res.ok) return;
+  let list = Array.isArray(res.data?.reminders) ? res.data.reminders.slice() : [];
+  let changed = false;
+  for (const r of [...receipts].reverse()) {
+   if (r.mode === "delete" && r.id) {
+    const next = list.filter((x) => x.id !== r.id);
+    if (next.length !== list.length) { list = next; changed = true; }
+   } else if (r.mode === "restore" && r.reminder?.id) {
+    if (!list.some((x) => x.id === r.reminder.id)) { list.unshift(r.reminder); changed = true; }
+   }
+  }
+  if (!changed) return;
+  if (isEmbeddedInKindroid()) {
+   const wrote = await writeKinFile(REMINDERS_PATH, { version: 1, updatedAtMs: Date.now(), reminders: list });
+   if (!wrote) return;
+   cachedReminders = list;
+   await submitMailboxJob("kin_reminders_sync", {});
+  } else {
+   cachedReminders = list;
+  }
+  await remindersUi?.refreshIfMounted?.();
  }
 
  return {
   async init() {
    onAttachedKinsChanged((d) => { if (d?.ok) applyKinsData(d.kins, d.current, false); });
+   try { kinSettings = await loadKinSettingsSafe(); } catch {}
    const cachedRes = await readKinJson("cache/kins.json");
    if (cachedRes.ok && cachedRes.data?.kins?.length) applyKinsData(cachedRes.data.kins, null, true);
    await refreshKins({ withGroups: false, fallbackBackend: true });
+   if (!activeKinId) activeKinId = resolvePreferredSelectionId(null);
+   syncVisibility();
    refreshRemindersCache();
   },
   isEnabled,
   syncVisibility,
   getActiveRemindersSummary,
   applyReminderAction,
+  undoReminderActions,
   onViewportResize() {
    for (const d of detachedChats.values()) {
     if (!d.minimized) clampFloatingBox(d.boxEl);

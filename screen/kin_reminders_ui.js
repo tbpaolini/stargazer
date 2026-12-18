@@ -108,16 +108,48 @@ function attachAutocomplete(inputEl, listEl, getSuggestions, onSelect) {
 /* Reminders Controller Factory                                               */
 
 /**
+ * Partition reminders so any pending ("Saving..."/"Updating...") items stay pinned at the top
+ * while all remaining items follow the active sort order.
+ * @param {Array<object>} list Reminders in the current tab/filter.
+ * @param {Set<string>|Map<string, any>} pendingMap Pending reminder IDs.
+ * @param {Function} sortFn Comparator/sorter function for non-pending items.
+ * @returns {Array<object>} Ordered reminders with pending cards pinned first.
+ */
+export function partitionPendingReminders(list, pendingMap, sortFn) {
+ const pending = [];
+ const regular = [];
+ for (const r of list || []) {
+  if (r && pendingMap && pendingMap.has(r.id)) pending.push(r);
+  else regular.push(r);
+ }
+ return [...pending, ...sortFn(regular)];
+}
+
+/**
  * Mount and manage the upgraded Kin Reminders tab inside the Kins panel.
  * @param {object} opts Controller configuration.
  * @param {HTMLElement} opts.container Target `#kin-reminders-pane` element.
  * @param {object} opts.host App host bridge (`getState`, `getCatalogs`, `getUnifiedEvents`, `getSnapshotDate`, `showConfirmDialog`, `showToast`).
- * @param {Function} opts.getActiveKin Callback returning active Kin `{ id, name, groups }`.
+ * @param {Function} opts.getActiveKin Callback returning active Kin `{ id, name, groups }` or null when an AI assistant is active.
+ * @param {Function} [opts.getKins] Callback returning all attached Kins.
+ * @param {Function} [opts.getAvatarUrl] Callback returning cached avatar object URL for a Kin ID.
+ * @param {Function} [opts.ensureAvatar] Callback fetching a Kin avatar asynchronously.
+ * @param {Function} [opts.isActiveAiAssistant] Callback returning true when an AI assistant is selected.
  * @param {Function} opts.getKinSettings Callback returning current Integration Options.
  * @param {Function} [opts.onRemindersUpdated] Optional callback notified whenever reminders list loads/updates.
  * @returns {object} Public Reminders UI controller (`loadAndRender`, `syncDestinations`, `openCreateForSubject`, `getReminders`, `refreshIfMounted`).
  */
-export function createRemindersUi({ container, host, getActiveKin, getKinSettings, onRemindersUpdated }) {
+export function createRemindersUi({
+ container,
+ host,
+ getActiveKin,
+ getKins = () => { const k = getActiveKin?.(); return k ? [k] : []; },
+ getAvatarUrl = () => null,
+ ensureAvatar = async () => null,
+ isActiveAiAssistant = () => false,
+ getKinSettings,
+ onRemindersUpdated
+}) {
  let reminders = [];
  let readError = null;
  let formExpanded = false;
@@ -126,6 +158,7 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
  let page = 1;
  let sortBy = "next_run";
  let sortDir = "asc";
+ let showAllKins = false;
  let flashReminderId = null;
  let reactivatingId = null;
  let draftTargets = [{ query: "", resolved: null }];
@@ -142,6 +175,9 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
  errRetry.type = "button";
  errBanner.append(errTxt, errRetry);
 
+ // Note banner when 0 Kins are attached
+ const noKinsNote = mk("div", "kin-warn hidden", "Connect at least one Kin in Kindroid Apps settings to create and receive proactive Sky Reminders.");
+
  // Distinct collapsible creation CTA + form container
  const createToggleBtn = mk("button", "kin-rem-create-btn", "＋ Create new reminder...");
  createToggleBtn.type = "button";
@@ -151,6 +187,10 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
   <div class="coord-row" style="justify-content:space-between;align-items:center;">
    <strong id="kin-rem-form-title" style="font-size:12px;">New Sky Reminder</strong>
    <button id="btn-kin-rem-cancel" type="button" class="mini-btn">Collapse</button>
+  </div>
+  <div id="rem-kin-row" class="coord-row hidden" style="align-items:center;">
+   <label for="rem-kin-select" class="muted-small">Target Kin:</label>
+   <select id="rem-kin-select" class="input-dark input-compact"></select>
   </div>
   <div class="coord-row">
    <select id="rem-trigger-type" class="input-dark input-compact">
@@ -240,18 +280,41 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
     <option value="custom">Custom Az/Alt</option>
    </select>
   </div>
-  <div id="rem-region-box" class="coord-row hidden">
-   <select id="rem-region-cardinal" class="input-dark input-compact hidden">
-    <option>N</option><option>NE</option><option>E</option><option>SE</option><option>S</option><option>SW</option><option>W</option><option>NW</option>
-   </select>
-   <input id="rem-az-min" type="number" min="0" max="360" placeholder="Az min" class="input-dark input-compact hidden" style="max-width:72px;" />
-   <input id="rem-az-max" type="number" min="0" max="360" placeholder="Az max" class="input-dark input-compact hidden" style="max-width:72px;" />
-   <input id="rem-alt-min" type="number" min="0" max="90" value="10" placeholder="Min Alt" class="input-dark input-compact" style="max-width:76px;" />
-   <button id="btn-rem-use-view" type="button" class="mini-btn" title="Capture current map view">🎯 Current View</button>
+  <div id="rem-region-box" class="kin-rem-region-grid hidden">
+   <label id="rem-region-cardinal-wrap" class="kin-rem-field hidden" for="rem-region-cardinal">
+    <span class="muted-small">Direction</span>
+    <select id="rem-region-cardinal" class="input-dark input-compact">
+     <option>N</option><option>NE</option><option>E</option><option>SE</option><option>S</option><option>SW</option><option>W</option><option>NW</option>
+    </select>
+   </label>
+   <label id="rem-az-min-wrap" class="kin-rem-field hidden" for="rem-az-min">
+    <span class="muted-small">Az min (°)</span>
+    <input id="rem-az-min" type="number" min="0" max="360" placeholder="0" class="input-dark input-compact" />
+   </label>
+   <label id="rem-az-max-wrap" class="kin-rem-field hidden" for="rem-az-max">
+    <span class="muted-small">Az max (°)</span>
+    <input id="rem-az-max" type="number" min="0" max="360" placeholder="360" class="input-dark input-compact" />
+   </label>
+   <label id="rem-alt-min-wrap" class="kin-rem-field" for="rem-alt-min">
+    <span class="muted-small">Min Alt (°)</span>
+    <input id="rem-alt-min" type="number" min="0" max="90" value="10" placeholder="10" class="input-dark input-compact" />
+   </label>
+   <button id="btn-rem-use-view" type="button" class="mini-btn" style="align-self:flex-end;" title="Capture current map view">🎯 Current View</button>
   </div>
   <div id="rem-feas-error" class="kin-warn hidden" style="border-color:rgba(248,113,113,0.6);color:#fca5a5;"></div>
   <button id="btn-rem-save" type="button" class="mini-btn accent">Save Reminder &amp; Schedule</button>
  `;
+
+ // Filter bar: default to selected Kin + "Show all reminders" toggle
+ const filterBar = mk("div", "kin-rem-filter-bar");
+ const showAllLbl = mk("label", "toggle");
+ const showAllChk = document.createElement("input");
+ showAllChk.type = "checkbox";
+ showAllChk.id = "rem-show-all-kins";
+ const showAllSpan = mk("span", "muted-small", "Show all reminders");
+ showAllLbl.append(showAllChk, showAllSpan);
+ const filterHint = mk("span", "muted-small");
+ filterBar.append(showAllLbl, filterHint);
 
  // Active / Expired sub-tabs (shown only when >= 1 expired reminder exists)
  const subTabsBar = mk("div", "tab-bar kin-rem-subtabs hidden");
@@ -282,7 +345,7 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
  const listBox = mk("div", "list-stack");
  const pagBar = mk("div", "pagination-bar hidden");
 
- root.append(errBanner, createToggleBtn, formCard, subTabsBar, ctrlRow, listBox, pagBar);
+ root.append(errBanner, noKinsNote, createToggleBtn, formCard, filterBar, subTabsBar, ctrlRow, listBox, pagBar);
  container.appendChild(root);
 
  const q = (sel) => formCard.querySelector(sel);
@@ -392,8 +455,33 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
   });
  }
 
+ function getFormTargetKin() {
+  const allKins = getKins() || [];
+  if (!allKins.length) return null;
+  if (isActiveAiAssistant()) {
+   const chosenId = q("#rem-kin-select")?.value;
+   return allKins.find((k) => k.id === chosenId) || allKins[0];
+  }
+  return getActiveKin() || allKins[0];
+ }
+
  function syncDestinations() {
-  const kin = getActiveKin();
+  const allKins = getKins() || [];
+  const hasKins = allKins.length > 0;
+  noKinsNote.classList.toggle("hidden", hasKins);
+  createToggleBtn.disabled = !hasKins;
+  if (!hasKins && formExpanded) setFormExpanded(false, false);
+
+  const kinRow = q("#rem-kin-row");
+  const kinSel = q("#rem-kin-select");
+  if (kinRow && kinSel) {
+   const prevVal = kinSel.value;
+   kinSel.replaceChildren(...allKins.map((k) => mkOpt(k.id, k.name)));
+   if (prevVal && allKins.some((k) => k.id === prevVal)) kinSel.value = prevVal;
+   kinRow.classList.toggle("hidden", !isActiveAiAssistant() || allKins.length <= 1);
+  }
+
+  const kin = getFormTargetKin();
   const opts = [mkOpt("main", `1-on-1 Main Chat (${kin?.name || "Kin"})`)];
   for (const g of kin?.groups || []) opts.push(mkOpt(`group:${g.id}`, `Group: ${g.name}`));
   q("#rem-dest").replaceChildren(...opts);
@@ -435,9 +523,9 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
   q("#rem-rec-count").classList.toggle("hidden", rec !== "count");
   q("#rem-rec-until").classList.toggle("hidden", rec !== "until_date");
   q("#rem-region-box").classList.toggle("hidden", reg === "none");
-  q("#rem-region-cardinal").classList.toggle("hidden", reg !== "cardinal");
-  q("#rem-az-min").classList.toggle("hidden", reg !== "custom");
-  q("#rem-az-max").classList.toggle("hidden", reg !== "custom");
+  q("#rem-region-cardinal-wrap").classList.toggle("hidden", reg !== "cardinal");
+  q("#rem-az-min-wrap").classList.toggle("hidden", reg !== "custom");
+  q("#rem-az-max-wrap").classList.toggle("hidden", reg !== "custom");
 
   syncLocationControls();
 
@@ -523,6 +611,10 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
  function populateFormForEdit(r) {
   editingId = r.id;
   q("#kin-rem-form-title").textContent = "Edit Sky Reminder";
+  if (q("#rem-kin-select") && r.kinId) {
+   q("#rem-kin-select").value = r.kinId;
+   syncDestinations();
+  }
   q("#rem-trigger-type").value = r.triggerType || "object_best_vis";
   q("#rem-dest").value = r.destination?.type === "group" && r.destination.groupId ? `group:${r.destination.groupId}` : "main";
   const normT = normalizeReminderTargets(r);
@@ -593,7 +685,7 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
    status: "active",
    expiredAtMs: null,
    createdAtMs: editingId ? (reminders.find((x) => x.id === editingId)?.createdAtMs || Date.now()) : Date.now(),
-   kinId: getActiveKin()?.id || null,
+   kinId: getFormTargetKin()?.id || null,
    title: type === "visible_count"
     ? `${q("#rem-min-count").value}+ ${q("#rem-count-cat").value}`
     : type === "object_best_vis"
@@ -703,10 +795,26 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
   errBanner.classList.toggle("hidden", !readError);
   if (readError) errTxt.textContent = readError;
 
+  const allKins = getKins() || [];
+  const activeKin = getActiveKin();
+  const aiSelected = isActiveAiAssistant();
+  const effectiveShowAll = aiSelected || showAllKins || !activeKin;
+
+  showAllLbl.classList.toggle("hidden", aiSelected || allKins.length <= 1);
+  showAllChk.checked = showAllKins;
+  filterHint.textContent = aiSelected
+   ? "Showing all Kins' reminders"
+   : (!effectiveShowAll && activeKin ? `Filtered to ${activeKin.name}` : (allKins.length > 1 ? "Showing all Kins" : ""));
+  filterBar.classList.toggle("hidden", !aiSelected && allKins.length <= 1);
+
+  const visibleReminders = effectiveShowAll
+   ? reminders
+   : reminders.filter((r) => !r.kinId ? activeKin.id === allKins[0]?.id : r.kinId === activeKin.id);
+
   const nowMs = Date.now();
   const activeItems = [];
   const expiredItems = [];
-  for (const r of reminders) {
+  for (const r of visibleReminders) {
    if (isExpiredRem(r, nowMs)) expiredItems.push(r);
    else activeItems.push(r);
   }
@@ -720,12 +828,16 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
   tabActiveBtn.classList.toggle("active", activeSubTab === "active");
   tabExpiredBtn.classList.toggle("active", activeSubTab === "expired");
   clearExpBtn.classList.toggle("hidden", !hasExpired);
-  clearAllBtn.classList.toggle("hidden", reminders.length === 0);
+  clearAllBtn.classList.toggle("hidden", visibleReminders.length === 0);
 
   syncSortOptions();
-  const sorted = sortList(activeSubTab === "expired" ? expiredItems : activeItems);
+  const tabItems = activeSubTab === "expired" ? expiredItems : activeItems;
+  const sorted = partitionPendingReminders(tabItems, pendingOps, sortList);
+  const hasPendingInTab = tabItems.some((r) => pendingOps.has(r.id));
 
-  if (flashReminderId) {
+  if (hasPendingInTab) {
+   page = 1;
+  } else if (flashReminderId) {
    const fIdx = sorted.findIndex((r) => r.id === flashReminderId);
    if (fIdx >= 0) page = Math.floor(fIdx / PAGE_SIZE) + 1;
   }
@@ -739,7 +851,12 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
    return;
   }
   if (!sorted.length) {
-   const empty = mk("div", "muted-small", activeSubTab === "expired" ? "No expired reminders." : "No active sky reminders yet. Tap \"Create new reminder...\" above.");
+   const emptyTxt = activeSubTab === "expired"
+    ? "No expired reminders."
+    : (!effectiveShowAll && reminders.length > 0 && activeKin
+      ? `No active reminders for ${activeKin.name}. Toggle "Show all reminders" to view other Kins.`
+      : "No active sky reminders yet. Tap \"Create new reminder...\" above.");
+   const empty = mk("div", "muted-small", emptyTxt);
    empty.style.padding = "8px";
    listBox.appendChild(empty);
    pagBar.classList.add("hidden");
@@ -754,6 +871,37 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
    const card = mk("div", `kin-rem-card${pendingText ? " is-pending" : ""}${shouldFlash ? " kin-rem-flash" : ""}`);
    if (shouldFlash) flashCardEl = card;
 
+   // Kin avatar + Kin name + destination chat header badge
+   const rKin = allKins.find((k) => k.id === r.kinId) || allKins[0] || null;
+   const rKinName = rKin?.name || "Kin";
+   const destChat = r.destination?.type === "group" && r.destination.groupId
+    ? `Group: ${rKin?.groups?.find((g) => g.id === r.destination.groupId)?.name || r.destination.groupId}`
+    : "1-on-1 Main Chat";
+   const kinRow = mk("div", "kin-rem-kin-row");
+   const av = mk("div", "kin-rem-avatar");
+   const avUrl = rKin?.id ? getAvatarUrl(rKin.id) : null;
+   if (avUrl) {
+    const img = document.createElement("img");
+    img.src = avUrl;
+    img.alt = rKinName;
+    av.appendChild(img);
+   } else {
+    av.textContent = rKinName.slice(0, 1).toUpperCase();
+    if (rKin?.id) {
+     ensureAvatar(rKin.id).then((url) => {
+      if (url && av.isConnected) {
+       av.replaceChildren();
+       const img = document.createElement("img");
+       img.src = url;
+       img.alt = rKinName;
+       av.appendChild(img);
+      }
+     }).catch(() => {});
+    }
+   }
+   const kinMeta = mk("span", "muted-small kin-rem-kin-meta", `${rKinName} • ${destChat}`);
+   kinRow.append(av, kinMeta);
+
    const head = mk("div");
    head.style.cssText = "display:flex;justify-content:space-between;gap:6px;align-items:center;";
    const locLbl = r.locationSpec?.snapshot?.name || r.location?.name || "Active Location";
@@ -765,7 +913,7 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
    if (pendingText) {
     const pRow = mk("div", "kin-rem-pending-row");
     pRow.append(mk("span", "vis-spinner"), mk("span", "muted-small", pendingText));
-    card.append(head, pRow);
+    card.append(kinRow, head, pRow);
     listBox.appendChild(card);
     continue;
    }
@@ -775,7 +923,7 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
    const delivLbl = r.delivery === "now" ? "Exact time" : r.delivery === "memory" ? "Memory only" : "Within ~1h";
    const optLbl = OPTICS_LABELS[r.equipmentMode || r.locationSpec?.snapshot?.equipmentMode] || "Naked Eye";
    const sub2 = mk("div", "muted-small", `Loc: ${locLbl} • ${optLbl} • ${delivLbl} • ${r.recurrence}${r.lastStatus ? ` • ${r.lastStatus}` : ""}`);
-   card.append(head, sub1, sub2);
+   card.append(kinRow, head, sub1, sub2);
 
    if (isExp && Number.isFinite(Number(r.expiredAtMs))) {
     const daysLeft = Math.max(0, Math.ceil((EXPIRED_RETENTION_MS - (nowMs - Number(r.expiredAtMs))) / 86400000));
@@ -990,6 +1138,8 @@ export function createRemindersUi({ container, host, getActiveKin, getKinSetting
  });
  q("#btn-rem-save").addEventListener("click", saveFromForm);
 
+ q("#rem-kin-select")?.addEventListener("change", () => { syncDestinations(); syncFormUi(); });
+ showAllChk.addEventListener("change", () => { showAllKins = showAllChk.checked; page = 1; renderList(); });
  tabActiveBtn.addEventListener("click", () => { activeSubTab = "active"; page = 1; renderList(); });
  tabExpiredBtn.addEventListener("click", () => { activeSubTab = "expired"; page = 1; renderList(); });
  sortSelect.addEventListener("change", () => { sortBy = sortSelect.value; page = 1; renderList(); });

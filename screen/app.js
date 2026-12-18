@@ -684,10 +684,36 @@ function loadCoreCatalogsSync() {
  snapshot.dsos = catalogs.dsos;
  snapshot.constellations = catalogs.constellations;
 }
+function parseTriviaTsv(text) {
+ const lines = String(text || "").split(/\r?\n/);
+ const out = {};
+ for (let i = 1; i < lines.length; i++) {
+  const line = lines[i];
+  if (!line) continue;
+  const [key, t, w, s] = line.split("\t");
+  if (!key || !t) continue;
+  out[key] = { t, ...(w ? { w } : {}), ...(s ? { s } : {}) };
+ }
+ return out;
+}
+function lookupTriviaForObject(obj) {
+ if (!obj) return null;
+ const name = objectDisplayName(obj);
+ const idSpaced = typeof obj.id === "string" ? obj.id.replace(/^(NGC|IC)0*(\d)/i, "$1 $2") : "";
+ return (
+  catalogs.trivia[name] ||
+  (obj.messier ? catalogs.trivia[obj.messier] : null) ||
+  (obj.id ? catalogs.trivia[obj.id] : null) ||
+  (idSpaced ? catalogs.trivia[idSpaced] : null) ||
+  (obj.name ? catalogs.trivia[obj.name] : null) ||
+  null
+ );
+}
 function applyVerifiedPackTexts(validTexts) {
  catalogs.stars = [...coreCache.stars];
  catalogs.dsos = [...coreCache.dsos];
  catalogs.cities = [...coreCache.cities];
+ catalogs.trivia = { ...TRIVIA };
  if (validTexts.amateur_stars) {
   catalogs.stars = catalogs.stars.concat(parseStarsTsv(validTexts.amateur_stars, "amateur"));
  }
@@ -698,9 +724,13 @@ function applyVerifiedPackTexts(validTexts) {
   const parsedCities = parseCitiesTsv(validTexts.cities);
   if (parsedCities.length > 0) catalogs.cities = parsedCities;
  }
+ if (validTexts.trivia) {
+  catalogs.trivia = { ...parseTriviaTsv(validTexts.trivia), ...TRIVIA };
+ }
  backfillLocationTimezones();
  snapshot.dsos = catalogs.dsos;
  if (renderer) renderer.uploadStars(catalogs.stars);
+ if (state.selectedObject && isPanelOpen($("info-sheet"))) updateInfoSheet();
 }
 async function verifyTextIntegrityBrowser(text, spec) {
  if (typeof text !== "string" || !spec || !spec.rawBytes || !spec.rawSha256) return false;
@@ -1402,7 +1432,7 @@ function positionInfoSheetForObject(obj, { targetAz = null, targetAlt = null } =
  const pad = 10;
  const topSafe = 54;
  const botSafe = 58;
- const clear = 26;
+ const clear = vw >= 760 ? 64 : 28;
  // Reset to clean pixel size clamped inside viewport
  const defW = Math.min(370, vw - 16);
  const curW = sheet.style.width ? parseFloat(sheet.style.width) : defW;
@@ -1422,21 +1452,25 @@ function positionInfoSheetForObject(obj, { targetAz = null, targetAlt = null } =
  }
  let left = Math.round((vw - w) * 0.5);
  let top = Math.max(topSafe, vh - botSafe - h);
+ if (sheet.dataset.moved === "1") {
+  clampInfoSheetToViewport();
+  return;
+ }
  if (pt) {
   const clampX = (x) => Math.max(pad, Math.min(vw - pad - w, x));
   const clampY = (y) => Math.max(topSafe, Math.min(vh - botSafe - h, y));
-  // 1. Below object
-  if (pt.y + clear + h <= vh - botSafe) {
+  // 1. On wide screens, prefer docking cleanly to the right/left of the centered target
+  if (vw >= 760 && pt.x + clear + w <= vw - pad) {
+   left = pt.x + clear;
+   top = clampY(pt.y - h * 0.45);
+  } else if (vw >= 760 && pt.x - clear - w >= pad) {
+   left = pt.x - clear - w;
+   top = clampY(pt.y - h * 0.45);
+  }
+  // 2. Below object
+  else if (pt.y + clear + h <= vh - botSafe) {
    left = clampX(pt.x - w * 0.5);
    top = Math.max(topSafe, pt.y + clear);
-  }
-  // 2. Right side or Left side
-  else if (pt.x + clear + w <= vw - pad) {
-   left = pt.x + clear;
-   top = clampY(pt.y - h * 0.4);
-  } else if (pt.x - clear - w >= pad) {
-   left = pt.x - clear - w;
-   top = clampY(pt.y - h * 0.4);
   }
   // 3. Above object
   else if (pt.y - clear - h >= topSafe) {
@@ -1471,6 +1505,8 @@ function openInfoSheet(obj, placementOpts = {}) {
  activeHighlightCell = null;
  $("vis-chart-popover").classList.add("hidden");
  const sheet = $("info-sheet");
+ const bodyEl = sheet.querySelector(".sheet-body");
+ if (bodyEl) bodyEl.scrollTop = 0;
  setPanelOpen(sheet, true);
  windowManager.bringToFront(sheet);
  const details = $("vis-chart-details");
@@ -1572,7 +1608,8 @@ function updateInfoSheet() {
    if (obj.parent) addCell("Parent Body", obj.parent);
    if (obj.elongationDeg != null) addCell("Solar Elongation", `${obj.elongationDeg}°`);
   }
-  $("info-trivia").textContent = obj.summary || "Upcoming celestial event.";
+  const evTr = lookupTriviaForObject(obj);
+ $("info-trivia").textContent = evTr?.t || obj.summary || "Upcoming celestial event.";
   $("info-credit").textContent = `Source: ${obj.source || "Stargazer Ephemeris"}`;
   $("vis-chart-details").classList.add("hidden");
   $("btn-info-jump-event").classList.toggle("hidden", !obj.date);
@@ -1689,7 +1726,7 @@ function updateInfoSheet() {
   }
  }
  const name = objectDisplayName(obj);
- const tr = catalogs.trivia[name] || catalogs.trivia[obj.messier] || catalogs.trivia[obj.id] || null;
+ const tr = lookupTriviaForObject(obj);
  $("info-trivia").textContent = tr?.t || obj.lore || `${name} (${obj.con || obj.type || "celestial object"}) plotted from offline astronomy catalogs.`;
  $("info-credit").textContent = `Source: ${obj.credit || PACK_CONFIG.credits.stars}`;
  const isFav = state.log.favorites.some((x) => x.key === key);
@@ -1883,6 +1920,29 @@ function renderObjectSearchResults(q) {
   horizonOn: state.toggles.horizon, weatherOn: state.toggles.weather, cloudCoverPct: state.weather?.cloudCoverPct ?? 0,
   showHidden: state.showHiddenInSearch, limit: 30
  });
+ // If hidden objects are excluded and an exact/non-fuzzy match exists below horizon, surface an inline hint
+ if (!state.showHiddenInSearch && !matches.some((m) => !m.fuzzy)) {
+  const hiddenExact = searchObjectsWithFuzzy(q, catalogs, snapshot.date, {
+   lat: state.location.lat, lon: state.location.lon, lim: snapshot.limiting,
+   horizonOn: state.toggles.horizon, weatherOn: state.toggles.weather, cloudCoverPct: state.weather?.cloudCoverPct ?? 0,
+   showHidden: true, limit: 5
+  }).filter((m) => !m.fuzzy && !m.visible);
+  if (hiddenExact.length > 0) {
+   const top = hiddenExact[0];
+   const hint = mk("div", "search-hidden-hint");
+   hint.appendChild(mk("span", null, `${objectDisplayName(top.obj)} is currently hidden (${top.reason}).`));
+   const btn = mk("button", "mini-btn accent", "Show hidden");
+   btn.type = "button";
+   btn.addEventListener("click", () => {
+    state.showHiddenInSearch = true;
+    const chk = $("tog-search-hidden");
+    if (chk) chk.checked = true;
+    renderSearchPanel();
+   });
+   hint.appendChild(btn);
+   box.appendChild(hint);
+  }
+ }
  if (matches.length === 0) {
   const empty = mk("div", "muted-small", state.showHiddenInSearch
    ? `No celestial objects found matching "${q}".`
@@ -2220,17 +2280,29 @@ function renderPresets() {
    setTimeout(() => nameIn.focus(), 0);
    continue;
   }
-  const left = mk("div");
-  left.append(mk("strong", null, p.name), mk("div", "muted-small", formatLightSummary(p.lightSettings, p.bortle ?? 4)));
+  const rowDiv = mk("div", "preset-row");
+  const selectBtn = mk("button", "preset-select-btn");
+  selectBtn.type = "button";
+  selectBtn.append(mk("strong", null, p.name), mk("div", "muted-small", formatLightSummary(p.lightSettings, p.bortle ?? 4)));
+  selectBtn.addEventListener("click", () => {
+   state.location = { name: p.name, lat: p.lat, lon: p.lon, tz: p.tz || null };
+   if (p.lightSettings) applyLightSettings(p.lightSettings);
+   else if (Number.isFinite(p.bortle)) state.bortle = p.bortle;
+   onLocationChanged();
+   showToast(`Switched to ${p.name}`);
+  });
   const actions = mk("div");
-  actions.style.display = "flex"; actions.style.gap = "4px";
+  actions.style.display = "flex"; actions.style.gap = "4px"; actions.style.flexShrink = "0";
   const editBtn = mk("button", "mini-btn", "✎");
+  editBtn.type = "button";
   editBtn.title = "Edit preset name & light settings";
-  editBtn.addEventListener("click", (ev) => { ev.stopPropagation(); editingPresetIndex = i; renderPresets(); });
+  editBtn.setAttribute("aria-label", `Edit ${p.name}`);
+  editBtn.addEventListener("click", () => { editingPresetIndex = i; renderPresets(); });
   const del = mk("button", "mini-btn", "✕");
+  del.type = "button";
   del.title = "Delete preset";
-  del.addEventListener("click", (ev) => {
-   ev.stopPropagation();
+  del.setAttribute("aria-label", `Delete ${p.name}`);
+  del.addEventListener("click", () => {
    state.presets.splice(i, 1);
    if (editingPresetIndex === i) editingPresetIndex = -1;
    else if (editingPresetIndex > i) editingPresetIndex--;
@@ -2238,16 +2310,8 @@ function renderPresets() {
    renderPresets();
   });
   actions.append(editBtn, del);
-  row.append(left, actions);
-  makeKeyboardActivatable(row);
-  row.addEventListener("click", () => {
-   state.location = { name: p.name, lat: p.lat, lon: p.lon, tz: p.tz || null };
-   if (p.lightSettings) applyLightSettings(p.lightSettings);
-   else if (Number.isFinite(p.bortle)) state.bortle = p.bortle;
-   onLocationChanged();
-   showToast(`Switched to ${p.name}`);
-  });
-  list.appendChild(row);
+  rowDiv.append(selectBtn, actions);
+  list.appendChild(rowDiv);
  }
 }
 function renderPinnedTab() {
@@ -2325,8 +2389,9 @@ function renderTonightAndLog() {
   tc.appendChild(mkItem(`${d.messier || d.id}${d.name ? " — " + d.name : ""}`, `${d.type} • mag ${d.mag ?? "?"} • Alt ${h.alt.toFixed(0)}° ${h.compass}`, () => slewAndInspect(d, h.az, h.alt, "tonight-panel")));
  }
  addSection(`Upcoming Celestial Events (${tzLbl})`);
- const endMs = snapshot.date.getTime() + 45 * 86400000;
- const upcoming = getUnifiedEvents(snapshot.date).filter((ev) => !ev.date || ev.date.getTime() <= endMs).slice(0, 20);
+ const nowMs = snapshot.date.getTime();
+ const endMs = nowMs + 45 * 86400000;
+ const upcoming = getUnifiedEvents(snapshot.date).filter((ev) => !ev.date || (ev.date.getTime() >= nowMs - 3600000 && ev.date.getTime() <= endMs)).slice(0, 20);
  for (const ev of upcoming) {
   tc.appendChild(mkItem(ev.name, `${eventTypeLabel(ev.eventType)}${ev.date ? " • " + formatDateTimeInTz(ev.date, tzOff) : " • Active now"}`, () => selectEvent(ev, { fromPanelId: "tonight-panel" })));
  }
@@ -2531,7 +2596,12 @@ function captureViewSnapshot() {
   selectedKey: state.selectedObject ? objectKey(state.selectedObject) : null,
   selectedName: state.selectedObject ? objectDisplayName(state.selectedObject) : null,
   followKey: state.followObject ? objectKey(state.followObject) : null,
-  followName: state.followObject ? objectDisplayName(state.followObject) : null
+  followName: state.followObject ? objectDisplayName(state.followObject) : null,
+  pinnedObjects: state.pinnedObjects.map((p) => ({ ...p })),
+  log: {
+   observed: state.log.observed.map((o) => ({ ...o })),
+   favorites: state.log.favorites.map((f) => ({ ...f }))
+  }
  };
 }
 function resolveSnapshotObject(key, name) {
@@ -2540,7 +2610,7 @@ function resolveSnapshotObject(key, name) {
  if (name) return searchObjectsWithFuzzy(name, catalogs, snapshot.date, { lat: state.location.lat, lon: state.location.lon, showHidden: true, limit: 1 })[0]?.obj || null;
  return null;
 }
-function restoreViewSnapshot(snap) {
+async function restoreViewSnapshot(snap) {
  if (!snap) return;
  const selObj = snap.selectedObject || resolveSnapshotObject(snap.selectedKey, snap.selectedName);
  const folObj = snap.followObject || resolveSnapshotObject(snap.followKey, snap.followName);
@@ -2552,6 +2622,27 @@ function restoreViewSnapshot(snap) {
   timeLive: snap.timeLive, fixedTimeMs: snap.fixedTimeMs, playbackSpeed: snap.playbackSpeed,
   toggles: { ...snap.toggles }, selectedObject: selObj, followObject: folObj
  });
+ let logChanged = false;
+ if (Array.isArray(snap.pinnedObjects)) {
+  state.pinnedObjects = snap.pinnedObjects.map((p) => ({ ...p }));
+  logChanged = true;
+ }
+ if (snap.log && typeof snap.log === "object") {
+  state.log = {
+   observed: Array.isArray(snap.log.observed) ? snap.log.observed.map((o) => ({ ...o })) : state.log.observed,
+   favorites: Array.isArray(snap.log.favorites) ? snap.log.favorites.map((f) => ({ ...f })) : state.log.favorites
+  };
+  logChanged = true;
+ }
+ if (logChanged) {
+  saveObservingLog();
+  renderPinnedTab();
+  if (isPanelOpen($("tonight-panel"))) renderTonightAndLog();
+  if (isPanelOpen($("search-panel")) && state.searchTab === "favorites") renderSearchPanel();
+ }
+ if (Array.isArray(snap.reminderUndos) && snap.reminderUndos.length) {
+  await kinCompanion?.undoReminderActions?.(snap.reminderUndos);
+ }
  lastEphemerisMs = 0; lastMapEventsMs = 0; scheduleSaveSettings(); syncUiControls();
  if (selObj) updateInfoSheet(); else setPanelOpen($("info-sheet"), false);
 }
@@ -2639,7 +2730,7 @@ async function executeKinUiAction(act) {
    if (isPanelOpen($("search-panel")) && state.searchTab === "favorites") renderSearchPanel();
   }
  } else if (t === "manage_reminder") {
-  await kinCompanion?.applyReminderAction?.(act);
+  return await kinCompanion?.applyReminderAction?.(act);
  }
 }
 function bindEvents() {
@@ -3176,7 +3267,7 @@ function bindEvents() {
  $("btn-info-wiki").addEventListener("click", async () => {
   if (!state.selectedObject) return;
   const name = objectDisplayName(state.selectedObject);
-  const tr = catalogs.trivia[name] || catalogs.trivia[state.selectedObject.messier];
+  const tr = lookupTriviaForObject(state.selectedObject);
   const slug = tr?.w || encodeURIComponent(name.replace(/\s+/g, "_"));
   const ok = await openExternalUrl(`https://en.wikipedia.org/wiki/${slug}`);
   if (!ok) { updateInfoSheet(); showToast("External links were cancelled or are unavailable in this session."); }
@@ -3285,7 +3376,7 @@ function tick(nowMs) {
  }
  snapshot.date = simDate;
  const ephemInterval = Math.abs(state.playbackSpeed) > 60 ? 80 : 400;
- if (nowMs - lastEphemerisMs >= ephemInterval) {
+ if (!snapshot.sunHoriz || nowMs - lastEphemerisMs >= ephemInterval) {
   lastEphemerisMs = nowMs;
   snapshot.sun = sunPosition(simDate);
   snapshot.sunHoriz = equatorialToHorizontal(snapshot.sun.ra, snapshot.sun.dec, state.location.lat, state.location.lon, simDate);

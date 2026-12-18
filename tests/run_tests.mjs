@@ -2283,6 +2283,150 @@ await test("42. Comprehensive Help Pages, SVG Illustrations, A–Z Glossary & Cr
   assert.ok(css.includes(".help-sheet") && css.includes(".help-svg") && css.includes(".app.night-vision .hsvg-bg"), "styles.css must style the Help window and Night Vision SVG overrides");
 });
 
+await test("43. QoL Updates: Trivia Pack, Soft Spirals, AI Assistants (Sky Assistant/Expert), Action Labels/Undo, Lazy History, Reminders & UX Audit", async () => {
+  // 1. Downloadable Trivia Pack manifest & dist_pack integrity
+  const distManifest = JSON.parse(fs.readFileSync(path.join(ROOT, "dist_pack", "pack_manifest.json"), "utf8"));
+  const screenManifest = JSON.parse(fs.readFileSync(path.join(ROOT, "screen", "pack_manifest.json"), "utf8"));
+  assert.ok(distManifest.files.trivia, "dist_pack/pack_manifest.json must include trivia pack");
+  assert.ok(distManifest.bundle.entries.includes("trivia.tsv"), "bundle.entries must include trivia.tsv");
+  assert.deepEqual(screenManifest.files.trivia, distManifest.files.trivia, "screen/pack_manifest.json must match dist_pack");
+  assert.deepEqual(PACK_CONFIG.files.trivia, distManifest.files.trivia, "screen/pack_config.js must match dist_pack");
+  assert.ok(fs.existsSync(path.join(ROOT, "dist_pack", "trivia.tsv.gz")), "dist_pack/trivia.tsv.gz must exist");
+  const triviaRaw = zlib.gunzipSync(fs.readFileSync(path.join(ROOT, "dist_pack", "trivia.tsv.gz"))).toString("utf8");
+  const triviaRows = triviaRaw.trim().split(/\r?\n/);
+  assert.ok(triviaRows.length >= 1000, `Expected >= 1000 trivia rows, got ${triviaRows.length}`);
+  assert.ok(triviaRaw.includes("Orion\t") && triviaRaw.includes("Perseids Meteor Shower\t"), "Trivia pack must include constellations and recurring events");
+
+  // 2. AI Assistants registry, settings persistence, model routing & Kin-only guards
+  const { AI_ASSISTANTS, AI_ASSISTANT_IDS, isAiAssistantId } = await import("../screen/ai_assistants.js");
+  assert.equal(AI_ASSISTANTS.length, 2);
+  assert.equal(isAiAssistantId(AI_ASSISTANT_IDS.SKY_ASSISTANT), true);
+  assert.equal(isAiAssistantId(AI_ASSISTANT_IDS.SKY_EXPERT), true);
+  assert.equal(isAiAssistantId("kin_real_1"), false);
+  for (const a of AI_ASSISTANTS) {
+    assert.ok(!a.introText.includes("kin/flash") && !a.introText.includes("kin/mid"), "Intro text must hide raw model IDs");
+    assert.ok(!a.aboutText.includes("kin/flash") && !a.aboutText.includes("kin/mid"), "About text must hide raw model IDs");
+  }
+
+  const { normalizeKinSettings } = await import("../backend/chat_store.js");
+  const { normalizeKinSettings: normalizeScreenKinSettings } = await import("../screen/kin_chat_store.js");
+  const normCfg = normalizeKinSettings({
+    lastSelectedId: AI_ASSISTANT_IDS.SKY_EXPERT,
+    assistants: {
+      sky_assistant: { personality: "Witty star bot", temperature: 0.4 },
+      sky_expert: { personality: "Deep astrophysicist", temperature: 0.9 }
+    }
+  });
+  assert.deepEqual(normalizeScreenKinSettings(normCfg), normCfg, "Frontend and backend normalizeKinSettings must match");
+  assert.equal(normCfg.lastSelectedId, AI_ASSISTANT_IDS.SKY_EXPERT);
+  assert.equal(normCfg.assistants.sky_assistant.personality, "Witty star bot");
+  assert.equal(normCfg.assistants.sky_assistant.temperature, 0.4);
+  assert.equal(normCfg.assistants.sky_expert.personality, "Deep astrophysicist");
+  assert.equal(normCfg.assistants.sky_expert.temperature, 0.9);
+
+  // Route Sky Assistant -> kin/flash and Sky Expert -> kin/mid, blocking manage_reminder
+  const seenModels = [];
+  const seenTemps = [];
+  const turnFlash = await runKinChatTurn(
+    {
+      kinId: AI_ASSISTANT_IDS.SKY_ASSISTANT,
+      kinName: "Sky Assistant",
+      userMessage: "Slew to Orion and set a reminder",
+      aiConfig: { personality: "Concise witty bot", temperature: 0.55 },
+      skyContext: { location: { name: "Flagstaff", lat: 35.2, lon: -111.6 } }
+    },
+    {
+      aiModelFn: async ({ model, temperature, messages }) => {
+        seenModels.push(model);
+        seenTemps.push(temperature);
+        assert.ok(messages[0].role === "system" && messages[0].content.includes("Concise witty bot"));
+        return JSON.stringify({
+          reply: "Slewing to Orion! Switch to a Kin to set reminders.",
+          search: null,
+          actions: [{ type: "select_object", query: "Orion" }, { type: "manage_reminder", mode: "create", query: "Orion" }]
+        });
+      }
+    }
+  );
+  assert.equal(seenModels[0], "kin/flash");
+  assert.equal(seenTemps[0], 0.55);
+  assert.deepEqual(turnFlash.actions, [{ type: "select_object", query: "Orion" }], "AI assistants must block manage_reminder actions");
+
+  const turnExpert = await runKinChatTurn(
+    {
+      kinId: AI_ASSISTANT_IDS.SKY_EXPERT,
+      kinName: "Sky Expert",
+      userMessage: "Explain M31 distance",
+      aiConfig: { personality: "Scholarly guide", temperature: 0.8 },
+      skyContext: { location: { name: "Flagstaff", lat: 35.2, lon: -111.6 } }
+    },
+    {
+      aiModelFn: async ({ model, temperature }) => {
+        seenModels.push(model);
+        seenTemps.push(temperature);
+        return JSON.stringify({ reply: "M31 is 2.5 million light-years away.", search: null, actions: [] });
+      }
+    }
+  );
+  assert.equal(seenModels[1], "kin/mid");
+  assert.equal(seenTemps[1], 0.8);
+  assert.ok(turnExpert.reply.includes("2.5 million"));
+
+  // Summarizer skips AI assistants
+  const aiSum = await summarizeChatIncremental({ kinId: AI_ASSISTANT_IDS.SKY_ASSISTANT, chatId: "main", kinName: "Sky Assistant" });
+  assert.equal(aiSum.skipped, true);
+  assert.equal(aiSum.reason, "ai_assistant");
+
+  // 3. Human-readable action labels (all 12 VALID_ACTIONS)
+  const { formatActionLabel } = await import("../screen/kin_companion.js");
+  const sampleActs = [
+    { type: "slew", az: 180, alt: 45 },
+    { type: "select_object", query: "Saturn" },
+    { type: "jump_event", query: "Perseids" },
+    { type: "set_location", query: "Tokyo" },
+    { type: "set_time", live: true },
+    { type: "playback", speed: 60 },
+    { type: "pin", query: "M31" },
+    { type: "follow", query: "Jupiter" },
+    { type: "toggle_filter", nightVision: true },
+    { type: "set_optics", equipmentMode: "amateur" },
+    { type: "log_object", query: "Sirius", observed: true },
+    { type: "manage_reminder", mode: "create", query: "Saturn" }
+  ];
+  for (const a of sampleActs) {
+    const lbl = formatActionLabel(a);
+    assert.ok(lbl && !lbl.includes("_"), `Action label for ${a.type} must be human-readable, got "${lbl}"`);
+  }
+
+  // 4. Reminders pending-card top pinning
+  const { partitionPendingReminders } = await import("../screen/kin_reminders_ui.js");
+  const remList = [
+    { id: "r1", nextEventIso: "2026-12-20T00:00:00Z" },
+    { id: "r2", nextEventIso: null },
+    { id: "r3", nextEventIso: "2026-12-19T00:00:00Z" }
+  ];
+  const pendingMap = new Map([["r2", "Creating & scheduling reminder…"]]);
+  const ordered = partitionPendingReminders(remList, pendingMap, (arr) =>
+    [...arr].sort((a, b) => Date.parse(a.nextEventIso) - Date.parse(b.nextEventIso))
+  );
+  assert.deepEqual(ordered.map((r) => r.id), ["r2", "r3", "r1"], "Pending reminder must pin to index 0 ahead of sorted items");
+
+  // 5. CSS, Renderer & Help invariants
+  const css = fs.readFileSync(path.join(ROOT, "screen", "styles.css"), "utf8");
+  const kinUiSrc = fs.readFileSync(path.join(ROOT, "screen", "kin_companion.js"), "utf8");
+  const remUiSrc = fs.readFileSync(path.join(ROOT, "screen", "kin_reminders_ui.js"), "utf8");
+  const rendererSrc = fs.readFileSync(path.join(ROOT, "screen", "renderer.js"), "utf8");
+  const helpSrc = fs.readFileSync(path.join(ROOT, "screen", "help_content.js"), "utf8");
+  assert.ok(css.includes(".kin-content-shell") && css.includes(".kin-loading-overlay { position: absolute; inset: 0;"), "Loading overlay must be scoped inside .kin-content-shell with inset: 0");
+  assert.ok(css.includes(".kin-compose { display: flex; gap: 6px; align-items: center; padding-right: 22px; }"), "Compose row must clear bottom-right resize grip");
+  assert.ok(css.includes(".help-footer") && css.includes("padding: 8px 26px 8px 12px"), "Help footer must clear bottom-right resize grip");
+  assert.ok(css.includes("color-scheme: dark;") && css.includes(".app.night-vision *::-webkit-scrollbar-thumb"), "Night Vision dark/red scrollbars must be styled");
+  assert.ok(kinUiSrc.includes("kin-content-shell") && kinUiSrc.includes("CHAT_RENDER_BATCH"), "kin_companion.js must use .kin-content-shell and lazy chat paging");
+  assert.ok(remUiSrc.includes("Direction</span>") && remUiSrc.includes("Az min (°)") && remUiSrc.includes("Min Alt (°)"), "Reminders sky region inputs must have visible labels");
+  assert.ok(rendererSrc.includes("Pass 1: feathered radial puffs") && rendererSrc.includes("Pass 2: delicate tapered inner filament"), "renderer.js must use soft multi-pass spiral galaxy rendering");
+  assert.ok(helpSrc.includes("Sky Assistant") && helpSrc.includes("Sky Expert") && helpSrc.includes("Trivia Pack"), "Help pages must document Sky Assistant, Sky Expert, and Trivia Pack");
+});
+
 if (!process.exitCode) {
   console.log(`\nALL ${passed} TESTS PASSED!`);
 }
