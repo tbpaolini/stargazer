@@ -2425,6 +2425,7 @@ await test("43. QoL Updates: Trivia Pack, Soft Spirals, AI Assistants (Sky Assis
   assert.ok(!kinUiSrc.includes("btn-kin-opt-save") && kinUiSrc.includes("kin-opt-save-status") && kinUiSrc.includes("kin-sb-status"), "Options Save button must be replaced by auto-save status badge alongside sidebar delete status badge");
   assert.ok(kinUiSrc.includes("Saving...") && kinUiSrc.includes("Saved!") && kinUiSrc.includes("Deleting...") && kinUiSrc.includes("Deleted!"), "Auto-save and delete status labels must be wired");
   assert.ok(kinUiSrc.includes("flushPendingOptionsSave") && kinUiSrc.includes("pagehide") && kinUiSrc.includes("visibilitychange"), "Pending option edits must flush on blur, close, and app hide");
+  assert.ok(kinUiSrc.includes("kin-opt-head") && kinUiSrc.includes("kin-options-body") && css.includes(".kin-opt-body"), "Options header bar must be pinned above a dedicated scrollable .kin-opt-body");
   assert.ok(remUiSrc.includes("Direction</span>") && remUiSrc.includes("Az min (°)") && remUiSrc.includes("Min Alt (°)"), "Reminders sky region inputs must have visible labels");
   assert.ok(rendererSrc.includes("Pass 1: feathered radial puffs") && rendererSrc.includes("Pass 2: delicate tapered inner filament"), "renderer.js must use soft multi-pass spiral galaxy rendering");
   assert.ok(helpSrc.includes("Sky Assistant") && helpSrc.includes("Sky Expert") && helpSrc.includes("Trivia Pack"), "Help pages must document Sky Assistant, Sky Expert, and Trivia Pack");
