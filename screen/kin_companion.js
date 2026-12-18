@@ -25,7 +25,8 @@ import { createRemindersUi, REMINDERS_PATH } from "./kin_reminders_ui.js";
 import { searchObjectsWithFuzzy, normalizeSearchText } from "./search_utils.js";
 import { checkReminderFeasibility } from "./reminder_feasibility.js";
 import { AI_ASSISTANTS, AI_ASSISTANT_IDS, isAiAssistantId, getAiAssistant, buildAiAvatarSvg } from "./ai_assistants.js";
-import { uid, mk, mkOpt, MAX_CHAT_MSGS } from "./shared_utils.js";
+import { uid, mk, mkOpt, MAX_CHAT_MSGS, appendTextWithNvEmojis } from "./shared_utils.js";
+export { appendTextWithNvEmojis };
 
 /* Constants & Small Helpers                                                  */
 
@@ -86,31 +87,6 @@ export function formatActionLabel(act) {
  }
  if (t === "manage_reminder") return act.mode === "cancel" ? "Cancel reminder" : "Create reminder";
  return t.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
-}
-
-const EMOJI_RUN_RE = /\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*/gu;
-
-/**
- * Append plain text into a DOM element while wrapping Unicode emoji sequences in
- * `<span class="nv-emoji">` so Night Vision red-channel filtering tints emojis cleanly.
- * @param {HTMLElement} el Target container element.
- * @param {string} text Raw text content.
- */
-export function appendTextWithNvEmojis(el, text) {
- const str = String(text ?? "");
- if (!str) return;
- EMOJI_RUN_RE.lastIndex = 0;
- let last = 0;
- let m;
- while ((m = EMOJI_RUN_RE.exec(str)) !== null) {
-  if (m.index > last) el.appendChild(document.createTextNode(str.slice(last, m.index)));
-  const sp = document.createElement("span");
-  sp.className = "nv-emoji";
-  sp.textContent = m[0];
-  el.appendChild(sp);
-  last = m.index + m[0].length;
- }
- if (last < str.length) el.appendChild(document.createTextNode(str.slice(last)));
 }
 
 const INLINE_MD_RE = /(`[^`\n]+`|\*\*[^*\n]+?\*\*|\*(?!\s)[^*\n]+?(?<!\s)\*)/g;

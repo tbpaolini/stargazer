@@ -6,6 +6,7 @@
  */
 import { HELP_PAGES, HELP_GLOSSARY, HELP_CREDITS } from "./help_content.js";
 import { createDebugPane } from "./debug_ui.js";
+import { appendTextWithNvEmojis } from "./shared_utils.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 export const DEBUG_TRIGGER_CLICKS = 7;
@@ -206,7 +207,22 @@ export function buildHelpDiagram(id) {
 }
 
 /**
- * Render a bullet list item, bolding an optional "Lead: " prefix safely via textContent.
+ * Create an element and populate its text while wrapping inline emojis in `.nv-emoji`
+ * so Night Vision red-channel filtering tints them cleanly.
+ * @param {string} tag HTML tag name.
+ * @param {Record<string, string|boolean|null|undefined>} attrs Attributes/classes.
+ * @param {string} text Raw text content.
+ * @returns {HTMLElement} Created element.
+ */
+function elNvText(tag, attrs, text) {
+ const node = el(tag, attrs);
+ appendTextWithNvEmojis(node, text);
+ return node;
+}
+
+/**
+ * Render a bullet list item, bolding an optional "Lead: " prefix safely via DOM nodes
+ * and wrapping inline emojis in `.nv-emoji`.
  * @param {string} raw Bullet string.
  * @returns {HTMLLIElement} List item node.
  */
@@ -214,10 +230,10 @@ function buildListItem(raw) {
  const li = el("li");
  const idx = raw.indexOf(":");
  if (idx > 0 && idx < 42) {
-  li.appendChild(el("strong", { text: raw.slice(0, idx + 1) }));
-  li.appendChild(document.createTextNode(raw.slice(idx + 1)));
+  li.appendChild(elNvText("strong", {}, raw.slice(0, idx + 1)));
+  appendTextWithNvEmojis(li, raw.slice(idx + 1));
  } else {
-  li.textContent = raw;
+  appendTextWithNvEmojis(li, raw);
  }
  return li;
 }
@@ -396,7 +412,10 @@ export function createHelpWindow(host) {
   if (matchedPages.length) {
    const row = el("div", { class: "help-search-chips" });
    for (const p of matchedPages) {
-    const chip = el("button", { type: "button", class: "mini-btn accent", text: `${p.icon} ${p.shortTitle}` });
+    const chip = el("button", { type: "button", class: "mini-btn accent" },
+     el("span", { class: "nv-emoji", "aria-hidden": "true", text: p.icon }),
+     document.createTextNode(` ${p.shortTitle}`)
+    );
     chip.addEventListener("click", () => setPage(p.id));
     row.appendChild(chip);
    }
@@ -405,10 +424,9 @@ export function createHelpWindow(host) {
   if (matchedGlossary.length && activePageId !== "glossary") {
    const gWrap = el("div", { class: "help-search-glossary" });
    for (const g of matchedGlossary.slice(0, 4)) {
-    gWrap.appendChild(el("div", { class: "help-search-gitem" },
-     el("strong", { text: `${g.term}: ` }),
-     document.createTextNode(g.def)
-    ));
+    const gItem = el("div", { class: "help-search-gitem" }, elNvText("strong", {}, `${g.term}: `));
+    appendTextWithNvEmojis(gItem, g.def);
+    gWrap.appendChild(gItem);
    }
    if (matchedGlossary.length > 4) {
     const moreBtn = el("button", { type: "button", class: "mini-btn", text: `View all ${matchedGlossary.length} glossary matches →` });
@@ -435,26 +453,29 @@ export function createHelpWindow(host) {
    article.appendChild(buildSearchBanner(qLower));
   }
 
-  article.appendChild(el("h3", { class: "help-page-title", text: `${page.icon} ${page.num}. ${page.title}` }));
+  const titleNode = el("h3", { class: "help-page-title" },
+   el("span", { class: "nv-emoji", "aria-hidden": "true", text: page.icon })
+  );
+  appendTextWithNvEmojis(titleNode, ` ${page.num}. ${page.title}`);
+  article.appendChild(titleNode);
 
   for (const b of page.blocks) {
    if (b.type === "heading") {
-    article.appendChild(el("h4", { class: "help-section-h", text: b.text }));
+    article.appendChild(elNvText("h4", { class: "help-section-h" }, b.text));
    } else if (b.type === "p") {
-    article.appendChild(el("p", { class: "help-p", text: b.text }));
+    article.appendChild(elNvText("p", { class: "help-p" }, b.text));
    } else if (b.type === "list") {
     const ul = el("ul", { class: "help-list" });
     for (const item of b.items || []) ul.appendChild(buildListItem(item));
     article.appendChild(ul);
    } else if (b.type === "tip") {
-    article.appendChild(el("div", { class: "help-tip" },
-     el("strong", { text: "Tip: " }),
-     document.createTextNode(b.text || "")
-    ));
+    const tip = el("div", { class: "help-tip" }, el("strong", { text: "Tip: " }));
+    appendTextWithNvEmojis(tip, b.text || "");
+    article.appendChild(tip);
    } else if (b.type === "diagram") {
     const fig = el("figure", { class: "help-diagram-card" },
      buildHelpDiagram(b.id),
-     b.caption ? el("figcaption", { class: "help-diagram-cap", text: b.caption }) : null
+     b.caption ? elNvText("figcaption", { class: "help-diagram-cap" }, b.caption) : null
     );
     article.appendChild(fig);
    } else if (b.type === "glossary") {
@@ -467,8 +488,8 @@ export function createHelpWindow(host) {
      const list = el("dl", { class: "help-glossary" });
      for (const g of filtered) {
       list.appendChild(el("div", { class: "help-glossary-item" },
-       el("dt", { text: g.term }),
-       el("dd", { text: g.def })
+       elNvText("dt", {}, g.term),
+       elNvText("dd", {}, g.def)
       ));
      }
      article.appendChild(list);

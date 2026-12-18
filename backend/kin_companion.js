@@ -23,6 +23,8 @@ const FILTER_KEYS = [
 const EQUIP_MODES = new Set(["naked_eye", "amateur", "long_exposure"]);
 const REM_TRIGGERS = new Set(["object_best_vis", "event_before", "event_best_vis", "visible_count"]);
 const REM_CATS = new Set(["any", "planets", "dsos", "events"]);
+const BASE_ACTION_SPEC = `{"type":"slew","az":0..360,"alt":-85..89,"fov":5..120}; {"type":"select_object","query":"..."}; {"type":"jump_event","query":"...","bestLocation?":true}; {"type":"set_location","name":"...","lat":0,"lon":0}|{"type":"set_location","query":"..."}; {"type":"set_time","iso":"..."}|{"type":"set_time","live":true}; {"type":"playback","speed":±0..86400}; {"type":"follow","query":"..."}|{"type":"follow","stop":true}; {"type":"pin","query":"...","remove?":true}|{"type":"pin","clearAll":true}; {"type":"toggle_filter","lightPollution|daylight|weather|constellations|constellationLabels|starLabels|dsos|planets|events|milkyWay|horizon|altAzGrid|eqGrid|ecliptic|nightVision":bool}; {"type":"set_optics","equipmentMode":"naked_eye"|"amateur"|"long_exposure","bortle":1..9,"fovReticleDeg":0..20,"manualMagLimit":null|1..14}; {"type":"log_object","query":"...","favorite?":bool,"observed?":bool}`;
+const REM_ACTION_SPEC = `{"type":"manage_reminder","mode":"create"|"cancel","id?":"...","title?":"...","triggerType?":"object_best_vis"|"event_before"|"event_best_vis"|"visible_count","query?":"...","leadMinutes?":60,"category?":"any|planets|dsos|events","minCount?":1,"delivery?":"soon|now|memory","recurrence?":"once|always"}`;
 const REM_DELIVS = new Set(["soon", "now", "memory"]);
 /**
  * Strictly convert a JSON field to a finite number, rejecting `null`, `undefined`, `""`, and booleans.
@@ -192,12 +194,40 @@ export function normalizeAlternatingHistory(history = [], currentUserText = "", 
  return out;
 }
 /**
+ * Unwrap nested (`{"set_time":{"iso":"..."}}`), alias (`{"action":"set_time",...}`), or scalar
+ * shorthand (`{"select_object":"Sirius"}`) action objects into canonical flat `{ type, ... }` form.
+ * @param {any} a Raw action candidate from a Kin or AI Assistant JSON reply.
+ * @returns {object|null} Flat action object ready for parameter validation, or null.
+ */
+function normalizeRawAction(a) {
+ if (!a || typeof a !== "object" || Array.isArray(a)) return null;
+ if (typeof a.type === "string" && VALID_ACTIONS.has(a.type)) return a;
+ if (typeof a.action === "string" && VALID_ACTIONS.has(a.action)) return { ...a, type: a.action };
+ const keys = Object.keys(a).filter((k) => VALID_ACTIONS.has(k));
+ if (keys.length !== 1) return null;
+ const k = keys[0], v = a[k];
+ if (v && typeof v === "object" && !Array.isArray(v)) return { ...v, type: k };
+ if (typeof v === "string" && v.trim()) {
+  const s = v.trim();
+  if (k === "set_time") return s.toLowerCase() === "live" ? { type: k, live: true } : { type: k, iso: s };
+  if (k === "set_optics") return { type: k, equipmentMode: s };
+  if (k === "select_object" || k === "jump_event" || k === "follow" || k === "pin" || k === "set_location") return { type: k, query: s };
+ }
+ if (k === "playback" && toFiniteNum(v) !== null) return { type: k, speed: v };
+ if (k === "set_time" && v === true) return { type: k, live: true };
+ if (k === "follow" && v === false) return { type: k, stop: true };
+ return null;
+}
+/**
  * Validate and clamp a single Kin-emitted UI action object.
+ * Accepts both flat (`{"type":"set_time","iso":"..."}`) and nested (`{"set_time":{"iso":"..."}}`) forms.
  * @param {object} a Raw action object from a Kin JSON reply.
  * @returns {object|null} Sanitized action object or null if invalid.
  */
 export function sanitizeKinAction(a, { allowReminders = true } = {}) {
- if (!a || typeof a !== "object" || !VALID_ACTIONS.has(a.type)) return null;
+ const raw = normalizeRawAction(a);
+ if (!raw || !VALID_ACTIONS.has(raw.type)) return null;
+ a = raw;
  if (!allowReminders && a.type === "manage_reminder") return null;
  const t = a.type;
  if (t === "slew") {
@@ -328,7 +358,7 @@ export function buildStructuredAskPrompt({ kinName = "Kin", userMessage = "", th
    `ROLE & TASK: You are ${kinName} in Stargazer (3D planetarium). Reply warmly and concisely in character using CONTEXT JSON.`,
    `USER MESSAGE: ${String(userMessage || "").slice(0, 1000)}`,
    `CONTEXT JSON: ${JSON.stringify(ctxObj)}`,
-   `INSTRUCTIONS: Reply ONLY with one compact JSON object (no markdown, <=1500 chars). ${searchInst} Optional "actions" (<=6): slew{az,alt,fov}; select_object{query}; jump_event{query,bestLocation?}; set_location{name,lat,lon}|{query}; set_time{iso}|{live:true}; playback{speed:±0..86400}; follow{query}|{stop:true}; pin{query,remove?}|{clearAll:true}; toggle_filter{lightPollution,daylight,weather,constellations,constellationLabels,starLabels,dsos,planets,events,milkyWay,horizon,altAzGrid,eqGrid,ecliptic,nightVision:bool}; set_optics{equipmentMode:"naked_eye"|"amateur"|"long_exposure",bortle:1..9,fovReticleDeg:0..20,manualMagLimit:null|1..14}; log_object{query,favorite?:bool,observed?:bool}; manage_reminder{mode:"create"|"cancel",id?,title?,triggerType?:"object_best_vis"|"event_before"|"event_best_vis"|"visible_count",query?,leadMinutes?,category?,minCount?,delivery?:"soon"|"now"|"memory",recurrence?:"once"|"always"}.`,
+   `INSTRUCTIONS: Return ONLY the raw JSON object starting with { and ending with } (no prose before/after, no markdown fences, <=1500 chars). ${searchInst} Optional "actions" (<=6): each item MUST be a flat object with "type" (never nest under the action name), e.g. {"type":"set_time","iso":"..."} or {"type":"select_object","query":"Sirius"}. Allowed "type" schemas: ${BASE_ACTION_SPEC}; ${REM_ACTION_SPEC}.`,
    `RESPONSE TEMPLATE: {"reply":"your in-character response","search":null,"actions":[]}`
   ].join("\n\n");
  };
@@ -447,7 +477,6 @@ export function buildAiAssistantMessages({
  const safeCtx = skyContext && typeof skyContext === "object" ? { ...skyContext } : {};
  delete safeCtx.reminders;
  const persona = String(personality || DEFAULT_AI_PERSONALITY).trim().slice(0, 800);
- const actionSpec = `slew{az,alt,fov}; select_object{query}; jump_event{query,bestLocation?}; set_location{name,lat,lon}|{query}; set_time{iso}|{live:true}; playback{speed:±0..86400}; follow{query}|{stop:true}; pin{query,remove?}|{clearAll:true}; toggle_filter{lightPollution,daylight,weather,constellations,constellationLabels,starLabels,dsos,planets,events,milkyWay,horizon,altAzGrid,eqGrid,ecliptic,nightVision:bool}; set_optics{equipmentMode:"naked_eye"|"amateur"|"long_exposure",bortle:1..9,fovReticleDeg:0..20,manualMagLimit:null|1..14}; log_object{query,favorite?:bool,observed?:bool}`;
  const searchRule = allowSearch
   ? `If you need catalog/event/city/log details not in SKY_CONTEXT, respond ONLY with {"reply":"","search":{"scope":"objects|events|cities|log","query":"term","days":30},"actions":[]} (scope:"log" accepts "all"|"observed"|"favorites"|"pinned" or name). Otherwise set "search":null (never set search.query to "null" or "none").`
   : `Use "searchResults" in SKY_CONTEXT below, set "search":null, and write your final reply.`;
@@ -457,9 +486,9 @@ export function buildAiAssistantMessages({
  const systemPrompt = [
   roleGuide,
   `PERSONALITY: ${persona}`,
-  `OUTPUT FORMAT: Return ONLY one valid JSON object (no markdown code fences around the JSON, no text outside the JSON). Inside "reply", use standard JSON \\n for line breaks (never literal /n); basic Markdown (**bold**, *italic*, bullets) is supported. Schema: {"reply":"string","search":null|{"scope":"objects|events|cities|log","query":"string","days":30},"actions":[]}.`,
+  `OUTPUT FORMAT: Return ONLY the raw JSON object starting with { and ending with } (no prose before/after the JSON, no markdown code fences around the JSON). Inside "reply", use standard JSON \\n for line breaks (never literal /n); basic Markdown (**bold**, *italic*, bullets) is supported. Schema: {"reply":"string","search":null|{"scope":"objects|events|cities|log","query":"string","days":30},"actions":[]}.`,
   searchRule,
-  `OPTIONAL ACTIONS (max 6, only when helpful or requested): ${actionSpec}.`
+  `OPTIONAL ACTIONS (max 6, only when helpful or requested): Each action MUST be a flat object with "type" (never nest under the action name), e.g. {"type":"set_time","iso":"..."} or {"type":"select_object","query":"Sirius"}. Allowed schemas: ${BASE_ACTION_SPEC}.`
  ].join("\n\n");
 
  const recent = normalizeAlternatingHistory(history, userMessage, {

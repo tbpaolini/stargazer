@@ -2702,6 +2702,99 @@ await test("45. v1.7.0 Hardening: AI Guard, Wake/Summary/Reminder Backoff, Short
   assert.ok(coreStarsCount >= 1600 && coreStarsCount <= 1850, `Expected ~1,650-1,800 mag<=5.0+vertex core stars, got ${coreStarsCount}`);
 });
 
+await test("46. v1.7.1 Fixes: Nested/Shorthand Live Actions, Help NV Emojis & Debug Redaction", async () => {
+  const { sanitizeKinAction, parseKinJsonReply, buildStructuredAskPrompt, buildAiAssistantMessages } = await import("../backend/kin_companion.js");
+  const { sanitizeDebugValue } = await import("../backend/debug_logger.js");
+
+  // 1. Flat, nested, alias, and scalar shorthand actions
+  assert.deepEqual(
+    sanitizeKinAction({ type: "set_time", iso: "2026-12-19T01:00:00Z" }),
+    { type: "set_time", iso: "2026-12-19T01:00:00.000Z" }
+  );
+  assert.deepEqual(
+    sanitizeKinAction({ set_time: { iso: "2026-12-19T01:00:00Z" } }),
+    { type: "set_time", iso: "2026-12-19T01:00:00.000Z" },
+    "Nested set_time object must unwrap cleanly"
+  );
+  assert.deepEqual(
+    sanitizeKinAction({ select_object: { query: "Sirius" } }),
+    { type: "select_object", query: "Sirius" },
+    "Nested select_object object must unwrap cleanly"
+  );
+  assert.deepEqual(
+    sanitizeKinAction({ toggle_filter: { nightVision: true } }),
+    { type: "toggle_filter", nightVision: true }
+  );
+  assert.deepEqual(
+    sanitizeKinAction({ set_optics: { equipmentMode: "amateur", bortle: 4 } }),
+    { type: "set_optics", equipmentMode: "amateur", bortle: 4 }
+  );
+  assert.deepEqual(
+    sanitizeKinAction({ action: "select_object", query: "Vega" }),
+    { type: "select_object", query: "Vega" }
+  );
+  assert.deepEqual(
+    sanitizeKinAction({ set_time: "2026-12-19T01:00:00Z" }),
+    { type: "set_time", iso: "2026-12-19T01:00:00.000Z" }
+  );
+  assert.deepEqual(sanitizeKinAction({ set_time: "live" }), { type: "set_time", live: true });
+  assert.deepEqual(sanitizeKinAction({ select_object: "M31" }), { type: "select_object", query: "M31" });
+  assert.deepEqual(sanitizeKinAction({ playback: 120 }), { type: "playback", speed: 120 });
+  assert.deepEqual(sanitizeKinAction({ follow: false }), { type: "follow", stop: true });
+  assert.equal(sanitizeKinAction({ manage_reminder: { mode: "create", query: "Saturn" } }, { allowReminders: false }), null, "Nested manage_reminder must still be blocked for AI assistants");
+  assert.equal(sanitizeKinAction({ unknown_action: { foo: "bar" } }), null);
+
+  const parsedNested = parseKinJsonReply(JSON.stringify({
+    reply: "Jumping to tonight and selecting Sirius!",
+    search: null,
+    actions: [
+      { set_time: { iso: "2026-12-19T01:00:00Z" } },
+      { select_object: { query: "Sirius" } },
+      { type: "pin", query: "Sirius" }
+    ]
+  }), { allowReminders: false });
+  assert.equal(parsedNested.actions.length, 3, "parseKinJsonReply must preserve both nested and flat actions");
+  assert.equal(parsedNested.actions[0].type, "set_time");
+  assert.equal(parsedNested.actions[1].type, "select_object");
+  assert.equal(parsedNested.actions[2].type, "pin");
+
+  // 2. Prompt schema clarity
+  const askPrompt = buildStructuredAskPrompt({ kinName: "Nova", userMessage: "Show Sirius tonight" });
+  assert.ok(askPrompt.includes('{"type":"set_time","iso":"..."}') && askPrompt.includes('{"type":"select_object","query":"Sirius"}'), "buildStructuredAskPrompt must show flat type examples");
+  const aiMsgs = buildAiAssistantMessages({ assistant: { key: "sky_expert", name: "Sky Expert" }, userMessage: "Show Sirius tonight" });
+  assert.ok(aiMsgs[0].content.includes('{"type":"set_time","iso":"..."}') && aiMsgs[0].content.includes("no prose before/after"), "buildAiAssistantMessages must show flat type examples and forbid prose outside JSON");
+
+  // 3. Debug logger redaction preserves maxTokens/max_tokens while redacting auth secrets
+  const san = sanitizeDebugValue({
+    maxTokens: 1600,
+    max_tokens: 1150,
+    prompt_tokens: 420,
+    completion_tokens: 210,
+    total_tokens: 630,
+    token: "secret_tok",
+    kin_token: "kk_1234567890",
+    access_token: "acc_123",
+    refresh_token: "ref_123",
+    authorization: "Bearer abcdef123456",
+    secret: "shh",
+    password: "pw",
+    api_key: "key_123"
+  });
+  assert.equal(san.maxTokens, 1600, "maxTokens must NOT be redacted");
+  assert.equal(san.max_tokens, 1150, "max_tokens must NOT be redacted");
+  assert.equal(san.prompt_tokens, 420);
+  assert.equal(san.completion_tokens, 210);
+  assert.equal(san.total_tokens, 630);
+  for (const k of ["token", "kin_token", "access_token", "refresh_token", "authorization", "secret", "password", "api_key"]) {
+    assert.equal(san[k], "[REDACTED]", `${k} must remain redacted`);
+  }
+
+  // 4. Help Night Vision emoji wrapping
+  const helpUiSrc = fs.readFileSync(path.join(ROOT, "screen", "help_ui.js"), "utf8");
+  assert.ok(helpUiSrc.includes("appendTextWithNvEmojis") && helpUiSrc.includes('class: "nv-emoji"'), "help_ui.js must wrap page icons and inline emojis with .nv-emoji");
+  assert.equal(helpUiSrc.includes("innerHTML"), false, "help_ui.js must remain free of innerHTML");
+});
+
 if (!process.exitCode) {
   console.log(`\nALL ${passed} TESTS PASSED!`);
 }
