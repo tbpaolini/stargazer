@@ -56,6 +56,21 @@ export function normalizeDebugConfig(raw, base = null) {
  };
 }
 
+const NON_SECRET_TOKEN_KEY_RE = /^(?:max|min|prompt|completion|input|output|total|used|remaining|cached)[_-]?tokens?$/i;
+const SENSITIVE_KEY_RE = /token|secret|password|passwd|authorization|api[_-]?key|private[_-]?key/i;
+
+/**
+ * Determine whether an object key represents an auth/API secret that must be redacted in debug logs,
+ * while preserving benign numeric model parameters like `maxTokens` / `max_tokens`.
+ * @param {string} k Object key name.
+ * @returns {boolean} True when the key's value must be replaced with `"[REDACTED]"`.
+ */
+function isSensitiveDebugKey(k) {
+ const key = String(k || "");
+ if (NON_SECRET_TOKEN_KEY_RE.test(key) || /^tokens?[_-]?(?:count|used|limit)$/i.test(key)) return false;
+ return SENSITIVE_KEY_RE.test(key);
+}
+
 /**
  * Redact tokens/secrets and truncate nested debug payloads safely before writing to disk.
  * @param {any} val Candidate value.
@@ -77,7 +92,7 @@ export function sanitizeDebugValue(val, maxChars = 16000, depth = 0) {
  if (typeof val === "object") {
   const out = {};
   for (const [k, v] of Object.entries(val)) {
-   if (/token|secret|password|authorization/i.test(k)) out[k] = "[REDACTED]";
+   if (isSensitiveDebugKey(k)) out[k] = "[REDACTED]";
    else out[k] = sanitizeDebugValue(v, maxChars, depth + 1);
   }
   return out;
