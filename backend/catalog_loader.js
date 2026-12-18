@@ -14,123 +14,8 @@ import {
  searchCitiesWithFuzzy,
  searchObjectsWithFuzzy
 } from "../screen/search_utils.js";
-export { normalizeSearchText };
-/**
- * Parse a tab-separated global cities catalog into normalized city records.
- * @param {string} tsvText Raw TSV text (with header row).
- * @returns {Array<object>} Parsed city entries (`n`, `a`, `s`, `cn`, `c`, `lat`, `lon`, `b`, `p`, `tz`).
- */
-export function parseCitiesTsv(tsvText) {
- if (!tsvText) return [];
- const lines = tsvText.split(/\r?\n/);
- const cities = [];
- for (let i = 1; i < lines.length; i++) {
-  const line = lines[i];
-  if (!line) continue;
-  const [name, ascii, admin1, country, cc, lat, lon, bortle, pop, tz] = line.split("\t");
-  const latNum = parseFloat(lat);
-  const lonNum = parseFloat(lon);
-  if (!name || !Number.isFinite(latNum) || !Number.isFinite(lonNum)) continue;
-  cities.push({
-   n: name,
-   a: ascii || name,
-   s: admin1 || "",
-   cn: country || cc || "",
-   c: cc || "",
-   lat: latNum,
-   lon: lonNum,
-   b: parseInt(bortle, 10) || 6,
-   p: parseInt(pop, 10) || 0,
-   tz: tz || ""
-  });
- }
- return cities;
-}
-function optFloat(v) {
- if (v === undefined || v === null || v === "") return null;
- const n = parseFloat(v);
- return Number.isFinite(n) ? n : null;
-}
-/**
- * Parse a tab-separated HYG star catalog into normalized star objects.
- * @param {string} tsvText Raw TSV text (with header row).
- * @param {string} [tier] Catalog tier tag (`"core"` or `"amateur"`).
- * @returns {Array<object>} Parsed star objects.
- */
-export function parseStarsTsv(tsvText, tier = "core") {
- if (!tsvText) return [];
- const lines = tsvText.split(/\r?\n/);
- const stars = [];
- for (let i = 1; i < lines.length; i++) {
-  const line = lines[i];
-  if (!line) continue;
-  const [hip, hr, ra, dec, mag, bv, dist, spect, con, bf, name] = line.split("\t");
-  const raNum = parseFloat(ra);
-  const decNum = parseFloat(dec);
-  const magNum = parseFloat(mag);
-  if (!Number.isFinite(raNum) || !Number.isFinite(decNum) || !Number.isFinite(magNum)) continue;
-  stars.push({
-   kind: "star",
-   tier,
-   hip: hip || "",
-   hr: hr || "",
-   ra: raNum,
-   dec: decNum,
-   mag: magNum,
-   bv: optFloat(bv),
-   distPc: optFloat(dist),
-   spect: spect || "",
-   con: con || "",
-   bf: bf || "",
-   name: name || "",
-   credit: PACK_CONFIG.credits.stars
-  });
- }
- return stars;
-}
-/**
- * Parse a tab-separated OpenNGC deep-sky catalog into normalized DSO objects.
- * @param {string} tsvText Raw TSV text (with header row).
- * @param {string} [tier] Catalog tier tag (`"core"` or `"amateur"`).
- * @returns {Array<object>} Parsed deep-sky objects.
- */
-export function parseDsoTsv(tsvText, tier = "core") {
- if (!tsvText) return [];
- const lines = tsvText.split(/\r?\n/);
- const dsos = [];
- for (let i = 1; i < lines.length; i++) {
-  const line = lines[i];
-  if (!line) continue;
-  const [id, m, name, type, ra, dec, mag, size, con, alts, minAx, pa, hubble, surfBr, pax, z, distLy] =
-   line.split("\t");
-  const raNum = parseFloat(ra);
-  const decNum = parseFloat(dec);
-  if (!Number.isFinite(raNum) || !Number.isFinite(decNum)) continue;
-  dsos.push({
-   kind: "dso",
-   tier,
-   id: id || m,
-   messier: m || "",
-   name: name || "",
-   alts: alts || "",
-   type: type || "Deep-Sky Object",
-   ra: raNum,
-   dec: decNum,
-   mag: optFloat(mag),
-   sizeArcmin: optFloat(size),
-   minAxArcmin: optFloat(minAx),
-   posAngDeg: optFloat(pa),
-   hubble: hubble || "",
-   surfBr: optFloat(surfBr),
-   paxMas: optFloat(pax),
-   redshift: optFloat(z),
-   distLy: optFloat(distLy),
-   con: con || "",
-   credit: PACK_CONFIG.credits.dso
-  });
- }
- return dsos;
-}
+import { parseCitiesTsv, parseStarsTsv, parseDsoTsv, lonDeltaDeg } from "../screen/shared_utils.js";
+export { parseCitiesTsv, parseStarsTsv, parseDsoTsv };
 /**
  * Load static core catalogs and optionally merge verified runtime Amateur Pack / global cities TSVs.
  * @param {object} [opts] Loader options (`includeAmateur`, `includeAmateurStars`, `includeAmateurDso`, `includeCities`, `autoDownload`, `settings`, `fetchFn`).
@@ -149,6 +34,7 @@ export async function loadAllCatalogs({
  let dsos = parseDsoTsv(DSO_CORE_TSV, "core");
  const constellations = CONSTELLATIONS.map((c) => ({
   ...c,
+  lore: c.lore || `${c.en || c.name} (${c.name}) — one of the 88 official IAU constellations.`,
   kind: "constellation",
   type: "IAU Constellation",
   credit: PACK_CONFIG.credits.constellations
@@ -226,7 +112,7 @@ function backfillCityTz(lat, lon, cities = []) {
  for (const c of cities) {
   if (!c.tz) continue;
   const dLat = Math.abs(c.lat - lat);
-  const dLon = Math.abs((((c.lon - lon) % 360) + 540) % 360 - 180);
+  const dLon = lonDeltaDeg(c.lon, lon);
   const d = dLat + dLon;
   if (dLat < 0.05 && dLon < 0.05 && d < bestD) {
    bestD = d;

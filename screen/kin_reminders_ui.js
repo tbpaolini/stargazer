@@ -5,49 +5,26 @@ import { isEmbeddedInKindroid, readKinJson, writeKinFile, submitMailboxJob } fro
 import { searchObjectsWithFuzzy, searchCitiesWithFuzzy } from "./search_utils.js";
 import { searchEvents } from "./events_engine.js";
 import { checkReminderFeasibility, normalizeReminderTargets } from "./reminder_feasibility.js";
+import {
+ REMINDERS_PATH,
+ EXPIRED_RETENTION_MS,
+ parseUntilMs,
+ isReminderExpired as isExpiredRem,
+ uid,
+ mk,
+ mkOpt
+} from "./shared_utils.js";
+
+export { REMINDERS_PATH };
 
 /* Constants & DOM Helpers                                                    */
 
-export const REMINDERS_PATH = "state/kin_reminders.json";
 const PAGE_SIZE = 10;
-const EXPIRED_RETENTION_MS = 30 * 86400000;
 const OPTICS_LABELS = {
  naked_eye: "Naked Eye",
  amateur: "Binoculars / Scope",
  long_exposure: "Long Exposure"
 };
-
-const uid = () => `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-const mk = (tag, cls, txt) => {
- const e = document.createElement(tag);
- if (cls) e.className = cls;
- if (txt !== undefined) e.textContent = txt;
- return e;
-};
-const mkOpt = (val, txt) => {
- const o = document.createElement("option");
- o.value = val;
- o.textContent = txt;
- return o;
-};
-
-function parseUntilMs(s) {
- if (!s || typeof s !== "string") return NaN;
- const trimmed = s.trim();
- return /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? Date.parse(`${trimmed}T23:59:59.999Z`) : Date.parse(trimmed);
-}
-
-function isExpiredRem(r, nowMs = Date.now()) {
- if (!r) return false;
- if (r.status === "expired") return true;
- if (r.recurrence === "once" && Number(r.firedCount || 0) >= 1 && !r.enabled) return true;
- if (r.recurrence === "count" && r.remainingCount != null && Number(r.remainingCount) <= 0 && !r.enabled) return true;
- if (r.recurrence === "until_date" && r.untilIso) {
-  const ms = parseUntilMs(r.untilIso);
-  if (Number.isFinite(ms) && nowMs > ms) return true;
- }
- return false;
-}
 
 function parseCoordsInput(raw) {
  const m = String(raw || "").trim().match(/^(-?\d+(?:\.\d+)?)\s*(?:,\s*|\s+)(-?\d+(?:\.\d+)?)$/);

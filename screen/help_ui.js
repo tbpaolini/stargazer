@@ -5,8 +5,27 @@
  * strict DOM/SVG builders (no raw HTML string injection or network fetches).
  */
 import { HELP_PAGES, HELP_GLOSSARY, HELP_CREDITS } from "./help_content.js";
+import { createDebugPane } from "./debug_ui.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
+export const DEBUG_TRIGGER_CLICKS = 7;
+export const DEBUG_TRIGGER_WINDOW_MS = 15000;
+
+/**
+ * Record a badge click timestamp and report whether 7 clicks occurred within 15 seconds.
+ * @param {number[]} timestamps Mutable click timestamp array.
+ * @param {number} [nowMs] Current epoch milliseconds.
+ * @returns {boolean} True once the trigger threshold is reached.
+ */
+export function recordDebugTriggerClick(timestamps, nowMs = Date.now()) {
+ timestamps.push(nowMs);
+ while (timestamps.length && nowMs - timestamps[0] > DEBUG_TRIGGER_WINDOW_MS) timestamps.shift();
+ if (timestamps.length >= DEBUG_TRIGGER_CLICKS) {
+  timestamps.length = 0;
+  return true;
+ }
+ return false;
+}
 
 /**
  * List of supported inline SVG diagram identifiers referenced by HELP_PAGES.
@@ -65,6 +84,13 @@ function svgEl(tag, attrs = {}, ...children) {
  return node;
 }
 
+const sR = (x, y, width, height, cls, rx = 0) => svgEl("rect", { x, y, width, height, ...(rx ? { rx } : {}), class: cls });
+const sC = (cx, cy, r, cls, ex) => svgEl("circle", { cx, cy, r, class: cls, ...ex });
+const sL = (x1, y1, x2, y2, cls, sw = 1, ex) => svgEl("line", { x1, y1, x2, y2, class: cls, "stroke-width": sw, ...ex });
+const sP = (d, cls, ex) => svgEl("path", { d, class: cls, ...ex });
+const sT = (x, y, text, cls = "hsvg-lbl-muted", anchor) => svgEl("text", { x, y, class: cls, ...(anchor ? { "text-anchor": anchor } : {}), text });
+const sWrap = (label, ...kids) => svgEl("svg", { viewBox: "0 0 420 190", class: "help-svg", role: "img", "aria-label": label }, sR(0, 0, 420, 190, "hsvg-bg", 10), ...kids);
+
 /**
  * Build one of Stargazer's 6 vector SVG illustrations for the Help pages.
  * Uses CSS classes and variables so colors adapt automatically in Night Vision Red Mode.
@@ -73,219 +99,109 @@ function svgEl(tag, attrs = {}, ...children) {
  */
 export function buildHelpDiagram(id) {
  if (id === "sky_dome") {
-  return svgEl("svg", { viewBox: "0 0 420 190", class: "help-svg", role: "img", "aria-label": "3D Sky Dome with Horizon, Compass, Zenith, and Field of View" },
-   svgEl("rect", { x: 0, y: 0, width: 420, height: 190, rx: 10, class: "hsvg-bg" }),
-   // Sky dome arc
-   svgEl("path", { d: "M 55 142 A 155 118 0 0 1 365 142", class: "hsvg-dome-fill" }),
-   svgEl("path", { d: "M 55 142 A 155 118 0 0 1 365 142", class: "hsvg-stroke-accent", "stroke-width": 1.6, fill: "none" }),
-   // Horizon ellipse
+  const stars = [[118,76,2.2,"hsvg-fill-star"],[152,52,1.8,"hsvg-fill-star"],[256,66,2.5,"hsvg-fill-gold"],[306,74,2.1,"hsvg-fill-star"],[132,102,1.5,"hsvg-fill-star"]];
+  return sWrap("3D Sky Dome with Horizon, Compass, Zenith, and Field of View",
+   sP("M 55 142 A 155 118 0 0 1 365 142", "hsvg-dome-fill"),
+   sP("M 55 142 A 155 118 0 0 1 365 142", "hsvg-stroke-accent", { "stroke-width": 1.6, fill: "none" }),
    svgEl("ellipse", { cx: 210, cy: 142, rx: 155, ry: 26, class: "hsvg-horizon-fill" }),
    svgEl("ellipse", { cx: 210, cy: 142, rx: 155, ry: 26, class: "hsvg-stroke-muted", "stroke-width": 1.3, "stroke-dasharray": "4 3", fill: "none" }),
-   // Zenith vertical line & marker
-   svgEl("line", { x1: 210, y1: 142, x2: 210, y2: 24, class: "hsvg-stroke-muted", "stroke-width": 1, "stroke-dasharray": "3 3" }),
-   svgEl("circle", { cx: 210, cy: 24, r: 4, class: "hsvg-fill-gold" }),
-   svgEl("text", { x: 218, y: 27, class: "hsvg-lbl-strong", text: "Zenith (90° overhead)" }),
-   // Field of view cone
-   svgEl("path", { d: "M 210 142 L 282 54 A 155 118 0 0 1 324 84 Z", class: "hsvg-fov-cone" }),
-   svgEl("text", { x: 288, y: 50, class: "hsvg-lbl-accent", text: "Field of View" }),
-   svgEl("text", { x: 288, y: 63, class: "hsvg-lbl-muted", text: "(Zoom in / out)" }),
-   // Observer dot
-   svgEl("circle", { cx: 210, cy: 142, r: 4.5, class: "hsvg-fill-accent" }),
-   svgEl("text", { x: 210, y: 158, "text-anchor": "middle", class: "hsvg-lbl-strong", text: "You" }),
-   // Stars inside dome
-   svgEl("circle", { cx: 118, cy: 76, r: 2.2, class: "hsvg-fill-star" }),
-   svgEl("circle", { cx: 152, cy: 52, r: 1.8, class: "hsvg-fill-star" }),
-   svgEl("circle", { cx: 256, cy: 66, r: 2.5, class: "hsvg-fill-gold" }),
-   svgEl("circle", { cx: 306, cy: 74, r: 2.1, class: "hsvg-fill-star" }),
-   svgEl("circle", { cx: 132, cy: 102, r: 1.5, class: "hsvg-fill-star" }),
-   // Compass letters
-   svgEl("text", { x: 42, y: 146, "text-anchor": "end", class: "hsvg-lbl-strong", text: "W" }),
-   svgEl("text", { x: 378, y: 146, "text-anchor": "start", class: "hsvg-lbl-strong", text: "E" }),
-   svgEl("text", { x: 210, y: 124, "text-anchor": "middle", class: "hsvg-lbl-muted", text: "N" }),
-   svgEl("text", { x: 210, y: 180, "text-anchor": "middle", class: "hsvg-lbl-strong", text: "S  •  Horizon (0°)" })
+   sL(210, 142, 210, 24, "hsvg-stroke-muted", 1, { "stroke-dasharray": "3 3" }),
+   sC(210, 24, 4, "hsvg-fill-gold"), sT(218, 27, "Zenith (90° overhead)", "hsvg-lbl-strong"),
+   sP("M 210 142 L 282 54 A 155 118 0 0 1 324 84 Z", "hsvg-fov-cone"),
+   sT(288, 50, "Field of View", "hsvg-lbl-accent"), sT(288, 63, "(Zoom in / out)"),
+   sC(210, 142, 4.5, "hsvg-fill-accent"), sT(210, 158, "You", "hsvg-lbl-strong", "middle"),
+   ...stars.map(([x, y, r, c]) => sC(x, y, r, c)),
+   sT(42, 146, "W", "hsvg-lbl-strong", "end"), sT(378, 146, "E", "hsvg-lbl-strong", "start"),
+   sT(210, 124, "N", "hsvg-lbl-muted", "middle"), sT(210, 180, "S  •  Horizon (0°)", "hsvg-lbl-strong", "middle")
   );
  }
-
  if (id === "coords_mag") {
-  return svgEl("svg", { viewBox: "0 0 420 190", class: "help-svg", role: "img", "aria-label": "Altitude and Azimuth diagram alongside Apparent Magnitude brightness scale" },
-   svgEl("rect", { x: 0, y: 0, width: 420, height: 190, rx: 10, class: "hsvg-bg" }),
-   // Divider
-   svgEl("line", { x1: 205, y1: 14, x2: 205, y2: 176, class: "hsvg-stroke-muted", "stroke-width": 1, opacity: 0.4 }),
-   // Left: Alt / Az
-   svgEl("text", { x: 102, y: 22, "text-anchor": "middle", class: "hsvg-lbl-strong", text: "Altitude & Azimuth" }),
+  const mags = [[228,7,"−27","Sun","hsvg-fill-gold"],[266,5.2,"−4","Venus","hsvg-fill-gold"],[302,3.8,"−1.5","Sirius","hsvg-fill-star"],[344,2.3,"+6","Eye limit","hsvg-fill-star"],[390,1.4,"+11","Scope","hsvg-fill-accent"]];
+  return sWrap("Altitude and Azimuth diagram alongside Apparent Magnitude brightness scale",
+   sL(205, 14, 205, 176, "hsvg-stroke-muted", 1, { opacity: 0.4 }),
+   sT(102, 22, "Altitude & Azimuth", "hsvg-lbl-strong", "middle"),
    svgEl("ellipse", { cx: 102, cy: 145, rx: 76, ry: 18, class: "hsvg-horizon-fill" }),
    svgEl("ellipse", { cx: 102, cy: 145, rx: 76, ry: 18, class: "hsvg-stroke-muted", "stroke-width": 1.1, fill: "none" }),
-   svgEl("line", { x1: 102, y1: 145, x2: 102, y2: 127, class: "hsvg-stroke-muted", "stroke-width": 1 }),
-   svgEl("line", { x1: 102, y1: 145, x2: 158, y2: 145, class: "hsvg-stroke-muted", "stroke-width": 1, "stroke-dasharray": "3 2" }),
-   svgEl("line", { x1: 102, y1: 145, x2: 148, y2: 70, class: "hsvg-stroke-accent", "stroke-width": 1.8 }),
-   svgEl("path", { d: "M 134 145 A 32 32 0 0 0 120 117", fill: "none", class: "hsvg-stroke-gold", "stroke-width": 1.5 }),
-   svgEl("circle", { cx: 148, cy: 70, r: 4.5, class: "hsvg-fill-gold" }),
-   svgEl("text", { x: 148, y: 58, "text-anchor": "middle", class: "hsvg-lbl-gold", text: "Star" }),
-   svgEl("text", { x: 142, y: 124, class: "hsvg-lbl-gold", text: "Alt" }),
-   svgEl("path", { d: "M 102 132 A 22 9 0 0 1 124 145", fill: "none", class: "hsvg-stroke-accent", "stroke-width": 1.4 }),
-   svgEl("text", { x: 102, y: 175, "text-anchor": "middle", class: "hsvg-lbl-muted", text: "Az: 0° N → 90° E → 180° S" }),
-   svgEl("text", { x: 102, y: 122, "text-anchor": "middle", class: "hsvg-lbl-muted", text: "N" }),
-   svgEl("text", { x: 184, y: 149, class: "hsvg-lbl-muted", text: "E" }),
-   // Right: Apparent Magnitude ruler
-   svgEl("text", { x: 312, y: 22, "text-anchor": "middle", class: "hsvg-lbl-strong", text: "Apparent Magnitude" }),
-   svgEl("text", { x: 222, y: 40, class: "hsvg-lbl-gold", text: "← BRIGHTER" }),
-   svgEl("text", { x: 402, y: 40, "text-anchor": "end", class: "hsvg-lbl-muted", text: "FAINTER →" }),
-   svgEl("line", { x1: 222, y1: 68, x2: 402, y2: 68, class: "hsvg-stroke-accent", "stroke-width": 2 }),
-   // Magnitude markers
-   ...[
-    { x: 228, r: 7, lbl: "−27", sub: "Sun", cls: "hsvg-fill-gold" },
-    { x: 266, r: 5.2, lbl: "−4", sub: "Venus", cls: "hsvg-fill-gold" },
-    { x: 302, r: 3.8, lbl: "−1.5", sub: "Sirius", cls: "hsvg-fill-star" },
-    { x: 344, r: 2.3, lbl: "+6", sub: "Eye limit", cls: "hsvg-fill-star" },
-    { x: 390, r: 1.4, lbl: "+11", sub: "Scope", cls: "hsvg-fill-accent" }
-   ].flatMap((m) => [
-    svgEl("circle", { cx: m.x, cy: 68, r: m.r, class: m.cls }),
-    svgEl("text", { x: m.x, y: 92, "text-anchor": "middle", class: "hsvg-lbl-strong", text: m.lbl }),
-    svgEl("text", { x: m.x, y: 106, "text-anchor": "middle", class: "hsvg-lbl-muted", text: m.sub })
-   ]),
-   svgEl("rect", { x: 222, y: 124, width: 180, height: 46, rx: 7, class: "hsvg-box" }),
-   svgEl("text", { x: 312, y: 143, "text-anchor": "middle", class: "hsvg-lbl-strong", text: "Lower number = Brighter" }),
-   svgEl("text", { x: 312, y: 159, "text-anchor": "middle", class: "hsvg-lbl-muted", text: "Each +1 step is ~2.5× dimmer" })
+   sL(102, 145, 102, 127, "hsvg-stroke-muted", 1),
+   sL(102, 145, 158, 145, "hsvg-stroke-muted", 1, { "stroke-dasharray": "3 2" }),
+   sL(102, 145, 148, 70, "hsvg-stroke-accent", 1.8),
+   sP("M 134 145 A 32 32 0 0 0 120 117", "hsvg-stroke-gold", { fill: "none", "stroke-width": 1.5 }),
+   sC(148, 70, 4.5, "hsvg-fill-gold"), sT(148, 58, "Star", "hsvg-lbl-gold", "middle"), sT(142, 124, "Alt", "hsvg-lbl-gold"),
+   sP("M 102 132 A 22 9 0 0 1 124 145", "hsvg-stroke-accent", { fill: "none", "stroke-width": 1.4 }),
+   sT(102, 175, "Az: 0° N → 90° E → 180° S", "hsvg-lbl-muted", "middle"),
+   sT(102, 122, "N", "hsvg-lbl-muted", "middle"), sT(184, 149, "E"),
+   sT(312, 22, "Apparent Magnitude", "hsvg-lbl-strong", "middle"),
+   sT(222, 40, "← BRIGHTER", "hsvg-lbl-gold"), sT(402, 40, "FAINTER →", "hsvg-lbl-muted", "end"),
+   sL(222, 68, 402, 68, "hsvg-stroke-accent", 2),
+   ...mags.flatMap(([x, r, lbl, sub, cls]) => [sC(x, 68, r, cls), sT(x, 92, lbl, "hsvg-lbl-strong", "middle"), sT(x, 106, sub, "hsvg-lbl-muted", "middle")]),
+   sR(222, 124, 180, 46, "hsvg-box", 7),
+   sT(312, 143, "Lower number = Brighter", "hsvg-lbl-strong", "middle"),
+   sT(312, 159, "Each +1 step is ~2.5× dimmer", "hsvg-lbl-muted", "middle")
   );
  }
-
  if (id === "bortle_reticles") {
-  return svgEl("svg", { viewBox: "0 0 420 190", class: "help-svg", role: "img", "aria-label": "Bortle Light Pollution Classes 1, 5, and 9 compared with Eyepiece Reticles" },
-   svgEl("rect", { x: 0, y: 0, width: 420, height: 190, rx: 10, class: "hsvg-bg" }),
-   svgEl("text", { x: 126, y: 22, "text-anchor": "middle", class: "hsvg-lbl-strong", text: "Bortle Light Pollution" }),
-   // 3 panels: B1, B5, B9
-   svgEl("rect", { x: 16, y: 32, width: 68, height: 112, rx: 6, class: "hsvg-bortle-1" }),
-   svgEl("rect", { x: 92, y: 32, width: 68, height: 112, rx: 6, class: "hsvg-bortle-5" }),
-   svgEl("rect", { x: 168, y: 32, width: 68, height: 112, rx: 6, class: "hsvg-bortle-9" }),
-   // Milky Way band in B1
-   svgEl("path", { d: "M 24 138 Q 48 86 76 38", stroke: "rgba(186,230,253,0.38)", "stroke-width": 16, fill: "none", "stroke-linecap": "round" }),
-   // Many stars in B1
-   ...[ [28,48,1.6],[44,62,1.2],[64,52,2],[36,88,1.5],[58,82,1.3],[72,96,1.2],[30,118,1.4],[50,108,1.8],[68,124,1.1],[42,44,1.1] ]
-    .map(([x,y,r]) => svgEl("circle", { cx: x, cy: y, r, class: "hsvg-fill-star" })),
-   // Moderate stars in B5
-   ...[ [106,52,1.9],[138,64,1.4],[118,92,1.5],[146,104,1.2] ]
-    .map(([x,y,r]) => svgEl("circle", { cx: x, cy: y, r, class: "hsvg-fill-star" })),
-   // Only 2 bright stars in B9
-   svgEl("circle", { cx: 196, cy: 56, r: 2.1, class: "hsvg-fill-star" }),
-   svgEl("circle", { cx: 216, cy: 84, r: 1.5, class: "hsvg-fill-gold" }),
-   // Labels under panels
-   svgEl("text", { x: 50, y: 160, "text-anchor": "middle", class: "hsvg-lbl-strong", text: "Bortle 1" }),
-   svgEl("text", { x: 50, y: 174, "text-anchor": "middle", class: "hsvg-lbl-muted", text: "Dark Reserve" }),
-   svgEl("text", { x: 126, y: 160, "text-anchor": "middle", class: "hsvg-lbl-strong", text: "Bortle 5" }),
-   svgEl("text", { x: 126, y: 174, "text-anchor": "middle", class: "hsvg-lbl-muted", text: "Suburban" }),
-   svgEl("text", { x: 202, y: 160, "text-anchor": "middle", class: "hsvg-lbl-strong", text: "Bortle 9" }),
-   svgEl("text", { x: 202, y: 174, "text-anchor": "middle", class: "hsvg-lbl-muted", text: "Inner City" }),
-   // Divider
-   svgEl("line", { x1: 252, y1: 14, x2: 252, y2: 176, class: "hsvg-stroke-muted", "stroke-width": 1, opacity: 0.4 }),
-   // Right: Reticles
-   svgEl("text", { x: 336, y: 22, "text-anchor": "middle", class: "hsvg-lbl-strong", text: "Eyepiece Reticles" }),
-   svgEl("circle", { cx: 336, cy: 96, r: 58, fill: "none", class: "hsvg-stroke-accent", "stroke-width": 1.4 }),
-   svgEl("circle", { cx: 336, cy: 96, r: 30, fill: "none", class: "hsvg-stroke-gold", "stroke-width": 1.3, "stroke-dasharray": "4 2" }),
-   svgEl("circle", { cx: 336, cy: 96, r: 11, fill: "none", class: "hsvg-stroke-star", "stroke-width": 1.3 }),
-   svgEl("circle", { cx: 336, cy: 96, r: 2, class: "hsvg-fill-gold" }),
-   svgEl("text", { x: 336, y: 166, "text-anchor": "middle", class: "hsvg-lbl-accent", text: "6.5° Bino • 1.5° Wide • 0.5° High" })
+  const b1 = [[28,48,1.6],[44,62,1.2],[64,52,2],[36,88,1.5],[58,82,1.3],[72,96,1.2],[30,118,1.4],[50,108,1.8],[68,124,1.1],[42,44,1.1]];
+  const b5 = [[106,52,1.9],[138,64,1.4],[118,92,1.5],[146,104,1.2]];
+  const lbls = [[50,"Bortle 1","Dark Reserve"],[126,"Bortle 5","Suburban"],[202,"Bortle 9","Inner City"]];
+  return sWrap("Bortle Light Pollution Classes 1, 5, and 9 compared with Eyepiece Reticles",
+   sT(126, 22, "Bortle Light Pollution", "hsvg-lbl-strong", "middle"),
+   sR(16, 32, 68, 112, "hsvg-bortle-1", 6), sR(92, 32, 68, 112, "hsvg-bortle-5", 6), sR(168, 32, 68, 112, "hsvg-bortle-9", 6),
+   sP("M 24 138 Q 48 86 76 38", "hsvg-mw-band", { "stroke-width": 16, fill: "none", "stroke-linecap": "round" }),
+   ...[...b1, ...b5].map(([x, y, r]) => sC(x, y, r, "hsvg-fill-star")),
+   sC(196, 56, 2.1, "hsvg-fill-star"), sC(216, 84, 1.5, "hsvg-fill-gold"),
+   ...lbls.flatMap(([x, a, b]) => [sT(x, 160, a, "hsvg-lbl-strong", "middle"), sT(x, 174, b, "hsvg-lbl-muted", "middle")]),
+   sL(252, 14, 252, 176, "hsvg-stroke-muted", 1, { opacity: 0.4 }),
+   sT(336, 22, "Eyepiece Reticles", "hsvg-lbl-strong", "middle"),
+   sC(336, 96, 58, "hsvg-stroke-accent", { fill: "none", "stroke-width": 1.4 }),
+   sC(336, 96, 30, "hsvg-stroke-gold", { fill: "none", "stroke-width": 1.3, "stroke-dasharray": "4 2" }),
+   sC(336, 96, 11, "hsvg-stroke-star", { fill: "none", "stroke-width": 1.3 }),
+   sC(336, 96, 2, "hsvg-fill-gold"),
+   sT(336, 166, "6.5° Bino • 1.5° Wide • 0.5° High", "hsvg-lbl-accent", "middle")
   );
  }
-
  if (id === "vis_chart_guide") {
-  return svgEl("svg", { viewBox: "0 0 420 190", class: "help-svg", role: "img", "aria-label": "Annotated Annual Visibility Window heatmap chart" },
-   svgEl("rect", { x: 0, y: 0, width: 420, height: 190, rx: 10, class: "hsvg-bg" }),
-   svgEl("text", { x: 210, y: 20, "text-anchor": "middle", class: "hsvg-lbl-strong", text: "Annual Visibility Window (Jan – Dec)" }),
-   // Chart frame
-   svgEl("rect", { x: 54, y: 30, width: 230, height: 116, rx: 4, class: "hsvg-box" }),
-   // Gray band (daylight/too faint)
-   svgEl("path", { d: "M 54 114 Q 140 50 284 42 L 284 82 Q 160 96 54 146 Z", class: "hsvg-vis-gray" }),
-   // Blue band (dark sky only)
-   svgEl("path", { d: "M 80 112 Q 156 58 248 56 L 248 92 Q 162 98 80 132 Z", class: "hsvg-vis-blue" }),
-   // Yellow band (visible with current LP)
-   svgEl("path", { d: "M 108 100 Q 168 64 226 68 L 226 90 Q 170 92 108 114 Z", class: "hsvg-vis-yellow" }),
-   // Midnight line
-   svgEl("line", { x1: 54, y1: 88, x2: 284, y2: 88, class: "hsvg-stroke-muted", "stroke-width": 1, "stroke-dasharray": "4 3" }),
-   // Y-axis labels
-   svgEl("text", { x: 48, y: 38, "text-anchor": "end", class: "hsvg-lbl-muted", text: "12h" }),
-   svgEl("text", { x: 48, y: 91, "text-anchor": "end", class: "hsvg-lbl-strong", text: "00h" }),
-   svgEl("text", { x: 48, y: 145, "text-anchor": "end", class: "hsvg-lbl-muted", text: "12h" }),
-   // X-axis months
-   svgEl("text", { x: 64, y: 160, class: "hsvg-lbl-muted", text: "Jan" }),
-   svgEl("text", { x: 120, y: 160, class: "hsvg-lbl-muted", text: "Apr" }),
-   svgEl("text", { x: 176, y: 160, class: "hsvg-lbl-muted", text: "Jul" }),
-   svgEl("text", { x: 232, y: 160, class: "hsvg-lbl-muted", text: "Oct" }),
-   svgEl("text", { x: 268, y: 160, class: "hsvg-lbl-muted", text: "Dec" }),
-   svgEl("text", { x: 169, y: 177, "text-anchor": "middle", class: "hsvg-lbl-muted", text: "Centered on Local Midnight (00h)" }),
-   // Legend on right
-   svgEl("rect", { x: 298, y: 42, width: 10, height: 10, rx: 2, class: "hsvg-vis-yellow" }),
-   svgEl("text", { x: 314, y: 51, class: "hsvg-lbl-strong", text: "Visible Now" }),
-   svgEl("text", { x: 314, y: 63, class: "hsvg-lbl-muted", text: "(Current LP)" }),
-   svgEl("rect", { x: 298, y: 80, width: 10, height: 10, rx: 2, class: "hsvg-vis-blue" }),
-   svgEl("text", { x: 314, y: 89, class: "hsvg-lbl-strong", text: "Dark Sky Only" }),
-   svgEl("text", { x: 314, y: 101, class: "hsvg-lbl-muted", text: "(Lower Bortle)" }),
-   svgEl("rect", { x: 298, y: 118, width: 10, height: 10, rx: 2, class: "hsvg-vis-gray" }),
-   svgEl("text", { x: 314, y: 127, class: "hsvg-lbl-strong", text: "Daylight /" }),
-   svgEl("text", { x: 314, y: 139, class: "hsvg-lbl-muted", text: "Too Faint" })
+  const leg = [[42,"hsvg-vis-yellow","Visible Now","(Current LP)"],[80,"hsvg-vis-blue","Dark Sky Only","(Lower Bortle)"],[118,"hsvg-vis-gray","Daylight /","Too Faint"]];
+  return sWrap("Annotated Annual Visibility Window heatmap chart",
+   sT(210, 20, "Annual Visibility Window (Jan – Dec)", "hsvg-lbl-strong", "middle"),
+   sR(54, 30, 230, 116, "hsvg-box", 4),
+   sP("M 54 114 Q 140 50 284 42 L 284 82 Q 160 96 54 146 Z", "hsvg-vis-gray"),
+   sP("M 80 112 Q 156 58 248 56 L 248 92 Q 162 98 80 132 Z", "hsvg-vis-blue"),
+   sP("M 108 100 Q 168 64 226 68 L 226 90 Q 170 92 108 114 Z", "hsvg-vis-yellow"),
+   sL(54, 88, 284, 88, "hsvg-stroke-muted", 1, { "stroke-dasharray": "4 3" }),
+   sT(48, 38, "12h", "hsvg-lbl-muted", "end"), sT(48, 91, "00h", "hsvg-lbl-strong", "end"), sT(48, 145, "12h", "hsvg-lbl-muted", "end"),
+   ...[[64,"Jan"],[120,"Apr"],[176,"Jul"],[232,"Oct"],[268,"Dec"]].map(([x, m]) => sT(x, 160, m)),
+   sT(169, 177, "Centered on Local Midnight (00h)", "hsvg-lbl-muted", "middle"),
+   ...leg.flatMap(([y, c, a, b]) => [sR(298, y, 10, 10, c, 2), sT(314, y + 9, a, "hsvg-lbl-strong"), sT(314, y + 21, b)])
   );
  }
-
  if (id === "eclipse_opposition") {
-  return svgEl("svg", { viewBox: "0 0 420 190", class: "help-svg", role: "img", "aria-label": "Alignment of Solar Eclipse, Lunar Eclipse, and Planetary Opposition" },
-   svgEl("rect", { x: 0, y: 0, width: 420, height: 190, rx: 10, class: "hsvg-bg" }),
-   svgEl("text", { x: 210, y: 20, "text-anchor": "middle", class: "hsvg-lbl-strong", text: "Sun – Earth – Moon & Outer Planet Alignments" }),
-   // Alignment line
-   svgEl("line", { x1: 42, y1: 96, x2: 386, y2: 96, class: "hsvg-stroke-muted", "stroke-width": 1.1, "stroke-dasharray": "4 3" }),
-   // Sun
-   svgEl("circle", { cx: 52, cy: 96, r: 22, class: "hsvg-fill-gold" }),
-   svgEl("text", { x: 52, y: 134, "text-anchor": "middle", class: "hsvg-lbl-gold", text: "Sun" }),
-   // Moon orbit around Earth
-   svgEl("circle", { cx: 210, cy: 96, r: 44, fill: "none", class: "hsvg-stroke-muted", "stroke-width": 1, "stroke-dasharray": "2 3" }),
-   // Solar Eclipse Moon (between Sun & Earth)
-   svgEl("circle", { cx: 166, cy: 96, r: 6.5, class: "hsvg-fill-star" }),
-   svgEl("text", { x: 152, y: 52, "text-anchor": "middle", class: "hsvg-lbl-accent", text: "Solar Eclipse" }),
-   svgEl("text", { x: 152, y: 64, "text-anchor": "middle", class: "hsvg-lbl-muted", text: "(New Moon)" }),
-   svgEl("line", { x1: 156, y1: 69, x2: 164, y2: 88, class: "hsvg-stroke-accent", "stroke-width": 1 }),
-   // Earth
-   svgEl("circle", { cx: 210, cy: 96, r: 12, class: "hsvg-fill-accent" }),
-   svgEl("text", { x: 210, y: 156, "text-anchor": "middle", class: "hsvg-lbl-strong", text: "Earth" }),
-   // Lunar Eclipse Moon (behind Earth)
-   svgEl("circle", { cx: 254, cy: 96, r: 6.5, class: "hsvg-fill-copper" }),
-   svgEl("text", { x: 274, y: 52, "text-anchor": "middle", class: "hsvg-lbl-gold", text: "Lunar Eclipse" }),
-   svgEl("text", { x: 274, y: 64, "text-anchor": "middle", class: "hsvg-lbl-muted", text: "(Full Moon)" }),
-   svgEl("line", { x1: 266, y1: 69, x2: 256, y2: 88, class: "hsvg-stroke-gold", "stroke-width": 1 }),
-   // Outer Planet at Opposition
-   svgEl("circle", { cx: 364, cy: 96, r: 11, class: "hsvg-fill-gold", opacity: 0.9 }),
-   svgEl("text", { x: 364, y: 126, "text-anchor": "middle", class: "hsvg-lbl-strong", text: "Opposition" }),
-   svgEl("text", { x: 364, y: 140, "text-anchor": "middle", class: "hsvg-lbl-muted", text: "Closest & Up" }),
-   svgEl("text", { x: 364, y: 153, "text-anchor": "middle", class: "hsvg-lbl-muted", text: "All Night" })
+  return sWrap("Alignment of Solar Eclipse, Lunar Eclipse, and Planetary Opposition",
+   sT(210, 20, "Sun – Earth – Moon & Outer Planet Alignments", "hsvg-lbl-strong", "middle"),
+   sL(42, 96, 386, 96, "hsvg-stroke-muted", 1.1, { "stroke-dasharray": "4 3" }),
+   sC(52, 96, 22, "hsvg-fill-gold"), sT(52, 134, "Sun", "hsvg-lbl-gold", "middle"),
+   sC(210, 96, 44, "hsvg-stroke-muted", { fill: "none", "stroke-width": 1, "stroke-dasharray": "2 3" }),
+   sC(166, 96, 6.5, "hsvg-fill-star"), sT(152, 52, "Solar Eclipse", "hsvg-lbl-accent", "middle"), sT(152, 64, "(New Moon)", "hsvg-lbl-muted", "middle"),
+   sL(156, 69, 164, 88, "hsvg-stroke-accent", 1),
+   sC(210, 96, 12, "hsvg-fill-accent"), sT(210, 156, "Earth", "hsvg-lbl-strong", "middle"),
+   sC(254, 96, 6.5, "hsvg-fill-copper"), sT(274, 52, "Lunar Eclipse", "hsvg-lbl-gold", "middle"), sT(274, 64, "(Full Moon)", "hsvg-lbl-muted", "middle"),
+   sL(266, 69, 256, 88, "hsvg-stroke-gold", 1),
+   sC(364, 96, 11, "hsvg-fill-gold", { opacity: 0.9 }),
+   sT(364, 126, "Opposition", "hsvg-lbl-strong", "middle"), sT(364, 140, "Closest & Up", "hsvg-lbl-muted", "middle"), sT(364, 153, "All Night", "hsvg-lbl-muted", "middle")
   );
  }
-
- // Default / "kin_flow"
- return svgEl("svg", { viewBox: "0 0 420 190", class: "help-svg", role: "img", "aria-label": "How Kin Companion connects your 3D Sky Dome, In-App Chat, and Main Kindroid Chat" },
-  svgEl("rect", { x: 0, y: 0, width: 420, height: 190, rx: 10, class: "hsvg-bg" }),
-  svgEl("text", { x: 210, y: 20, "text-anchor": "middle", class: "hsvg-lbl-strong", text: "How Kin Companion Works Together" }),
-  // Box 1: 3D Sky Dome
-  svgEl("rect", { x: 16, y: 42, width: 114, height: 106, rx: 10, class: "hsvg-box" }),
-  svgEl("text", { x: 73, y: 66, "text-anchor": "middle", class: "hsvg-lbl-strong", text: "3D Sky Dome" }),
-  svgEl("text", { x: 73, y: 86, "text-anchor": "middle", class: "hsvg-lbl-muted", text: "• Live view & FoV" }),
-  svgEl("text", { x: 73, y: 102, "text-anchor": "middle", class: "hsvg-lbl-muted", text: "• Info Sheets" }),
-  svgEl("text", { x: 73, y: 118, "text-anchor": "middle", class: "hsvg-lbl-muted", text: "• Observing Log" }),
-  svgEl("text", { x: 73, y: 134, "text-anchor": "middle", class: "hsvg-lbl-accent", text: "↩ Undo Chips" }),
-  // Box 2: In-App Kin Window
-  svgEl("rect", { x: 153, y: 42, width: 114, height: 106, rx: 10, class: "hsvg-box-accent" }),
-  svgEl("text", { x: 210, y: 66, "text-anchor": "middle", class: "hsvg-lbl-gold", text: "In-App Kins" }),
-  svgEl("text", { x: 210, y: 86, "text-anchor": "middle", class: "hsvg-lbl-muted", text: "• Topic Subchats" }),
-  svgEl("text", { x: 210, y: 102, "text-anchor": "middle", class: "hsvg-lbl-muted", text: "• Floating Bubbles" }),
-  svgEl("text", { x: 210, y: 118, "text-anchor": "middle", class: "hsvg-lbl-muted", text: "• Live Map Control" }),
-  svgEl("text", { x: 210, y: 134, "text-anchor": "middle", class: "hsvg-lbl-muted", text: "• Sky Reminders" }),
-  // Box 3: Main Kindroid Chat
-  svgEl("rect", { x: 290, y: 42, width: 114, height: 106, rx: 10, class: "hsvg-box" }),
-  svgEl("text", { x: 347, y: 66, "text-anchor": "middle", class: "hsvg-lbl-strong", text: "Main Chat" }),
-  svgEl("text", { x: 347, y: 86, "text-anchor": "middle", class: "hsvg-lbl-muted", text: "• Memory Sync" }),
-  svgEl("text", { x: 347, y: 102, "text-anchor": "middle", class: "hsvg-lbl-muted", text: "• Sky Reminders" }),
-  svgEl("text", { x: 347, y: 118, "text-anchor": "middle", class: "hsvg-lbl-muted", text: "• Sky Reports" }),
-  svgEl("text", { x: 347, y: 134, "text-anchor": "middle", class: "hsvg-lbl-muted", text: "• Map Highlights" }),
-  // Connectors
-  svgEl("line", { x1: 130, y1: 95, x2: 153, y2: 95, class: "hsvg-stroke-accent", "stroke-width": 2 }),
-  svgEl("line", { x1: 267, y1: 95, x2: 290, y2: 95, class: "hsvg-stroke-gold", "stroke-width": 2 }),
-  svgEl("text", { x: 210, y: 173, "text-anchor": "middle", class: "hsvg-lbl-muted", text: "Optional: toggle anytime in Settings → Kin Companion" })
+ const cols = [
+  [16, 73, "hsvg-box", "3D Sky Dome", "hsvg-lbl-strong", ["• Live view & FoV", "• Info Sheets", "• Observing Log", "↩ Undo Chips"], 3],
+  [153, 210, "hsvg-box-accent", "In-App Kins", "hsvg-lbl-gold", ["• Topic Subchats", "• Floating Bubbles", "• Live Map Control", "• Sky Reminders"], -1],
+  [290, 347, "hsvg-box", "Main Chat", "hsvg-lbl-strong", ["• Memory Sync", "• Sky Reminders", "• Sky Reports", "• Map Highlights"], -1]
+ ];
+ return sWrap("How Kin Companion connects your 3D Sky Dome, In-App Chat, and Main Kindroid Chat",
+  sT(210, 20, "How Kin Companion Works Together", "hsvg-lbl-strong", "middle"),
+  ...cols.flatMap(([rx, cx, bCls, ttl, tCls, items, accIdx]) => [
+   sR(rx, 42, 114, 106, bCls, 10), sT(cx, 66, ttl, tCls, "middle"),
+   ...items.map((t, i) => sT(cx, 86 + i * 16, t, i === accIdx ? "hsvg-lbl-accent" : "hsvg-lbl-muted", "middle"))
+  ]),
+  sL(130, 95, 153, 95, "hsvg-stroke-accent", 2), sL(267, 95, 290, 95, "hsvg-stroke-gold", 2),
+  sT(210, 173, "Optional: toggle anytime in Settings → Kin Companion", "hsvg-lbl-muted", "middle")
  );
 }
 
@@ -322,6 +238,7 @@ export function createHelpWindow(host) {
  const appRoot = document.getElementById("app") || document.body;
 
  const titleEl = el("h2", { class: "help-win-title", text: "Help & Astronomy Guide" });
+ const badgeEl = el("span", { class: "help-head-badge", text: "?" });
  const closeBtn = el("button", {
   id: "help-close-btn",
   type: "button",
@@ -333,7 +250,7 @@ export function createHelpWindow(host) {
  const head = el("div", { id: "help-drag-handle", class: "kin-head", title: "Drag to move" },
   el("div", { class: "kin-head-left" },
    el("span", { class: "drag-grip", "aria-hidden": "true", text: "⋮⋮" }),
-   el("span", { class: "help-head-badge", "aria-hidden": "true", text: "?" }),
+   badgeEl,
    titleEl
   ),
   closeBtn
@@ -363,7 +280,7 @@ export function createHelpWindow(host) {
 
  const toolbar = el("div", { class: "help-toolbar" },
   el("div", { class: "input-group help-search-group" }, searchInput, searchClearBtn),
-  chapterSelect
+  el("div", { class: "help-chapter-wrap" }, chapterSelect)
  );
 
  const tocNav = el("nav", { class: "help-toc", "aria-label": "Help chapters" });
@@ -382,6 +299,28 @@ export function createHelpWindow(host) {
   "aria-label": "Resize help window"
  });
 
+ let debugMode = false;
+ const badgeClicks = [];
+ const debugPane = createDebugPane({ host, onBack: () => setDebugMode(false) });
+
+ function setDebugMode(on) {
+  debugMode = Boolean(on);
+  toolbar.classList.toggle("hidden", debugMode);
+  mainLayout.classList.toggle("hidden", debugMode);
+  footer.classList.toggle("hidden", debugMode);
+  debugPane.el.classList.toggle("hidden", !debugMode);
+  titleEl.textContent = debugMode ? "Debug & AI Guard" : "Help & Astronomy Guide";
+  badgeEl.textContent = debugMode ? "⚙" : "?";
+  if (debugMode) debugPane.refresh();
+ }
+
+ badgeEl.addEventListener("pointerdown", (e) => e.stopPropagation());
+ badgeEl.addEventListener("click", (e) => {
+  e.stopPropagation();
+  if (debugMode) return;
+  if (recordDebugTriggerClick(badgeClicks, Date.now())) setDebugMode(true);
+ });
+
  const win = el("aside", {
   id: "help-window",
   class: "kin-sheet help-sheet anim-panel",
@@ -389,7 +328,7 @@ export function createHelpWindow(host) {
   "aria-label": "Stargazer Help and Astronomy Guide",
   "aria-hidden": "true",
   inert: true
- }, head, toolbar, mainLayout, footer, resizeHandle);
+ }, head, toolbar, mainLayout, footer, debugPane.el, resizeHandle);
 
  appRoot.appendChild(win);
 
@@ -599,6 +538,8 @@ export function createHelpWindow(host) {
 
  /** Close the floating Help window. */
  function close() {
+  if (debugMode) setDebugMode(false);
+  badgeClicks.length = 0;
   if (host?.setPanelOpen) host.setPanelOpen(win, false);
   else {
    win.classList.remove("is-open");

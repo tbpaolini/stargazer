@@ -392,7 +392,8 @@ export const HELP_PAGES = [
     "Delivery Timing: 'Within ~1 hour (Soon)' is the friendly default; 'Exact time (1-on-1 only)' reaches out on the dot (Kindroid limits daily immediate reach-outs); 'Memory only' quietly updates your Kin's memory without a ping.",
     "Kin Filtering & Badges: Each reminder card displays its Kin's avatar, name, and destination chat (1-on-1 or group). By default, the list filters to your currently selected Kin—toggle 'Show all reminders' to view reminders across all Kins.",
     "Active & Expired Tabs: Sort reminders by Next Run, Last Run, or Recently Added, and reactivate expired reminders anytime within 30 days."
-   ] }
+   ] },
+   { type: "tip", text: "Need troubleshooting logs or AI rate-limiter controls? Tap the '?' badge at the top-left of this Help window 7 times within 15 seconds to open the hidden Debug window." }
   ]
  },
  {

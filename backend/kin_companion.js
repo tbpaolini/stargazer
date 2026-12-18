@@ -1,7 +1,7 @@
 /**
  * @file Backend Kin companion turn runner: builds structured context prompts, executes 2-step search, and validates UI actions.
  */
-import { kinKins, kinAsk, filesGetJson, filesPut, debugLog } from "./kin_cli.js";
+import { kinKins, kinAsk, kinAiChatCompletion, filesGetJson, filesPut, debugLog } from "./kin_cli.js";
 import { loadAllCatalogs, searchCelestialObjects } from "./catalog_loader.js";
 import { getCachedEvents } from "./events_updater.js";
 import { buildUnifiedEvents, searchEvents } from "../screen/events_engine.js";
@@ -10,6 +10,7 @@ import { getAiAssistant, DEFAULT_AI_PERSONALITY } from "../screen/ai_assistants.
 import { loadKinSettings } from "./chat_store.js";
 const PROMPT_MAX_CHARS = 7800;
 const VALID_SCOPES = new Set(["objects", "events", "cities", "log"]);
+const EMPTY_SEARCH_TERMS = new Set(["null", "none", "n/a", "na", "undefined", "-", "nil"]);
 const VALID_ACTIONS = new Set([
  "slew", "select_object", "jump_event", "set_location", "set_time", "playback",
  "pin", "follow", "toggle_filter", "set_optics", "log_object", "manage_reminder"
@@ -35,7 +36,49 @@ function toFiniteNum(v) {
  return Number.isFinite(n) ? n : null;
 }
 /**
+ * Escape raw unescaped control characters (`\n`, `\r`, `\t`) appearing inside JSON string literals.
+ * @param {string} jsonStr Candidate JSON substring.
+ * @returns {string} Repaired JSON string.
+ */
+function escapeControlCharsInJsonStrings(jsonStr) {
+ let out = "", inStr = false, esc = false;
+ for (let i = 0; i < jsonStr.length; i++) {
+  const ch = jsonStr[i];
+  if (inStr) {
+   if (esc) { out += ch; esc = false; continue; }
+   if (ch === "\\") { out += ch; esc = true; continue; }
+   if (ch === '"') { out += ch; inStr = false; continue; }
+   if (ch === "\n") { out += "\\n"; continue; }
+   if (ch === "\r") { out += "\\r"; continue; }
+   if (ch === "\t") { out += "\\t"; continue; }
+   if (ch.charCodeAt(0) < 0x20) { out += " "; continue; }
+   out += ch;
+  } else {
+   if (ch === '"') inStr = true;
+   out += ch;
+  }
+ }
+ return out;
+}
+/**
+ * Normalize escaped literal `\n` and hallucinated standalone `/n` sequences into real line breaks
+ * without corrupting URLs or normal slash words (`y/n`, `yes/no`, `and/no`).
+ * @param {string} text Raw reply text.
+ * @returns {string} Text with normalized line breaks.
+ */
+export function normalizeReplyNewlines(text) {
+ return String(text || "")
+  .replace(/\\r\\n|\\n/g, "\n")
+  .replace(/(?<![:/A-Za-z0-9])\/n(?![A-Za-z0-9_/-])/g, "\n")
+  .replace(/(?<=[.!?:;])\s*\/n(?=[A-Z0-9•*#-])/g, "\n")
+  .replace(/(^|\s)\/n(?=[A-Z0-9•*#-])/g, "\n")
+  .replace(/\r\n/g, "\n")
+  .replace(/\n{3,}/g, "\n\n")
+  .trim();
+}
+/**
  * Extract the first balanced top-level JSON object literal from a raw LLM string.
+ * Ignores quotes outside braces and retries with escaped control characters inside JSON strings.
  * @param {string} str Raw reply text.
  * @returns {object|null} Parsed JSON object or null.
  */
@@ -43,22 +86,110 @@ function extractFirstJsonObject(str) {
  let depth = 0, start = -1, inStr = false, esc = false;
  for (let i = 0; i < str.length; i++) {
   const ch = str[i];
-  if (inStr) {
+  if (depth > 0 && inStr) {
    if (esc) { esc = false; continue; }
    if (ch === "\\") { esc = true; continue; }
    if (ch === '"') inStr = false;
    continue;
   }
-  if (ch === '"') { inStr = true; continue; }
+  if (depth > 0 && ch === '"') { inStr = true; continue; }
   if (ch === "{") { if (depth === 0) start = i; depth++; }
   else if (ch === "}" && depth > 0) {
    depth--;
    if (depth === 0 && start >= 0) {
-    try { return JSON.parse(str.slice(start, i + 1)); } catch { start = -1; }
+    const slice = str.slice(start, i + 1);
+    try { return JSON.parse(slice); } catch {
+     try { return JSON.parse(escapeControlCharsInJsonStrings(slice)); } catch { start = -1; }
+    }
    }
   }
  }
  return null;
+}
+/**
+ * Salvage the `"reply"` string (and any complete `"actions"` items) from a truncated JSON envelope
+ * so raw JSON never leaks into the chat UI when a model hits `max_tokens`.
+ * @param {string} raw Cleaned raw response string.
+ * @returns {{reply: string, actions: Array<object>}|null} Salvaged fields or null.
+ */
+function salvageTruncatedReplyJson(raw) {
+ const m = raw.match(/"reply"\s*:\s*"/);
+ if (!m) return null;
+ let i = m.index + m[0].length;
+ let out = "";
+ while (i < raw.length) {
+  const ch = raw[i];
+  if (ch === "\\") {
+   const nxt = raw[i + 1];
+   if (nxt === undefined) break;
+   if (nxt === "n") out += "\n";
+   else if (nxt === "r") out += "\r";
+   else if (nxt === "t") out += "\t";
+   else if (nxt === '"' || nxt === "\\" || nxt === "/") out += nxt;
+   else if (nxt === "u" && /^[0-9a-fA-F]{4}$/.test(raw.slice(i + 2, i + 6))) {
+    out += String.fromCharCode(parseInt(raw.slice(i + 2, i + 6), 16));
+    i += 4;
+   } else out += nxt;
+   i += 2;
+   continue;
+  }
+  if (ch === '"') break;
+  out += ch;
+  i++;
+ }
+ const actions = [];
+ const actMatch = raw.slice(i).match(/"actions"\s*:\s*\[/);
+ if (actMatch) {
+  let pos = i + actMatch.index + actMatch[0].length;
+  while (pos < raw.length) {
+   const brace = raw.indexOf("{", pos);
+   if (brace < 0) break;
+   const obj = extractFirstJsonObject(raw.slice(brace));
+   if (!obj) break;
+   actions.push(obj);
+   pos = brace + 1;
+   // Advance past this matched object
+   let d = 0, s = false, e = false;
+   for (let j = brace; j < raw.length; j++) {
+    const c = raw[j];
+    if (s) { if (e) e = false; else if (c === "\\") e = true; else if (c === '"') s = false; continue; }
+    if (c === '"') { s = true; continue; }
+    if (c === "{") d++;
+    else if (c === "}") { d--; if (d === 0) { pos = j + 1; break; } }
+   }
+  }
+ }
+ return out.trim() ? { reply: out.trim(), actions } : null;
+}
+/**
+ * Normalize prior conversation turns into a strictly alternating `user`/`assistant` array
+ * (dropping failed turns, duplicate trailing user messages, leading assistant turns, and orphaned
+ * trailing user turns so Claude-backed `kin/flash`/`kin/mid` endpoints never reject a chat).
+ * @param {Array<object>} history Raw prior messages.
+ * @param {string} currentUserText Current turn's user message.
+ * @param {object} [opts] Sizing limits (`maxTurns`, `maxChars`).
+ * @returns {Array<{role: string, content: string}>} Strictly alternating history ending in `"assistant"` (or empty).
+ */
+export function normalizeAlternatingHistory(history = [], currentUserText = "", { maxTurns = 8, maxChars = 400 } = {}) {
+ const curTrim = String(currentUserText || "").trim();
+ const filtered = (Array.isArray(history) ? history : [])
+  .filter((m) => m && typeof m === "object" && !m.synthetic && !m.failed && typeof m.text === "string" && m.text.trim())
+  .map((m) => ({ role: m.role === "user" ? "user" : "assistant", content: String(m.text).trim().slice(0, maxChars) }));
+ if (filtered.length && filtered[filtered.length - 1].role === "user" && filtered[filtered.length - 1].content === curTrim) {
+  filtered.pop();
+ }
+ const sliced = filtered.slice(-maxTurns);
+ const out = [];
+ for (const m of sliced) {
+  if (!out.length && m.role !== "user") continue;
+  if (out.length && out[out.length - 1].role === m.role) {
+   out[out.length - 1].content = `${out[out.length - 1].content}\n\n${m.content}`.slice(0, maxChars * 2);
+  } else {
+   out.push({ ...m });
+  }
+ }
+ if (out.length && out[out.length - 1].role === "user") out.pop();
+ return out;
 }
 /**
  * Validate and clamp a single Kin-emitted UI action object.
@@ -229,12 +360,18 @@ export function parseKinJsonReply(rawText, { allowReminders = true } = {}) {
  const obj = extractFirstJsonObject(cleaned);
  if (obj && typeof obj === "object" && !Array.isArray(obj)) {
   const rawScope = String(obj.search?.scope || "objects").toLowerCase();
-  const q = typeof obj.search?.query === "string" ? obj.search.query.trim().slice(0, 120) : "";
+  const qRaw = typeof obj.search?.query === "string" ? obj.search.query.trim().slice(0, 120) : "";
+  const q = qRaw && !EMPTY_SEARCH_TERMS.has(qRaw.toLowerCase()) ? qRaw : "";
   const search = q ? { scope: VALID_SCOPES.has(rawScope) ? rawScope : "objects", query: q, days: Math.max(1, Math.min(365, Number(obj.search.days) || 30)) } : null;
   const actions = Array.isArray(obj.actions) ? obj.actions.map((a) => sanitizeKinAction(a, { allowReminders })).filter(Boolean).slice(0, 6) : [];
-  return { reply: typeof obj.reply === "string" ? obj.reply.trim() : "", search, actions, rawFallback: false };
+  return { reply: typeof obj.reply === "string" ? normalizeReplyNewlines(obj.reply) : "", search, actions, rawFallback: false };
  }
- return { reply: raw, search: null, actions: [], rawFallback: true };
+ const salvaged = salvageTruncatedReplyJson(cleaned);
+ if (salvaged) {
+  const actions = salvaged.actions.map((a) => sanitizeKinAction(a, { allowReminders })).filter(Boolean).slice(0, 6);
+  return { reply: normalizeReplyNewlines(salvaged.reply), search: null, actions, rawFallback: false };
+ }
+ return { reply: normalizeReplyNewlines(cleaned), search: null, actions: [], rawFallback: true };
 }
 /**
  * Execute a scoped backend catalog/event/city search requested by a Kin during Pass 1.
@@ -312,26 +449,23 @@ export function buildAiAssistantMessages({
  const persona = String(personality || DEFAULT_AI_PERSONALITY).trim().slice(0, 800);
  const actionSpec = `slew{az,alt,fov}; select_object{query}; jump_event{query,bestLocation?}; set_location{name,lat,lon}|{query}; set_time{iso}|{live:true}; playback{speed:±0..86400}; follow{query}|{stop:true}; pin{query,remove?}|{clearAll:true}; toggle_filter{lightPollution,daylight,weather,constellations,constellationLabels,starLabels,dsos,planets,events,milkyWay,horizon,altAzGrid,eqGrid,ecliptic,nightVision:bool}; set_optics{equipmentMode:"naked_eye"|"amateur"|"long_exposure",bortle:1..9,fovReticleDeg:0..20,manualMagLimit:null|1..14}; log_object{query,favorite?:bool,observed?:bool}`;
  const searchRule = allowSearch
-  ? `If you need catalog/event/city/log details not in SKY_CONTEXT, respond ONLY with {"reply":"","search":{"scope":"objects|events|cities|log","query":"term","days":30},"actions":[]} (scope:"log" accepts "all"|"observed"|"favorites"|"pinned" or name). Otherwise set "search":null.`
-  : `Use SEARCH_RESULTS below, set "search":null, and write your final reply.`;
+  ? `If you need catalog/event/city/log details not in SKY_CONTEXT, respond ONLY with {"reply":"","search":{"scope":"objects|events|cities|log","query":"term","days":30},"actions":[]} (scope:"log" accepts "all"|"observed"|"favorites"|"pinned" or name). Otherwise set "search":null (never set search.query to "null" or "none").`
+  : `Use "searchResults" in SKY_CONTEXT below, set "search":null, and write your final reply.`;
  const roleGuide = isExpert
   ? `You are ${name} inside Stargazer (a 3D planetarium). Give insightful, scientifically accurate astronomy guidance—including equipment/Bortle suitability, observing strategy, and astrophysical context when helpful—while staying concise and grounded in SKY_CONTEXT. Never invent reminders (built-in assistants cannot create Kin reminders; gently suggest switching to a Kin if asked).`
   : `You are ${name} inside Stargazer (a 3D planetarium). Give clear, friendly, accurate, concise sky answers grounded strictly in SKY_CONTEXT. Never invent reminders (built-in assistants cannot create Kin reminders; suggest switching to a Kin if asked).`;
  const systemPrompt = [
   roleGuide,
   `PERSONALITY: ${persona}`,
-  `OUTPUT FORMAT: Return ONLY a single valid JSON object (no markdown fences, no commentary outside JSON). Keys: {"reply":"string","search":null|{"scope":"objects|events|cities|log","query":"string","days":30},"actions":[]}.`,
+  `OUTPUT FORMAT: Return ONLY one valid JSON object (no markdown code fences around the JSON, no text outside the JSON). Inside "reply", use standard JSON \\n for line breaks (never literal /n); basic Markdown (**bold**, *italic*, bullets) is supported. Schema: {"reply":"string","search":null|{"scope":"objects|events|cities|log","query":"string","days":30},"actions":[]}.`,
   searchRule,
   `OPTIONAL ACTIONS (max 6, only when helpful or requested): ${actionSpec}.`
  ].join("\n\n");
 
- const recent = (Array.isArray(history) ? history : [])
-  .filter((m) => m && typeof m === "object" && !m.synthetic && typeof m.text === "string" && m.text.trim())
-  .slice(isExpert ? -10 : -6)
-  .map((m) => ({
-   role: m.role === "user" ? "user" : "assistant",
-   content: String(m.text).slice(0, isExpert ? 600 : 320)
-  }));
+ const recent = normalizeAlternatingHistory(history, userMessage, {
+  maxTurns: isExpert ? 10 : 6,
+  maxChars: isExpert ? 600 : 320
+ });
 
  const ctxPayload = {
   sky: safeCtx,
@@ -357,27 +491,17 @@ export function buildAiAssistantMessages({
  * @param {object} opts Completion options (`model`, `messages`, `temperature`, `maxTokens`, `fetchFn`).
  * @returns {Promise<string>} Raw assistant response content.
  */
-export async function callAiAssistantModel({ model = "kin/flash", messages = [], temperature = 0.65, maxTokens = 700, fetchFn = fetch } = {}) {
- if (process.env.KIN_MOCK && fetchFn === fetch && !process.env.KIN_API) {
-  return process.env.KIN_MOCK_AI_CHAT || JSON.stringify({ reply: `Mock reply from ${model}.`, search: null, actions: [] });
- }
- const baseUrl = String(process.env.KIN_API || "https://api.kinusercontent.com").replace(/\/+$/, "");
- const token = process.env.KIN_TOKEN || "";
- const temp = Number.isFinite(Number(temperature)) ? Math.max(0, Math.min(1.2, Number(temperature))) : 0.65;
- const res = await fetchFn(`${baseUrl}/ai/chat/completions`, {
-  method: "POST",
-  headers: {
-   "Content-Type": "application/json",
-   ...(token ? { Authorization: `Bearer ${token}` } : {})
-  },
-  body: JSON.stringify({ model, messages, temperature: temp, max_tokens: maxTokens }),
-  signal: AbortSignal.timeout(45000)
+export async function callAiAssistantModel({ model = "kin/flash", messages = [], temperature = 0.65, maxTokens = 1150, fetchFn = fetch, kinId = null } = {}) {
+ return kinAiChatCompletion({
+  model,
+  messages,
+  temperature,
+  maxTokens,
+  mode: "interactive",
+  scope: "ai_assistant",
+  kinId,
+  fetchFn
  });
- if (!res.ok) throw new Error(`Assistant HTTP ${res.status}`);
- const data = await res.json();
- const content = data?.choices?.[0]?.message?.content;
- if (typeof content !== "string" || !content.trim()) throw new Error("Empty assistant response");
- return content.trim();
 }
 
 /**
@@ -396,24 +520,25 @@ export async function runKinChatTurn(payload = {}, { askFn = kinAsk, fetchFn = f
   }
   const personality = aiConfig?.personality || savedCfg?.personality || assistant.defaultPersonality;
   const temperature = aiConfig?.temperature ?? savedCfg?.temperature ?? assistant.defaultTemperature;
-  const maxTokens = assistant.key === "sky_expert" ? 950 : 650;
+  const maxTokens = assistant.key === "sky_expert" ? 1600 : 1150;
   const msgs1 = buildAiAssistantMessages({ assistant, personality, userMessage, threadKind, threadMeta, history, skyContext, allowSearch: true });
-  const raw1 = await aiModelFn({ model: assistant.model, messages: msgs1, temperature, maxTokens, fetchFn });
+  const raw1 = await aiModelFn({ model: assistant.model, messages: msgs1, temperature, maxTokens, fetchFn, kinId });
   const parsed1 = parseKinJsonReply(raw1, { allowReminders: false });
   if (parsed1.search?.query) {
    const searchResults = await executeBackendSearch({ scope: parsed1.search.scope, query: parsed1.search.query, days: parsed1.search.days, skyContext });
    const msgs2 = buildAiAssistantMessages({ assistant, personality, userMessage, threadKind, threadMeta, history, skyContext, searchResults, allowSearch: false });
-   const raw2 = await aiModelFn({ model: assistant.model, messages: msgs2, temperature, maxTokens, fetchFn });
+   const raw2 = await aiModelFn({ model: assistant.model, messages: msgs2, temperature, maxTokens, fetchFn, kinId });
    const parsed2 = parseKinJsonReply(raw2, { allowReminders: false });
    return { reply: parsed2.reply || parsed1.reply || "Done!", actions: parsed2.actions.length ? parsed2.actions : parsed1.actions, searchUsed: searchResults, passes: 2 };
   }
   return { reply: parsed1.reply || "I looked at the sky—let me know what you'd like to explore next!", actions: parsed1.actions, searchUsed: null, passes: 1 };
  }
- const raw1 = await askFn(buildStructuredAskPrompt({ kinName, userMessage, threadKind, threadMeta, history, skyContext, allowSearch: true }), { kinId });
+ const cleanHistory = (Array.isArray(history) ? history : []).filter((m) => m && !m.failed);
+ const raw1 = await askFn(buildStructuredAskPrompt({ kinName, userMessage, threadKind, threadMeta, history: cleanHistory, skyContext, allowSearch: true }), { kinId, mode: "interactive" });
  const parsed1 = parseKinJsonReply(raw1, { allowReminders: true });
  if (parsed1.search?.query) {
   const searchResults = await executeBackendSearch({ scope: parsed1.search.scope, query: parsed1.search.query, days: parsed1.search.days, skyContext });
-  const raw2 = await askFn(buildStructuredAskPrompt({ kinName, userMessage, threadKind, threadMeta, history, skyContext, searchResults, allowSearch: false }), { kinId });
+  const raw2 = await askFn(buildStructuredAskPrompt({ kinName, userMessage, threadKind, threadMeta, history: cleanHistory, skyContext, searchResults, allowSearch: false }), { kinId, mode: "interactive" });
   const parsed2 = parseKinJsonReply(raw2, { allowReminders: true });
   return { reply: parsed2.reply || parsed1.reply || "Done!", actions: parsed2.actions.length ? parsed2.actions : parsed1.actions, searchUsed: searchResults, passes: 2 };
  }

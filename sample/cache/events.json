@@ -1,32 +1,22 @@
 {
   "version": 2,
-  "updatedAt": "2026-07-15T00:00:00Z",
-  "usno": {
-    "phases": [
-      { "phase": "New Moon", "dateIso": "2026-07-14T09:43:00Z" },
-      { "phase": "First Quarter", "dateIso": "2026-07-21T22:06:00Z" },
-      { "phase": "Full Moon", "dateIso": "2026-07-29T14:36:00Z" },
-      { "phase": "Last Quarter", "dateIso": "2026-08-06T02:21:00Z" },
-      { "phase": "New Moon", "dateIso": "2026-08-12T17:37:00Z" }
-    ],
-    "seasons": [
-      { "phenom": "Solstice", "dateIso": "2026-06-21T08:24:00Z" },
-      { "phenom": "Equinox", "dateIso": "2026-09-23T00:05:00Z" }
-    ],
-    "solarEclipses": [
-      {
-        "dateIso": "2026-08-12T17:46:00Z",
-        "title": "Total Solar Eclipse of 12 August 2026",
-        "eclipseKind": "Total"
-      }
-    ],
-    "lunarEclipses": [
-      {
-        "dateIso": "2026-08-28T04:13:00Z",
-        "title": "Partial Lunar Eclipse of 28 August 2026",
-        "eclipseKind": "Partial"
-      }
-    ]
-  },
-  "comets": []
+  "updatedAtMs": 1784073600000,
+  "updatedAtIso": "2026-07-15T00:00:00.000Z",
+  "eclipses": [
+    { "kind": "solar_eclipse", "name": "Total Solar Eclipse of 12 August 2026", "dateIso": "2026-08-12T17:46:00.000Z" }
+  ],
+  "seasons": [
+    { "kind": "season", "name": "Solstice", "dateIso": "2026-06-21T08:24:00.000Z" },
+    { "kind": "season", "name": "Equinox", "dateIso": "2026-09-23T00:05:00.000Z" }
+  ],
+  "moonPhases": [
+    { "kind": "moon_phase", "name": "New Moon", "dateIso": "2026-07-14T09:43:00.000Z" },
+    { "kind": "moon_phase", "name": "First Quarter", "dateIso": "2026-07-21T22:06:00.000Z" },
+    { "kind": "moon_phase", "name": "Full Moon", "dateIso": "2026-07-29T14:36:00.000Z" },
+    { "kind": "moon_phase", "name": "Last Quarter", "dateIso": "2026-08-06T02:21:00.000Z" },
+    { "kind": "moon_phase", "name": "New Moon", "dateIso": "2026-08-12T17:37:00.000Z" }
+  ],
+  "comets": [],
+  "sources": ["USNO Eclipses", "USNO Seasons", "USNO Moon Phases"],
+  "partialErrors": []
 }

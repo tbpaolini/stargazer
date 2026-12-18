@@ -30,14 +30,6 @@ export function julianDate(date = new Date()) {
  return date.getTime() / 86400000 + 2440587.5;
 }
 /**
- * Convert a Julian Date (JD) back to a JavaScript Date.
- * @param {number} jd Julian Date.
- * @returns {Date} Corresponding UTC Date.
- */
-export function dateFromJd(jd) {
- return new Date((jd - 2440587.5) * 86400000);
-}
-/**
  * Compute Greenwich Mean Sidereal Time (GMST) in hours using the IAU 1982 polynomial.
  * @param {number} jd Julian Date.
  * @returns {number} GMST in hours [0, 24).
@@ -662,16 +654,6 @@ function helioEclipticXYZ(el, T, extra = null) {
  const z = (sinw * sinI) * xp + (cosw * sinI) * yp;
  const r = Math.hypot(x, y, z);
  return { x, y, z, r };
-}
-/**
- * Compute Earth's heliocentric ecliptic Cartesian coordinates (AU) at a given Date.
- * @param {Date} [date=new Date()] Observation timestamp.
- * @returns {{x:number,y:number,z:number,r:number}} Heliocentric ecliptic vector in AU.
- */
-export function earthHelioEcliptic(date = new Date()) {
- const jd = julianDate(date);
- const T = (jd - 2451545.0) / 36525.0;
- return helioEclipticXYZ(EARTH_EL, T);
 }
 /**
  * Solve two-body comet heliocentric/geocentric position and apparent magnitude from

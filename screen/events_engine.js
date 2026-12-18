@@ -17,11 +17,6 @@ import {
  julianDate,
  PERIODIC_COMETS
 } from "./astro.js";
-/**
- * @file Timezone resolution, date formatting, unified astronomical events engine
- * (merging static ephemeris with USNO eclipses/phases/seasons and COBS bright comets),
- * visibility evaluation, optimal viewing location finder, and event search.
- */
 import { normalizeSearchText, damerauLevenshtein } from "./search_utils.js";
 const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 /**

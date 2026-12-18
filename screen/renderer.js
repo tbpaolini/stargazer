@@ -18,7 +18,6 @@ import {
 } from "./astro.js";
 import { resolveEventPosition } from "./events_engine.js";
 const DEG = Math.PI / 180;
-const RAD = 180 / Math.PI;
 const TAU = Math.PI * 2;
 const CALLOUT_OFFSETS = [0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5, -6, 6, -7, 7, -8, 8, -9, 9];
 const fillArc = (ctx, x, y, r) => { ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill(); };
@@ -1595,6 +1594,4 @@ export class SkyRenderer {
   }
   return null;
  }
- 
- screenCenterEq(date) { return horizontalToEquatorial(this.state.camera.alt, this.state.camera.az, this.state.location.lat, this.state.location.lon, date); }
 }

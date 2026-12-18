@@ -200,9 +200,9 @@
 </div>
 </div>
 <div class="vis-legend">
-<span><span class="vis-dot" style="background:#facc15;"></span><span id="vis-legend-lp-label">Visible (Current LP)</span></span>
-<span><span class="vis-dot" style="background:#3b82f6;opacity:0.75;"></span>Visible Only Without LP (Dark Sky)</span>
-<span><span class="vis-dot" style="background:#475569;"></span>Above Horizon, Not Visible (Daylight / Too Faint)</span>
+<span><span class="vis-dot vis-dot-lp"></span><span id="vis-legend-lp-label">Visible (Current LP)</span></span>
+<span><span class="vis-dot vis-dot-dark"></span>Visible Only Without LP (Dark Sky)</span>
+<span><span class="vis-dot vis-dot-off"></span>Above Horizon, Not Visible (Daylight / Too Faint)</span>
 </div>
 <div id="vis-chart-export-row" class="btn-row mt-6 hidden">
 <button id="btn-vis-csv" class="mini-btn">⬇ Export CSV</button>
@@ -393,7 +393,7 @@ Always open app at Default Location
 </div>
 </section>
 <section class="card">
-<h3>Search Global Cities (12,400+)</h3>
+<h3 id="loc-search-heading">Search Global Cities</h3>
 <div id="loc-current-label" class="muted-small mb-8"></div>
 <div class="input-group mb-8">
 <input id="city-search-input" type="text" class="input-dark" placeholder="Type 3+ chars (city, state, country) or 2-letter ISO..." />

@@ -2,8 +2,10 @@
  * @file Open-Meteo current weather, 16-day hourly forecast, ERA5 historical archive (1940+), and timezone lookup client with bounded reads and caching.
  */
 import { filesGetJson, filesPut, enqueueWrite } from "./kin_cli.js";
+import { writeDebugLog } from "./debug_logger.js";
 import { readResponseBytesBounded } from "./pack_manager.js";
 import { isReliableIanaTz } from "../screen/events_engine.js";
+import { lonDeltaDeg } from "../screen/shared_utils.js";
 
 const MAX_WEATHER_JSON_BYTES = 2 * 1024 * 1024;
 
@@ -11,10 +13,6 @@ function finiteNum(val, fallback = 0) {
  if (val === null || val === undefined || val === "" || typeof val === "boolean") return fallback;
  const n = Number(val);
  return Number.isFinite(n) ? n : fallback;
-}
-
-function lonDeltaDeg(a, b) {
- return Math.abs((((Number(a) - Number(b)) % 360) + 540) % 360 - 180);
 }
 
 async function readJsonBounded(res, url) {
@@ -283,6 +281,7 @@ export async function fetchAndCacheWeather(lat, lon, { forceRefresh = false, fet
   source: "Open-Meteo (open-meteo.com)"
  };
  await filesPut(CACHE_PATH, weather);
+ await writeDebugLog("weather", "weather_fetched", { lat: weather.lat, lon: weather.lon, cloudCoverPct, rating: weather.rating });
  return { ...weather, fromCache: false };
 }
 /**
