@@ -119,7 +119,13 @@ export function createKinCompanion(host) {
  let sidebarOpen = false;
  let sidebarLimit = SIDEBAR_PAGE_SIZE;
  let bulkDeleteMode = false;
+ let sidebarDeleting = false;
  const selectedDeleteKeys = new Set();
+ let optionsDirty = false;
+ let optionsSaveInFlight = false;
+ let optionsSavePending = false;
+ let optionsPendingKinId = null;
+ const statusTimers = new Map();
 
  let kinSettings = { ...DEFAULT_KIN_SETTINGS };
  let avatarsByKin = new Map();
@@ -499,19 +505,21 @@ export function createKinCompanion(host) {
 
   const bulkControls = q("#kin-bulk-bar");
   bulkControls.classList.toggle("hidden", !bulkDeleteMode);
-  q("#btn-kin-bulk-mode").textContent = bulkDeleteMode ? "Done" : "Select / Delete";
+  const bulkModeBtn = q("#btn-kin-bulk-mode");
+  bulkModeBtn.textContent = bulkDeleteMode ? "Done" : "Select / Delete";
+  bulkModeBtn.disabled = sidebarDeleting;
 
   const chkAll = q("#chk-kin-check-all");
   const deletableKeys = allFilteredKeys;
   const allChecked = deletableKeys.length > 0 && deletableKeys.every((k) => selectedDeleteKeys.has(k));
   chkAll.checked = allChecked;
-  chkAll.disabled = deletableKeys.length === 0;
+  chkAll.disabled = sidebarDeleting || deletableKeys.length === 0;
 
   let selectedInScope = 0;
   for (const k of selectedDeleteKeys) if (deletableKeys.includes(k)) selectedInScope++;
   const delBtn = q("#btn-kin-bulk-delete");
-  delBtn.textContent = `Delete (${selectedInScope})`;
-  delBtn.disabled = selectedInScope === 0;
+  delBtn.textContent = sidebarDeleting ? "Deleting..." : `Delete (${selectedInScope})`;
+  delBtn.disabled = sidebarDeleting || selectedInScope === 0;
 
   const list = q("#kin-sidebar-list");
   list.replaceChildren();
@@ -532,6 +540,7 @@ export function createKinCompanion(host) {
     const cb = document.createElement("input");
     cb.type = "checkbox";
     cb.checked = selectedDeleteKeys.has(k);
+    cb.disabled = sidebarDeleting;
     cb.addEventListener("click", (ev) => ev.stopPropagation());
     cb.addEventListener("change", () => {
      if (cb.checked) selectedDeleteKeys.add(k);
@@ -865,14 +874,37 @@ export function createKinCompanion(host) {
 
   q("#opt-rem-delivery").value = s.reminderDefaults?.delivery || "soon";
   q("#opt-rem-light").checked = s.reminderDefaults?.useLightSettings !== false;
+  optionsDirty = false;
  }
 
- async function saveOptionsFromForm() {
+ function setStatusBadge(el, state, text = "", timerKey = "opt") {
+  if (!el) return;
+  if (statusTimers.has(timerKey)) {
+   clearTimeout(statusTimers.get(timerKey));
+   statusTimers.delete(timerKey);
+  }
+  el.textContent = text;
+  el.classList.remove("is-saving", "is-saved", "is-error");
+  if (state === "saving") el.classList.add("is-saving");
+  else if (state === "saved") {
+   el.classList.add("is-saved");
+   const t = setTimeout(() => {
+    statusTimers.delete(timerKey);
+    if (el.classList.contains("is-saved")) {
+     el.textContent = "";
+     el.classList.remove("is-saved");
+    }
+   }, 2500);
+   statusTimers.set(timerKey, t);
+  } else if (state === "error") el.classList.add("is-error");
+ }
+
+ function collectOptionsFromForm(targetKinId = activeKinId) {
   const ageSel = q("#opt-ret-age").value;
   const maxChatAgeDays = ageSel === "unlimited" ? null : ageSel === "custom" ? Number(q("#opt-ret-age-custom").value) || 90 : Number(ageSel);
   const bytesSel = q("#opt-ret-bytes").value;
   const maxStorageBytes = bytesSel === "unlimited" ? null : bytesSel === "custom" ? (Number(q("#opt-ret-bytes-custom").value) || 2) * 1048576 : Number(bytesSel);
-  const ai = getAiAssistant(activeKinId);
+  const ai = getAiAssistant(targetKinId);
   const nextAssistants = {
    sky_assistant: { ...(kinSettings.assistants?.sky_assistant || {}) },
    sky_expert: { ...(kinSettings.assistants?.sky_expert || {}) }
@@ -883,8 +915,7 @@ export function createKinCompanion(host) {
     temperature: Number(q("#opt-ai-temp").value)
    };
   }
-
-  kinSettings = await saveKinSettingsSafe({
+  return {
    version: 1,
    autoApplyActions: q("#opt-auto-actions").checked,
    lastSelectedId: activeKinId || kinSettings.lastSelectedId || null,
@@ -902,17 +933,59 @@ export function createKinCompanion(host) {
     delivery: q("#opt-rem-delivery").value,
     useLightSettings: q("#opt-rem-light").checked
    }
-  });
-  host.showToast(ai ? `${ai.name} options saved.` : "Integration options saved.");
+  };
+ }
+
+ async function triggerAutoSaveOptions({ targetKinId = activeKinId, force = false } = {}) {
+  if (!mountedEl) return;
+  if (!force && !optionsDirty) return;
+  if (optionsSaveInFlight) {
+   optionsSavePending = true;
+   optionsPendingKinId = targetKinId;
+   return;
+  }
+  const statusEl = q("#kin-opt-save-status");
+  const payload = collectOptionsFromForm(targetKinId);
+  optionsDirty = false;
+  optionsSaveInFlight = true;
+  setStatusBadge(statusEl, "saving", "Saving...", "opt");
+  try {
+   kinSettings = await saveKinSettingsSafe(payload);
+   setStatusBadge(statusEl, "saved", "Saved!", "opt");
+  } catch (err) {
+   optionsDirty = true;
+   setStatusBadge(statusEl, "error", "Save failed", "opt");
+   host.showToast(`Could not save options: ${err.message}`);
+  } finally {
+   optionsSaveInFlight = false;
+   if (optionsSavePending) {
+    const nextKinId = optionsPendingKinId || activeKinId;
+    optionsSavePending = false;
+    optionsPendingKinId = null;
+    triggerAutoSaveOptions({ targetKinId: nextKinId, force: true });
+   }
+  }
+ }
+
+ function flushPendingOptionsSave(targetKinId = activeKinId) {
+  if (mountedEl && inOptionsView && optionsDirty) {
+   return triggerAutoSaveOptions({ targetKinId, force: true });
+  }
+  return Promise.resolve();
  }
 
  function setOptionsView(open) {
-  inOptionsView = Boolean(open);
+  const next = Boolean(open);
+  if (!next && inOptionsView) flushPendingOptionsSave(activeKinId);
+  inOptionsView = next;
   if (!mountedEl) return;
   q("#kin-main-tabs").classList.toggle("hidden", inOptionsView);
   q("#kin-body-wrap").classList.toggle("hidden", inOptionsView);
   q("#kin-options-pane").classList.toggle("hidden", !inOptionsView);
-  if (inOptionsView) populateOptionsForm();
+  if (inOptionsView) {
+   setStatusBadge(q("#kin-opt-save-status"), "idle", "", "opt");
+   populateOptionsForm();
+  }
  }
 
   /* DOM Mount, Main Chat Area, & Loading State                               */
@@ -987,6 +1060,7 @@ export function createKinCompanion(host) {
      <div id="kin-sidebar" class="kin-sidebar">
       <div class="kin-sb-head">
        <strong>Chats</strong>
+       <span id="kin-sb-status" class="kin-opt-status" aria-live="polite"></span>
        <button id="btn-kin-bulk-mode" type="button" class="mini-btn">Select / Delete</button>
        <button id="btn-kin-sb-close" type="button" class="mini-btn">✕</button>
       </div>
@@ -1004,7 +1078,7 @@ export function createKinCompanion(host) {
     <div class="coord-row" style="align-items:center;justify-content:space-between;">
      <button id="btn-kin-opt-back" type="button" class="mini-btn">← Back</button>
      <strong id="kin-opt-title" style="font-size:13px;">Integration Options</strong>
-     <button id="btn-kin-opt-save" type="button" class="mini-btn accent">Save</button>
+     <span id="kin-opt-save-status" class="kin-opt-status" aria-live="polite"></span>
     </div>
     <section id="opt-sec-ai" class="card hidden">
      <h3>Assistant Personality &amp; Creativity</h3>
@@ -1199,10 +1273,12 @@ export function createKinCompanion(host) {
  }
 
  function bindPanelEvents() {
-  q("#close-kin-panel").addEventListener("click", () => host.setPanelOpen(mountedEl, false));
+  q("#close-kin-panel").addEventListener("click", () => {
+   flushPendingOptionsSave(activeKinId);
+   host.setPanelOpen(mountedEl, false);
+  });
   q("#btn-kin-options").addEventListener("click", () => setOptionsView(!inOptionsView));
   q("#btn-kin-opt-back").addEventListener("click", () => setOptionsView(false));
-  q("#btn-kin-opt-save").addEventListener("click", saveOptionsFromForm);
   q("#btn-kin-retry-load").addEventListener("click", async () => {
    setLoading(true, "Retrying storage read...");
    try { await hydrateAndRenderPanel(); } finally { setLoading(false); }
@@ -1211,6 +1287,8 @@ export function createKinCompanion(host) {
   q("#tab-kin-messages").addEventListener("click", () => switchTab("messages"));
   q("#tab-kin-reminders").addEventListener("click", () => switchTab("reminders"));
   q("#kin-select").addEventListener("change", async (e) => {
+   const prevKinId = activeKinId;
+   if (inOptionsView && optionsDirty) await flushPendingOptionsSave(prevKinId);
    activeKinId = e.target.value;
    activeThreadId = "main";
    selectedDeleteKeys.clear();
@@ -1222,6 +1300,11 @@ export function createKinCompanion(host) {
   });
   q("#opt-ai-temp").addEventListener("input", (e) => {
    q("#opt-ai-temp-val").textContent = Number(e.target.value).toFixed(2);
+   optionsDirty = true;
+  });
+  q("#opt-ai-temp").addEventListener("change", () => {
+   optionsDirty = true;
+   triggerAutoSaveOptions();
   });
   q("#btn-opt-ai-reset").addEventListener("click", () => {
    const ai = getAiAssistant(activeKinId);
@@ -1229,7 +1312,8 @@ export function createKinCompanion(host) {
    q("#opt-ai-personality").value = ai.defaultPersonality;
    q("#opt-ai-temp").value = String(ai.defaultTemperature);
    q("#opt-ai-temp-val").textContent = Number(ai.defaultTemperature).toFixed(2);
-   host.showToast(`Reset ${ai.name} to default settings. Tap Save to apply.`);
+   optionsDirty = true;
+   triggerAutoSaveOptions();
   });
 
   q("#btn-kin-switcher").addEventListener("click", () => setSidebarOpen(!sidebarOpen));
@@ -1260,6 +1344,7 @@ export function createKinCompanion(host) {
   });
 
   q("#btn-kin-bulk-delete").addEventListener("click", async () => {
+   if (sidebarDeleting) return;
    const searchVal = q("#kin-sidebar-search").value;
    const { allFilteredKeys } = chatStore.listChatsForKin(activeKinId, { search: searchVal, offset: 0, limit: 9999 });
    const targets = allFilteredKeys.filter((k) => selectedDeleteKeys.has(k));
@@ -1271,16 +1356,26 @@ export function createKinCompanion(host) {
     danger: true
    });
    if (!ok) return;
-   for (const k of targets) reattachChat(k, { silent: true });
-   await chatStore.deleteChats(targets);
-   selectedDeleteKeys.clear();
-   bulkDeleteMode = false;
-   if (activeThreadId !== "main" && targets.includes(chatIndexKey(activeKinId, activeThreadId))) {
-    activeThreadId = "main";
-   }
+   sidebarDeleting = true;
+   setStatusBadge(q("#kin-sb-status"), "saving", "Deleting...", "sb");
    renderSidebarList();
-   await renderMainChatArea();
-   host.showToast(`Deleted ${targets.length} chat${targets.length === 1 ? "" : "s"}.`);
+   try {
+    for (const k of targets) reattachChat(k, { silent: true });
+    await chatStore.deleteChats(targets);
+    selectedDeleteKeys.clear();
+    bulkDeleteMode = false;
+    if (activeThreadId !== "main" && targets.includes(chatIndexKey(activeKinId, activeThreadId))) {
+     activeThreadId = "main";
+    }
+    setStatusBadge(q("#kin-sb-status"), "saved", "Deleted!", "sb");
+    await renderMainChatArea();
+   } catch (err) {
+    setStatusBadge(q("#kin-sb-status"), "error", "Delete failed", "sb");
+    host.showToast(`Delete failed: ${err.message}`);
+   } finally {
+    sidebarDeleting = false;
+    renderSidebarList();
+   }
   });
 
   q("#btn-kin-detach").addEventListener("click", () => {
@@ -1312,12 +1407,40 @@ export function createKinCompanion(host) {
    if (e.key === "Enter") { e.preventDefault(); sendChatMessage(activeKinId, activeThreadId, q("#kin-chat-input"), q("#btn-kin-send")); }
   });
 
-  // Integration Options controls
+  // Integration Options controls (auto-save on change / blur / Enter)
   for (const id of ["#opt-ret-age", "#opt-ret-bytes"]) {
    q(id).addEventListener("change", () => {
     q("#opt-ret-age-custom").classList.toggle("hidden", q("#opt-ret-age").value !== "custom");
     q("#opt-ret-bytes-custom").classList.toggle("hidden", q("#opt-ret-bytes").value !== "custom");
     q("#opt-ret-unlimited-warn").classList.toggle("hidden", q("#opt-ret-age").value !== "unlimited" && q("#opt-ret-bytes").value !== "unlimited");
+    optionsDirty = true;
+    triggerAutoSaveOptions();
+   });
+  }
+  for (const id of ["#opt-auto-actions", "#opt-sum-enabled", "#opt-rem-delivery", "#opt-rem-light"]) {
+   q(id).addEventListener("change", () => {
+    optionsDirty = true;
+    triggerAutoSaveOptions();
+   });
+  }
+  const textNumIds = ["#opt-ai-personality", "#opt-sum-idle", "#opt-sum-msgs", "#opt-sum-chars", "#opt-sum-ttl", "#opt-sum-slots", "#opt-ret-age-custom", "#opt-ret-bytes-custom"];
+  for (const id of textNumIds) {
+   const el = q(id);
+   if (!el) continue;
+   el.addEventListener("input", () => { optionsDirty = true; });
+   el.addEventListener("blur", () => { flushPendingOptionsSave(activeKinId); });
+   if (el.tagName === "INPUT") {
+    el.addEventListener("keydown", (ev) => {
+     if (ev.key === "Enter") { ev.preventDefault(); el.blur(); }
+    });
+   }
+  }
+  if (typeof window !== "undefined") {
+   window.addEventListener("pagehide", () => flushPendingOptionsSave(activeKinId));
+  }
+  if (typeof document !== "undefined") {
+   document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") flushPendingOptionsSave(activeKinId);
    });
   }
   q("#btn-opt-export-txt").addEventListener("click", () => runExport("all", "txt"));
@@ -1333,11 +1456,21 @@ export function createKinCompanion(host) {
     danger: true
    });
    if (!ok) return;
-   for (const k of [...detachedChats.keys()]) if (k.startsWith(`${activeKinId}::`)) reattachChat(k, { silent: true });
-   await chatStore.clearKinChats(activeKinId);
-   activeThreadId = "main";
-   await renderMainChatArea();
-   host.showToast(`Cleared ${kinName}'s chat history.`);
+   const btnOne = q("#btn-kin-clear-one"), btnAll = q("#btn-kin-clear-all");
+   btnOne.disabled = true; btnAll.disabled = true;
+   setStatusBadge(q("#kin-opt-save-status"), "saving", "Deleting...", "opt");
+   try {
+    for (const k of [...detachedChats.keys()]) if (k.startsWith(`${activeKinId}::`)) reattachChat(k, { silent: true });
+    await chatStore.clearKinChats(activeKinId);
+    activeThreadId = "main";
+    await renderMainChatArea();
+    setStatusBadge(q("#kin-opt-save-status"), "saved", "Deleted!", "opt");
+   } catch (err) {
+    setStatusBadge(q("#kin-opt-save-status"), "error", "Delete failed", "opt");
+    host.showToast(`Clear failed: ${err.message}`);
+   } finally {
+    btnOne.disabled = false; btnAll.disabled = false;
+   }
   });
 
   q("#btn-kin-clear-all").addEventListener("click", async () => {
@@ -1348,12 +1481,22 @@ export function createKinCompanion(host) {
     danger: true
    });
    if (!ok) return;
-   for (const k of [...detachedChats.keys()]) reattachChat(k, { silent: true });
-   const allEntities = [...kins, ...AI_ASSISTANTS.map((a) => ({ id: a.id, name: a.name }))];
-   await chatStore.clearAllChats(allEntities);
-   activeThreadId = "main";
-   await renderMainChatArea();
-   host.showToast("Cleared chat history for all Kins.");
+   const btnOne = q("#btn-kin-clear-one"), btnAll = q("#btn-kin-clear-all");
+   btnOne.disabled = true; btnAll.disabled = true;
+   setStatusBadge(q("#kin-opt-save-status"), "saving", "Deleting...", "opt");
+   try {
+    for (const k of [...detachedChats.keys()]) reattachChat(k, { silent: true });
+    const allEntities = [...kins, ...AI_ASSISTANTS.map((a) => ({ id: a.id, name: a.name }))];
+    await chatStore.clearAllChats(allEntities);
+    activeThreadId = "main";
+    await renderMainChatArea();
+    setStatusBadge(q("#kin-opt-save-status"), "saved", "Deleted!", "opt");
+   } catch (err) {
+    setStatusBadge(q("#kin-opt-save-status"), "error", "Delete failed", "opt");
+    host.showToast(`Clear failed: ${err.message}`);
+   } finally {
+    btnOne.disabled = false; btnAll.disabled = false;
+   }
   });
  }
 
@@ -1563,6 +1706,9 @@ export function createKinCompanion(host) {
   async openForSubject(item) {
    if (!isEnabled() || !item) return;
    await this.open("messages");
+   bulkDeleteMode = false;
+   selectedDeleteKeys.clear();
+   setSidebarOpen(false);
    try {
     const doc = await chatStore.ensureSubjectChat(activeKinId, item);
     activeThreadId = doc.chatId;
@@ -1577,7 +1723,10 @@ export function createKinCompanion(host) {
    await this.open("reminders");
    remindersUi?.openCreateForSubject(item);
   },
-  close() { if (mountedEl) host.setPanelOpen(mountedEl, false); },
+  close() {
+   flushPendingOptionsSave(activeKinId);
+   if (mountedEl) host.setPanelOpen(mountedEl, false);
+  },
   isOpen() { return Boolean(mountedEl && host.isPanelOpen(mountedEl)); }
  };
 }
