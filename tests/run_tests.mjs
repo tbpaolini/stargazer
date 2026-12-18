@@ -2431,6 +2431,54 @@ await test("43. QoL Updates: Trivia Pack, Soft Spirals, AI Assistants (Sky Assis
   assert.ok(helpSrc.includes("Sky Assistant") && helpSrc.includes("Sky Expert") && helpSrc.includes("Trivia Pack"), "Help pages must document Sky Assistant, Sky Expert, and Trivia Pack");
 });
 
+await test("44. v1.6.0 QoL: Trivia Audit, Constellation/Label Hit-Testing, Reminders Sort, Draggable Bubbles, Night Vision SVG & Chat Dates", async () => {
+  // 1. Strict Trivia Pack & core data_trivia.js cleanliness audit
+  const { cleanWikiExtract } = await import("../scripts/trivia_sources.mjs");
+  assert.equal(cleanWikiExtract("Alpha Persei, formally named Mirfak (pronounced or ), is bright."), "Alpha Persei, formally named Mirfak, is bright.");
+  assert.equal(cleanWikiExtract("Beta Cassiopeiae has the proper name Caph, pronounced ; it is variable."), "Beta Cassiopeiae has the proper name Caph; it is variable.");
+  assert.equal(cleanWikiExtract("Antlia (; from Ancient Greek ἀντλία) is a constellation."), "Antlia (from Ancient Greek ἀντλία) is a constellation.");
+  assert.equal(cleanWikiExtract("Its apparent magnitude is 1.77 and it is bright. Second sentence."), "Its apparent magnitude is 1.77 and it is bright. Second sentence.");
+
+  const triviaRaw = zlib.gunzipSync(fs.readFileSync(path.join(ROOT, "dist_pack", "trivia.tsv.gz"))).toString("utf8");
+  const triviaRows = triviaRaw.split("\n").slice(1).filter(Boolean);
+  assert.ok(triviaRows.length >= 1300, "Trivia pack should have >= 1300 rows");
+  for (const line of triviaRows) {
+    const [k, t] = line.split("\t");
+    assert.ok(!/\(\s*\)/.test(t), `Trivia "${k}" has empty parens: ${t}`);
+    assert.ok(!/pronounced\s*[;,.)]/i.test(t), `Trivia "${k}" has dangling pronounced: ${t}`);
+    assert.ok(!/\s+[;,.)]/.test(t), `Trivia "${k}" has stray space before punctuation: ${t}`);
+    assert.ok(!/see pronunciation|which is that is/i.test(t), `Trivia "${k}" has broken Wiki artifact: ${t}`);
+    assert.ok(!/…$/.test(t), `Trivia "${k}" ends with mid-sentence ellipsis: ${t}`);
+    assert.ok(!/is one of the 88 official IAU constellations/i.test(t), `Trivia "${k}" still uses generic constellation stub: ${t}`);
+    assert.equal((t.match(/\(/g) || []).length, (t.match(/\)/g) || []).length, `Trivia "${k}" has unbalanced parens: ${t}`);
+  }
+
+  // 2. Constellation & sky label hit-testing wiring
+  const rendererSrc = fs.readFileSync(path.join(ROOT, "screen", "renderer.js"), "utf8");
+  assert.ok(rendererSrc.includes("_pointToSegDist") && rendererSrc.includes("_lastConstLabels") && rendererSrc.includes("_lastPlacedLabels"), "renderer.js must hit-test constellation lines, constellation labels, and sky labels");
+  assert.ok(rendererSrc.includes('kind: "constellation", type: "Constellation"'), "Constellation hitTest must return kind='constellation'");
+
+  // 3. Reminders per-tab sort persistence
+  const remUiSrc = fs.readFileSync(path.join(ROOT, "screen", "kin_reminders_ui.js"), "utf8");
+  assert.ok(remUiSrc.includes('active: { by: "next_run", dir: "asc" }') && remUiSrc.includes('expired: { by: "last_run", dir: "desc" }'), "Reminders must maintain independent sortPrefs per sub-tab defaulting active to next_run asc");
+
+  // 4. Draggable minimized bubbles, Night Vision SVG filter, and WhatsApp-style date dividers
+  const { getLocalDateKey, formatChatDateLabel } = await import("../screen/kin_companion.js");
+  const now = new Date(2026, 11, 18, 15, 0, 0).getTime();
+  assert.equal(getLocalDateKey(now), "2026-12-18");
+  assert.equal(formatChatDateLabel(now - 3600000, now), "Today");
+  assert.equal(formatChatDateLabel(now - 86400000, now), "Yesterday");
+  assert.ok(formatChatDateLabel(now - 5 * 86400000, now).includes("2026"));
+
+  const html = fs.readFileSync(path.join(ROOT, "screen", "index.html"), "utf8");
+  const css = fs.readFileSync(path.join(ROOT, "screen", "styles.css"), "utf8");
+  const kinUiSrc = fs.readFileSync(path.join(ROOT, "screen", "kin_companion.js"), "utf8");
+  assert.ok(html.includes('id="nv-red-filter"') && html.includes("<feColorMatrix"), "index.html must include inline SVG red-channel Night Vision filter");
+  assert.ok(css.includes("url(#nv-red-filter)") && css.includes(".kin-avatar img") && css.includes(".nv-emoji") && css.includes(".obj-swatch"), "styles.css must apply nv-red-filter to Kin avatars, emojis, and swatches");
+  assert.ok(kinUiSrc.includes("attachBubbleDrag") && kinUiSrc.includes("getVisibleZoomRailRect"), "kin_companion.js must support draggable edge-snapping bubbles with zoom-rail avoidance");
+  assert.ok(kinUiSrc.includes("kin-date-divider") && kinUiSrc.includes("kin-float-date") && kinUiSrc.includes("updateFloatingDatePill"), "kin_companion.js must render date dividers and floating sticky date pill");
+});
+
 if (!process.exitCode) {
   console.log(`\nALL ${passed} TESTS PASSED!`);
 }

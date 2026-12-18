@@ -142,25 +142,124 @@ const CURATED_EVENTS = {
   }
 };
 
+const CURATED_CONSTELLATIONS = {
+  "Corona Austrina": { t: "The Southern Crown — a compact southern constellation bordering Sagittarius, featuring a delicate arc of stars and the nearby Corona Australis dark-nebula complex.", w: "Corona_Australis" },
+  "Fornax": { t: "The Furnace — a faint southern constellation introduced by Nicolas-Louis de Lacaille in 1756, famous for the Fornax Galaxy Cluster and the Hubble Ultra-Deep Field.", w: "Fornax" },
+  "Hydrus": { t: "The Lesser Water Snake — a small southern constellation near the south celestial pole, sitting between the Large and Small Magellanic Clouds.", w: "Hydrus" },
+  "Indus": { t: "A southern constellation created in the late 16th century, home to nearby orange dwarf Epsilon Indi (11.9 ly away) and a bright pair of brown dwarfs.", w: "Indus_(constellation)" },
+  "Lacerta": { t: "The Lizard — a faint northern Milky Way constellation between Cygnus and Andromeda, named by Johannes Hevelius in 1687 and home to active blazar BL Lacertae.", w: "Lacerta" },
+  "Leo Minor": { t: "The Little Lion — a small, faint northern constellation tucked between Leo and Ursa Major, created by Johannes Hevelius in 1687.", w: "Leo_Minor" },
+  "Lyra": { t: "The Lyre — a compact northern constellation anchored by brilliant blue-white Vega, housing the famous Ring Nebula (M57) and the quadruple 'Double Double' star Epsilon Lyrae.", w: "Lyra" },
+  "Microscopium": { t: "The Microscope — a faint southern constellation introduced by Nicolas-Louis de Lacaille in 1756, hosting nearby red dwarf AU Microscopii with a young debris disk.", w: "Microscopium" },
+  "Monoceros": { t: "The Unicorn — a faint equatorial Milky Way constellation bordering Orion, packed with deep-sky gems including the Rosette Nebula, Cone Nebula, and open cluster M50.", w: "Monoceros" },
+  "Musca": { t: "The Fly — a small, distinct southern constellation just south of Crux, containing the Engraved Hourglass Nebula (MyCn 18) and globular cluster NGC 4833.", w: "Musca" },
+  "Octans": { t: "The Octant — a faint circumpolar constellation containing the South Celestial Pole, marked roughly by 5th-magnitude star Sigma Octantis.", w: "Octans" },
+  "Ophiuchus": { t: "The Serpent Bearer — a sprawling equatorial constellation straddling the Milky Way, rich in globular clusters (M10, M12, M19, M62) and nearby Barnard's Star.", w: "Ophiuchus" },
+  "Pictor": { t: "The Painter's Easel — a faint southern constellation near Canopus, home to Beta Pictoris (a young star with a famous edge-on debris disk and directly imaged exoplanets).", w: "Pictor" },
+  "Piscis Austrinus": { t: "The Southern Fish — an ancient southern constellation led by bright first-magnitude Fomalhaut, one of the closest stars known to host an icy debris ring.", w: "Piscis_Austrinus" },
+  "Puppis": { t: "The Poop Deck — the largest fragment of the ancient ship Argo Navis, sweeping through the southern Milky Way with bright open clusters M46, M47, and M93.", w: "Puppis" },
+  "Reticulum": { t: "The Reticle — a small diamond-shaped southern constellation named after a telescope eyepiece crosshair, containing the nearby Sun-like binary Zeta Reticuli.", w: "Reticulum" },
+  "Sagitta": { t: "The Arrow — the third-smallest constellation in the sky, flying through the summer Milky Way between Cygnus and Aquila and containing globular cluster M71.", w: "Sagitta" },
+  "Scorpius": { t: "The Scorpion — a dramatic southern zodiac constellation led by red supergiant Antares, sweeping across the Milky Way core with open clusters M6 and M7.", w: "Scorpius" },
+  "Serpens Cauda": { t: "The Serpent's Tail — the eastern half of the unique split constellation Serpens, passing through the Milky Way and housing the Eagle Nebula (M16) and Pillars of Creation.", w: "Serpens" },
+  "Sextans": { t: "The Sextant — a faint equatorial constellation south of Leo introduced by Johannes Hevelius in 1687, home to the Spindle Galaxy (NGC 3115).", w: "Sextans" },
+  "Telescopium": { t: "The Telescope — a faint southern constellation created by Nicolas-Louis de Lacaille in 1756, lying just south of Sagittarius and Corona Austrina.", w: "Telescopium" },
+  "Triangulum": { t: "The Triangle — a compact northern constellation near Andromeda, best known for the Triangulum Galaxy (M33), the third-largest member of our Local Group.", w: "Triangulum" },
+  "Triangulum Australe": { t: "The Southern Triangle — a bright, crisp triangle of southern Milky Way stars anchored by orange giant Atria and containing open cluster NGC 6025.", w: "Triangulum_Australe" },
+  "Tucana": { t: "The Toucan — a deep southern constellation famous for hosting the Small Magellanic Cloud (SMC) and 47 Tucanae, the sky's second-brightest globular cluster.", w: "Tucana" },
+  "Ursa Major": { t: "The Great Bear — the third-largest constellation in the sky, home to the Big Dipper / Plough asterism and bright galaxy pair M81 and M82.", w: "Ursa_Major" },
+  "Virgo": { t: "The Maiden — the second-largest constellation, anchored by brilliant blue-white Spica and encompassing the massive Virgo Cluster of galaxies (including M87 and M104).", w: "Virgo_(constellation)" }
+};
+
 function sanitizeTsv(val) {
   return String(val ?? "").replace(/[\t\r\n]+/g, " ").replace(/\s+/g, " ").trim();
 }
 
-function cleanWikiExtract(extract) {
+function splitSentences(text) {
+  const out = [];
+  let start = 0;
+  const abbrev = /\b(?:Dr|Mr|Mrs|Ms|St|vs|etc|approx|ca|No|Fig|Vol|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Oct|Nov|Dec|al)$/i;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch !== "." && ch !== "!" && ch !== "?") continue;
+    const prev = text[i - 1] || "";
+    const next = text[i + 1] || "";
+    const next2 = text[i + 2] || "";
+    // Never split inside decimal numbers (e.g., "1.77" or "50. 6") or ellipses
+    if (ch === "." && /\d/.test(prev) && (/\d/.test(next) || (next === " " && /\d/.test(next2)))) continue;
+    if (ch === "." && next === ".") continue;
+    if (ch === "." && abbrev.test(text.slice(Math.max(0, i - 10), i))) continue;
+    if (!next || (/\s/.test(next) && /[A-Z"'(]/.test(next2))) {
+      const seg = text.slice(start, i + 1).trim();
+      if (seg) out.push(seg);
+      start = i + 1;
+    }
+  }
+  const tail = text.slice(start).trim();
+  if (tail) out.push(tail);
+  return out.length ? out : [text];
+}
+
+/**
+ * Clean a Wikipedia plaintext extract, stripping empty/broken pronunciation artifacts
+ * left behind by MediaWiki TextExtracts and capping cleanly at sentence boundaries.
+ * @param {string} extract Raw Wikipedia extract text.
+ * @returns {string} Cleaned concise summary.
+ */
+export function cleanWikiExtract(extract) {
   if (!extract || typeof extract !== "string") return "";
   let s = extract
-    .replace(/\s*\([^)]*listen[^)]*\)/gi, "")
-    .replace(/\s*\([^)]*\/[^)]*\/[^)]*\)/g, "")
+    // Fix spaced decimals like "4. 6" or "50. 6"
+    .replace(/(\d)\.\s+(\d)/g, "$1.$2")
+    // Remove parentheticals containing pronunciation / listen / IPA cues
+    .replace(/\s*\([^)]*(?:listen|see pronunciation|same pronunciation|pronounced|\/[^)]+\/|US:|UK:|colloquially)[^)]*\)/gi, "")
+    // Remove parens that only contain punctuation/conjunctions (e.g. "()", "( or )", "(, )", "(; )")
+    .replace(/\s*\(\s*(?:[,;:/–—-]|or|and|also|formerly|officially|\s)*\)/gi, "")
+    // Clean leading punctuation inside surviving parens like "(; from Ancient Greek ...)" -> "(from Ancient Greek ...)"
+    .replace(/\(\s*[,;:]+\s*/g, "(")
+    // Clean trailing punctuation/conjunctions before closing paren like "(, EYE-zar)" or "(foo, )" or "(foo or )"
+    .replace(/\s*(?:[,;:]|\bor|\band)\s*\)/g, ")")
+    // Remove dangling inline pronunciation phrases: ", pronounced ;" / ", pronounced ," / "Pronounced , " / "pronounced );"
+    .replace(/,\s*pronounced\s*(?:[;,.)]|$)/gi, (m) => (m.endsWith(";") ? ";" : m.endsWith(".") ? "." : ""))
+    .replace(/\bpronounced\s*[;,.)]+/gi, "")
+    .replace(/\bpronounced\s+(?=it\b|the\b|a\b|an\b|is\b|was\b)/gi, "")
+    // Fix Wikipedia duplicate phrasing
+    .replace(/\bwhich is that is\b/gi, "which is")
+    .replace(/\b(\w+)\s+\1\b/gi, "$1")
+    // Clean repeated commas/semicolons and spaces before punctuation
+    .replace(/,\s*,+/g, ",")
+    .replace(/;\s*;+/g, ";")
+    .replace(/,\s*;/g, ";")
+    .replace(/\s+([,.;:!?])/g, "$1")
+    .replace(/\(\s+/g, "(")
+    .replace(/\s+\)/g, ")")
+    // Remove any remaining empty parens after inner cleanup
+    .replace(/\s*\(\s*\)/g, "")
+    .replace(/\s+([,.;:!?])/g, "$1")
+    // Clean leading stray punctuation at start of string or after period
+    .replace(/^[,\s;:]+/, "")
+    .replace(/([.!?])\s*[,;:]+\s*/g, "$1 ")
     .replace(/\s+/g, " ")
     .trim();
-  // Keep 1-2 concise sentences capped around 240 chars
-  const sentences = s.match(/[^.!?]+[.!?]+/g) || [s];
+
+  // Capitalize first letter after sentence boundaries if stripping exposed lowercase (e.g. "Pronounced , it has..." -> "It has...")
+  s = s.replace(/(^|[.!?]\s+)([a-z])/g, (_, p, c) => p + c.toUpperCase());
+  // Fix unmatched closing paren if no opening paren precedes it
+  if ((s.match(/\)/g) || []).length > (s.match(/\(/g) || []).length) {
+    s = s.replace(/\)(?=[^(]*$)/, "");
+  }
+
+  // Keep 1-2 complete sentences (prefer complete sentences over mid-sentence ellipsis)
+  const sentences = splitSentences(s);
   let out = sentences[0].trim();
-  if (out.length < 130 && sentences[1] && out.length + 1 + sentences[1].trim().length <= 255) {
+  if (out.length < 135 && sentences[1] && out.length + 1 + sentences[1].trim().length <= 290) {
     out = `${out} ${sentences[1].trim()}`;
   }
-  if (out.length > 260) {
-    out = out.slice(0, 257).replace(/\s+\S*$/, "") + "…";
+  if (out.length > 310) {
+    // Trim cleanly at last clause separator before 285 chars rather than mid-word
+    const slice = out.slice(0, 285);
+    const cut = Math.max(slice.lastIndexOf("; "), slice.lastIndexOf(", "));
+    out = (cut > 140 ? slice.slice(0, cut) : slice.replace(/\s+\S*$/, "")).replace(/[,;:\s]+$/, "") + ".";
   }
   return sanitizeTsv(out);
 }
@@ -275,6 +374,16 @@ export async function compileExpandedTriviaTsv({
   if (fs.existsSync(cachePath)) {
     try { wikiCache = JSON.parse(fs.readFileSync(cachePath, "utf8")); } catch {}
   }
+  // Invalidate any previously truncated or unbalanced-paren cache entries so they re-fetch cleanly
+  for (const [k, v] of Object.entries(wikiCache)) {
+    if (v && typeof v.t === "string") {
+      const openP = (v.t.match(/\(/g) || []).length;
+      const closeP = (v.t.match(/\)/g) || []).length;
+      if (/…$/.test(v.t) || /\b(?:magnitude|about|of|is|was|were|are|at)\s+[+−-]?\d+\.$/.test(v.t) || /\(\d+\.$/.test(v.t) || openP !== closeP) {
+        delete wikiCache[k];
+      }
+    }
+  }
 
   /** @type {Map<string, {t: string, w: string, s: string}>} */
   const entries = new Map();
@@ -291,6 +400,13 @@ export async function compileExpandedTriviaTsv({
   // 1. All 88 IAU constellations
   for (const c of constellations || []) {
     if (!c?.name || entries.has(c.name)) continue;
+    const curated = CURATED_CONSTELLATIONS[c.name];
+    if (curated) {
+      const rec = { t: sanitizeTsv(curated.t), w: sanitizeTsv(curated.w), s: "" };
+      entries.set(c.name, rec);
+      if (c.id && !entries.has(c.id)) entries.set(c.id, rec);
+      continue;
+    }
     tasks.push({
       key: c.name,
       altKey: c.id || "",
@@ -369,15 +485,19 @@ export async function compileExpandedTriviaTsv({
   for (const t of tasks) {
     const hit = t.candidates.map((c) => wikiCache[c]).find((h) => h && h.t && h.t.length >= 35) || null;
     if (hit) {
-      wikiHits++;
-      const rec = { t: hit.t, w: hit.w, s: t.simbad };
-      entries.set(t.key, rec);
-      if (t.altKey && !entries.has(t.altKey)) entries.set(t.altKey, rec);
-    } else {
-      const rec = { t: sanitizeTsv(t.fallback()), w: "", s: t.simbad };
-      entries.set(t.key, rec);
-      if (t.altKey && !entries.has(t.altKey)) entries.set(t.altKey, rec);
+      const cleaned = cleanWikiExtract(hit.t);
+      if (cleaned && cleaned.length >= 35) {
+        hit.t = cleaned;
+        wikiHits++;
+        const rec = { t: cleaned, w: hit.w, s: t.simbad };
+        entries.set(t.key, rec);
+        if (t.altKey && !entries.has(t.altKey)) entries.set(t.altKey, rec);
+        continue;
+      }
     }
+    const rec = { t: sanitizeTsv(t.fallback()), w: "", s: t.simbad };
+    entries.set(t.key, rec);
+    if (t.altKey && !entries.has(t.altKey)) entries.set(t.altKey, rec);
   }
 
   try {

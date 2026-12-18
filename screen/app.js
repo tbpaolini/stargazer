@@ -1555,7 +1555,9 @@ function updateInfoSheet() {
  const isPinned = state.pinnedObjects.some((p) => objectKey(p) === key);
  const isFollowed = Boolean(state.followObject && objectKey(state.followObject) === key);
  $("info-name").textContent = objectDisplayName(obj);
- $("btn-info-pin").textContent = isPinned ? "📌 Unpin" : "📌 Pin Object";
+ const pinLblEl = $("btn-info-pin-lbl");
+ if (pinLblEl) pinLblEl.textContent = isPinned ? "Unpin" : "Pin Object";
+ else $("btn-info-pin").textContent = isPinned ? "📌 Unpin" : "📌 Pin Object";
  $("btn-info-follow").textContent = isFollowed ? "Following ✓" : "Follow";
  const grid = $("info-grid");
  grid.replaceChildren();
