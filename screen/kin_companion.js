@@ -875,6 +875,8 @@ export function createKinCompanion(host) {
   q("#opt-rem-delivery").value = s.reminderDefaults?.delivery || "soon";
   q("#opt-rem-light").checked = s.reminderDefaults?.useLightSettings !== false;
   optionsDirty = false;
+  const optBody = q("#kin-options-body");
+  if (optBody) optBody.scrollTop = 0;
  }
 
  function setStatusBadge(el, state, text = "", timerKey = "opt") {
@@ -1074,12 +1076,13 @@ export function createKinCompanion(host) {
     </div>
     <div id="kin-reminders-pane" class="kin-pane hidden"></div>
    </div>
-   <div id="kin-options-pane" class="kin-pane hidden">
-    <div class="coord-row" style="align-items:center;justify-content:space-between;">
+   <div id="kin-options-pane" class="kin-pane kin-options-pane hidden">
+    <div class="kin-opt-head">
      <button id="btn-kin-opt-back" type="button" class="mini-btn">← Back</button>
      <strong id="kin-opt-title" style="font-size:13px;">Integration Options</strong>
      <span id="kin-opt-save-status" class="kin-opt-status" aria-live="polite"></span>
     </div>
+    <div id="kin-options-body" class="kin-opt-body">
     <section id="opt-sec-ai" class="card hidden">
      <h3>Assistant Personality &amp; Creativity</h3>
      <details id="opt-ai-about-details" class="kin-ai-info mb-8">
@@ -1157,6 +1160,7 @@ export function createKinCompanion(host) {
       <button id="btn-kin-clear-all" type="button" class="mini-btn danger">Clear All History</button>
      </div>
     </section>
+    </div>
    </div>
    </div>
    <div id="kin-resize-handle" class="resize-grip" title="Drag corner to resize" aria-label="Resize Companion"></div>
