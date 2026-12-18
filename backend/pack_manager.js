@@ -3,10 +3,14 @@
  */
 import zlib from "node:zlib";
 import crypto from "node:crypto";
-import { filesGet, filesGetJson, filesPut, filesRm, debugLog } from "./kin_cli.js";
+import { filesGet, filesGetSafe, filesGetJson, filesGetJsonSafe, filesPut, filesRm, debugLog } from "./kin_cli.js";
+import { writeDebugLog } from "./debug_logger.js";
 import { PACK_CONFIG } from "../screen/pack_config.js";
+import { validateCustomBaseUrl } from "../screen/shared_utils.js";
+export { validateCustomBaseUrl };
 export const MAX_SINGLE_FILE_BYTES = 4500000;
 export const CUSTOM_MANIFEST_PATH = "packs/custom_manifest.json";
+export const VERIFIED_STAMP_PATH = "packs/verified_stamp.json";
 const MAX_MANIFEST_BYTES = 256 * 1024;
 const MAX_MANIFEST_FILES = 16;
 const MAX_FILE_GZ_BYTES = 20 * 1024 * 1024;
@@ -18,6 +22,9 @@ const MAX_TAR_ENTRIES = 64;
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const SAFE_KEY_RX = /^[a-zA-Z0-9_-]{1,64}$/;
 const SAFE_NAME_RX = /^[a-zA-Z0-9._-]{1,128}$/;
+function isSafeFileName(s) {
+ return typeof s === "string" && SAFE_NAME_RX.test(s) && s !== "." && s !== ".." && !s.includes("..");
+}
 const LOCAL_MANIFEST = {
  version: PACK_CONFIG.version,
  bundle: PACK_CONFIG.bundle,
@@ -35,33 +42,6 @@ export function sha256Hex(bufOrStr) {
 function isHex64(val) {
  return typeof val === "string" && /^[0-9a-f]{64}$/i.test(val);
 }
-/**
- * Validate that an optional custom pack base URL is HTTPS on an allowed non-private host.
- * @param {string} rawUrl Candidate base URL string.
- * @returns {string} Normalized base URL without trailing slash.
- */
-export function validateCustomBaseUrl(rawUrl) {
- const clean = String(rawUrl || "").trim().replace(/\/+$/, "");
- if (/(?:^|\/)\.\.(?:\/|$)|%2e%2e|\\/i.test(clean)) {
-  throw new Error("Custom pack URL contains unsafe path segments");
- }
- let u;
- try { u = new URL(clean); } catch { throw new Error("Invalid custom pack base URL"); }
- if (u.protocol !== "https:" || u.hostname !== "raw.githubusercontent.com") {
-  throw new Error("Custom pack URL must use https://raw.githubusercontent.com/");
- }
- if (u.username || u.password || u.search || u.hash || (u.port && u.port !== "443")) {
-  throw new Error("Custom pack URL must not contain credentials, port, query, or fragment");
- }
- if (u.pathname.includes("//") || /[\x00-\x1f\s]/.test(u.pathname)) {
-  throw new Error("Custom pack URL contains unsafe path segments");
- }
- const segs = u.pathname.split("/").filter(Boolean);
- if (segs.length < 3) {
-  throw new Error("Custom pack URL must include /<owner>/<repo>/<ref>");
- }
- return `https://raw.githubusercontent.com/${segs.join("/")}`;
-}
 function validatePackPartPaths(targetPath, parts) {
  if (!Array.isArray(parts) || parts.length === 0 || parts.length > MAX_CHUNK_PARTS) return null;
  const prefix = `${targetPath}.part`;
@@ -73,7 +53,7 @@ function validatePackPartPaths(targetPath, parts) {
  return parts;
 }
 function fetchWithTimeout(fetchFn, url, opts = {}, timeoutMs = 30000) {
- const merged = { ...opts };
+ const merged = { redirect: "error", ...opts };
  if (!merged.signal && typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
   merged.signal = AbortSignal.timeout(timeoutMs);
  }
@@ -223,24 +203,40 @@ export async function writePackFile(targetPath, text, { maxChunkBytes = MAX_SING
  return { chunked: true, parts: partPaths, totalBytes: buf.byteLength };
 }
 /**
+ * Read a catalog pack file safely, distinguishing missing files from transient CLI/storage read errors.
+ * @param {string} targetPath Logical pack path.
+ * @returns {Promise<{ok: boolean, missing: boolean, text: string|null, error?: string}>} Structured read result.
+ */
+export async function readPackFileSafe(targetPath) {
+ const metaRes = await filesGetJsonSafe(`${targetPath}.chunks.json`);
+ if (!metaRes.ok && !metaRes.parseError) {
+  return { ok: false, missing: false, text: null, error: metaRes.stderr || `code ${metaRes.code}` };
+ }
+ const meta = metaRes.data;
+ if (meta && meta.chunked === true) {
+  const safeParts = validatePackPartPaths(targetPath, meta.parts);
+  if (!safeParts) return { ok: true, missing: true, text: null };
+  const pieces = [];
+  for (const partPath of safeParts) {
+   const partRes = await filesGetSafe(partPath);
+   if (!partRes.ok) return { ok: false, missing: false, text: null, error: partRes.stderr || `code ${partRes.code}` };
+   if (partRes.missing || typeof partRes.data !== "string") return { ok: true, missing: true, text: null };
+   pieces.push(partRes.data);
+  }
+  return { ok: true, missing: false, text: pieces.join("") };
+ }
+ const rawRes = await filesGetSafe(targetPath);
+ if (!rawRes.ok) return { ok: false, missing: false, text: null, error: rawRes.stderr || `code ${rawRes.code}` };
+ return { ok: true, missing: rawRes.missing, text: rawRes.data };
+}
+/**
  * Read a catalog pack file from `kin files`, transparently reassembling `.chunks.json` `.partN` shards when split.
  * @param {string} targetPath Logical pack path.
  * @returns {Promise<string|null>} Reassembled UTF-8 text or null if missing/incomplete.
  */
 export async function readPackFile(targetPath) {
- const meta = await filesGetJson(`${targetPath}.chunks.json`);
- if (meta && meta.chunked === true) {
-  const safeParts = validatePackPartPaths(targetPath, meta.parts);
-  if (!safeParts) return null;
-  const pieces = [];
-  for (const partPath of safeParts) {
-   const partText = await filesGet(partPath);
-   if (typeof partText !== "string") return null;
-   pieces.push(partText);
-  }
-  return pieces.join("");
- }
- return filesGet(targetPath);
+ const res = await readPackFileSafe(targetPath);
+ return res.ok ? res.text : null;
 }
 /**
  * Remove a pack file and any associated `.chunks.json` / `.partN` shard files from `kin files`.
@@ -281,13 +277,13 @@ export function validateManifestSchema(manifest) {
   if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
    throw new Error(`Invalid manifest entry for "${key}"`);
   }
-  if (typeof spec.name !== "string" || !SAFE_NAME_RX.test(spec.name)) {
+  if (!isSafeFileName(spec.name)) {
    throw new Error(`Invalid manifest entry "${key}": invalid name`);
   }
-  if (typeof spec.gzName !== "string" || !SAFE_NAME_RX.test(spec.gzName)) {
+  if (!isSafeFileName(spec.gzName)) {
    throw new Error(`Invalid manifest entry "${key}": invalid gzName`);
   }
-  if (typeof spec.targetPath !== "string" || !/^packs\/[a-zA-Z0-9._-]+\.tsv$/.test(spec.targetPath)) {
+  if (typeof spec.targetPath !== "string" || !/^packs\/[a-zA-Z0-9._-]+\.tsv$/.test(spec.targetPath) || spec.targetPath.includes("..")) {
    throw new Error(`Unsafe or invalid targetPath for "${key}": ${spec.targetPath}`);
   }
   if (!Number.isSafeInteger(spec.gzBytes) || spec.gzBytes <= 0 || spec.gzBytes > MAX_FILE_GZ_BYTES) {
@@ -318,7 +314,7 @@ export function validateManifestSchema(manifest) {
   if (typeof b !== "object" || Array.isArray(b)) {
    throw new Error("Invalid manifest bundle spec");
   }
-  if (typeof b.gzName !== "string" || !SAFE_NAME_RX.test(b.gzName)) {
+  if (!isSafeFileName(b.gzName)) {
    throw new Error("Invalid manifest bundle: invalid gzName");
   }
   if (
@@ -588,21 +584,26 @@ export async function inspectLocalPackFiles(
 ) {
  const valid = {};
  const invalidKeys = [];
+ const readErrors = [];
  const fileMap = manifest?.files || PACK_CONFIG.files;
  await Promise.all(
   keys.map(async (key) => {
    if (!Object.hasOwn(fileMap, key)) return;
    const spec = fileMap[key];
    if (!spec) return;
-   const text = await readPackFile(spec.targetPath);
-   if (verifyLocalFile(text, spec)) {
-    valid[key] = text;
+   const rd = await readPackFileSafe(spec.targetPath);
+   if (!rd.ok) {
+    readErrors.push(key);
+    return;
+   }
+   if (verifyLocalFile(rd.text, spec)) {
+    valid[key] = rd.text;
    } else {
     invalidKeys.push(key);
    }
   })
  );
- return { valid, invalidKeys };
+ return { valid, invalidKeys, readErrors };
 }
 /**
  * Verify local pack files and fetch either the full `.tar.gz` bundle (when all missing) or targeted `.tsv.gz` repairs.
@@ -635,7 +636,11 @@ export async function ensurePackFiles({
  const fileMap = manifest.files;
  const allKeys = Object.keys(fileMap);
  const targetKeys = (Array.isArray(keys) && keys.length > 0 ? keys : allKeys).filter((k) => Object.hasOwn(fileMap, k));
- const { valid, invalidKeys } = await inspectLocalPackFiles(targetKeys, manifest);
+ const { valid, invalidKeys, readErrors } = await inspectLocalPackFiles(targetKeys, manifest);
+ if (readErrors.length > 0 && invalidKeys.length === 0 && !forceRedownload) {
+  await writeDebugLog(["packs", "errors"], "pack_inspect_read_error", { readErrors });
+  throw new Error(`Temporary storage read error while verifying pack files (${readErrors.join(", ")})`);
+ }
  if (invalidKeys.length === 0 && !forceRedownload) {
   return {
    installed: true,
@@ -715,6 +720,9 @@ export async function ensurePackFiles({
   files: statusFiles
  };
  await filesPut("packs/status.json", statusObj);
+ await writeDebugLog("packs", "pack_synced", {
+  mode: source.mode, method: useBundle ? "bundle" : "individual", downloaded, version: statusObj.version
+ });
  return {
   ...statusObj,
   downloaded,
@@ -731,7 +739,7 @@ export async function removeAllPackFiles() {
  const cachedCustom = await filesGetJson(CUSTOM_MANIFEST_PATH);
  if (cachedCustom?.manifest?.files) {
   for (const spec of Object.values(cachedCustom.manifest.files)) {
-   if (spec?.targetPath && /^packs\/[a-zA-Z0-9._-]+\.tsv$/.test(spec.targetPath)) {
+   if (spec?.targetPath && /^packs\/[a-zA-Z0-9._-]+\.tsv$/.test(spec.targetPath) && !spec.targetPath.includes("..")) {
     pathsToRemove.add(spec.targetPath);
    }
   }
@@ -740,6 +748,7 @@ export async function removeAllPackFiles() {
   await removePackFile(targetPath);
  }
  await filesRm(CUSTOM_MANIFEST_PATH);
+ await filesRm(VERIFIED_STAMP_PATH);
  const statusObj = {
   installed: false,
   removedAtIso: new Date().toISOString()

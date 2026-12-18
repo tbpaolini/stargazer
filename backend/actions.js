@@ -10,7 +10,7 @@ import { loadChatIndex, loadChatDoc, loadKinSettings } from "./chat_store.js";
 import { getEarliestSummaryWakeIso } from "./chat_summarizer.js";
 import { pickEarliestWakeIso, computeUnifiedNextWakeIso } from "./orchestrator.js";
 import { PACK_CONFIG } from "../screen/pack_config.js";
-import { resolveIanaOffsetMinutes } from "../screen/events_engine.js";
+import { resolveIanaOffsetMinutes, formatUtcOffset } from "../screen/events_engine.js";
 import { getObjectAliases, normalizeSearchText } from "../screen/search_utils.js";
 import { checkReminderFeasibility } from "../screen/reminder_feasibility.js";
 import {
@@ -93,14 +93,6 @@ export function parseTimezoneOffsetMinutes(tzStr, settings = null, loc = null, w
  throw new Error(
   `Invalid timezone "${tzStr}". Use 'utc', 'user', 'location', an IANA timezone name (e.g. 'America/Sao_Paulo', 'Europe/London'), a 3-letter code (EST, BRT, CET, JST, IST, etc.), or 'UTC±HH:MM' / 'GMT±HH:MM'.`
  );
-}
-function formatUtcOffset(offsetMin) {
- if (!offsetMin) return "UTC";
- const sign = offsetMin < 0 ? "-" : "+";
- const abs = Math.abs(offsetMin);
- const h = String(Math.floor(abs / 60)).padStart(2, "0");
- const m = String(abs % 60).padStart(2, "0");
- return `UTC${sign}${h}:${m}`;
 }
 /**
  * Resolve a wall-clock UTC timestamp to an instant using 2-pass DST offset refinement.

@@ -61,8 +61,17 @@ import {
  writeKinFile,
  openExternalUrl,
  saveKinFile,
- submitMailboxJob
+ submitMailboxJob,
+ formatStorageReadHint
 } from "./kin_bridge.js";
+import {
+ parseCitiesTsv,
+ parseStarsTsv,
+ parseDsoTsv,
+ objectKey,
+ objectDisplayName,
+ isAllowedCustomPackUrl
+} from "./shared_utils.js";
 import { SkyRenderer } from "./renderer.js";
 import { createKinCompanion } from "./kin_companion.js";
 import { createHelpWindow } from "./help_ui.js";
@@ -536,6 +545,7 @@ function openConfigPanel(tab = "settings") {
  state.configTab = tab === "location" ? "location" : "settings";
  closePopovers();
  closeAllDrawers("config-panel");
+ if ((window.innerWidth || 390) < 860 && isPanelOpen($("info-sheet"))) setPanelOpen($("info-sheet"), false);
  const isLoc = state.configTab === "location";
  $("tab-cfg-settings").classList.toggle("active", !isLoc);
  $("tab-cfg-location").classList.toggle("active", isLoc);
@@ -543,6 +553,7 @@ function openConfigPanel(tab = "settings") {
  $("cfg-location-body").classList.toggle("hidden", !isLoc);
  $("config-panel-title").textContent = isLoc ? "Location & Presets" : "Sky Settings";
  if (isLoc) {
+  ensureCitiesLoaded();
   renderCityResults($("city-search-input").value);
   renderPresets();
  }
@@ -575,103 +586,12 @@ function formatLightSummary(ls, fallbackBortle = 4) {
  const mag = Number.isFinite(ls?.manualMagLimit) ? `${ls.manualMagLimit}m` : "Auto";
  return `B${b} • ${lp} • ${dl} • ${wx} • Mag ${mag}`;
 }
-function parseCitiesTsv(tsvText) {
- if (!tsvText) return [];
- const lines = tsvText.split(/\r?\n/);
- const cities = [];
- for (let i = 1; i < lines.length; i++) {
-  const line = lines[i];
-  if (!line) continue;
-  const [name, ascii, admin1, country, cc, lat, lon, bortle, pop, tz] = line.split("\t");
-  const latNum = parseFloat(lat);
-  const lonNum = parseFloat(lon);
-  if (!name || !Number.isFinite(latNum) || !Number.isFinite(lonNum)) continue;
-  cities.push({
-   n: name,
-   a: ascii || name,
-   s: admin1 || "",
-   cn: country || cc || "",
-   c: cc || "",
-   lat: latNum,
-   lon: lonNum,
-   b: parseInt(bortle, 10) || 6,
-   p: parseInt(pop, 10) || 0,
-   tz: tz || ""
-  });
- }
- return cities;
-}
-function parseStarsTsv(text, tier = "core") {
- const lines = text.split(/\r?\n/);
- const out = [];
- for (let i = 1; i < lines.length; i++) {
-  const line = lines[i];
-  if (!line) continue;
-  const [hip, hr, ra, dec, mag, bv, dist, spect, con, bf, name] = line.split("\t");
-  const raN = parseFloat(ra);
-  const decN = parseFloat(dec);
-  const magN = parseFloat(mag);
-  if (!Number.isFinite(raN) || !Number.isFinite(decN) || !Number.isFinite(magN)) continue;
-  out.push({
-   kind: "star",
-   tier,
-   hip: hip || "",
-   hr: hr || "",
-   ra: raN,
-   dec: decN,
-   mag: magN,
-   bv: bv !== "" ? parseFloat(bv) : null,
-   distPc: dist !== "" ? parseFloat(dist) : null,
-   spect: spect || "",
-   con: con || "",
-   bf: bf || "",
-   name: name || "",
-   credit: PACK_CONFIG.credits.stars
-  });
- }
- return out;
-}
-function parseDsoTsv(text, tier = "core") {
- const lines = text.split(/\r?\n/);
- const out = [];
- for (let i = 1; i < lines.length; i++) {
-  const line = lines[i];
-  if (!line) continue;
-  const [id, m, name, type, ra, dec, mag, size, con, alts, minAx, pa, hubble, surfBr, pax, z, distLy] =
-   line.split("\t");
-  const raN = parseFloat(ra);
-  const decN = parseFloat(dec);
-  if (!Number.isFinite(raN) || !Number.isFinite(decN)) continue;
-  out.push({
-   kind: "dso",
-   tier,
-   id: id || m,
-   messier: m || "",
-   name: name || "",
-   alts: alts || "",
-   type: type || "Deep-Sky Object",
-   ra: raN,
-   dec: decN,
-   mag: mag !== "" ? parseFloat(mag) : null,
-   sizeArcmin: size !== "" ? parseFloat(size) : null,
-   minAxArcmin: minAx && minAx !== "" ? parseFloat(minAx) : null,
-   posAngDeg: pa && pa !== "" ? parseFloat(pa) : null,
-   hubble: hubble || "",
-   surfBr: surfBr && surfBr !== "" ? parseFloat(surfBr) : null,
-   paxMas: pax && pax !== "" ? parseFloat(pax) : null,
-   redshift: z && z !== "" ? parseFloat(z) : null,
-   distLy: distLy && distLy !== "" ? parseFloat(distLy) : null,
-   con: con || "",
-   credit: PACK_CONFIG.credits.dso
-  });
- }
- return out;
-}
 function loadCoreCatalogsSync() {
  catalogs.stars = parseStarsTsv(STARS_CORE_TSV, "core");
  catalogs.dsos = parseDsoTsv(DSO_CORE_TSV, "core");
  catalogs.constellations = CONSTELLATIONS.map((c) => ({
   ...c,
+  lore: c.lore || `${c.en || c.name} (${c.name}) — one of the 88 official IAU constellations.`,
   kind: "constellation",
   type: "IAU Constellation",
   credit: PACK_CONFIG.credits.constellations
@@ -683,6 +603,11 @@ function loadCoreCatalogsSync() {
  coreCache.cities = [...catalogs.cities];
  snapshot.dsos = catalogs.dsos;
  snapshot.constellations = catalogs.constellations;
+ updateCitiesHeading();
+}
+function updateCitiesHeading() {
+ const h = $("loc-search-heading");
+ if (h) h.textContent = `Search Global Cities (${catalogs.cities.length.toLocaleString()})`;
 }
 function parseTriviaTsv(text) {
  const lines = String(text || "").split(/\r?\n/);
@@ -709,29 +634,92 @@ function lookupTriviaForObject(obj) {
   null
  );
 }
-function applyVerifiedPackTexts(validTexts) {
- catalogs.stars = [...coreCache.stars];
- catalogs.dsos = [...coreCache.dsos];
- catalogs.cities = [...coreCache.cities];
- catalogs.trivia = { ...TRIVIA };
- if (validTexts.amateur_stars) {
-  catalogs.stars = catalogs.stars.concat(parseStarsTsv(validTexts.amateur_stars, "amateur"));
+ let citiesPackLoaded = false;
+ let citiesLoadPromise = null;
+ let lastResolvedPack = null;
+
+ function buildManifestFilesHash(manifest) {
+  const f = manifest?.files || {};
+  return Object.keys(f).sort().map((k) => `${k}:${f[k].rawBytes}:${f[k].rawSha256}`).join("|");
  }
- if (validTexts.amateur_dso) {
-  catalogs.dsos = catalogs.dsos.concat(parseDsoTsv(validTexts.amateur_dso, "amateur"));
+ function matchesVerifiedStamp(stamp, resolved, manifest) {
+  if (!stamp || !resolved || !manifest) return false;
+  return (
+   stamp.manifestSource === resolved.manifestSource &&
+   stamp.baseUrl === resolved.baseUrl &&
+   stamp.version === (manifest.version || PACK_CONFIG.version) &&
+   stamp.filesSpecHash === buildManifestFilesHash(manifest)
+  );
  }
- if (validTexts.cities) {
-  const parsedCities = parseCitiesTsv(validTexts.cities);
-  if (parsedCities.length > 0) catalogs.cities = parsedCities;
+ async function writeVerifiedStamp(resolved, manifest) {
+  if (!isEmbeddedInKindroid() || !resolved || !manifest) return;
+  await writeKinFile("packs/verified_stamp.json", {
+   version: manifest.version || PACK_CONFIG.version,
+   manifestSource: resolved.manifestSource,
+   baseUrl: resolved.baseUrl,
+   filesSpecHash: buildManifestFilesHash(manifest),
+   verifiedAtMs: Date.now()
+  }).catch(() => {});
  }
- if (validTexts.trivia) {
-  catalogs.trivia = { ...parseTriviaTsv(validTexts.trivia), ...TRIVIA };
+
+ function applyVerifiedPackTexts(validTexts, { preserveCities = false } = {}) {
+  catalogs.stars = [...coreCache.stars];
+  catalogs.dsos = [...coreCache.dsos];
+  if (!preserveCities) {
+   catalogs.cities = [...coreCache.cities];
+   citiesPackLoaded = false;
+  }
+  catalogs.trivia = { ...TRIVIA };
+  if (validTexts.amateur_stars) {
+   catalogs.stars = catalogs.stars.concat(parseStarsTsv(validTexts.amateur_stars, "amateur"));
+  }
+  if (validTexts.amateur_dso) {
+   catalogs.dsos = catalogs.dsos.concat(parseDsoTsv(validTexts.amateur_dso, "amateur"));
+  }
+  if (validTexts.cities) {
+   const parsedCities = parseCitiesTsv(validTexts.cities);
+   if (parsedCities.length > 0) {
+    catalogs.cities = parsedCities;
+    citiesPackLoaded = true;
+   }
+  }
+  if (validTexts.trivia) {
+   catalogs.trivia = { ...parseTriviaTsv(validTexts.trivia), ...TRIVIA };
+  }
+  updateCitiesHeading();
+  backfillLocationTimezones();
+  snapshot.dsos = catalogs.dsos;
+  if (renderer) renderer.uploadStars(catalogs.stars);
+  if (state.selectedObject && isPanelOpen($("info-sheet"))) updateInfoSheet();
  }
- backfillLocationTimezones();
- snapshot.dsos = catalogs.dsos;
- if (renderer) renderer.uploadStars(catalogs.stars);
- if (state.selectedObject && isPanelOpen($("info-sheet"))) updateInfoSheet();
-}
+
+ async function ensureCitiesLoaded() {
+  if (!isEmbeddedInKindroid() || citiesPackLoaded) return catalogs.cities;
+  if (citiesLoadPromise) return citiesLoadPromise;
+  citiesLoadPromise = (async () => {
+   try {
+    const resolved = lastResolvedPack || (await resolveScreenManifest());
+    const spec = resolved?.manifest?.files?.cities || PACK_CONFIG.files.cities;
+    if (!spec) return catalogs.cities;
+    const rd = await readPackTextBrowser(spec.targetPath);
+    if (rd.status === "ok" && (await verifyTextIntegrityBrowser(rd.text, spec))) {
+     const parsed = parseCitiesTsv(rd.text);
+     if (parsed.length > 0) {
+      catalogs.cities = parsed;
+      citiesPackLoaded = true;
+      updateCitiesHeading();
+      backfillLocationTimezones();
+      if (isPanelOpen($("location-popover"))) renderLocationPopover();
+      if (isPanelOpen($("config-panel")) && state.configTab === "location") renderCityResults($("city-search-input").value);
+     }
+    }
+   } catch {} finally {
+    citiesLoadPromise = null;
+   }
+   return catalogs.cities;
+  })();
+  return citiesLoadPromise;
+ }
 async function verifyTextIntegrityBrowser(text, spec) {
  if (typeof text !== "string" || !spec || !spec.rawBytes || !spec.rawSha256) return false;
  const bytes = new TextEncoder().encode(text);
@@ -780,13 +768,6 @@ async function readPackTextBrowser(targetPath) {
  if (singleRes.missing) return { status: "missing" };
  return { status: "ok", text: singleRes.body };
 }
-function isAllowedCustomPackUrl(rawUrl) {
- if (/(?:^|\/)\.\.(?:\/|$)|%2e%2e|\\/i.test(String(rawUrl || ""))) return false;
- try {
-  const u = new URL(rawUrl);
-  return u.protocol === "https:" && u.hostname === "raw.githubusercontent.com" && !u.username && !u.password && !u.search && !u.hash && (!u.port || u.port === "443") && !u.pathname.includes("//") && u.pathname.split("/").filter(Boolean).length >= 3;
- } catch { return false; }
-}
 async function resolveScreenManifest() {
  const useCustom = Boolean(state.packSource?.useCustomBaseUrl);
  const customUrl = String(state.packSource?.customBaseUrl || "").trim().replace(/\/+$/, "");
@@ -804,12 +785,13 @@ async function resolveScreenManifest() {
   needsRemoteFetch: false
  };
 }
-async function readAndVerifyAllSequentially(manifest) {
+async function readAndVerifyAllSequentially(manifest, { keys = null, skipSha = false } = {}) {
  const fileMap = manifest?.files || PACK_CONFIG.files;
  const validTexts = {};
  const invalidKeys = [];
  const readErrors = [];
  for (const [key, spec] of Object.entries(fileMap)) {
+  if (keys && !keys.includes(key)) continue;
   const res = await readPackTextBrowser(spec.targetPath);
   if (res.status === "error") {
    readErrors.push(key);
@@ -819,7 +801,12 @@ async function readAndVerifyAllSequentially(manifest) {
    invalidKeys.push(key);
    continue;
   }
-  const ok = await verifyTextIntegrityBrowser(res.text, spec);
+  let ok = false;
+  if (skipSha && spec.rawBytes) {
+   ok = new TextEncoder().encode(res.text).byteLength === spec.rawBytes;
+  } else {
+   ok = await verifyTextIntegrityBrowser(res.text, spec);
+  }
   if (ok) validTexts[key] = res.text;
   else invalidKeys.push(key);
  }
@@ -830,24 +817,29 @@ async function verifyAndSyncPackFiles({ autoDownload = false, refreshRemoteManif
  packSyncInFlight = true;
  try {
   let resolved = await resolveScreenManifest();
+  lastResolvedPack = resolved;
   let activeManifest = resolved.manifest;
   let validTexts = {};
   let invalidKeys = [];
   let readErrors = [];
   if (!resolved.needsRemoteFetch && !refreshRemoteManifest && activeManifest) {
-   const scan = await readAndVerifyAllSequentially(activeManifest);
+   const stampRes = silent ? await readKinJson("packs/verified_stamp.json", 3500) : null;
+   const stampMatched = Boolean(silent && stampRes?.ok && matchesVerifiedStamp(stampRes.data, resolved, activeManifest));
+   const bootKeys = silent ? Object.keys(activeManifest.files || {}).filter((k) => k !== "cities") : null;
+   const scan = await readAndVerifyAllSequentially(activeManifest, { keys: bootKeys, skipSha: stampMatched });
    validTexts = scan.validTexts;
    invalidKeys = scan.invalidKeys;
    readErrors = scan.readErrors;
-   applyVerifiedPackTexts(validTexts);
+   applyVerifiedPackTexts(validTexts, { preserveCities: Boolean(bootKeys) });
    if (readErrors.length > 0 && invalidKeys.length === 0) {
-    const warnMsg = `Storage read timed out for ${readErrors.join(", ")}. Tap Verify / Download Pack to retry.`;
+    const warnMsg = `Storage read failed for ${readErrors.join(", ")}. Check connection or Kindroid Apps credits/allowance and tap Verify / Download Pack to retry.`;
     $("pack-status-text").textContent = warnMsg;
     setStatusStrip("");
     if (!silent) showToast(warnMsg);
     return;
    }
    if (invalidKeys.length === 0) {
+    if (!stampMatched && !bootKeys) await writeVerifiedStamp(resolved, activeManifest);
     state.packStatus = {
      installed: true,
      version: activeManifest.version || PACK_CONFIG.version,
@@ -886,10 +878,12 @@ async function verifyAndSyncPackFiles({ autoDownload = false, refreshRemoteManif
    $("pack-status-text").textContent = prog.detail;
   });
   resolved = await resolveScreenManifest();
+  lastResolvedPack = resolved;
   activeManifest = resolved.manifest || { version: PACK_CONFIG.version, files: PACK_CONFIG.files };
   const refreshed = await readAndVerifyAllSequentially(activeManifest);
   applyVerifiedPackTexts(refreshed.validTexts);
   const allValid = refreshed.invalidKeys.length === 0 && refreshed.readErrors.length === 0;
+  if (allValid) await writeVerifiedStamp(resolved, activeManifest);
   state.packStatus = allValid
    ? { ...res, installed: true, manifestSource: resolved.manifestSource }
    : { installed: false };
@@ -992,7 +986,8 @@ function updateStorageGuardBanner() {
  if (storageGuard.settingsReadFailed) failed.push("settings");
  if (storageGuard.logReadFailed) failed.push("observing log");
  if (failed.length) {
-  setStatusStrip(`Storage read failed (${failed.join(" & ")}) — saving paused to protect your data. Tap here to retry.`);
+  const hint = storageGuard.lastReadHint ? ` ${storageGuard.lastReadHint}` : " Check connection or Kindroid Apps credits/allowance.";
+  setStatusStrip(`Storage read failed (${failed.join(" & ")}) — saving paused to protect your data.${hint} Tap to retry.`);
  } else {
   setStatusStrip("");
  }
@@ -1009,6 +1004,8 @@ async function retryFailedStateReads() {
   if (res.ok) {
    storageGuard.settingsReadFailed = false;
    if (!res.missing && res.data) applyLoadedSettingsDoc(res.data);
+  } else {
+   storageGuard.lastReadHint = formatStorageReadHint(res);
   }
  }
  if (storageGuard.logReadFailed) {
@@ -1016,6 +1013,8 @@ async function retryFailedStateReads() {
   if (res.ok) {
    storageGuard.logReadFailed = false;
    if (!res.missing && res.data) applyLoadedLogDoc(res.data);
+  } else {
+   storageGuard.lastReadHint = formatStorageReadHint(res);
   }
  }
  updateStorageGuardBanner();
@@ -1043,9 +1042,9 @@ async function loadSavedOrSampleState() {
   readKinFile("cache/events.json")
  ]);
  if (isEmbeddedInKindroid()) {
-  if (!settingsRes.ok) storageGuard.settingsReadFailed = true;
+  if (!settingsRes.ok) { storageGuard.settingsReadFailed = true; storageGuard.lastReadHint = formatStorageReadHint(settingsRes); }
   else if (!settingsRes.missing && settingsRes.data) applyLoadedSettingsDoc(settingsRes.data);
-  if (!logRes.ok) storageGuard.logReadFailed = true;
+  if (!logRes.ok) { storageGuard.logReadFailed = true; storageGuard.lastReadHint = formatStorageReadHint(logRes); }
   else if (!logRes.missing && logRes.data) applyLoadedLogDoc(logRes.data);
   if (storageGuard.settingsReadFailed || storageGuard.logReadFailed) updateStorageGuardBanner();
  }
@@ -1391,14 +1390,6 @@ function getUnifiedEvents(refDate = snapshot.date) {
   catalogs.comets = unifiedEventsCache.filter((ev) => ev.eventType === "comet" && ev.orbit);
  }
  return unifiedEventsCache;
-}
-function objectKey(obj) {
- if (!obj) return "";
- if (obj.kind === "event") return obj.id || `event:${obj.name}`;
- return obj.kind === "star" ? `star:${obj.hip || obj.hr || obj.name}` : `${obj.kind}:${obj.id || obj.name}`;
-}
-function objectDisplayName(obj) {
- return obj.name || obj.messier || obj.id || obj.bf || (obj.hip ? `HIP ${obj.hip}` : "Unknown Object");
 }
 function clampFloatingPanel(el) {
  if (!el || !isPanelOpen(el)) return;
@@ -2574,13 +2565,28 @@ function buildCondensedSkyContext() {
  const toggleKeys = ["lightPollution", "daylight", "weather", "constellations", "constellationLabels", "starLabels", "dsos", "planets", "events", "milkyWay", "horizon", "altAzGrid", "eqGrid", "ecliptic", "nightVision"];
  const toggles = {};
  for (const k of toggleKeys) toggles[k] = Boolean(state.toggles[k]);
+ const sel = state.selectedObject;
+ let selectedInfo = null;
+ if (sel) {
+  const selPos = sel.kind === "event" ? resolveEventPosition(sel, dt) : (Number.isFinite(sel.ra) && Number.isFinite(sel.dec) ? { ra: sel.ra, dec: sel.dec } : null);
+  const selH = selPos ? equatorialToHorizontal(selPos.ra, selPos.dec, state.location.lat, state.location.lon, dt) : null;
+  selectedInfo = {
+   name: objectDisplayName(sel),
+   kind: sel.kind,
+   ...(sel.type ? { type: sel.type } : {}),
+   ...(sel.con ? { con: sel.con } : {}),
+   ...(Number.isFinite(sel.mag) ? { mag: Number(sel.mag.toFixed(2)) } : {}),
+   ...(selH ? { alt: Math.round(selH.alt), az: Math.round(selH.az) } : {}),
+   ...(sel.summary ? { summary: String(sel.summary).slice(0, 140) } : {})
+  };
+ }
  return {
   location: { name: state.location.name, lat: state.location.lat, lon: state.location.lon, bortle: state.bortle },
   timeIso: dt.toISOString(), timeLive: state.timeLive,
   camera: { az: Math.round(state.camera.az), alt: Math.round(state.camera.alt), fov: Math.round(state.camera.fov) },
   nelm: snapshot.limiting?.nelm ?? 6.2,
   weather: state.weather ? `${state.weather.cloudCoverPct}% clouds (${state.weather.rating || "Forecast"})` : "off",
-  selected: state.selectedObject ? { name: objectDisplayName(state.selectedObject), kind: state.selectedObject.kind } : null,
+  selected: selectedInfo,
   following: state.followObject ? objectDisplayName(state.followObject) : null,
   optics: { mode: state.equipmentMode, bortle: state.bortle, reticle: state.fovReticleDeg, magLimit: state.manualMagLimit },
   toggles,
@@ -2665,13 +2671,14 @@ async function executeKinUiAction(act) {
   if (hit) slewAndInspect(hit.obj, hit.az, hit.alt);
  } else if (t === "jump_event" && act.query) {
   const ev = searchEvents(getUnifiedEvents(snapshot.date), String(act.query).slice(0, 120), { limit: 1 })[0];
-  if (ev) { if (act.bestLocation) { const b = findBestViewingLocationAndTime(ev, catalogs.cities); jumpToEventState(ev, b.date, b); } else jumpToEventState(ev, ev.date || snapshot.date); }
+  if (ev) { if (act.bestLocation) { await ensureCitiesLoaded(); const b = findBestViewingLocationAndTime(ev, catalogs.cities); jumpToEventState(ev, b.date, b); } else jumpToEventState(ev, ev.date || snapshot.date); }
  } else if (t === "set_location") {
   if (Number.isFinite(act.lat) && Number.isFinite(act.lon)) {
    const lat = Math.max(-90, Math.min(90, act.lat)), lon = Math.max(-180, Math.min(180, act.lon));
    state.location = { name: String(act.name || `Custom (${lat.toFixed(2)}, ${lon.toFixed(2)})`).slice(0, 80), lat, lon, tz: null };
    onLocationChanged();
   } else if (act.query || act.name) {
+   await ensureCitiesLoaded();
    const c = searchCitiesWithFuzzy(catalogs.cities, String(act.query || act.name).slice(0, 120), { limit: 1 }).results[0];
    if (c) { state.location = { name: [c.n, c.s, c.c].filter(Boolean).join(", "), lat: c.lat, lon: c.lon, tz: c.tz || null }; state.bortle = c.b; onLocationChanged(); }
   }
@@ -2972,7 +2979,7 @@ function bindEvents() {
  on("btn-location", "click", () => {
   const pop = $("location-popover"), open = !isPanelOpen(pop);
   closePopovers("location-popover"); closeAllDrawers();
-  if (open) { $("loc-pop-input").value = ""; renderLocationPopover(); setPanelOpen(pop, true); $("loc-pop-input").focus(); }
+  if (open) { ensureCitiesLoaded(); $("loc-pop-input").value = ""; renderLocationPopover(); setPanelOpen(pop, true); $("loc-pop-input").focus(); }
   else setPanelOpen(pop, false);
  });
  on("loc-pop-close", "click", () => setPanelOpen($("location-popover"), false));
@@ -3270,8 +3277,10 @@ function bindEvents() {
   if (!state.selectedObject) return;
   const name = objectDisplayName(state.selectedObject);
   const tr = lookupTriviaForObject(state.selectedObject);
-  const slug = tr?.w || encodeURIComponent(name.replace(/\s+/g, "_"));
-  const ok = await openExternalUrl(`https://en.wikipedia.org/wiki/${slug}`);
+  const rawSlug = String(tr?.w || name.replace(/\s+/g, "_")).replace(/^\/+/, "").split(/[?#]/)[0];
+  const safeSlug = rawSlug.split("/").filter((s) => s && s !== "." && s !== "..").map((s) => encodeURIComponent(decodeURIComponent(s.replace(/%(?![0-9A-Fa-f]{2})/g, "%25")))).join("/");
+  if (!safeSlug) return;
+  const ok = await openExternalUrl(`https://en.wikipedia.org/wiki/${safeSlug}`);
   if (!ok) { updateInfoSheet(); showToast("External links were cancelled or are unavailable in this session."); }
  });
  $("btn-info-simbad").addEventListener("click", async () => {
@@ -3472,6 +3481,7 @@ async function boot() {
   kinCompanion = createKinCompanion({
    getState: () => state,
    getCatalogs: () => catalogs,
+   ensureCitiesLoaded,
    getUnifiedEvents,
    getSnapshotDate: () => snapshot.date,
    getSkyContext: buildCondensedSkyContext,
@@ -3491,7 +3501,9 @@ async function boot() {
   makeDraggableResizable: attachDragAndResize,
   windowManager,
   setPanelOpen,
-  isPanelOpen
+  isPanelOpen,
+  showConfirmDialog,
+  showToast
  });
  syncUiControls();
  const hasFreshBootWeather = Boolean(state.weather && state.weatherPayload && (!state.timeLive || Date.now() - Number(state.weatherPayload.fetchedAtMs || 0) < 45 * 60000));

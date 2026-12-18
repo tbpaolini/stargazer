@@ -2,6 +2,7 @@
  * @file Dynamic celestial events updater fetching USNO eclipses/seasons/moon phases and COBS bright comets + MPC orbital elements.
  */
 import { filesGetJson, filesPut, debugLog } from "./kin_cli.js";
+import { writeDebugLog } from "./debug_logger.js";
 import { readResponseBytesBounded } from "./pack_manager.js";
 import { julianDate } from "../screen/astro.js";
 export const EVENTS_CACHE_PATH = "cache/events.json";
@@ -293,8 +294,12 @@ export async function ensureFreshEvents({
    comets: fresh.comets.length,
    sources: fresh.sources
   });
+  await writeDebugLog("events", "events_refreshed", {
+   eclipses: fresh.eclipses.length, comets: fresh.comets.length, sources: fresh.sources, partialErrors: fresh.partialErrors
+  });
   return { ...fresh, fromCache: false };
  } catch (err) {
+  await writeDebugLog(["events", "errors"], "events_refresh_failed", { error: err.message, usedCache: Boolean(cached) });
   if (cached) {
    debugLog("events_refresh_failed_using_cache", { error: err.message });
    return { ...cached, fromCache: true, refreshError: err.message };

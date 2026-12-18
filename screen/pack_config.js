@@ -4,8 +4,8 @@
  * these bundled byte sizes and SHA-256 hashes (preventing remote manifest tampering).
  */
 export const PACK_CONFIG = {
-  version: "1.5.0",
-  baseUrl: "https://raw.githubusercontent.com/tbpaolini/stargazer_dist_pack/4582a88e328e0693c8f5f5ceb1460e44309b314d",
+  version: "1.7.0",
+  baseUrl: "https://raw.githubusercontent.com/tbpaolini/stargazer_dist_pack/0c8a4b27f0dab8969ddaf62e8203645bf20d5aa5",
   credits: {
     stars: "HYG Database v4 (Astronexus — Hipparcos, Yale Bright Star Catalog, Gliese)",
     dso: "OpenNGC (Mattia Verga — Messier, NGC, IC)",
@@ -15,10 +15,10 @@ export const PACK_CONFIG = {
   },
   bundle: {
     "gzName": "stargazer_pack.tar.gz",
-    "gzBytes": 2384362,
-    "gzSha256": "606de4323c3432fd61d6f5128f9fb7f5767491952b5b8e3a1e327d8df39506e6",
-    "rawBytes": 6564352,
-    "rawSha256": "f57d162d98804fa46f2514727fc0fb38564db0dccc0f8e366de4c6fdbf825003",
+    "gzBytes": 2409993,
+    "gzSha256": "c13dff1125a6cc91c69bed27e0293d98b692efcc2992220dfbf211b0bfee629a",
+    "rawBytes": 6624256,
+    "rawSha256": "d359cca1af2b7e78db81e2fb2d2a8b1413e9c2fa86e5ec850e5b6e2fa025acd3",
     "entries": [
       "amateur_stars.tsv",
       "amateur_dso.tsv",
@@ -31,11 +31,11 @@ export const PACK_CONFIG = {
       "name": "amateur_stars.tsv",
       "gzName": "amateur_stars.tsv.gz",
       "targetPath": "packs/amateur_stars.tsv",
-      "gzBytes": 1913700,
-      "gzSha256": "7fdd2149cb1fde0a8edbc5171e5e793ff57849b279204b95d70f2703f2ae7471",
-      "rawBytes": 5087757,
-      "rawSha256": "8609f77ebe6b2d3d630c561c08bce2f26e923872fd770199864f81641ff1894c",
-      "description": "Full HYG v4.1 extended stars (mag > 5.5, 119k+ total catalog)"
+      "gzBytes": 1939316,
+      "gzSha256": "226a293ccfdea0edd63fbb984020efbbc945ccb469399b8b630e06a32437a50e",
+      "rawBytes": 5147683,
+      "rawSha256": "2c21643535ed568a5c74dd455a25ca135d80bf3c01f42a81e648de73c0c5603e",
+      "description": "Full HYG v4.1 extended stars (mag > 5.0, 119k+ total catalog)"
     },
     "amateur_dso": {
       "name": "amateur_dso.tsv",
@@ -61,10 +61,10 @@ export const PACK_CONFIG = {
       "name": "trivia.tsv",
       "gzName": "trivia.tsv.gz",
       "targetPath": "packs/trivia.tsv",
-      "gzBytes": 45513,
-      "gzSha256": "19d8ef8a7f3a4a7d459499f2f872e5e38e01a3cc475667e1ff322094825059d8",
+      "gzBytes": 45504,
+      "gzSha256": "dfb97db438693c937a1759d7d5d71a447986d862989369e347960ba0bd3f6f94",
       "rawBytes": 221607,
-      "rawSha256": "20fa702c55b192c69744cc3700280775ae684eccfaa714e2ef146928ba07e5f5",
+      "rawSha256": "d5f10c27557a918d419822e015c656e4b7ab4fa1d494ade94602de796a09bb23",
       "description": "Expanded astronomical trivia for named stars, Messier/NGC/IC DSOs, 88 constellations & celestial events"
     }
   }

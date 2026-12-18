@@ -196,13 +196,6 @@ export async function computeAnnualVisibilityGrid(
  * @param {object} [io] Persistence & progress callbacks (`readKinFile`, `readKinJson`, `writeKinFile`, `isEmbedded`, `onStatus`).
  * @returns {Promise<object>} Computed or cached visibility chart data.
  */
-/**
- * Fetch an annual visibility chart from memory or `cache/vis_charts.json`, or compute
- * and persist it safely (skipping cache write if the underlying read failed).
- * @param {object} obj Celestial object record.
- * @param {object} params Location, optics, timezone, year, and progress callback.
- * @returns {Promise<object>} Visibility chart data.
- */
 export async function getOrComputeVisibilityChart(
  obj,
  opts,
@@ -515,7 +508,7 @@ export function renderVisibilityChart(
  const startOfYear = Date.UTC(currentDate.getUTCFullYear(), 0, 1);
  const dayOfYear = Math.max(0, Math.min(365, (currentDate.getTime() - startOfYear) / 86400000));
  const curX = padL + (dayOfYear / 365) * plotW;
- ctx.strokeStyle = nightVision ? "#ff9988" : "#f8fafc";
+ ctx.strokeStyle = nightVision ? "#ff4433" : "#f8fafc";
  ctx.setLineDash([]);
  ctx.beginPath();
  ctx.moveTo(curX, padT);
@@ -524,12 +517,12 @@ export function renderVisibilityChart(
  // Optional hover/tap crosshair highlight
  if (Number.isInteger(highlightWeek) && highlightWeek >= 0 && highlightWeek < chartData.weeks) {
   const hx = padL + highlightWeek * cellW;
-  ctx.strokeStyle = nightVision ? "rgba(255, 190, 160, 0.85)" : "rgba(255, 255, 255, 0.78)";
+  ctx.strokeStyle = nightVision ? "rgba(255, 110, 90, 0.85)" : "rgba(255, 255, 255, 0.78)";
   ctx.lineWidth = 1;
   ctx.strokeRect(hx, padT, Math.max(2, cellW), plotH);
   if (Number.isInteger(highlightSlot) && highlightSlot >= 0 && highlightSlot < chartData.slots) {
    const hy = padT + highlightSlot * cellH;
-   ctx.fillStyle = "#ffffff";
+   ctx.fillStyle = nightVision ? "#ff6655" : "#ffffff";
    ctx.fillRect(hx, hy, Math.max(3, cellW), Math.max(3, cellH));
   }
  }

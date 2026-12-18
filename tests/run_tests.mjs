@@ -138,7 +138,7 @@ await test("2. Astronomy Engine: Sun, Moon phase, Planets, Rise/Set, B-V, Bortle
 
 await test("3. Static ES Core Catalogs, Manifest Sync, SIMBAD Mirror, UI Features & < 600k Repo Budget", async () => {
   const cats = await loadAllCatalogs({ includeAmateur: false, includeCities: false, autoDownload: false });
-  assert.ok(cats.stars.length >= 2500, `Expected >=2500 bright naked-eye stars, got ${cats.stars.length}`);
+  assert.ok(cats.stars.length >= 1600, `Expected >=1600 bright naked-eye + vertex stars, got ${cats.stars.length}`);
   assert.ok(cats.stars.some((s) => s.name === "Sirius"), "Core catalog must include Sirius");
   assert.ok(cats.stars.some((s) => s.name === "Betelgeuse"), "Core catalog must include Betelgeuse");
   assert.ok(cats.stars.some((s) => s.name === "Polaris"), "Core catalog must include Polaris");
@@ -169,14 +169,13 @@ await test("3. Static ES Core Catalogs, Manifest Sync, SIMBAD Mirror, UI Feature
   assert.ok(appSrc.includes("https://simbad.cfa.harvard.edu/simbad/sim-id"));
   assert.equal(appSrc.includes("simbad.cds.unistra.fr"), false, "Should replace downed SIMBAD host with mirror");
 
-  // Verify bundled screen/pack_manifest.json matches dist_pack/pack_manifest.json & screen/pack_config.js
-  const screenManifest = JSON.parse(fs.readFileSync(path.join(ROOT, "screen", "pack_manifest.json"), "utf8"));
+  // Verify bundled screen/pack_config.js matches dist_pack/pack_manifest.json identically (and duplicate screen/pack_manifest.json is absent)
+  assert.equal(fs.existsSync(path.join(ROOT, "screen", "pack_manifest.json")), false, "Duplicate screen/pack_manifest.json must be removed");
   const distManifest = JSON.parse(fs.readFileSync(path.join(ROOT, "dist_pack", "pack_manifest.json"), "utf8"));
-  assert.deepEqual(screenManifest, distManifest);
-  assert.equal(PACK_CONFIG.bundle.gzSha256, screenManifest.bundle.gzSha256);
-  for (const key of ["amateur_stars", "amateur_dso", "cities"]) {
-    assert.equal(PACK_CONFIG.files[key].rawSha256, screenManifest.files[key].rawSha256);
-    assert.equal(PACK_CONFIG.files[key].gzSha256, screenManifest.files[key].gzSha256);
+  assert.equal(PACK_CONFIG.version, distManifest.version);
+  assert.deepEqual(PACK_CONFIG.bundle, distManifest.bundle);
+  for (const key of ["amateur_stars", "amateur_dso", "cities", "trivia"]) {
+    assert.deepEqual(PACK_CONFIG.files[key], distManifest.files[key]);
   }
 
   let totalChars = 0;
@@ -1545,13 +1544,17 @@ await test("35. Incremental AI Summarization, kin/flash -> kin/mid Sticky Fallba
     messages: longMsgs
   });
 
+  const { resetRunCounters: resetRun35, resetAiGuard: resetGuard35 } = await import("../backend/ai_guard.js");
+  resetRun35();
+  await resetGuard35({ resetBreaker: true, resetCounters: true });
   const modelCalls = [];
   const tellCalls = [];
   const mockSummaryFetch = async (_url, opts) => {
     const body = JSON.parse(opts.body);
     modelCalls.push(body.model);
     if (body.model === "kin/flash") {
-      return { ok: false, status: 503 };
+      // Simulate empty/malformed flash output -> sticky fallback to kin/mid
+      return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: "" } }] }) };
     }
     return {
       ok: true,
@@ -1574,6 +1577,8 @@ await test("35. Incremental AI Summarization, kin/flash -> kin/mid Sticky Fallba
   assert.equal(tellCalls[0].opts.reachOut, null, "Summary tells must never trigger proactive reach-out");
 
   // Push 2 more chats (chat_b, chat_c) with maxSlotsPerKin = 2 -> chat_a must be evicted via --ttl 0!
+  resetRun35();
+  await resetGuard35({ resetBreaker: true, resetCounters: true });
   for (const cid of ["chat_b", "chat_c"]) {
     await saveChatDoc({
       kinId: "k_sum",
@@ -2286,10 +2291,8 @@ await test("42. Comprehensive Help Pages, SVG Illustrations, A–Z Glossary & Cr
 await test("43. QoL Updates: Trivia Pack, Soft Spirals, AI Assistants (Sky Assistant/Expert), Action Labels/Undo, Lazy History, Reminders & UX Audit", async () => {
   // 1. Downloadable Trivia Pack manifest & dist_pack integrity
   const distManifest = JSON.parse(fs.readFileSync(path.join(ROOT, "dist_pack", "pack_manifest.json"), "utf8"));
-  const screenManifest = JSON.parse(fs.readFileSync(path.join(ROOT, "screen", "pack_manifest.json"), "utf8"));
   assert.ok(distManifest.files.trivia, "dist_pack/pack_manifest.json must include trivia pack");
   assert.ok(distManifest.bundle.entries.includes("trivia.tsv"), "bundle.entries must include trivia.tsv");
-  assert.deepEqual(screenManifest.files.trivia, distManifest.files.trivia, "screen/pack_manifest.json must match dist_pack");
   assert.deepEqual(PACK_CONFIG.files.trivia, distManifest.files.trivia, "screen/pack_config.js must match dist_pack");
   assert.ok(fs.existsSync(path.join(ROOT, "dist_pack", "trivia.tsv.gz")), "dist_pack/trivia.tsv.gz must exist");
   const triviaRaw = zlib.gunzipSync(fs.readFileSync(path.join(ROOT, "dist_pack", "trivia.tsv.gz"))).toString("utf8");
@@ -2477,6 +2480,226 @@ await test("44. v1.6.0 QoL: Trivia Audit, Constellation/Label Hit-Testing, Remin
   assert.ok(css.includes("url(#nv-red-filter)") && css.includes(".kin-avatar img") && css.includes(".nv-emoji") && css.includes(".obj-swatch"), "styles.css must apply nv-red-filter to Kin avatars, emojis, and swatches");
   assert.ok(kinUiSrc.includes("attachBubbleDrag") && kinUiSrc.includes("getVisibleZoomRailRect"), "kin_companion.js must support draggable edge-snapping bubbles with zoom-rail avoidance");
   assert.ok(kinUiSrc.includes("kin-date-divider") && kinUiSrc.includes("kin-float-date") && kinUiSrc.includes("updateFloatingDatePill"), "kin_companion.js must render date dividers and floating sticky date pill");
+});
+
+await test("45. v1.7.0 Hardening: AI Guard, Wake/Summary/Reminder Backoff, Shortening Cascade, Role Alternation, Markdown, Debug Logger & Audit Fixes", async () => {
+  const { resetRunCounters, checkAndConsumeAiBudget, recordAiOutcome, resetAiGuard, getAiGuardStatus, updateAiGuardLimits } = await import("../backend/ai_guard.js");
+  const { saveDebugConfig, writeDebugLog, deleteDebugLogs, resetDebugConfigCache, loadDebugConfig } = await import("../backend/debug_logger.js");
+  const { normalizeAlternatingHistory, normalizeReplyNewlines } = await import("../backend/kin_companion.js");
+  const { formatChatsAsTxt, formatChatsAsJson } = await import("../screen/kin_chat_store.js");
+  const { recordDebugTriggerClick } = await import("../screen/help_ui.js");
+  const { formatStorageReadHint } = await import("../screen/kin_bridge.js");
+  const { validateCustomBaseUrl } = await import("../screen/shared_utils.js");
+  const { validateManifestSchema } = await import("../backend/pack_manager.js");
+
+  // 1. AI Rate Limiter & Circuit Breaker (auto vs interactive caps, 402 breaker, reset)
+  resetRunCounters();
+  await resetAiGuard({ resetBreaker: true, resetCounters: true });
+  await updateAiGuardLimits({ auto: { globalHour: 2, globalDay: 10, kin_flash: { hour: 2, day: 10 }, kin_mid: { hour: 1, day: 5 }, kin_tell: { hour: 2, day: 10 }, kin_ask: { hour: 0, day: 0 } } });
+  const tGuard = Date.now();
+  const g1 = await checkAndConsumeAiBudget({ callType: "kin_flash", mode: "auto", nowMs: tGuard });
+  const g2 = await checkAndConsumeAiBudget({ callType: "kin_flash", mode: "auto", nowMs: tGuard + 1000 });
+  const g3 = await checkAndConsumeAiBudget({ callType: "kin_flash", mode: "auto", nowMs: tGuard + 2000 });
+  assert.equal(g1.allowed, true);
+  assert.equal(g2.allowed, true);
+  assert.equal(g3.allowed, false, "3rd auto call must hit hourly cap of 2");
+  // Interactive mode still works under its own higher budget
+  const gInt = await checkAndConsumeAiBudget({ callType: "kin_flash", mode: "interactive", nowMs: tGuard + 3000 });
+  assert.equal(gInt.allowed, true, "Interactive budget must not be starved by automated cap");
+  // HTTP 402 immediately trips circuit breaker
+  await recordAiOutcome({ callType: "kin_flash", mode: "auto", ok: false, errorKind: "credits_exhausted", statusCode: 402, message: "402 credits", nowMs: tGuard + 4000 });
+  const gBlocked = await checkAndConsumeAiBudget({ callType: "kin_flash", mode: "auto", nowMs: tGuard + 5000 });
+  assert.equal(gBlocked.allowed, false);
+  assert.equal(gBlocked.code, "AI_CIRCUIT_OPEN");
+  // Retraction exemption (ttlHours === 0) passes even with open breaker
+  const gRetract = await checkAndConsumeAiBudget({ callType: "kin_tell", mode: "auto", isRetraction: true, nowMs: tGuard + 5000 });
+  assert.equal(gRetract.allowed, true, "Memory retractions must remain exempt from circuit breaker");
+  await resetAiGuard({ resetBreaker: true, resetCounters: true, resetLimits: true });
+  resetRunCounters();
+  const guardAfter = await getAiGuardStatus();
+  assert.equal(guardAfter.breaker.consecutiveFailures, 0);
+
+  // 2. Summary backoff, stale-index repair, timestamp-fallback checkpoints, shortening cascade & chronological exports
+  const nowBase = Date.now();
+  const staleChatKey = "kin_v17::stale_test";
+  await filesPut("kin_chat/index.json", {
+    version: 2,
+    updatedAtMs: nowBase,
+    chats: {
+      [staleChatKey]: {
+        kinId: "kin_v17", chatId: "stale_test", filePath: "kin_chat/c_kin_v17_stale_test.json",
+        kind: "main", title: "Main Chat", lastMessageAtMs: nowBase - 3600000,
+        messageCount: 0, unsummarizedCount: 4, unsummarizedChars: 200
+      }
+    }
+  });
+  const staleRes = await summarizeChatIncremental({ kinId: "kin_v17", chatId: "stale_test", kinName: "Nova", nowMs: nowBase });
+  assert.equal(staleRes.skipped, true);
+  const repairedIdx = await filesGetJson("kin_chat/index.json");
+  assert.equal(repairedIdx.chats[staleChatKey].unsummarizedCount, 0, "Stale index entry must be repaired to 0");
+
+  // Shortening cascade: flash summary > 980 -> flash shorten fails/long -> mid shorten succeeds -> persisted in doc.summaries[]
+  const sumKey = "kin_v17::cascade_test";
+  const shardPath = "kin_chat/c_kin_v17_cascade_test.json";
+  await filesPut(shardPath, {
+    version: 2, kinId: "kin_v17", chatId: "cascade_test", filePath: shardPath, kind: "main", title: "Main Chat",
+    createdAtMs: nowBase - 7200000, lastMessageAtMs: nowBase - 1800000,
+    summaryText: "Old summary.", summaries: [], summarizedUpToMsgId: "deleted_msg_id", summarizedUpToTs: nowBase - 5000000,
+    unsummarizedCount: 2, unsummarizedChars: 120,
+    messages: [
+      { id: "m_old", role: "user", text: "Already summarized before deletion", ts: nowBase - 6000000 },
+      { id: "m_new_1", role: "user", text: "Let's view Saturn tonight", ts: nowBase - 2000000 },
+      { id: "m_new_2", role: "kin", text: "Saturn is crisp in the southwest!", ts: nowBase - 1800000 }
+    ]
+  });
+  await filesPut("kin_chat/index.json", {
+    version: 2, updatedAtMs: nowBase,
+    chats: {
+      [sumKey]: {
+        kinId: "kin_v17", chatId: "cascade_test", filePath: shardPath,
+        kind: "main", title: "Main Chat", lastMessageAtMs: nowBase - 1800000,
+        messageCount: 3, unsummarizedCount: 2, unsummarizedChars: 120
+      }
+    }
+  });
+  const aiCalls = [];
+  const mockAiFetch = async (_url, opts) => {
+    const body = JSON.parse(opts.body);
+    aiCalls.push({ model: body.model, prompt: body.messages.map((m) => m.content).join("\n") });
+    // First call (initial summary): oversized (> 980 chars)
+    if (aiCalls.length === 1) return { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ message: { content: "A".repeat(1200) } }] }) };
+    // Second call (flash shorten): still oversized
+    if (aiCalls.length === 2) return { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ message: { content: "B".repeat(1050) } }] }) };
+    // Third call (mid shorten #1): clean compact summary <= 980
+    return { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ message: { content: "Viewed Saturn in the southwest; rings crisp." } }] }) };
+  };
+  let tellCalls = 0;
+  const cascadeRes = await summarizeChatIncremental({
+    kinId: "kin_v17", chatId: "cascade_test", kinName: "Nova", nowMs: nowBase,
+    fetchFn: mockAiFetch,
+    tellFn: async () => { tellCalls++; return { ok: true, code: 0 }; }
+  });
+  assert.equal(cascadeRes.ok, true);
+  assert.equal(aiCalls.length, 3, "Shortening cascade must try flash once then mid");
+  assert.equal(aiCalls[0].model, "kin/flash");
+  assert.equal(aiCalls[1].model, "kin/flash");
+  assert.equal(aiCalls[2].model, "kin/mid");
+  assert.ok(!aiCalls[0].prompt.includes("Already summarized before deletion"), "Timestamp fallback must skip messages <= summarizedUpToTs");
+  assert.equal(tellCalls, 1);
+
+  const savedShard = await filesGetJson(shardPath);
+  assert.equal(savedShard.summaries.length, 1, "Summary record must be persisted in doc.summaries[]");
+  assert.equal(savedShard.summarizedUpToMsgId, "m_new_2");
+  assert.equal(savedShard.summarizedUpToTs, nowBase - 1800000);
+
+  // Chronological TXT & JSON exports include summaries
+  const txtExport = formatChatsAsTxt([{ kinName: "Nova", chat: savedShard }]);
+  assert.ok(txtExport.includes("[MEMORY SUMMARY]:") && txtExport.includes("Viewed Saturn in the southwest"), "TXT export must interleave [MEMORY SUMMARY]");
+  const jsonExport = JSON.parse(formatChatsAsJson({ scope: "single" }, [{ kinName: "Nova", chat: savedShard }]));
+  assert.equal(jsonExport.chats[0].summaries.length, 1);
+  assert.equal(jsonExport.chats[0].timeline.length, 4, "JSON timeline must interleave 3 messages + 1 summary");
+  assert.equal(jsonExport.chats[0].timeline[3].entryType, "summary");
+
+  // 3. Reminder delivery backoff + concurrent cancellation resurrection fix + 2m wake floor
+  const dueIso = new Date(nowBase - 120000).toISOString();
+  await filesPut("state/kin_reminders.json", {
+    version: 1,
+    reminders: [
+      { id: "rem_fail", kinId: "kin_v17", title: "Saturn", enabled: true, status: "active", triggerType: "object_best_vis", targetQuery: "Saturn", recurrence: "once", delivery: "soon", useLightSettings: false, nextWakeIso: dueIso, nextEventIso: new Date(nowBase + 1800000).toISOString(), nextEventEndIso: new Date(nowBase + 7200000).toISOString(), locationSpec: { mode: "fixed", snapshot: { name: "Flagstaff", lat: 35.2, lon: -111.65, bortle: 3 } } },
+      { id: "rem_del_race", kinId: "kin_v17", title: "To Be Deleted", enabled: false, status: "active", triggerType: "object_best_vis", targetQuery: "Mars", recurrence: "once" }
+    ]
+  });
+  const remFailRes = await processDueReminders({
+    nowMs: nowBase,
+    tellFn: async () => {
+      // Simulate concurrent UI deletion of rem_del_race while reminder is delivering
+      const cur = await filesGetJson("state/kin_reminders.json");
+      await filesPut("state/kin_reminders.json", { version: 1, reminders: cur.reminders.filter((x) => x.id !== "rem_del_race") });
+      return { ok: false, code: 1, statusCode: 500, errorKind: "server_error", stderr: "HTTP 500" };
+    }
+  });
+  assert.equal(remFailRes.failed, 1);
+  const remAfter = await filesGetJson("state/kin_reminders.json");
+  assert.equal(remAfter.reminders.some((x) => x.id === "rem_del_race"), false, "Concurrently deleted reminder must NOT be resurrected");
+  const failedRec = remAfter.reminders.find((x) => x.id === "rem_fail");
+  assert.equal(failedRec.failCount, 1);
+  assert.ok(Date.parse(failedRec.nextWakeIso) >= nowBase + 14 * 60000, "Failed reminder must back off >= 15m");
+  const floorIso = getEarliestNextWakeIso([{ enabled: true, status: "active", nextWakeIso: new Date(nowBase - 60000).toISOString() }], nowBase);
+  assert.ok(Date.parse(floorIso) >= nowBase + 115000, "getEarliestNextWakeIso must enforce >= 2m floor");
+  await filesPut("state/kin_reminders.json", { version: 1, reminders: [] });
+
+  // 4. Idle wake fast exit (skips 4500ms idleGraceMs when 0 jobs exist)
+  const tWake0 = Date.now();
+  const wakeFast = await runOrchestrator({ trigger: "wake" }, { idleGraceMs: 4500, pollIntervalMs: 500, skipKinEnd: true });
+  assert.equal(wakeFast.ok, true);
+  assert.ok(Date.now() - tWake0 < 2500, `Idle wake took ${Date.now() - tWake0}ms; should exit promptly without 4500ms idleGraceMs`);
+
+  // 5. Sky Assistant / Expert role alternation, truncated-JSON salvage, placeholder search rejection & newline normalization
+  const normHist = normalizeAlternatingHistory([
+    { role: "kin", text: "Leading intro" },
+    { role: "user", text: "Hi" },
+    { role: "kin", text: "Hello!" },
+    { role: "user", text: "Broken msg", failed: true },
+    { role: "user", text: "Orphaned unanswered user turn" },
+    { role: "user", text: "Current question" }
+  ], "Current question");
+  assert.deepEqual(normHist, [{ role: "user", content: "Hi" }, { role: "assistant", content: "Hello!" }], "History must strictly alternate user->assistant and drop failed/duplicate/orphaned user turns");
+
+  const truncParsed = parseKinJsonReply('{"reply":"Orion rises in the east\\nLook for **Betelgeuse**! /nClear skies!","search":null,"actions":[{"type":"select_object","query":"Orion"}', { allowReminders: false });
+  assert.equal(truncParsed.rawFallback, false, "Truncated JSON must salvage reply cleanly");
+  assert.ok(truncParsed.reply.includes("Orion rises in the east\nLook for **Betelgeuse**!\nClear skies!"), `Salvaged reply newlines wrong: ${truncParsed.reply}`);
+  assert.equal(truncParsed.actions.length, 1);
+  assert.equal(normalizeReplyNewlines("Answer y/n or visit https://example.com/news /n Next line"), "Answer y/n or visit https://example.com/news \n Next line");
+  const nullSearch = parseKinJsonReply('{"reply":"All set.","search":{"scope":"objects","query":"none"},"actions":[]}');
+  assert.equal(nullSearch.search, null, "Placeholder search query 'none' must be rejected");
+
+  // 6. Disk debug logger (overlapping categories, redaction, deletion, category-off non-destructive) & 7-click trigger
+  resetDebugConfigCache();
+  await saveDebugConfig({ enabled: true, detail_level: "full", include_raw_payloads: true, max_files: 5, categories: ["kin_flash", "errors"] });
+  const cfgLoaded = await loadDebugConfig();
+  assert.equal(cfgLoaded.enabled, true);
+  const w1 = await writeDebugLog(["kin_flash", "errors"], "test_event", { token: "Bearer secret_abc_123", msg: "ok" });
+  assert.ok(typeof w1 === "string" && w1.startsWith("debug_logs/log_"));
+  const logDoc = await filesGetJson(w1);
+  assert.ok(!JSON.stringify(logDoc).includes("secret_abc_123"), "Debug logger must redact bearer tokens");
+  // Toggling category off must NOT delete existing logs
+  await saveDebugConfig({ ...cfgLoaded, categories: ["errors"] });
+  assert.ok(await filesGetJson(w1), "Existing log file must remain after toggling category off");
+  const delRes = await deleteDebugLogs({ ids: [w1] });
+  assert.equal(delRes.deleted, 1);
+  await saveDebugConfig({ enabled: false, categories: [] });
+
+  const clicks = [];
+  for (let i = 0; i < 6; i++) assert.equal(recordDebugTriggerClick(clicks, 10000 + i * 1000), false);
+  assert.equal(recordDebugTriggerClick(clicks, 17000), true, "7th click within 15s must trigger Debug mode");
+  const expiredClicks = [];
+  for (let i = 0; i < 6; i++) recordDebugTriggerClick(expiredClicks, 1000 + i * 100);
+  assert.equal(recordDebugTriggerClick(expiredClicks, 25000), false, "Clicks older than 15s must expire");
+
+  // 7. Security, Storage Hint, Night Vision CSS, Sample v2 Schemas & Star Cutoff Checks
+  assert.throws(() => validateCustomBaseUrl("https://raw.githubusercontent.com/user/repo/.%2e/secret"));
+  assert.throws(() => validateCustomBaseUrl("https://raw.githubusercontent.com/user/repo/%2e./secret"));
+  assert.throws(() => validateManifestSchema({ files: { bad: { name: "..", gzName: "a.gz", targetPath: "packs/a.tsv", gzBytes: 1, gzSha256: "a".repeat(64), rawBytes: 1, rawSha256: "b".repeat(64) } } }));
+  assert.ok(formatStorageReadHint({ status: 402, error: "credits_exhausted" }).includes("credits/allowance"));
+
+  const css = fs.readFileSync(path.join(ROOT, "screen", "styles.css"), "utf8");
+  assert.ok(css.includes(".app.night-vision .guide-btn > span:first-child"), "Night Vision guide button must use direct-child selector");
+  assert.ok(!css.includes(".app.night-vision .guide-btn span:first-child"), "Descendant guide-btn selector leak must be removed");
+  assert.ok(css.includes(".vis-dot-lp") && css.includes(".app.night-vision .hsvg-bortle-1") && css.includes(".kin-msg-body { user-select: text;"), "Night Vision overrides and selectable chat body must be present");
+  const helpContentSrc = fs.readFileSync(path.join(ROOT, "screen", "help_content.js"), "utf8");
+  assert.ok(helpContentSrc.includes("7 times within 15 seconds"), "Kin Companion help page must document the 7-tap Debug window gesture");
+  const debugUiSrc = fs.readFileSync(path.join(ROOT, "screen", "debug_ui.js"), "utf8");
+  assert.equal(debugUiSrc.includes("innerHTML"), false, "debug_ui.js must never use innerHTML");
+  const sampleWx = JSON.parse(fs.readFileSync(path.join(ROOT, "sample", "cache", "weather.json"), "utf8"));
+  const sampleEv = JSON.parse(fs.readFileSync(path.join(ROOT, "sample", "cache", "events.json"), "utf8"));
+  assert.ok(Array.isArray(sampleWx.hourly?.time) && Number.isFinite(sampleWx.fetchedAtMs), "sample/cache/weather.json must match v2 Open-Meteo schema");
+  assert.ok(Array.isArray(sampleEv.eclipses) && Array.isArray(sampleEv.moonPhases) && Number.isFinite(sampleEv.updatedAtMs), "sample/cache/events.json must match v2 events schema");
+  for (const newFile of ["backend/debug_logger.js", "backend/ai_guard.js", "screen/shared_utils.js", "screen/debug_ui.js"]) {
+    assert.ok(fs.readFileSync(path.join(ROOT, newFile), "utf8").includes("@file"), `${newFile} must include @file JSDoc`);
+  }
+  const { STARS_CORE_TSV } = await import("../screen/data_stars.js");
+  const coreStarsCount = STARS_CORE_TSV.trim().split("\n").length - 1;
+  assert.ok(coreStarsCount >= 1600 && coreStarsCount <= 1850, `Expected ~1,650-1,800 mag<=5.0+vertex core stars, got ${coreStarsCount}`);
 });
 
 if (!process.exitCode) {

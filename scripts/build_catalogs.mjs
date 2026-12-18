@@ -147,8 +147,33 @@ function degLonToRaHours(lonDeg) {
   return d / 15;
 }
 
-function buildStars(hygBuf) {
+function collectConstellationVertices(constellations) {
+  const verts = [];
+  for (const c of constellations || []) {
+    for (const seg of c.lines || []) {
+      for (const pt of seg) {
+        if (Array.isArray(pt) && pt.length >= 2) verts.push([pt[0], pt[1]]);
+      }
+    }
+  }
+  return verts;
+}
+
+function isNearConstellationVertex(raHours, decDeg, verts) {
+  const cosDec = Math.max(0.05, Math.cos((decDeg * Math.PI) / 180));
+  for (let i = 0; i < verts.length; i++) {
+    const [vRa, vDec] = verts[i];
+    if (Math.abs(decDeg - vDec) > 0.25) continue;
+    let dRa = Math.abs(raHours - vRa);
+    if (dRa > 12) dRa = 24 - dRa;
+    if (dRa * 15 * cosDec <= 0.25) return true;
+  }
+  return false;
+}
+
+function buildStars(hygBuf, constellations = []) {
   console.log("[build] Parsing HYG stars...");
+  const constVerts = collectConstellationVertices(constellations);
   const isGz = hygBuf.length >= 2 && hygBuf[0] === 0x1f && hygBuf[1] === 0x8b;
   const csvText = (isGz ? zlib.gunzipSync(hygBuf) : hygBuf).toString("utf8");
   const lines = csvText.split(/\r?\n/);
@@ -200,7 +225,7 @@ function buildStars(hygBuf) {
       proper
     ];
 
-    if (mag <= 5.5) {
+    if (mag <= 5.0 || (mag <= 6.5 && isNearConstellationVertex(ra, dec, constVerts))) {
       coreRows.push({ mag, tsv: row.join("\t") });
     } else {
       amateurRows.push({ mag, tsv: row.join("\t") });
@@ -501,7 +526,7 @@ function buildConstellations(linesBuf, metaBuf) {
       ra: meta.ra,
       dec: meta.dec,
       lines: lineMap.get(id) || [],
-      lore: CONSTELLATION_LORE[id] || `${meta.en} (${meta.name}) — one of the 88 official IAU constellations.`
+      lore: CONSTELLATION_LORE[id] || ""
     });
   }
   out.sort((a, b) => a.name.localeCompare(b.name));
@@ -1014,7 +1039,7 @@ function writeAmateurPack(amateurStarsTsv, amateurDsoTsv, citiesTsv, triviaTsv) 
       key: "amateur_stars",
       name: "amateur_stars.tsv",
       targetPath: "packs/amateur_stars.tsv",
-      description: "Full HYG v4.1 extended stars (mag > 5.5, 119k+ total catalog)",
+      description: "Full HYG v4.1 extended stars (mag > 5.0, 119k+ total catalog)",
       content: amateurStarsTsv
     },
     {
@@ -1042,7 +1067,7 @@ function writeAmateurPack(amateurStarsTsv, amateurDsoTsv, citiesTsv, triviaTsv) 
 
   const tarEntries = [];
   const manifest = {
-    version: "1.5.0",
+    version: "1.7.0",
     generatedAt: new Date().toISOString(),
     bundle: null,
     files: {}
@@ -1091,7 +1116,8 @@ function writeAmateurPack(amateurStarsTsv, amateurDsoTsv, citiesTsv, triviaTsv) 
 
   const manifestJson = JSON.stringify(manifest, null, 2);
   fs.writeFileSync(path.join(DIST_PACK, "pack_manifest.json"), manifestJson, "utf8");
-  fs.writeFileSync(path.join(ROOT, "screen", "pack_manifest.json"), manifestJson, "utf8");
+  const legacyManifest = path.join(ROOT, "screen", "pack_manifest.json");
+  if (fs.existsSync(legacyManifest)) fs.unlinkSync(legacyManifest);
 
   // Preserve existing baseUrl in screen/pack_config.js and rewrite with bundled manifest
   const packConfigPath = path.join(ROOT, "screen", "pack_config.js");
@@ -1121,7 +1147,7 @@ export const PACK_CONFIG = {
 };
 `;
   fs.writeFileSync(packConfigPath, packConfigSrc, "utf8");
-  console.log("[ok] Updated dist_pack/pack_manifest.json, screen/pack_manifest.json, and screen/pack_config.js");
+  console.log("[ok] Updated dist_pack/pack_manifest.json and screen/pack_config.js");
 }
 
 function reportCharBudget() {
@@ -1151,9 +1177,9 @@ async function main() {
     fetchWithFallback(SOURCES.countryInfo, "countryInfo.txt")
   ]);
 
-  const starsOut = buildStars(hygBuf);
-  const dsoOut = buildDsos(ngcBuf);
   const constellations = buildConstellations(linesBuf, metaBuf);
+  const starsOut = buildStars(hygBuf, constellations);
+  const dsoOut = buildDsos(ngcBuf);
   const citiesTsv = buildCities(citiesZipBuf, admin1Buf, countryInfoBuf);
   const coreTrivia = buildTrivia();
   console.log("[build] Compiling expanded downloadable trivia pack (Wikipedia REST + curated fallbacks)...");

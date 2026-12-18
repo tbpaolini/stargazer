@@ -25,12 +25,12 @@ import { createRemindersUi, REMINDERS_PATH } from "./kin_reminders_ui.js";
 import { searchObjectsWithFuzzy, normalizeSearchText } from "./search_utils.js";
 import { checkReminderFeasibility } from "./reminder_feasibility.js";
 import { AI_ASSISTANTS, AI_ASSISTANT_IDS, isAiAssistantId, getAiAssistant, buildAiAvatarSvg } from "./ai_assistants.js";
+import { uid, mk, mkOpt, MAX_CHAT_MSGS } from "./shared_utils.js";
 
 /* Constants & Small Helpers                                                  */
 
 const MAX_DETACHED = 5;
 const SIDEBAR_PAGE_SIZE = 15;
-const DETACHED_CHAT_CAP = 120;
 const CHAT_RENDER_BATCH = 25;
 
 const FILTER_LABELS = {
@@ -88,20 +88,6 @@ export function formatActionLabel(act) {
  return t.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 }
 
-const uid = () => `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-const mk = (tag, cls, txt) => {
- const e = document.createElement(tag);
- if (cls) e.className = cls;
- if (txt !== undefined) e.textContent = txt;
- return e;
-};
-const mkOpt = (val, txt) => {
- const o = document.createElement("option");
- o.value = val;
- o.textContent = txt;
- return o;
-};
-
 const EMOJI_RUN_RE = /\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*/gu;
 
 /**
@@ -125,6 +111,163 @@ export function appendTextWithNvEmojis(el, text) {
   last = m.index + m[0].length;
  }
  if (last < str.length) el.appendChild(document.createTextNode(str.slice(last)));
+}
+
+const INLINE_MD_RE = /(`[^`\n]+`|\*\*[^*\n]+?\*\*|\*(?!\s)[^*\n]+?(?<!\s)\*)/g;
+
+function appendInlineMarkdown(el, text) {
+ const str = String(text ?? "");
+ if (!str) return;
+ INLINE_MD_RE.lastIndex = 0;
+ let last = 0, m;
+ while ((m = INLINE_MD_RE.exec(str)) !== null) {
+  if (m.index > last) appendTextWithNvEmojis(el, str.slice(last, m.index));
+  const tok = m[0];
+  if (tok.startsWith("`")) {
+   const c = document.createElement("code");
+   c.className = "kin-md-code";
+   c.textContent = tok.slice(1, -1);
+   el.appendChild(c);
+  } else if (tok.startsWith("**")) {
+   const s = document.createElement("strong");
+   appendTextWithNvEmojis(s, tok.slice(2, -2));
+   el.appendChild(s);
+  } else {
+   const em = document.createElement("em");
+   appendTextWithNvEmojis(em, tok.slice(1, -1));
+   el.appendChild(em);
+  }
+  last = m.index + tok.length;
+ }
+ if (last < str.length) appendTextWithNvEmojis(el, str.slice(last));
+}
+
+/**
+ * Safely render basic Markdown (`**bold**`, `*italic*`, inline code, fenced code blocks,
+ * `#`/`##`/`###` headings, bullet/numbered lists, and line breaks) using DOM nodes & `textContent` only (zero `innerHTML`).
+ * @param {HTMLElement} container Target DOM container.
+ * @param {string} rawText Raw message text.
+ */
+export function renderMarkdownInto(container, rawText) {
+ container.replaceChildren();
+ const norm = String(rawText ?? "").replace(/\r\n/g, "\n");
+ if (!norm) return;
+ const lines = norm.split("\n");
+ let i = 0;
+ while (i < lines.length) {
+  const line = lines[i];
+  if (/^```/.test(line.trim())) {
+   const codeLines = [];
+   i++;
+   while (i < lines.length && !/^```\s*$/.test(lines[i].trim())) {
+    codeLines.push(lines[i]);
+    i++;
+   }
+   if (i < lines.length) i++;
+   const pre = document.createElement("pre");
+   pre.className = "kin-md-pre";
+   const code = document.createElement("code");
+   code.textContent = codeLines.join("\n");
+   pre.appendChild(code);
+   container.appendChild(pre);
+   continue;
+  }
+  const hMatch = line.match(/^(#{1,3})\s+(.+)$/);
+  if (hMatch) {
+   const h = document.createElement("div");
+   h.className = `kin-md-h${hMatch[1].length}`;
+   appendInlineMarkdown(h, hMatch[2].trim());
+   container.appendChild(h);
+   i++;
+   continue;
+  }
+  if (/^\s*[-*•]\s+/.test(line)) {
+   const ul = document.createElement("ul");
+   ul.className = "kin-md-list";
+   while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
+    const li = document.createElement("li");
+    appendInlineMarkdown(li, lines[i].replace(/^\s*[-*•]\s+/, ""));
+    ul.appendChild(li);
+    i++;
+   }
+   container.appendChild(ul);
+   continue;
+  }
+  if (/^\s*\d+\.\s+/.test(line)) {
+   const ol = document.createElement("ol");
+   ol.className = "kin-md-list";
+   while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+    const li = document.createElement("li");
+    appendInlineMarkdown(li, lines[i].replace(/^\s*\d+\.\s+/, ""));
+    ol.appendChild(li);
+    i++;
+   }
+   container.appendChild(ol);
+   continue;
+  }
+  if (!line.trim()) {
+   i++;
+   continue;
+  }
+  const p = document.createElement("p");
+  p.className = "kin-md-p";
+  let first = true;
+  while (
+   i < lines.length &&
+   lines[i].trim() &&
+   !/^```/.test(lines[i].trim()) &&
+   !/^(#{1,3})\s+/.test(lines[i]) &&
+   !/^\s*[-*•]\s+/.test(lines[i]) &&
+   !/^\s*\d+\.\s+/.test(lines[i])
+  ) {
+   if (!first) p.appendChild(document.createElement("br"));
+   appendInlineMarkdown(p, lines[i]);
+   first = false;
+   i++;
+  }
+  container.appendChild(p);
+ }
+}
+
+function buildCopyIconSvg() {
+ const ns = "http://www.w3.org/2000/svg";
+ const svg = document.createElementNS(ns, "svg");
+ svg.setAttribute("viewBox", "0 0 16 16");
+ svg.setAttribute("width", "12");
+ svg.setAttribute("height", "12");
+ svg.setAttribute("fill", "none");
+ svg.setAttribute("stroke", "currentColor");
+ svg.setAttribute("stroke-width", "1.5");
+ svg.setAttribute("aria-hidden", "true");
+ const r = document.createElementNS(ns, "rect");
+ r.setAttribute("x", "5"); r.setAttribute("y", "5"); r.setAttribute("width", "8"); r.setAttribute("height", "9"); r.setAttribute("rx", "1.5");
+ const p = document.createElementNS(ns, "path");
+ p.setAttribute("d", "M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11");
+ svg.append(r, p);
+ return svg;
+}
+
+async function copyTextSafe(text) {
+ const s = String(text ?? "");
+ try {
+  if (navigator.clipboard?.writeText) {
+   await navigator.clipboard.writeText(s);
+   return true;
+  }
+ } catch {}
+ try {
+  const ta = document.createElement("textarea");
+  ta.value = s;
+  ta.setAttribute("readonly", "");
+  ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0;";
+  document.body.appendChild(ta);
+  ta.select();
+  const ok = document.execCommand("copy");
+  ta.remove();
+  return Boolean(ok);
+ } catch {
+  return false;
+ }
 }
 
 /**
@@ -435,11 +578,31 @@ export function createKinCompanion(host) {
      listEl.appendChild(divEl);
     }
    }
-   const card = mk("div", `kin-msg ${m.role === "user" ? "kin-msg-user" : "kin-msg-kin"}${m.synthetic ? " kin-msg-intro" : ""}`);
+   const card = mk("div", `kin-msg ${m.role === "user" ? "kin-msg-user" : "kin-msg-kin"}${m.synthetic ? " kin-msg-intro" : ""}${m.failed ? " kin-msg-failed" : ""}`);
    if (dateLabel) card.dataset.dateLabel = dateLabel;
    const meta = mk("div", "kin-msg-meta");
-   const tsLabel = m.synthetic ? kinName : `${m.role === "user" ? "You" : kinName} • ${new Date(m.ts || nowMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+   const tsLabel = m.synthetic ? kinName : `${m.role === "user" ? "You" : kinName} • ${new Date(m.ts || nowMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}${m.failed ? " • Failed" : ""}`;
    meta.appendChild(mk("span", null, tsLabel));
+   const metaActs = mk("span", "kin-msg-meta-actions");
+   const copyBtn = mk("button", "kin-msg-copy");
+   copyBtn.type = "button";
+   copyBtn.title = "Copy message";
+   copyBtn.setAttribute("aria-label", "Copy message");
+   copyBtn.appendChild(buildCopyIconSvg());
+   copyBtn.addEventListener("click", async () => {
+    const ok = await copyTextSafe(m.text);
+    if (ok) {
+     copyBtn.classList.add("is-copied");
+     copyBtn.replaceChildren(document.createTextNode("✓"));
+     setTimeout(() => {
+      copyBtn.classList.remove("is-copied");
+      copyBtn.replaceChildren(buildCopyIconSvg());
+     }, 1500);
+    } else {
+     host.showToast("Copy unavailable in this browser.");
+    }
+   });
+   metaActs.appendChild(copyBtn);
    if (!m.synthetic) {
     const del = mk("button", "kin-msg-del", "✕");
     del.type = "button";
@@ -449,10 +612,11 @@ export function createKinCompanion(host) {
      await chatStore.saveChatDoc(doc);
      refreshChatViews(kinId, chatId);
     });
-    meta.appendChild(del);
+    metaActs.appendChild(del);
    }
-   const bodyEl = mk("div");
-   appendTextWithNvEmojis(bodyEl, m.text);
+   meta.appendChild(metaActs);
+   const bodyEl = mk("div", "kin-msg-body");
+   renderMarkdownInto(bodyEl, m.text);
    card.append(meta, bodyEl);
    if (m.searchUsed?.query || m.actions?.length || m.undoSnap) {
     const chips = mk("div", "kin-chips");
@@ -513,10 +677,15 @@ export function createKinCompanion(host) {
    return;
   }
 
-  doc.messages.push({ id: uid(), role: "user", text, ts: Date.now() });
-  doc.unsummarizedCount = Number(doc.unsummarizedCount || 0) + 1;
-  doc.unsummarizedChars = Number(doc.unsummarizedChars || 0) + text.length;
-  if (doc.messages.length > DETACHED_CHAT_CAP) doc.messages = doc.messages.slice(-DETACHED_CHAT_CAP);
+  const priorHistory = doc.messages.filter((m) => m && !m.failed).slice(-10);
+  const userMsg = { id: uid(), role: "user", text, ts: Date.now() };
+  doc.messages.push(userMsg);
+  const assistant = getAiAssistant(kinId);
+  if (!assistant) {
+   doc.unsummarizedCount = Number(doc.unsummarizedCount || 0) + 1;
+   doc.unsummarizedChars = Number(doc.unsummarizedChars || 0) + text.length;
+  }
+  if (doc.messages.length > MAX_CHAT_MSGS) doc.messages = doc.messages.slice(-MAX_CHAT_MSGS);
 
   inpEl.value = "";
   refreshChatViews(kinId, chatId);
@@ -525,7 +694,6 @@ export function createKinCompanion(host) {
   sendingKeys.add(key);
   if (sendBtn) { sendBtn.disabled = true; sendBtn.textContent = "Thinking…"; }
   try {
-   const assistant = getAiAssistant(kinId);
    const aiConfig = assistant ? (kinSettings.assistants?.[assistant.key] || { personality: assistant.defaultPersonality, temperature: assistant.defaultTemperature }) : null;
    const res = await submitMailboxJob("kin_chat_ask", {
     kinId,
@@ -533,7 +701,7 @@ export function createKinCompanion(host) {
     userMessage: text,
     threadKind: doc.kind || "main",
     threadMeta: doc.subject || null,
-    history: doc.messages.slice(-10),
+    history: priorHistory,
     skyContext: host.getSkyContext(),
     ...(aiConfig ? { aiConfig } : {})
    });
@@ -556,7 +724,7 @@ export function createKinCompanion(host) {
     doc.unsummarizedCount = Number(doc.unsummarizedCount || 0) + 1;
     doc.unsummarizedChars = Number(doc.unsummarizedChars || 0) + replyText.length;
    }
-   if (doc.messages.length > DETACHED_CHAT_CAP) doc.messages = doc.messages.slice(-DETACHED_CHAT_CAP);
+   if (doc.messages.length > MAX_CHAT_MSGS) doc.messages = doc.messages.slice(-MAX_CHAT_MSGS);
    await chatStore.saveChatDoc(doc);
 
    const det = detachedChats.get(key);
@@ -567,6 +735,13 @@ export function createKinCompanion(host) {
    if (!assistant) chatStore.notifyChatActivity(kinId, chatId, kinName, kinSettings);
    refreshChatViews(kinId, chatId);
   } catch (err) {
+   userMsg.failed = true;
+   if (!assistant && doc.unsummarizedCount > 0) {
+    doc.unsummarizedCount = Math.max(0, Number(doc.unsummarizedCount || 0) - 1);
+    doc.unsummarizedChars = Math.max(0, Number(doc.unsummarizedChars || 0) - text.length);
+   }
+   await chatStore.saveChatDoc(doc).catch(() => {});
+   refreshChatViews(kinId, chatId);
    host.showToast(`${kinName} reply failed: ${err.message}`);
   } finally {
    sendingKeys.delete(key);
@@ -1425,6 +1600,7 @@ export function createKinCompanion(host) {
   q("#kin-messages-pane").classList.toggle("hidden", tab !== "messages");
   q("#kin-reminders-pane").classList.toggle("hidden", tab !== "reminders");
   if (tab === "reminders") {
+   host.ensureCitiesLoaded?.();
    remindersUi?.syncDestinations();
    remindersUi?.loadAndRender();
   } else {
