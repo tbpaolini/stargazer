@@ -2,6 +2,7 @@
  * @file Frontend sharded chat storage, legacy migration, Integration Options persistence, inactivity summarization triggers, and TXT/JSON export builders.
  */
 import { isEmbeddedInKindroid, readKinJson, writeKinFile } from "./kin_bridge.js";
+import { DEFAULT_AI_PERSONALITY, isAiAssistantId } from "./ai_assistants.js";
 
 /* -------------------------------------------------------------------------- */
 /* Constants, Errors, & Integration Options                                   */
@@ -14,6 +15,11 @@ export const MAX_CHAT_MSGS = 120;
 export const DEFAULT_KIN_SETTINGS = {
   version: 1,
   autoApplyActions: true,
+  lastSelectedId: null,
+  assistants: {
+    sky_assistant: { personality: DEFAULT_AI_PERSONALITY, temperature: 0.65 },
+    sky_expert: { personality: DEFAULT_AI_PERSONALITY, temperature: 0.7 }
+  },
   summarization: {
     enabled: true,
     inactivityMinutes: 15,
@@ -56,9 +62,24 @@ export function normalizeKinSettings(raw) {
   const s = r.summarization && typeof r.summarization === "object" ? r.summarization : {};
   const ret = r.retention && typeof r.retention === "object" ? r.retention : {};
   const rem = r.reminderDefaults && typeof r.reminderDefaults === "object" ? r.reminderDefaults : {};
+  const ai = r.assistants && typeof r.assistants === "object" ? r.assistants : {};
+  const normAi = (rawAi, defTemp) => {
+    const o = rawAi && typeof rawAi === "object" ? rawAi : {};
+    const t = Number(o.temperature);
+    const p = typeof o.personality === "string" ? o.personality.trim().slice(0, 800) : "";
+    return {
+      personality: p || DEFAULT_AI_PERSONALITY,
+      temperature: Number.isFinite(t) ? Math.max(0, Math.min(1.2, Math.round(t * 20) / 20)) : defTemp
+    };
+  };
   return {
     version: 1,
     autoApplyActions: r.autoApplyActions !== false,
+    lastSelectedId: typeof r.lastSelectedId === "string" && r.lastSelectedId.trim() ? r.lastSelectedId.trim().slice(0, 80) : null,
+    assistants: {
+      sky_assistant: normAi(ai.sky_assistant, 0.65),
+      sky_expert: normAi(ai.sky_expert, 0.7)
+    },
     summarization: {
       enabled: s.enabled !== false,
       inactivityMinutes: clampInt(s.inactivityMinutes, 1, 240, DEFAULT_KIN_SETTINGS.summarization.inactivityMinutes),
@@ -430,6 +451,7 @@ export function createChatStore({ submitMailboxJob = null, onSummaryEvent = null
   }
 
   async function runSummaryJob(kinId, chatId, kinName) {
+    if (isAiAssistantId(kinId)) return;
     const key = chatIndexKey(kinId, chatId);
     if (!submitMailboxJob || !isEmbeddedInKindroid() || sumInFlight.has(key)) return;
     const doc = chatCache.get(key) || (await loadChatDoc(kinId, chatId, { createIfMissing: false }));
@@ -451,6 +473,7 @@ export function createChatStore({ submitMailboxJob = null, onSummaryEvent = null
   }
 
   function notifyChatActivity(kinId, chatId, kinName, settings) {
+    if (isAiAssistantId(kinId)) return;
     const cfg = normalizeKinSettings(settings);
     if (!cfg.summarization.enabled || !isEmbeddedInKindroid() || !submitMailboxJob) return;
     const key = chatIndexKey(kinId, chatId);
@@ -508,7 +531,7 @@ export function createChatStore({ submitMailboxJob = null, onSummaryEvent = null
     mainDoc.unsummarizedCount = 0;
     mainDoc.unsummarizedChars = 0;
     await saveChatDoc(mainDoc);
-    if (isEmbeddedInKindroid() && submitMailboxJob) {
+    if (isEmbeddedInKindroid() && submitMailboxJob && !isAiAssistantId(kinId)) {
       await submitMailboxJob("kin_delete_chats", { chatKeys: [], retractOnlyKeys: [chatIndexKey(kinId, "main")] });
     }
   }

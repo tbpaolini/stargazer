@@ -950,21 +950,100 @@ export class SkyRenderer {
   if (t.includes("Galaxy")) {
    const rx = Math.max(6, r * 1.35), ry = Math.max(3, rx * axisRatio);
    ctx.rotate(angleRad); ctx.save(); ctx.scale(1, ry / rx);
-   ctx.fillStyle = radGrad(ctx, 0, 0, rx * 0.06, 0, 0, rx, [[0, redTint(255, 232, 185, a)], [0.28, redTint(225, 215, 240, a * 0.65)], [0.7, redTint(125, 165, 245, a * 0.28)], [1, redTint(90, 130, 220, 0)]]);
+   // Soft galactic bulge + diffuse outer disk halo
+   ctx.fillStyle = radGrad(ctx, 0, 0, rx * 0.04, 0, 0, rx, [
+    [0, redTint(255, 238, 198, a * 0.96)],
+    [0.18, redTint(242, 224, 192, a * 0.72)],
+    [0.44, redTint(180, 196, 240, a * 0.36)],
+    [0.76, redTint(115, 155, 235, a * 0.14)],
+    [1, redTint(85, 125, 215, 0)]
+   ]);
    fillArc(ctx, 0, 0, rx);
-   if (/^S/i.test(d.hubble || "") && axisRatio > 0.35 && rx > 9) {
-    ctx.strokeStyle = redTint(155, 195, 255, a * 0.32); ctx.lineWidth = Math.max(1.2, rx * 0.14);
-    for (let arm = 0; arm < 2; arm++) {
-     ctx.beginPath();
-     for (let s = 0; s <= 14; s++) {
-      const th = arm * Math.PI + s * 0.24, sr = (0.22 + (s / 14) * 0.72) * rx;
-      if (s === 0) ctx.moveTo(Math.cos(th) * sr, Math.sin(th) * sr); else ctx.lineTo(Math.cos(th) * sr, Math.sin(th) * sr);
+   const hubble = d.hubble || "";
+   if (/^S/i.test(hubble) && axisRatio > 0.35 && rx > 9) {
+    const isBarred = /^SB/i.test(hubble);
+    const armCount = rx > 20 ? 4 : 2;
+    const steps = rx > 26 ? 20 : 14;
+    if (isBarred) {
+     ctx.save();
+     ctx.scale(1, 0.34);
+     ctx.fillStyle = radGrad(ctx, 0, 0, rx * 0.04, 0, 0, rx * 0.42, [
+      [0, redTint(255, 234, 192, a * 0.52)],
+      [0.65, redTint(225, 212, 218, a * 0.22)],
+      [1, redTint(170, 190, 235, 0)]
+     ]);
+     fillArc(ctx, 0, 0, rx * 0.42);
+     ctx.restore();
+    }
+    ctx.lineCap = "round";
+    for (let arm = 0; arm < armCount; arm++) {
+     const isPrimary = arm < 2;
+     const baseAng = (arm % 2) * Math.PI + (isPrimary ? 0 : 0.72);
+     const armGain = isPrimary ? 1.0 : 0.45;
+     const startR = isBarred && isPrimary ? 0.28 : 0.16;
+     const wind = isPrimary ? 3.25 : 2.5;
+     // Pass 1: feathered radial puffs along the spiral for soft natural glow
+     const puffStep = rx > 24 ? 1 : 2;
+     for (let s = 1; s < steps; s += puffStep) {
+      const u = s / steps;
+      const env = Math.sin(u * Math.PI) * (1 - 0.42 * u);
+      const th = baseAng + u * wind;
+      const sr = (startR + Math.pow(u, 0.92) * (0.94 - startR)) * rx;
+      const px = Math.cos(th) * sr, py = Math.sin(th) * sr;
+      const pr = Math.max(1.8, rx * (0.21 - 0.11 * u) * (isPrimary ? 1 : 0.78));
+      const pAlpha = a * 0.17 * armGain * env;
+      if (pAlpha < 0.006) continue;
+      const cr = Math.round(218 - 72 * u), cg = Math.round(218 - 32 * u), cb = 255;
+      ctx.fillStyle = radGrad(ctx, px, py, 0, px, py, pr, [
+       [0, redTint(cr, cg, cb, pAlpha)],
+       [0.55, redTint(cr - 15, cg - 10, cb, pAlpha * 0.42)],
+       [1, redTint(100, 145, 235, 0)]
+      ]);
+      fillArc(ctx, px, py, pr);
      }
-     ctx.stroke();
+     // Pass 2: delicate tapered inner filament segments
+     for (let s = 0; s < steps; s++) {
+      const u0 = s / steps, u1 = (s + 1) / steps, um = (u0 + u1) * 0.5;
+      const env = Math.pow(Math.sin(um * Math.PI), 0.8) * (1 - 0.5 * um);
+      const segA = a * 0.24 * armGain * env;
+      if (segA < 0.008) continue;
+      const th0 = baseAng + u0 * wind, r0 = (startR + Math.pow(u0, 0.92) * (0.94 - startR)) * rx;
+      const th1 = baseAng + u1 * wind, r1 = (startR + Math.pow(u1, 0.92) * (0.94 - startR)) * rx;
+      ctx.strokeStyle = redTint(Math.round(230 - 70 * um), Math.round(226 - 28 * um), 255, segA);
+      ctx.lineWidth = Math.max(0.8, rx * (0.095 - 0.065 * um) * (isPrimary ? 1 : 0.7));
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(th0) * r0, Math.sin(th0) * r0);
+      ctx.lineTo(Math.cos(th1) * r1, Math.sin(th1) * r1);
+      ctx.stroke();
+     }
+     // Pass 3: subtle deterministic star-forming knots on larger primary arms
+     if (isPrimary && rx > 16) {
+      for (let k = 0; k < 4; k++) {
+       const u = 0.24 + (k * 0.17) + hash(arm * 11 + k) * 0.08;
+       const th = baseAng + u * wind + (hash(arm * 17 + k) - 0.5) * 0.14;
+       const sr = (startR + Math.pow(u, 0.92) * (0.94 - startR)) * rx;
+       const kr = Math.max(1.1, rx * (0.045 - 0.015 * u));
+       const ka = a * 0.28 * (1 - 0.55 * u);
+       ctx.fillStyle = radGrad(ctx, Math.cos(th) * sr, Math.sin(th) * sr, 0, Math.cos(th) * sr, Math.sin(th) * sr, kr * 2.2, [
+        [0, redTint(210, 232, 255, ka)],
+        [1, redTint(150, 190, 255, 0)]
+       ]);
+       fillArc(ctx, Math.cos(th) * sr, Math.sin(th) * sr, kr * 2.2);
+      }
+     }
     }
    } else if (axisRatio <= 0.35 && rx > 8) {
-    ctx.strokeStyle = redTint(28, 18, 14, a * 0.55); ctx.lineWidth = Math.max(1.2, rx * 0.12);
-    ctx.beginPath(); ctx.moveTo(-rx * 0.85, 0); ctx.lineTo(rx * 0.85, 0); ctx.stroke();
+    // Feathered equatorial dust lane for edge-on spirals
+    const dlGrad = ctx.createLinearGradient(-rx * 0.88, 0, rx * 0.88, 0);
+    dlGrad.addColorStop(0, redTint(24, 16, 14, 0));
+    dlGrad.addColorStop(0.2, redTint(24, 16, 14, a * 0.42));
+    dlGrad.addColorStop(0.5, redTint(20, 14, 12, a * 0.56));
+    dlGrad.addColorStop(0.8, redTint(24, 16, 14, a * 0.42));
+    dlGrad.addColorStop(1, redTint(24, 16, 14, 0));
+    ctx.strokeStyle = dlGrad;
+    ctx.lineCap = "round";
+    ctx.lineWidth = Math.max(1.4, rx * 0.11);
+    ctx.beginPath(); ctx.moveTo(-rx * 0.86, 0); ctx.lineTo(rx * 0.86, 0); ctx.stroke();
    }
    ctx.restore();
   } else if (t.includes("Planetary")) {

@@ -128,7 +128,7 @@ async function processJobRequest(reqPath, preloadedReq = null, deps = {}) {
     } else if (req.type === "kin_list_kins") {
       data = await listAttachedKinsWithGroups();
     } else if (req.type === "kin_chat_ask") {
-      data = await runKinChatTurn(req.payload || {});
+      data = await runKinChatTurn(req.payload || {}, { fetchFn });
     } else if (req.type === "kin_reminders_sync") {
       data = await processDueReminders({ nowMs: Date.now(), fetchFn, forceRecompute: true });
     } else if (req.type === "kin_summarize_chat") {

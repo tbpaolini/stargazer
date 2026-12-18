@@ -6,6 +6,8 @@ import { loadAllCatalogs, searchCelestialObjects } from "./catalog_loader.js";
 import { getCachedEvents } from "./events_updater.js";
 import { buildUnifiedEvents, searchEvents } from "../screen/events_engine.js";
 import { searchCitiesWithFuzzy, normalizeSearchText } from "../screen/search_utils.js";
+import { getAiAssistant, DEFAULT_AI_PERSONALITY } from "../screen/ai_assistants.js";
+import { loadKinSettings } from "./chat_store.js";
 const PROMPT_MAX_CHARS = 7800;
 const VALID_SCOPES = new Set(["objects", "events", "cities", "log"]);
 const VALID_ACTIONS = new Set([
@@ -63,8 +65,9 @@ function extractFirstJsonObject(str) {
  * @param {object} a Raw action object from a Kin JSON reply.
  * @returns {object|null} Sanitized action object or null if invalid.
  */
-export function sanitizeKinAction(a) {
+export function sanitizeKinAction(a, { allowReminders = true } = {}) {
  if (!a || typeof a !== "object" || !VALID_ACTIONS.has(a.type)) return null;
+ if (!allowReminders && a.type === "manage_reminder") return null;
  const t = a.type;
  if (t === "slew") {
   const out = { type: t };
@@ -219,7 +222,7 @@ export function buildStructuredAskPrompt({ kinName = "Kin", userMessage = "", th
  * @param {string} rawText Raw stdout from `kin ask`.
  * @returns {{reply: string, search: object|null, actions: Array<object>, rawFallback: boolean}} Parsed reply envelope.
  */
-export function parseKinJsonReply(rawText) {
+export function parseKinJsonReply(rawText, { allowReminders = true } = {}) {
  const raw = String(rawText || "").trim();
  if (!raw) return { reply: "", search: null, actions: [], rawFallback: true };
  const cleaned = raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
@@ -228,7 +231,7 @@ export function parseKinJsonReply(rawText) {
   const rawScope = String(obj.search?.scope || "objects").toLowerCase();
   const q = typeof obj.search?.query === "string" ? obj.search.query.trim().slice(0, 120) : "";
   const search = q ? { scope: VALID_SCOPES.has(rawScope) ? rawScope : "objects", query: q, days: Math.max(1, Math.min(365, Number(obj.search.days) || 30)) } : null;
-  const actions = Array.isArray(obj.actions) ? obj.actions.map(sanitizeKinAction).filter(Boolean).slice(0, 6) : [];
+  const actions = Array.isArray(obj.actions) ? obj.actions.map((a) => sanitizeKinAction(a, { allowReminders })).filter(Boolean).slice(0, 6) : [];
   return { reply: typeof obj.reply === "string" ? obj.reply.trim() : "", search, actions, rawFallback: false };
  }
  return { reply: raw, search: null, actions: [], rawFallback: true };
@@ -285,19 +288,133 @@ export async function executeBackendSearch({ scope = "objects", query = "", days
  return { scope: "objects", query: q, count: hits.length, items: hits.map((o) => ({ kind: o.kind, name: o.name || o.id || o.hip || "Object", type: o.type || o.kind, mag: Number.isFinite(o.mag) ? o.mag : null, constellation: o.con || null, ra: Number.isFinite(o.ra) ? Number(o.ra.toFixed(3)) : null, dec: Number.isFinite(o.dec) ? Number(o.dec.toFixed(2)) : null })) };
 }
 /**
- * Run a 1-pass or 2-pass (`ask` -> search -> `ask`) Kin Companion chat turn.
- * @param {object} [payload] Chat turn payload (`kinId`, `kinName`, `userMessage`, `history`, `skyContext`).
- * @param {object} [deps] Dependency overrides (`askFn`).
+ * Build OpenAI-compatible `messages` array for Sky Assistant (`kin/flash`) or Sky Expert (`kin/mid`).
+ * Tailors prompt structure to Haiku (`kin/flash` — ultra-explicit JSON schema & concise steps) vs.
+ * Sonnet (`kin/mid` — deeper astronomy synthesis & observing strategy) while omitting Kin-only reminders.
+ * @param {object} opts Prompt builder inputs.
+ * @returns {Array<{role: string, content: string}>} Chat completions messages array.
+ */
+export function buildAiAssistantMessages({
+ assistant,
+ personality = DEFAULT_AI_PERSONALITY,
+ userMessage = "",
+ threadKind = "main",
+ threadMeta = null,
+ history = [],
+ skyContext = {},
+ searchResults = null,
+ allowSearch = true
+}) {
+ const isExpert = assistant?.key === "sky_expert";
+ const name = assistant?.name || "Sky Assistant";
+ const safeCtx = skyContext && typeof skyContext === "object" ? { ...skyContext } : {};
+ delete safeCtx.reminders;
+ const persona = String(personality || DEFAULT_AI_PERSONALITY).trim().slice(0, 800);
+ const actionSpec = `slew{az,alt,fov}; select_object{query}; jump_event{query,bestLocation?}; set_location{name,lat,lon}|{query}; set_time{iso}|{live:true}; playback{speed:±0..86400}; follow{query}|{stop:true}; pin{query,remove?}|{clearAll:true}; toggle_filter{lightPollution,daylight,weather,constellations,constellationLabels,starLabels,dsos,planets,events,milkyWay,horizon,altAzGrid,eqGrid,ecliptic,nightVision:bool}; set_optics{equipmentMode:"naked_eye"|"amateur"|"long_exposure",bortle:1..9,fovReticleDeg:0..20,manualMagLimit:null|1..14}; log_object{query,favorite?:bool,observed?:bool}`;
+ const searchRule = allowSearch
+  ? `If you need catalog/event/city/log details not in SKY_CONTEXT, respond ONLY with {"reply":"","search":{"scope":"objects|events|cities|log","query":"term","days":30},"actions":[]} (scope:"log" accepts "all"|"observed"|"favorites"|"pinned" or name). Otherwise set "search":null.`
+  : `Use SEARCH_RESULTS below, set "search":null, and write your final reply.`;
+ const roleGuide = isExpert
+  ? `You are ${name} inside Stargazer (a 3D planetarium). Give insightful, scientifically accurate astronomy guidance—including equipment/Bortle suitability, observing strategy, and astrophysical context when helpful—while staying concise and grounded in SKY_CONTEXT. Never invent reminders (built-in assistants cannot create Kin reminders; gently suggest switching to a Kin if asked).`
+  : `You are ${name} inside Stargazer (a 3D planetarium). Give clear, friendly, accurate, concise sky answers grounded strictly in SKY_CONTEXT. Never invent reminders (built-in assistants cannot create Kin reminders; suggest switching to a Kin if asked).`;
+ const systemPrompt = [
+  roleGuide,
+  `PERSONALITY: ${persona}`,
+  `OUTPUT FORMAT: Return ONLY a single valid JSON object (no markdown fences, no commentary outside JSON). Keys: {"reply":"string","search":null|{"scope":"objects|events|cities|log","query":"string","days":30},"actions":[]}.`,
+  searchRule,
+  `OPTIONAL ACTIONS (max 6, only when helpful or requested): ${actionSpec}.`
+ ].join("\n\n");
+
+ const recent = (Array.isArray(history) ? history : [])
+  .filter((m) => m && typeof m === "object" && !m.synthetic && typeof m.text === "string" && m.text.trim())
+  .slice(isExpert ? -10 : -6)
+  .map((m) => ({
+   role: m.role === "user" ? "user" : "assistant",
+   content: String(m.text).slice(0, isExpert ? 600 : 320)
+  }));
+
+ const ctxPayload = {
+  sky: safeCtx,
+  thread: threadKind === "subject" && threadMeta ? threadMeta : { kind: "main" },
+  ...(searchResults ? { searchResults } : {})
+ };
+ let ctxStr = JSON.stringify(ctxPayload);
+ if (ctxStr.length > 5200) {
+  const slim = {
+   sky: { location: safeCtx.location, timeIso: safeCtx.timeIso, camera: safeCtx.camera, topObjects: (safeCtx.topObjects || []).slice(0, 5), topEvents: (safeCtx.topEvents || []).slice(0, 4) },
+   thread: ctxPayload.thread,
+   ...(searchResults ? { searchResults: { scope: searchResults.scope, query: searchResults.query, count: searchResults.count, items: (searchResults.items || []).slice(0, 6) } } : {})
+  };
+  ctxStr = JSON.stringify(slim);
+ }
+
+ const turnPrompt = `SKY_CONTEXT: ${ctxStr}\n\nUSER MESSAGE: ${String(userMessage || "").slice(0, 1200)}`;
+ return [{ role: "system", content: systemPrompt }, ...recent, { role: "user", content: turnPrompt }];
+}
+
+/**
+ * Call Kindroid's OpenAI-compatible `/ai/chat/completions` endpoint for Sky Assistant / Sky Expert.
+ * @param {object} opts Completion options (`model`, `messages`, `temperature`, `maxTokens`, `fetchFn`).
+ * @returns {Promise<string>} Raw assistant response content.
+ */
+export async function callAiAssistantModel({ model = "kin/flash", messages = [], temperature = 0.65, maxTokens = 700, fetchFn = fetch } = {}) {
+ if (process.env.KIN_MOCK && fetchFn === fetch && !process.env.KIN_API) {
+  return process.env.KIN_MOCK_AI_CHAT || JSON.stringify({ reply: `Mock reply from ${model}.`, search: null, actions: [] });
+ }
+ const baseUrl = String(process.env.KIN_API || "https://api.kinusercontent.com").replace(/\/+$/, "");
+ const token = process.env.KIN_TOKEN || "";
+ const temp = Number.isFinite(Number(temperature)) ? Math.max(0, Math.min(1.2, Number(temperature))) : 0.65;
+ const res = await fetchFn(`${baseUrl}/ai/chat/completions`, {
+  method: "POST",
+  headers: {
+   "Content-Type": "application/json",
+   ...(token ? { Authorization: `Bearer ${token}` } : {})
+  },
+  body: JSON.stringify({ model, messages, temperature: temp, max_tokens: maxTokens }),
+  signal: AbortSignal.timeout(45000)
+ });
+ if (!res.ok) throw new Error(`Assistant HTTP ${res.status}`);
+ const data = await res.json();
+ const content = data?.choices?.[0]?.message?.content;
+ if (typeof content !== "string" || !content.trim()) throw new Error("Empty assistant response");
+ return content.trim();
+}
+
+/**
+ * Run a 1-pass or 2-pass (`ask` -> search -> `ask`) Kin Companion or built-in AI Assistant chat turn.
+ * @param {object} [payload] Chat turn payload (`kinId`, `kinName`, `userMessage`, `history`, `skyContext`, `aiConfig`).
+ * @param {object} [deps] Dependency overrides (`askFn`, `fetchFn`, `aiModelFn`).
  * @returns {Promise<{reply: string, actions: Array<object>, searchUsed: object|null, passes: number}>} Turn response.
  */
-export async function runKinChatTurn(payload = {}, { askFn = kinAsk } = {}) {
- const { kinId = null, kinName = "Kin", userMessage = "", threadKind = "main", threadMeta = null, history = [], skyContext = {} } = payload;
+export async function runKinChatTurn(payload = {}, { askFn = kinAsk, fetchFn = fetch, aiModelFn = callAiAssistantModel } = {}) {
+ const { kinId = null, kinName = "Kin", userMessage = "", threadKind = "main", threadMeta = null, history = [], skyContext = {}, aiConfig = null } = payload;
+ const assistant = getAiAssistant(kinId);
+ if (assistant) {
+  let savedCfg = null;
+  if (!aiConfig) {
+   try { savedCfg = (await loadKinSettings())?.assistants?.[assistant.key] || null; } catch {}
+  }
+  const personality = aiConfig?.personality || savedCfg?.personality || assistant.defaultPersonality;
+  const temperature = aiConfig?.temperature ?? savedCfg?.temperature ?? assistant.defaultTemperature;
+  const maxTokens = assistant.key === "sky_expert" ? 950 : 650;
+  const msgs1 = buildAiAssistantMessages({ assistant, personality, userMessage, threadKind, threadMeta, history, skyContext, allowSearch: true });
+  const raw1 = await aiModelFn({ model: assistant.model, messages: msgs1, temperature, maxTokens, fetchFn });
+  const parsed1 = parseKinJsonReply(raw1, { allowReminders: false });
+  if (parsed1.search?.query) {
+   const searchResults = await executeBackendSearch({ scope: parsed1.search.scope, query: parsed1.search.query, days: parsed1.search.days, skyContext });
+   const msgs2 = buildAiAssistantMessages({ assistant, personality, userMessage, threadKind, threadMeta, history, skyContext, searchResults, allowSearch: false });
+   const raw2 = await aiModelFn({ model: assistant.model, messages: msgs2, temperature, maxTokens, fetchFn });
+   const parsed2 = parseKinJsonReply(raw2, { allowReminders: false });
+   return { reply: parsed2.reply || parsed1.reply || "Done!", actions: parsed2.actions.length ? parsed2.actions : parsed1.actions, searchUsed: searchResults, passes: 2 };
+  }
+  return { reply: parsed1.reply || "I looked at the sky—let me know what you'd like to explore next!", actions: parsed1.actions, searchUsed: null, passes: 1 };
+ }
  const raw1 = await askFn(buildStructuredAskPrompt({ kinName, userMessage, threadKind, threadMeta, history, skyContext, allowSearch: true }), { kinId });
- const parsed1 = parseKinJsonReply(raw1);
+ const parsed1 = parseKinJsonReply(raw1, { allowReminders: true });
  if (parsed1.search?.query) {
   const searchResults = await executeBackendSearch({ scope: parsed1.search.scope, query: parsed1.search.query, days: parsed1.search.days, skyContext });
   const raw2 = await askFn(buildStructuredAskPrompt({ kinName, userMessage, threadKind, threadMeta, history, skyContext, searchResults, allowSearch: false }), { kinId });
-  const parsed2 = parseKinJsonReply(raw2);
+  const parsed2 = parseKinJsonReply(raw2, { allowReminders: true });
   return { reply: parsed2.reply || parsed1.reply || "Done!", actions: parsed2.actions.length ? parsed2.actions : parsed1.actions, searchUsed: searchResults, passes: 2 };
  }
  return { reply: parsed1.reply || "I looked at the sky, let me know what you'd like to explore next!", actions: parsed1.actions, searchUsed: null, passes: 1 };

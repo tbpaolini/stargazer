@@ -161,8 +161,8 @@ export const HELP_CREDITS = {
   },
   {
    name: "Wikipedia & CDS / Harvard SIMBAD Mirror",
-   origin: "Wikimedia Foundation & Centre de Données astronomiques de Strasbourg",
-   usage: "Provides optional external reference links on Object Info Sheets for deeper reading."
+   origin: "Wikimedia Foundation (CC-BY-SA-4.0) & Centre de Données astronomiques de Strasbourg",
+   usage: "Powers the downloadable expanded Trivia Pack (named stars, Messier/NGC/IC objects, 88 constellations & celestial events) plus optional external reference links on Info Sheets."
   }
  ]
 };
@@ -360,14 +360,20 @@ export const HELP_PAGES = [
   icon: "✦",
   summary: "Optional Kin chat, detached bubbles, live map control & Undo, main-chat actions, memory summaries, and smart Sky Reminders.",
   blocks: [
-   { type: "p", text: "Stargazer works great on its own as a standalone planetarium—and if you attach one or more Kins, you can turn on the optional Kin Companion in Settings → Kin Companion (Optional) to explore the sky together." },
+   { type: "p", text: "Stargazer works great on its own as a standalone planetarium—and inside Kindroid, you can chat with your attached Kins or with two built-in lower-credit AI assistants (Sky Assistant and Sky Expert) to explore the sky together." },
    { type: "diagram", id: "kin_flow", caption: "Kin Companion links your 3D sky dome, in-app subchats (with live map control), and your regular Kindroid chat (via memory summaries, reminders, and actions)." },
+   { type: "heading", text: "Built-In AI Assistants: Sky Assistant & Sky Expert" },
+   { type: "list", items: [
+    "Lower-Credit Alternatives: Chatting with a full Kindroid Kin can use more credits over long stargazing sessions. Pick Sky Assistant (cheapest, ideal for quick sky checks and map controls) or Sky Expert (uses more credits than Sky Assistant for deeper astronomy questions, still fewer than a Kin) from the AI Assistants section of the selector.",
+    "Trade-Offs & Customization: Built-in assistants do not access your Kindroid chat memory or proactive Kin reminders, and have lighter personality customization than a Kin. Open Options (⚙) while an assistant is selected to customize its Personality and Temperature independently, or tap Reset to default.",
+    "Remembers Your Choice: Clean installs default to your first attached Kin (or Sky Assistant if no Kins are attached), and Stargazer remembers your last selected Kin or assistant."
+   ] },
    { type: "heading", text: "In-App Chat, Subchats & Floating Bubbles" },
    { type: "list", items: [
     "Opening Kins: Tap the glowing '✦ Kins' button in the bottom dock (or '💬 Ask Kin' inside any object or event's Info Sheet) to open the draggable, resizable Kins window.",
-    "Main Chat & Topic Subchats: Every Kin has a Main Chat plus dedicated subchats for specific stars, planets, DSOs, or events. Use the chat switcher button to open the searchable Chat Sidebar, filter conversations, or use Bulk Delete mode.",
+    "Main Chat & Topic Subchats: Every Kin and AI assistant has a Main Chat plus dedicated subchats for specific stars, planets, DSOs, or events. Longer threads load recent messages first and automatically fetch older batches as you scroll up. Use the chat switcher button to search threads or bulk-delete old subchats.",
     "Detached Chats & Edge Bubbles: Click Detach on any chat to pop it out into a lean floating window while keeping the sky wide open. Click Minimize (or click outside the detached box) to shrink it into an edge-snapping avatar bubble showing a subject badge and a red dot if a reply arrives while minimized.",
-    "Live Map Control & Undo: Your Kin can see what you're looking at and directly steer Stargazer—slewing to targets, zooming, changing time/location/optics/filters, pinning or logging objects, or creating reminders. Every map change includes an '↩ Undo' chip so you can revert with one tap."
+    "Live Map Control & Undo: Your Kin or AI assistant can see what you're looking at and steer Stargazer—slewing to targets, zooming, changing time/location/optics/filters, pinning or logging objects, or (for Kins) creating/cancelling reminders. Every reversible action displays a clear label and an '↩ Undo' chip (including after manual Apply clicks) so you can revert with one tap."
    ] },
    { type: "heading", text: "Chat Memory Summaries, Options & Export" },
    { type: "list", items: [
@@ -384,6 +390,7 @@ export const HELP_PAGES = [
     "Custom Conditions: Pick the reminder's Location (Current, Default, Preset, or any city), Optics mode, whether to respect Light & Weather settings, and an optional Sky Region (compass & altitude window).",
     "Feasibility Check: Before saving, Stargazer checks whether your target can actually rise and become visible at your chosen location and dates, warning you about impossible setups.",
     "Delivery Timing: 'Within ~1 hour (Soon)' is the friendly default; 'Exact time (1-on-1 only)' reaches out on the dot (Kindroid limits daily immediate reach-outs); 'Memory only' quietly updates your Kin's memory without a ping.",
+    "Kin Filtering & Badges: Each reminder card displays its Kin's avatar, name, and destination chat (1-on-1 or group). By default, the list filters to your currently selected Kin—toggle 'Show all reminders' to view reminders across all Kins.",
     "Active & Expired Tabs: Sort reminders by Next Run, Last Run, or Recently Added, and reactivate expired reminders anytime within 30 days."
    ] }
   ]
