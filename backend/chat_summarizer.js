@@ -1,10 +1,11 @@
 /**
- * @file Incremental AI chat summarizer (`kin/flash` -> `kin/mid`), backoff/circuit safety, AI shortening cascade, and `kin tell` memory slot manager.
+ * @file Incremental AI chat summarizer (`kin/flash` / `kin/mid`), `finish_reason`-gated retry/fallback, backoff/circuit safety, AI shortening cascade, and `kin tell` memory slot manager.
  */
 import { kinTell, kinAiChatCompletion, filesGetJson, enqueueWrite, debugLog } from "./kin_cli.js";
 import { AiGuardError } from "./ai_guard.js";
 import { writeDebugLog } from "./debug_logger.js";
 import { isAiAssistantId } from "../screen/ai_assistants.js";
+import { MAX_AI_MAX_TOKENS } from "../screen/shared_utils.js";
 import {
  CHAT_INDEX_PATH,
  SUMMARY_SLOTS_PATH,
@@ -18,20 +19,25 @@ import {
 
 export const PRIMARY_SUMMARY_MODEL = "kin/flash";
 export const FALLBACK_SUMMARY_MODEL = "kin/mid";
+export const DEFAULT_FLASH_SUMMARY_TOKENS = 4000;
+export const DEFAULT_MID_SUMMARY_TOKENS = 6000;
 export const MAX_BATCH_INPUT_CHARS = 10000;
 export const MAX_TELL_CHARS = 980;
+const MAX_LENGTH_RETRIES = 2;
 const BACKOFF_MINS = [15, 60, 360];
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 /**
  * Call Kindroid's OpenAI-compatible AI completion endpoint for summarization via `kinAiChatCompletion`.
- * @param {object} opts Model request parameters (`messagesPayload`, `model`, `maxTokens`, `mode`, `kinId`, `fetchFn`).
- * @returns {Promise<string>} Model text output.
+ * @param {object} opts Model request parameters (`messagesPayload`, `model`, `maxTokens`, `noReasoning`, `returnMeta`, `mode`, `kinId`, `fetchFn`).
+ * @returns {Promise<string|{text: string, finishReason: string|null, usage: object|null}>} Model output string or metadata envelope.
  */
 export async function callSummaryModel({
  messagesPayload,
  model = PRIMARY_SUMMARY_MODEL,
- maxTokens = 650,
+ maxTokens = model === FALLBACK_SUMMARY_MODEL ? DEFAULT_MID_SUMMARY_TOKENS : DEFAULT_FLASH_SUMMARY_TOKENS,
+ noReasoning = model === PRIMARY_SUMMARY_MODEL,
+ returnMeta = false,
  mode = "auto",
  kinId = null,
  fetchFn = fetch
@@ -41,12 +47,73 @@ export async function callSummaryModel({
   messages: messagesPayload,
   temperature: 0.25,
   maxTokens,
+  noReasoning: model === PRIMARY_SUMMARY_MODEL && noReasoning === true,
+  returnMeta,
   mode,
   scope: "chat_summary",
   kinId,
   timeoutMs: 30000,
   fetchFn
  });
+}
+
+/**
+ * Execute a summary completion with `finish_reason === "length"` same-model 1.5x `max_tokens` retry
+ * (up to `MAX_LENGTH_RETRIES` retries, clamped to `MAX_AI_MAX_TOKENS`). Non-length empty outputs fail
+ * immediately without wasting same-model retries so callers can fall back once to `kin/mid`.
+ * @param {object} opts Completion and retry options.
+ * @returns {Promise<{text: string, finishReason: string|null, retries: number}>} Cleaned summary text and metadata.
+ */
+async function callSummaryWithLengthRetry({
+ messagesPayload,
+ model,
+ baseMaxTokens,
+ noReasoning,
+ minLen = 15,
+ mode = "auto",
+ kinId = null,
+ fetchFn = fetch
+}) {
+ let curMax = Math.max(500, Math.min(MAX_AI_MAX_TOKENS, Math.round(Number(baseMaxTokens) || (model === FALLBACK_SUMMARY_MODEL ? DEFAULT_MID_SUMMARY_TOKENS : DEFAULT_FLASH_SUMMARY_TOKENS))));
+ for (let attempt = 0; attempt <= MAX_LENGTH_RETRIES; attempt++) {
+  try {
+   const res = await callSummaryModel({
+    messagesPayload,
+    model,
+    maxTokens: curMax,
+    noReasoning,
+    returnMeta: true,
+    mode,
+    kinId,
+    fetchFn
+   });
+   const cleaned = cleanSummaryText(res?.text);
+   const finishReason = res?.finishReason || null;
+   if (finishReason === "length" && attempt < MAX_LENGTH_RETRIES) {
+    curMax = Math.min(MAX_AI_MAX_TOKENS, Math.round(curMax * 1.5));
+    debugLog("summary_length_retry", { kinId, model, attempt: attempt + 1, nextMaxTokens: curMax });
+    continue;
+   }
+   if (!cleaned || cleaned.length < minLen) {
+    const e = new Error(`Summary output too short from ${model}${finishReason ? ` (finish_reason=${finishReason})` : ""}`);
+    e.errorKind = "empty_response";
+    e.finishReason = finishReason;
+    throw e;
+   }
+   return { text: cleaned, finishReason, retries: attempt };
+  } catch (err) {
+   if (err?.errorKind === "empty_response" && err?.finishReason === "length" && attempt < MAX_LENGTH_RETRIES) {
+    curMax = Math.min(MAX_AI_MAX_TOKENS, Math.round(curMax * 1.5));
+    debugLog("summary_empty_length_retry", { kinId, model, attempt: attempt + 1, nextMaxTokens: curMax });
+    continue;
+   }
+   throw err;
+  }
+ }
+ const exhausted = new Error(`Summary exhausted length retries on ${model}`);
+ exhausted.errorKind = "empty_response";
+ exhausted.finishReason = "length";
+ throw exhausted;
 }
 
 function cleanSummaryText(raw) {
@@ -136,12 +203,21 @@ function buildShortenPrompt(text, targetChars) {
 }
 
 /**
- * Shorten an oversized summary via AI cascade (`1x kin/flash` -> up to `2x kin/mid`) before clean hard truncation.
+ * Shorten an oversized summary via AI cascade (`1x kin/flash` -> up to `2x kin/mid`, or `2x kin/mid` when sticky/selected)
+ * using configured generous `max_tokens`, `flashNoReasoning`, and `finish_reason === "length"` retry before clean hard truncation.
  * @param {string} text Candidate summary text.
- * @param {object} opts Execution options (`mode`, `kinId`, `fetchFn`).
+ * @param {object} [opts] Execution options (`mode`, `kinId`, `fetchFn`, `stickyModel`, `flashMaxTokens`, `midMaxTokens`, `flashNoReasoning`).
  * @returns {Promise<{text: string, attempts: number, truncated: boolean}>} Bounded summary under `MAX_TELL_CHARS`.
  */
-export async function shortenSummaryCascade(text, { mode = "auto", kinId = null, fetchFn = fetch, stickyModel = PRIMARY_SUMMARY_MODEL } = {}) {
+export async function shortenSummaryCascade(text, {
+ mode = "auto",
+ kinId = null,
+ fetchFn = fetch,
+ stickyModel = PRIMARY_SUMMARY_MODEL,
+ flashMaxTokens = DEFAULT_FLASH_SUMMARY_TOKENS,
+ midMaxTokens = DEFAULT_MID_SUMMARY_TOKENS,
+ flashNoReasoning = true
+} = {}) {
  let cur = cleanSummaryText(text);
  if (cur.length <= MAX_TELL_CHARS) return { text: cur, attempts: 0, truncated: false };
 
@@ -158,17 +234,20 @@ export async function shortenSummaryCascade(text, { mode = "auto", kinId = null,
  let attempts = 0;
  for (const step of plan) {
   attempts++;
+  const isFlash = step.model === PRIMARY_SUMMARY_MODEL;
   try {
-   const res = cleanSummaryText(await callSummaryModel({
+   const res = await callSummaryWithLengthRetry({
     messagesPayload: buildShortenPrompt(cur, step.target),
     model: step.model,
-    maxTokens: 550,
+    baseMaxTokens: isFlash ? flashMaxTokens : midMaxTokens,
+    noReasoning: isFlash && flashNoReasoning === true,
+    minLen: 20,
     mode,
     kinId,
     fetchFn
-   }));
-   if (res && res.length >= 20) {
-    cur = res;
+   });
+   if (res?.text && res.text.length >= 20) {
+    cur = res.text;
     if (cur.length <= MAX_TELL_CHARS) return { text: cur, attempts, truncated: false };
    }
   } catch (err) {
@@ -199,18 +278,22 @@ async function repairIndexToUpToDate(kinId, chatId, shardPath = null, extra = {}
  });
 }
 
-async function recordSummaryFailure(kinId, chatId, doc, err, nowMs) {
+async function recordSummaryFailure(kinId, chatId, doc, err, nowMs, extraIndexFields = {}) {
  const chatKey = `${kinId}::${chatId}`;
  const prevFails = Number(doc?.summaryFailCount || 0);
  const nextFails = prevFails + 1;
  const isCredits = err?.errorKind === "credits_exhausted" || err?.statusCode === 402;
  const isGuard = err instanceof AiGuardError;
- const paused = !isGuard && nextFails > BACKOFF_MINS.length;
- const delayMs = isGuard
-  ? Math.max(15 * 60_000, Number(err.retryAfterMs || 30 * 60_000))
+ // Escalate backoff for all failures (including AiGuardError) and pause after repeated failures
+ const paused = nextFails > BACKOFF_MINS.length;
+ const backoffMs = BACKOFF_MINS[Math.min(nextFails - 1, BACKOFF_MINS.length - 1)] * 60_000;
+ const delayMs = paused
+  ? null
+  : isGuard
+  ? Math.max(Number(err.retryAfterMs || 0), backoffMs)
   : isCredits
-  ? Math.max(60 * 60_000, BACKOFF_MINS[Math.min(nextFails - 1, BACKOFF_MINS.length - 1)] * 60_000)
-  : (paused ? null : BACKOFF_MINS[Math.min(nextFails - 1, BACKOFF_MINS.length - 1)] * 60_000);
+  ? Math.max(60 * 60_000, backoffMs)
+  : backoffMs;
  const nextRetryAtMs = paused ? null : nowMs + delayMs;
  const errMsg = String(err?.message || "Summarization failed").slice(0, 240);
 
@@ -235,6 +318,7 @@ async function recordSummaryFailure(kinId, chatId, doc, err, nowMs) {
    prev.updatedAtMs = nowMs;
    prev.chats[chatKey] = {
     ...prev.chats[chatKey],
+    ...extraIndexFields,
     summaryFailCount: nextFails,
     summaryNextRetryAtMs: nextRetryAtMs,
     summaryPaused: paused,
@@ -246,7 +330,7 @@ async function recordSummaryFailure(kinId, chatId, doc, err, nowMs) {
  await writeDebugLog(["chat_summary", "errors"], paused ? "summary_paused" : "summary_backoff", {
   status: "error",
   kin_id: kinId,
-  params: { chatId, failCount: nextFails, paused, nextRetryAtMs, errorKind: err?.errorKind || err?.code || null },
+  params: { chatId, failCount: nextFails, paused, nextRetryAtMs, delayMs, errorKind: err?.errorKind || err?.code || null },
   error: errMsg
  });
 }
@@ -267,7 +351,8 @@ function findDeltaStartIndex(messages, doc) {
 
 /**
  * Incrementally summarize unsummarized messages for one chat thread with timestamp-fallback checkpointing,
- * per-batch persistence, AI shortening cascade, cached `pendingSummary` on `kinTell` failure, and backoff.
+ * per-batch persistence, `finish_reason`-gated retry/fallback, AI shortening cascade, cached `pendingSummary`
+ * on `kinTell` failure (synced with `kin_chat/index.json`), and escalating backoff.
  * @param {object} opts Summarization job options (`kinId`, `chatId`, `kinName`, `force`, `nowMs`, `fetchFn`, `tellFn`).
  * @returns {Promise<object>} Summarization result metadata.
  */
@@ -305,8 +390,13 @@ export async function summarizeChatIncremental({
  const startIdx = findDeltaStartIndex(doc.messages, doc);
  const delta = doc.messages.slice(startIdx);
 
+ const configuredModel = settings.summarization.model === FALLBACK_SUMMARY_MODEL ? FALLBACK_SUMMARY_MODEL : PRIMARY_SUMMARY_MODEL;
+ const flashMaxTokens = settings.summarization.flashMaxTokens || DEFAULT_FLASH_SUMMARY_TOKENS;
+ const midMaxTokens = settings.summarization.midMaxTokens || DEFAULT_MID_SUMMARY_TOKENS;
+ const flashNoReasoning = settings.summarization.flashNoReasoning !== false;
+
  // Check if we have a cached pendingSummary from a previous kinTell failure (avoids re-paying AI!)
- let activeModel = PRIMARY_SUMMARY_MODEL;
+ let activeModel = configuredModel;
  let finalText = "";
  let summarizedUpToId = null;
  let summarizedUpToTs = Number(doc.summarizedUpToTs || 0);
@@ -317,7 +407,7 @@ export async function summarizeChatIncremental({
   finalText = cleanSummaryText(doc.pendingSummary.text);
   summarizedUpToId = doc.pendingSummary.upToMsgId || doc.summarizedUpToMsgId || null;
   summarizedUpToTs = Number(doc.pendingSummary.upToTs || doc.summarizedUpToTs || 0);
-  activeModel = doc.pendingSummary.model || PRIMARY_SUMMARY_MODEL;
+  activeModel = doc.pendingSummary.model || configuredModel;
   reusedPending = true;
  } else if (!delta.length) {
   if (doc.unsummarizedCount > 0 || doc.unsummarizedChars > 0) {
@@ -347,18 +437,35 @@ export async function summarizeChatIncremental({
    });
    let out;
    try {
-    out = cleanSummaryText(await callSummaryModel({ messagesPayload, model: activeModel, maxTokens: 650, mode, kinId, fetchFn }));
-    if (!out || out.length < 15) {
-     const e = new Error(`Summary output too short from ${activeModel}`);
-     e.errorKind = "empty_response";
-     throw e;
-    }
+    const isFlash = activeModel === PRIMARY_SUMMARY_MODEL;
+    const res = await callSummaryWithLengthRetry({
+     messagesPayload,
+     model: activeModel,
+     baseMaxTokens: isFlash ? flashMaxTokens : midMaxTokens,
+     noReasoning: isFlash && flashNoReasoning,
+     minLen: 15,
+     mode,
+     kinId,
+     fetchFn
+    });
+    out = res.text;
    } catch (err) {
-    if (activeModel === PRIMARY_SUMMARY_MODEL && !isNonFallbackError(err)) {
-     debugLog("summary_model_fallback", { kinId, chatId, err: err?.message });
+    // Non-length empty/failure on kin/flash falls back once to kin/mid; length exhaustion or guard/network errors go straight to backoff
+    if (activeModel === PRIMARY_SUMMARY_MODEL && !isNonFallbackError(err) && err?.finishReason !== "length") {
+     debugLog("summary_model_fallback", { kinId, chatId, finishReason: err?.finishReason || null, err: err?.message });
      activeModel = FALLBACK_SUMMARY_MODEL;
      try {
-      out = cleanSummaryText(await callSummaryModel({ messagesPayload, model: activeModel, maxTokens: 650, mode, kinId, fetchFn }));
+      const fbRes = await callSummaryWithLengthRetry({
+       messagesPayload,
+       model: activeModel,
+       baseMaxTokens: midMaxTokens,
+       noReasoning: false,
+       minLen: 15,
+       mode,
+       kinId,
+       fetchFn
+      });
+      out = fbRes.text;
      } catch (err2) {
       await recordSummaryFailure(kinId, chatId, doc, err2, nowMs);
       throw err2;
@@ -386,7 +493,15 @@ export async function summarizeChatIncremental({
    }
   }
 
-  const shortened = await shortenSummaryCascade(runningSummary, { mode, kinId, fetchFn, stickyModel: activeModel });
+  const shortened = await shortenSummaryCascade(runningSummary, {
+   mode,
+   kinId,
+   fetchFn,
+   stickyModel: activeModel,
+   flashMaxTokens,
+   midMaxTokens,
+   flashNoReasoning
+  });
   finalText = shortened.text;
  }
 
@@ -400,25 +515,41 @@ export async function summarizeChatIncremental({
  const ttlHours = Math.max(1, Math.min(168, Number(settings.summarization.ttlHours) || 12));
  const tellRes = await tellFn(finalText, { kinId, key, ttlHours, reachOut: null, mode });
  if (!tellRes?.ok) {
-  // Persist generated summary as pendingSummary + advance checkpoint so retries only call kinTell!
+  // Persist generated summary as pendingSummary + advance checkpoint & sync index counts so retries only call kinTell!
+  let pendingUnsumCount = 1;
+  let pendingUnsumChars = 0;
   await enqueueWrite(shardPath, (fresh) => {
    const base = fresh && typeof fresh === "object" && Array.isArray(fresh.messages) ? fresh : doc;
    const upIdx = summarizedUpToId ? base.messages.findIndex((m) => m && m.id === summarizedUpToId) : -1;
    const trailing = upIdx >= 0 ? base.messages.slice(upIdx + 1) : base.messages.filter((m) => Number(m?.ts || 0) > summarizedUpToTs);
+   pendingUnsumCount = Math.max(1, trailing.length);
+   pendingUnsumChars = trailing.reduce((s, m) => s + String(m?.text || "").length, 0);
    return {
     ...base,
     summaryText: finalText,
     summarizedUpToMsgId: summarizedUpToId,
     summarizedUpToTs,
     pendingSummary: { text: finalText, upToMsgId: summarizedUpToId, upToTs: summarizedUpToTs, generatedAtMs: nowMs, model: activeModel },
-    unsummarizedCount: Math.max(1, trailing.length),
-    unsummarizedChars: trailing.reduce((s, m) => s + String(m?.text || "").length, 0)
+    unsummarizedCount: pendingUnsumCount,
+    unsummarizedChars: pendingUnsumChars
    };
   });
-  const tellErr = new Error(tellRes?.stderr || `kin tell failed (${tellRes?.code ?? "?"})`);
-  tellErr.statusCode = tellRes?.statusCode ?? null;
-  tellErr.errorKind = tellRes?.errorKind || "tell_failed";
-  await recordSummaryFailure(kinId, chatId, doc, tellErr, nowMs);
+  let tellErr;
+  if (tellRes?.blocked) {
+   tellErr = new AiGuardError(tellRes.errorKind || "AI_RATE_LIMITED", tellRes.stderr || "kin tell blocked by AI guard", {
+    callType: "kin_tell",
+    mode,
+    retryAfterMs: tellRes.retryAfterMs ?? null
+   });
+  } else {
+   tellErr = new Error(tellRes?.stderr || `kin tell failed (${tellRes?.code ?? "?"})`);
+   tellErr.statusCode = tellRes?.statusCode ?? null;
+   tellErr.errorKind = tellRes?.errorKind || "tell_failed";
+  }
+  await recordSummaryFailure(kinId, chatId, doc, tellErr, nowMs, {
+   unsummarizedCount: pendingUnsumCount,
+   unsummarizedChars: pendingUnsumChars
+  });
   throw tellErr;
  }
 

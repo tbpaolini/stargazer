@@ -26,11 +26,11 @@ const DEFAULT_CFG = {
 };
 
 const DEFAULT_LIMITS = {
- perRun: { autoAi: 4, autoTell: 6, interactiveAi: 4, interactiveTell: 4 },
+ perRun: { autoAi: 8, autoTell: 6, interactiveAi: 4, interactiveTell: 4 },
  auto: {
-  globalHour: 6, globalDay: 24,
-  kin_flash: { hour: 4, day: 16 },
-  kin_mid: { hour: 2, day: 8 },
+  globalHour: 12, globalDay: 48,
+  kin_flash: { hour: 10, day: 40 },
+  kin_mid: { hour: 6, day: 24 },
   kin_tell: { hour: 6, day: 24 },
   kin_ask: { hour: 0, day: 0 }
  },
@@ -61,12 +61,13 @@ function mergeLimits(raw) {
  return out;
 }
 
-function countWindow(events, mode, type, windowMs, nowMs) {
+function countWindow(events, mode, type, windowMs, nowMs, excludeTell = false) {
  let n = 0;
  for (const e of events || []) {
   if (!e || nowMs - Number(e.t || 0) > windowMs) continue;
   if (mode && e.m !== mode) continue;
   if (type && e.k !== type) continue;
+  if (!type && excludeTell && e.k === "kin_tell") continue;
   n++;
  }
  return n;
@@ -214,21 +215,32 @@ export function createDebugPane({ host, onBack }) {
 
  function renderGuardTab() {
   body.replaceChildren();
-  const nowMs = Date.now(), limits = mergeLimits(guardState?.limits), events = Array.isArray(guardState?.events) ? guardState.events : [], br = guardState?.breaker || {};
+  const nowMs = Date.now(), limits = mergeLimits(guardState?.limits), events = Array.isArray(guardState?.events) ? guardState.events : [], br = guardState?.breaker || {}, brs = guardState?.breakers || {};
   const openMs = Math.max(0, Number(br.openUntilMs || 0) - nowMs);
   const statCard = mk("section", "card");
   const badgeRow = mk("div", "badge-row mb-8");
   badgeRow.append(
-   mk("span", `badge${openMs > 0 ? "" : " muted"}`, openMs > 0 ? `OPEN (${Math.ceil(openMs / 60000)}m left)` : "Closed (Healthy)"),
-   mk("span", "badge muted", `Consecutive fails: ${br.consecutiveFailures || 0}`)
+   mk("span", `badge${openMs > 0 ? "" : " muted"}`, openMs > 0 ? `Global 402: OPEN (${Math.ceil(openMs / 60000)}m)` : "Global 402: OK")
   );
+  const activeReasons = [];
+  if (br.reason && openMs > 0) activeReasons.push(br.reason);
+  for (const k of ["kin_flash", "kin_mid", "kin_tell", "kin_ask"]) {
+   const mb = brs[k] || {};
+   const mOpen = Math.max(0, Number(mb.openUntilMs || 0) - nowMs);
+   if (mOpen > 0) {
+    badgeRow.appendChild(mk("span", "badge", `${k}: OPEN (${Math.ceil(mOpen / 60000)}m)`));
+    if (mb.reason) activeReasons.push(mb.reason);
+   } else if ((mb.consecutiveFailures || 0) > 0) {
+    badgeRow.appendChild(mk("span", "badge muted", `${k}: ${mb.consecutiveFailures} fail${mb.consecutiveFailures === 1 ? "" : "s"}`));
+   }
+  }
   statCard.append(mk("h3", null, "Circuit Breaker & Live Usage"), badgeRow);
-  if (br.reason) statCard.appendChild(mk("div", "kin-warn mb-8", `Last breaker reason: ${br.reason}`));
+  if (activeReasons.length) statCard.appendChild(mk("div", "kin-warn mb-8", `Breaker reason: ${activeReasons.join(" | ")}`));
 
   const usageGrid = mk("div", "spec-grid mb-8");
-  const cw = (m, k, w) => countWindow(events, m, k, w, nowMs);
+  const cw = (m, k, w, ex = false) => countWindow(events, m, k, w, nowMs, ex);
   const rows = [
-   ["Auto Global (1h/24h)", `${cw("auto", null, 3600000)}/${limits.auto.globalHour} • ${cw("auto", null, 86400000)}/${limits.auto.globalDay}`],
+   ["Auto AI Global (1h/24h)", `${cw("auto", null, 3600000, true)}/${limits.auto.globalHour} • ${cw("auto", null, 86400000, true)}/${limits.auto.globalDay}`],
    ["Interactive (1h/24h)", `${cw("interactive", null, 3600000)}/${limits.interactive.globalHour} • ${cw("interactive", null, 86400000)}/${limits.interactive.globalDay}`],
    ...["kin_flash", "kin_mid", "kin_tell", "kin_ask"].map((k) => [`${k} (1h A/I)`, `${cw("auto", k, 3600000)} / ${cw("interactive", k, 3600000)}`])
   ];

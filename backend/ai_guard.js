@@ -1,5 +1,5 @@
 /**
- * @file Persistent AI request rate limiter & circuit breaker wrapping every `kin ask`, `kin tell`, `kin/flash`, and `kin/mid` call.
+ * @file Persistent AI request rate limiter & per-model circuit breaker wrapping every `kin ask`, `kin tell`, `kin/flash`, and `kin/mid` call.
  */
 import { filesGetJsonSafe, enqueueWrite } from "./kin_cli.js";
 import { writeDebugLog } from "./debug_logger.js";
@@ -7,15 +7,16 @@ import { writeDebugLog } from "./debug_logger.js";
 export const AI_GUARD_STATE_PATH = "state/ai_rate_limit.json";
 const HOUR_MS = 3600_000;
 const DAY_MS = 86_400_000;
-const CALL_TYPES = ["kin_ask", "kin_tell", "kin_flash", "kin_mid"];
+const RETRY_SAFETY_MARGIN_MS = 5_000;
+export const CALL_TYPES = ["kin_ask", "kin_tell", "kin_flash", "kin_mid"];
 
 /** Balanced default rate-limiter & circuit-breaker caps (live-editable in the Debug window). */
 export const DEFAULT_AI_LIMITS = {
- perRun: { autoAi: 4, autoTell: 6, interactiveAi: 4, interactiveTell: 4 },
+ perRun: { autoAi: 8, autoTell: 6, interactiveAi: 4, interactiveTell: 4 },
  auto: {
-  globalHour: 6, globalDay: 24,
-  kin_flash: { hour: 4, day: 16 },
-  kin_mid: { hour: 2, day: 8 },
+  globalHour: 12, globalDay: 48,
+  kin_flash: { hour: 10, day: 40 },
+  kin_mid: { hour: 6, day: 24 },
   kin_tell: { hour: 6, day: 24 },
   kin_ask: { hour: 0, day: 0 }
  },
@@ -67,6 +68,29 @@ function clampCap(v, def, min = 0, max = 5000) {
  return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.round(n))) : def;
 }
 
+function emptyBreakerSlot() {
+ return {
+  consecutiveFailures: 0,
+  openUntilMs: 0,
+  reason: "",
+  lastFailureKind: "",
+  lastFailureAtMs: 0,
+  tripCount: 0
+ };
+}
+
+function normalizeBreakerSlot(raw) {
+ const br = raw && typeof raw === "object" ? raw : {};
+ return {
+  consecutiveFailures: Math.max(0, Math.round(Number(br.consecutiveFailures) || 0)),
+  openUntilMs: Number.isFinite(Number(br.openUntilMs)) ? Number(br.openUntilMs) : 0,
+  reason: String(br.reason || "").slice(0, 240),
+  lastFailureKind: String(br.lastFailureKind || "").slice(0, 60),
+  lastFailureAtMs: Number.isFinite(Number(br.lastFailureAtMs)) ? Number(br.lastFailureAtMs) : 0,
+  tripCount: Math.max(0, Math.round(Number(br.tripCount) || 0))
+ };
+}
+
 /**
  * Normalize rate-limiter configuration limits with safe numeric clamping.
  * @param {any} raw Candidate limits patch or stored limits.
@@ -109,18 +133,16 @@ export function normalizeAiLimits(raw) {
 }
 
 function defaultState() {
+ const breakers = {};
+ for (const k of CALL_TYPES) breakers[k] = emptyBreakerSlot();
  return {
-  version: 1,
+  version: 2,
   limits: normalizeAiLimits(DEFAULT_AI_LIMITS),
   events: [],
-  breaker: {
-   consecutiveFailures: 0,
-   openUntilMs: 0,
-   reason: "",
-   lastFailureKind: "",
-   lastFailureAtMs: 0,
-   tripCount: 0
-  }
+  // Global credits breaker (HTTP 402); also retains backward-compatible fields for legacy state files.
+  breaker: emptyBreakerSlot(),
+  // Per-callType circuit breakers so failures on one model (e.g. kin_flash) never block kin_mid or kin_tell.
+  breakers
  };
 }
 
@@ -131,37 +153,70 @@ function normalizeState(raw, nowMs = Date.now()) {
  const events = Array.isArray(raw.events)
   ? raw.events.filter((e) => e && Number.isFinite(e.t) && e.t >= cutoff && CALL_TYPES.includes(e.k))
   : [];
- const br = raw.breaker && typeof raw.breaker === "object" ? raw.breaker : {};
+ const rawBreakers = raw.breakers && typeof raw.breakers === "object" ? raw.breakers : {};
+ const breakers = {};
+ for (const k of CALL_TYPES) breakers[k] = normalizeBreakerSlot(rawBreakers[k]);
  return {
-  version: 1,
+  version: 2,
   limits: normalizeAiLimits(raw.limits),
   events: events.slice(-1000),
-  breaker: {
-   consecutiveFailures: Math.max(0, Math.round(Number(br.consecutiveFailures) || 0)),
-   openUntilMs: Number.isFinite(Number(br.openUntilMs)) ? Number(br.openUntilMs) : 0,
-   reason: String(br.reason || "").slice(0, 240),
-   lastFailureKind: String(br.lastFailureKind || "").slice(0, 60),
-   lastFailureAtMs: Number.isFinite(Number(br.lastFailureAtMs)) ? Number(br.lastFailureAtMs) : 0,
-   tripCount: Math.max(0, Math.round(Number(br.tripCount) || 0))
-  }
+  breaker: normalizeBreakerSlot(raw.breaker),
+  breakers
  };
 }
 
+/**
+ * Compute sliding-window 1h and 24h usage counts across `auto` and `interactive` modes.
+ * Excludes `kin_tell` from `auto.globalHour` / `auto.globalDay` so summary delivery never competes with AI-model caps.
+ * @param {Array<{t: number, k: string, m: string}>} events Recorded call events.
+ * @param {number} nowMs Current epoch ms.
+ * @returns {{auto: object, interactive: object}} Usage snapshot.
+ */
 function computeWindowUsage(events, nowMs) {
  const hCut = nowMs - HOUR_MS;
  const mk = () => ({ globalHour: 0, globalDay: 0, kin_ask: { hour: 0, day: 0 }, kin_tell: { hour: 0, day: 0 }, kin_flash: { hour: 0, day: 0 }, kin_mid: { hour: 0, day: 0 } });
  const usage = { auto: mk(), interactive: mk() };
  for (const e of events) {
-  const bucket = e.m === "interactive" ? usage.interactive : usage.auto;
+  const isInteractive = e.m === "interactive";
+  const bucket = isInteractive ? usage.interactive : usage.auto;
   if (!bucket[e.k]) continue;
-  bucket.globalDay++;
+  const countInGlobal = isInteractive || e.k !== "kin_tell";
+  if (countInGlobal) bucket.globalDay++;
   bucket[e.k].day++;
   if (e.t >= hCut) {
-   bucket.globalHour++;
+   if (countInGlobal) bucket.globalHour++;
    bucket[e.k].hour++;
   }
  }
  return usage;
+}
+
+/**
+ * Compute actual remaining wait time until enough oldest events expire from a sliding window to drop below `cap`.
+ * @param {Array<{t: number, k: string, m: string}>} events Recorded call events.
+ * @param {object} opts Filter options (`mode`, `callType`, `windowMs`, `cap`, `excludeTellFromGlobal`, `nowMs`).
+ * @returns {number} Wait duration in milliseconds (at least `RETRY_SAFETY_MARGIN_MS`).
+ */
+function computeWindowRetryAfterMs(events, { mode, callType = null, windowMs, cap, excludeTellFromGlobal = false, nowMs }) {
+ if (cap <= 0) return windowMs;
+ const cut = nowMs - windowMs;
+ const times = [];
+ for (const e of events) {
+  if (!e || e.t < cut) continue;
+  const eMode = e.m === "interactive" ? "interactive" : "auto";
+  if (eMode !== mode) continue;
+  if (callType) {
+   if (e.k !== callType) continue;
+  } else if (excludeTellFromGlobal && e.k === "kin_tell") {
+   continue;
+  }
+  times.push(e.t);
+ }
+ if (times.length < cap) return RETRY_SAFETY_MARGIN_MS;
+ times.sort((a, b) => a - b);
+ const expireIdx = times.length - cap;
+ const remaining = (times[expireIdx] + windowMs) - nowMs;
+ return Math.max(RETRY_SAFETY_MARGIN_MS, remaining + RETRY_SAFETY_MARGIN_MS);
 }
 
 function formatRetryMins(ms) {
@@ -170,7 +225,7 @@ function formatRetryMins(ms) {
 }
 
 /**
- * Check per-run caps, sliding-window hourly/daily limits, and circuit breaker state before an AI/Kin call.
+ * Check per-run caps, sliding-window hourly/daily limits, and global/per-model circuit breaker state before an AI/Kin call.
  * Atomically records the call timestamp when allowed. Retractions (`isRetraction: true`) bypass blocking.
  * @param {object} opts Guard check options.
  * @param {"kin_ask"|"kin_tell"|"kin_flash"|"kin_mid"} opts.callType AI/Kin call category.
@@ -193,11 +248,11 @@ export async function checkAndConsumeAiBudget({ callType, mode = "auto", isRetra
   const st = normalizeState(prev, nowMs);
   const lim = st.limits;
 
-  // 1. Circuit breaker check
+  // 1a. Global credits circuit breaker check (HTTP 402 pauses all models/modes)
   if (st.breaker.openUntilMs > nowMs) {
    const retryAfterMs = st.breaker.openUntilMs - nowMs;
    const isCredits = st.breaker.lastFailureKind === "credits_exhausted";
-   if (effMode === "auto" || isCredits) {
+   if (isCredits || effMode === "auto") {
     decision = {
      allowed: false,
      code: "AI_CIRCUIT_OPEN",
@@ -209,6 +264,20 @@ export async function checkAndConsumeAiBudget({ callType, mode = "auto", isRetra
     };
     return undefined;
    }
+  }
+
+  // 1b. Per-model circuit breaker check (automated mode only; isolates e.g. kin_flash from kin_mid and kin_tell)
+  const modelBreaker = st.breakers[callType];
+  if (effMode === "auto" && modelBreaker && modelBreaker.openUntilMs > nowMs) {
+   const retryAfterMs = modelBreaker.openUntilMs - nowMs;
+   decision = {
+    allowed: false,
+    code: "AI_CIRCUIT_OPEN",
+    reason: modelBreaker.reason || `${callType}_circuit_open`,
+    retryAfterMs,
+    userMessage: `Automated ${callType} calls are in cooldown (~${formatRetryMins(retryAfterMs)}) after repeated failures (${modelBreaker.reason || "error"}).`
+   };
+   return undefined;
   }
 
   // 2. Per-run hard cap
@@ -224,23 +293,35 @@ export async function checkAndConsumeAiBudget({ callType, mode = "auto", isRetra
    return undefined;
   }
 
-  // 3. Sliding-window hourly & daily caps
+  // 3. Sliding-window hourly & daily caps (kin_tell is excluded from auto.globalHour / auto.globalDay)
   const usage = computeWindowUsage(st.events, nowMs);
   const u = usage[effMode];
   const bLim = lim[effMode];
   const typeLim = bLim[callType] || { hour: 0, day: 0 };
+  const checkGlobal = !(effMode === "auto" && isTell);
   let hitReason = null;
-  if (u.globalHour >= bLim.globalHour) hitReason = `${effMode}_global_hour (${u.globalHour}/${bLim.globalHour})`;
-  else if (u.globalDay >= bLim.globalDay) hitReason = `${effMode}_global_day (${u.globalDay}/${bLim.globalDay})`;
-  else if (u[callType].hour >= typeLim.hour) hitReason = `${effMode}_${callType}_hour (${u[callType].hour}/${typeLim.hour})`;
-  else if (u[callType].day >= typeLim.day) hitReason = `${effMode}_${callType}_day (${u[callType].day}/${typeLim.day})`;
+  let retryAfterMs = null;
+
+  if (checkGlobal && u.globalHour >= bLim.globalHour) {
+   hitReason = `${effMode}_global_hour (${u.globalHour}/${bLim.globalHour})`;
+   retryAfterMs = computeWindowRetryAfterMs(st.events, { mode: effMode, windowMs: HOUR_MS, cap: bLim.globalHour, excludeTellFromGlobal: effMode === "auto", nowMs });
+  } else if (checkGlobal && u.globalDay >= bLim.globalDay) {
+   hitReason = `${effMode}_global_day (${u.globalDay}/${bLim.globalDay})`;
+   retryAfterMs = computeWindowRetryAfterMs(st.events, { mode: effMode, windowMs: DAY_MS, cap: bLim.globalDay, excludeTellFromGlobal: effMode === "auto", nowMs });
+  } else if (u[callType].hour >= typeLim.hour) {
+   hitReason = `${effMode}_${callType}_hour (${u[callType].hour}/${typeLim.hour})`;
+   retryAfterMs = computeWindowRetryAfterMs(st.events, { mode: effMode, callType, windowMs: HOUR_MS, cap: typeLim.hour, nowMs });
+  } else if (u[callType].day >= typeLim.day) {
+   hitReason = `${effMode}_${callType}_day (${u[callType].day}/${typeLim.day})`;
+   retryAfterMs = computeWindowRetryAfterMs(st.events, { mode: effMode, callType, windowMs: DAY_MS, cap: typeLim.day, nowMs });
+  }
 
   if (hitReason) {
    decision = {
     allowed: false,
     code: "AI_RATE_LIMITED",
     reason: hitReason,
-    retryAfterMs: 15 * 60_000,
+    retryAfterMs,
     userMessage: `Stargazer AI safety limit reached (${hitReason}). You can view or adjust limits in the Debug window.`
    };
    return undefined;
@@ -262,39 +343,68 @@ export async function checkAndConsumeAiBudget({ callType, mode = "auto", isRetra
 }
 
 /**
- * Record the outcome of an AI/Kin call to update the consecutive-failure circuit breaker.
- * Trips immediately on `credits_exhausted` (HTTP 402) or after `maxConsecutiveFailures` consecutive errors.
+ * Record the outcome of an AI/Kin call to update the global credits breaker or per-model circuit breaker.
+ * Trips the global breaker immediately on `credits_exhausted` (HTTP 402), and tracks non-credit failures
+ * independently per `callType` (`kin_flash`, `kin_mid`, `kin_ask`, `kin_tell`).
  * @param {object} opts Outcome metadata (`callType`, `mode`, `ok`, `errorKind`, `statusCode`, `message`, `nowMs`).
  * @returns {Promise<{tripped: boolean, openUntilMs: number}>} Updated breaker state.
  */
 export async function recordAiOutcome({ callType, mode = "auto", ok = true, errorKind = "", statusCode = null, message = "", nowMs = Date.now() } = {}) {
  let tripped = false;
  let openUntilMs = 0;
+ const targetKey = CALL_TYPES.includes(callType) ? callType : null;
  try {
   await enqueueWrite(AI_GUARD_STATE_PATH, (prev) => {
    const st = normalizeState(prev, nowMs);
    if (ok) {
-    if (st.breaker.consecutiveFailures === 0 && st.breaker.openUntilMs <= nowMs) return undefined;
-    st.breaker.consecutiveFailures = 0;
-    if (st.breaker.openUntilMs <= nowMs) {
+    let changed = false;
+    if (targetKey && st.breakers[targetKey]) {
+     const mb = st.breakers[targetKey];
+     if (mb.consecutiveFailures > 0 || (mb.openUntilMs > 0 && mb.openUntilMs <= nowMs) || mb.reason) {
+      mb.consecutiveFailures = 0;
+      if (mb.openUntilMs <= nowMs) {
+       mb.openUntilMs = 0;
+       mb.reason = "";
+       mb.lastFailureKind = "";
+      }
+      changed = true;
+     }
+    }
+    if (st.breaker.openUntilMs <= nowMs && (st.breaker.consecutiveFailures > 0 || st.breaker.openUntilMs > 0 || st.breaker.reason)) {
+     st.breaker.consecutiveFailures = 0;
      st.breaker.openUntilMs = 0;
      st.breaker.reason = "";
      st.breaker.lastFailureKind = "";
+     changed = true;
     }
-    return st;
+    return changed ? st : undefined;
    }
    if (errorKind === "bad_request") return undefined;
-   st.breaker.consecutiveFailures += 1;
-   st.breaker.lastFailureKind = errorKind || "error";
-   st.breaker.lastFailureAtMs = nowMs;
+
    const isCredits = errorKind === "credits_exhausted" || statusCode === 402;
-   if (isCredits || st.breaker.consecutiveFailures >= st.limits.circuitBreaker.maxConsecutiveFailures) {
-    const dur = isCredits ? st.limits.circuitBreaker.creditsCooldownMs : st.limits.circuitBreaker.cooldownMs;
-    st.breaker.openUntilMs = nowMs + dur;
-    st.breaker.reason = isCredits ? "HTTP 402 credits exhausted" : `${st.breaker.consecutiveFailures} consecutive failures (${errorKind || message || "error"})`;
+   if (isCredits) {
+    st.breaker.consecutiveFailures += 1;
+    st.breaker.lastFailureKind = "credits_exhausted";
+    st.breaker.lastFailureAtMs = nowMs;
+    st.breaker.openUntilMs = nowMs + st.limits.circuitBreaker.creditsCooldownMs;
+    st.breaker.reason = "HTTP 402 credits exhausted";
     st.breaker.tripCount += 1;
     tripped = true;
     openUntilMs = st.breaker.openUntilMs;
+    return st;
+   }
+
+   // Non-credit failure: isolate to per-model breaker when callType is known
+   const slot = targetKey ? st.breakers[targetKey] : st.breaker;
+   slot.consecutiveFailures += 1;
+   slot.lastFailureKind = errorKind || "error";
+   slot.lastFailureAtMs = nowMs;
+   if (slot.consecutiveFailures >= st.limits.circuitBreaker.maxConsecutiveFailures) {
+    slot.openUntilMs = nowMs + st.limits.circuitBreaker.cooldownMs;
+    slot.reason = `${targetKey ? `${targetKey}: ` : ""}${slot.consecutiveFailures} consecutive failures (${errorKind || message || "error"})`;
+    slot.tripCount += 1;
+    tripped = true;
+    openUntilMs = slot.openUntilMs;
    }
    return st;
   });
@@ -312,9 +422,9 @@ export async function recordAiOutcome({ callType, mode = "auto", ok = true, erro
 }
 
 /**
- * Load current AI rate-limiter usage counts, limits, and circuit breaker status for the Debug window.
+ * Load current AI rate-limiter usage counts, limits, and global/per-model circuit breaker status for the Debug window.
  * @param {number} [nowMs] Reference epoch ms.
- * @returns {Promise<{limits: object, usage: object, breaker: object, runCounts: object, nowMs: number}>} Guard status snapshot.
+ * @returns {Promise<{limits: object, usage: object, breaker: object, breakers: object, runCounts: object, nowMs: number}>} Guard status snapshot.
  */
 export async function getAiGuardStatus(nowMs = Date.now()) {
  const rd = await filesGetJsonSafe(AI_GUARD_STATE_PATH);
@@ -323,6 +433,7 @@ export async function getAiGuardStatus(nowMs = Date.now()) {
   limits: st.limits,
   usage: computeWindowUsage(st.events, nowMs),
   breaker: st.breaker,
+  breakers: st.breakers,
   runCounts: { ...runCounts },
   nowMs
  };
@@ -350,7 +461,7 @@ export async function updateAiGuardLimits(patch) {
 }
 
 /**
- * Reset the circuit breaker and/or sliding-window counters from the Debug window.
+ * Reset the global and per-model circuit breakers and/or sliding-window counters from the Debug window.
  * @param {object} [opts] Reset flags (`resetBreaker`, `resetCounters`, `resetLimits`).
  * @returns {Promise<object>} Updated guard status snapshot.
  */
@@ -359,7 +470,8 @@ export async function resetAiGuard({ resetBreaker = true, resetCounters = false,
  await enqueueWrite(AI_GUARD_STATE_PATH, (prev) => {
   const st = normalizeState(prev, nowMs);
   if (resetBreaker) {
-   st.breaker = { consecutiveFailures: 0, openUntilMs: 0, reason: "", lastFailureKind: "", lastFailureAtMs: 0, tripCount: 0 };
+   st.breaker = emptyBreakerSlot();
+   for (const k of CALL_TYPES) st.breakers[k] = emptyBreakerSlot();
   }
   if (resetCounters) {
    st.events = [];

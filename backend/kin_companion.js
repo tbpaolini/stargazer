@@ -7,6 +7,7 @@ import { getCachedEvents } from "./events_updater.js";
 import { buildUnifiedEvents, searchEvents } from "../screen/events_engine.js";
 import { searchCitiesWithFuzzy, normalizeSearchText } from "../screen/search_utils.js";
 import { getAiAssistant, DEFAULT_AI_PERSONALITY } from "../screen/ai_assistants.js";
+import { MIN_AI_MAX_TOKENS, MAX_AI_MAX_TOKENS } from "../screen/shared_utils.js";
 import { loadKinSettings } from "./chat_store.js";
 const PROMPT_MAX_CHARS = 7800;
 const VALID_SCOPES = new Set(["objects", "events", "cities", "log"]);
@@ -517,20 +518,64 @@ export function buildAiAssistantMessages({
 
 /**
  * Call Kindroid's OpenAI-compatible `/ai/chat/completions` endpoint for Sky Assistant / Sky Expert.
- * @param {object} opts Completion options (`model`, `messages`, `temperature`, `maxTokens`, `fetchFn`).
- * @returns {Promise<string>} Raw assistant response content.
+ * @param {object} opts Completion options (`model`, `messages`, `temperature`, `maxTokens`, `noReasoning`, `returnMeta`, `fetchFn`, `kinId`).
+ * @returns {Promise<string|{text: string, finishReason: string|null, usage: object|null}>} Raw assistant response content or metadata envelope.
  */
-export async function callAiAssistantModel({ model = "kin/flash", messages = [], temperature = 0.65, maxTokens = 1150, fetchFn = fetch, kinId = null } = {}) {
+export async function callAiAssistantModel({
+ model = "kin/flash",
+ messages = [],
+ temperature = 0.65,
+ maxTokens = model === "kin/mid" ? 6000 : 4000,
+ noReasoning = false,
+ returnMeta = false,
+ fetchFn = fetch,
+ kinId = null
+} = {}) {
  return kinAiChatCompletion({
   model,
   messages,
   temperature,
   maxTokens,
+  noReasoning: model === "kin/flash" && noReasoning === true,
+  returnMeta,
   mode: "interactive",
   scope: "ai_assistant",
   kinId,
   fetchFn
  });
+}
+
+/**
+ * Execute an AI Assistant completion with `finish_reason === "length"` same-model 1.5x `max_tokens` retry
+ * (up to 2 retries, clamped to `MAX_AI_MAX_TOKENS`) before returning text for JSON parsing/salvage.
+ * @param {object} opts Call and retry parameters.
+ * @returns {Promise<string>} Assistant raw response string.
+ */
+async function callAiAssistantWithLengthRetry({ aiModelFn, model, messages, temperature, baseMaxTokens, noReasoning, fetchFn, kinId }) {
+ const MAX_RETRIES = 2;
+ const defTok = model === "kin/mid" ? 6000 : 4000;
+ let curMax = Math.max(MIN_AI_MAX_TOKENS, Math.min(MAX_AI_MAX_TOKENS, Math.round(Number(baseMaxTokens) || defTok)));
+ for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+  try {
+   const res = await aiModelFn({ model, messages, temperature, maxTokens: curMax, noReasoning, returnMeta: true, fetchFn, kinId });
+   const text = typeof res === "string" ? res : String(res?.text || "");
+   const finishReason = typeof res === "object" && res ? (res.finishReason || null) : null;
+   if (finishReason === "length" && attempt < MAX_RETRIES) {
+    curMax = Math.min(MAX_AI_MAX_TOKENS, Math.round(curMax * 1.5));
+    debugLog("assistant_length_retry", { kinId, model, attempt: attempt + 1, nextMaxTokens: curMax });
+    continue;
+   }
+   return text;
+  } catch (err) {
+   if (err?.errorKind === "empty_response" && err?.finishReason === "length" && attempt < MAX_RETRIES) {
+    curMax = Math.min(MAX_AI_MAX_TOKENS, Math.round(curMax * 1.5));
+    debugLog("assistant_empty_length_retry", { kinId, model, attempt: attempt + 1, nextMaxTokens: curMax });
+    continue;
+   }
+   throw err;
+  }
+ }
+ return "";
 }
 
 /**
@@ -549,14 +594,16 @@ export async function runKinChatTurn(payload = {}, { askFn = kinAsk, fetchFn = f
   }
   const personality = aiConfig?.personality || savedCfg?.personality || assistant.defaultPersonality;
   const temperature = aiConfig?.temperature ?? savedCfg?.temperature ?? assistant.defaultTemperature;
-  const maxTokens = assistant.key === "sky_expert" ? 1600 : 1150;
+  const rawMaxTok = aiConfig?.maxTokens ?? savedCfg?.maxTokens ?? assistant.defaultMaxTokens ?? (assistant.key === "sky_expert" ? 6000 : 4000);
+  const maxTokens = Math.max(MIN_AI_MAX_TOKENS, Math.min(MAX_AI_MAX_TOKENS, Math.round(Number(rawMaxTok) || (assistant.key === "sky_expert" ? 6000 : 4000))));
+  const noReasoning = assistant.model === "kin/flash" && Boolean(aiConfig?.noReasoning ?? savedCfg?.noReasoning ?? false);
   const msgs1 = buildAiAssistantMessages({ assistant, personality, userMessage, threadKind, threadMeta, history, skyContext, allowSearch: true });
-  const raw1 = await aiModelFn({ model: assistant.model, messages: msgs1, temperature, maxTokens, fetchFn, kinId });
+  const raw1 = await callAiAssistantWithLengthRetry({ aiModelFn, model: assistant.model, messages: msgs1, temperature, baseMaxTokens: maxTokens, noReasoning, fetchFn, kinId });
   const parsed1 = parseKinJsonReply(raw1, { allowReminders: false });
   if (parsed1.search?.query) {
    const searchResults = await executeBackendSearch({ scope: parsed1.search.scope, query: parsed1.search.query, days: parsed1.search.days, skyContext });
    const msgs2 = buildAiAssistantMessages({ assistant, personality, userMessage, threadKind, threadMeta, history, skyContext, searchResults, allowSearch: false });
-   const raw2 = await aiModelFn({ model: assistant.model, messages: msgs2, temperature, maxTokens, fetchFn, kinId });
+   const raw2 = await callAiAssistantWithLengthRetry({ aiModelFn, model: assistant.model, messages: msgs2, temperature, baseMaxTokens: maxTokens, noReasoning, fetchFn, kinId });
    const parsed2 = parseKinJsonReply(raw2, { allowReminders: false });
    return { reply: parsed2.reply || parsed1.reply || "Done!", actions: parsed2.actions.length ? parsed2.actions : parsed1.actions, searchUsed: searchResults, passes: 2 };
   }
