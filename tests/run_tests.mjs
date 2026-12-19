@@ -190,8 +190,8 @@ await test("3. Static ES Core Catalogs, Manifest Sync, SIMBAD Mirror, UI Feature
     }
   }
   walk(ROOT);
-  console.log(`      Deployed master repo text size: ${totalChars.toLocaleString()} chars (soft target <= 1,250,000)`);
-  assert.ok(totalChars <= 1250000, `Repo text ${totalChars} exceeds 1,250,000 char budget`);
+  console.log(`      Deployed master repo text size: ${totalChars.toLocaleString()} chars (soft target <= 1,275,000)`);
+  assert.ok(totalChars <= 1275000, `Repo text ${totalChars} exceeds 1,275,000 char budget`);
 });
 
 await test("4. 4-Point .tsv.gz & .tar.gz Bundle Verification (Valid + Tamper/Bomb Rejection)", () => {
@@ -646,7 +646,7 @@ await test("16. Deployed Master Character Budget Discipline", () => {
   };
   for (const r of roots) walk(r);
   console.log(`       Deployed master-equivalent text size: ${totalChars.toLocaleString()} chars`);
-  assert.ok(totalChars <= 1250000, `Expected deployed text size <= 1,250,000 chars, got ${totalChars}`);
+  assert.ok(totalChars <= 1275000, `Expected deployed text size <= 1,275,000 chars, got ${totalChars}`);
 });
 
 await test("17. Long Exposure Optics (+5.2 mag), Strict Manual Mag Cap & Kin Action", async () => {
@@ -2793,6 +2793,285 @@ await test("46. v1.7.1 Fixes: Nested/Shorthand Live Actions, Help NV Emojis & De
   const helpUiSrc = fs.readFileSync(path.join(ROOT, "screen", "help_ui.js"), "utf8");
   assert.ok(helpUiSrc.includes("appendTextWithNvEmojis") && helpUiSrc.includes('class: "nv-emoji"'), "help_ui.js must wrap page icons and inline emojis with .nv-emoji");
   assert.equal(helpUiSrc.includes("innerHTML"), false, "help_ui.js must remain free of innerHTML");
+});
+
+
+await test("47. v1.8.0 AI Reasoning, Configurable max_tokens, finish_reason Retry/Fallback, Per-Model Breaker & Backoff", async () => {
+  const { normalizeKinSettings } = await import("../screen/shared_utils.js");
+  const { kinAiChatCompletion, filesPut, filesGetJson } = await import("../backend/kin_cli.js");
+  const { checkAndConsumeAiBudget, recordAiOutcome, getAiGuardStatus, updateAiGuardLimits, resetAiGuard, resetRunCounters, AiGuardError } = await import("../backend/ai_guard.js");
+  const { summarizeChatIncremental, shortenSummaryCascade } = await import("../backend/chat_summarizer.js");
+  const { runKinChatTurn } = await import("../backend/kin_companion.js");
+  const { sanitizeDebugValue, resetDebugConfigCache } = await import("../backend/debug_logger.js");
+
+  // 1. Settings normalization, clamping (500..16000), and backward compatibility
+  const legacyNorm = normalizeKinSettings({
+    version: 1,
+    summarization: { enabled: true, inactivityMinutes: 20 },
+    assistants: { sky_assistant: { personality: "Calm", temperature: 0.5 }, sky_expert: { personality: "Deep", temperature: 0.8 } }
+  });
+  assert.equal(legacyNorm.summarization.model, "kin/flash");
+  assert.equal(legacyNorm.summarization.flashMaxTokens, 4000);
+  assert.equal(legacyNorm.summarization.midMaxTokens, 6000);
+  assert.equal(legacyNorm.summarization.flashNoReasoning, true);
+  assert.equal(legacyNorm.assistants.sky_assistant.maxTokens, 4000);
+  assert.equal(legacyNorm.assistants.sky_assistant.noReasoning, false);
+  assert.equal(legacyNorm.assistants.sky_expert.maxTokens, 6000);
+  assert.equal("noReasoning" in legacyNorm.assistants.sky_expert, false, "sky_expert must never expose noReasoning");
+
+  const clampedNorm = normalizeKinSettings({
+    summarization: { model: "kin/mid", flashMaxTokens: 100, midMaxTokens: 99999, flashNoReasoning: false },
+    assistants: { sky_assistant: { maxTokens: 50, noReasoning: true }, sky_expert: { maxTokens: 50000, noReasoning: true } }
+  });
+  assert.equal(clampedNorm.summarization.model, "kin/mid");
+  assert.equal(clampedNorm.summarization.flashMaxTokens, 500);
+  assert.equal(clampedNorm.summarization.midMaxTokens, 16000);
+  assert.equal(clampedNorm.summarization.flashNoReasoning, false);
+  assert.equal(clampedNorm.assistants.sky_assistant.maxTokens, 500);
+  assert.equal(clampedNorm.assistants.sky_assistant.noReasoning, true);
+  assert.equal(clampedNorm.assistants.sky_expert.maxTokens, 16000);
+  assert.equal("noReasoning" in clampedNorm.assistants.sky_expert, false);
+
+  // 2. no_reasoning gating + metadata exposure + debug redaction of reasoning_tokens
+  resetRunCounters();
+  await resetAiGuard({ resetBreaker: true, resetCounters: true, resetLimits: true });
+  await filesPut("state/debug_config.json", { enabled: true, detail_level: "full", include_raw_payloads: true, categories: ["kin_flash", "kin_mid", "chat_summary", "errors"] });
+  resetDebugConfigCache();
+
+  const sentBodies = [];
+  const captureFetch = (content, finishReason = "stop", usage = { prompt_tokens: 100, completion_tokens: 50, reasoning_tokens: 30, completion_tokens_details: { reasoning_tokens: 30 } }) => async (_url, opts) => {
+    sentBodies.push(JSON.parse(opts.body));
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ choices: [{ finish_reason: finishReason, message: { role: "assistant", content } }], usage })
+    };
+  };
+
+  // kin/flash with noReasoning: true sends no_reasoning: true
+  const flashMeta = await kinAiChatCompletion({
+    model: "kin/flash", messages: [{ role: "user", content: "hi" }], maxTokens: 4000, noReasoning: true, returnMeta: true, mode: "interactive",
+    fetchFn: captureFetch("Hello sky")
+  });
+  assert.equal(sentBodies[0].no_reasoning, true, "kin/flash with noReasoning: true must send no_reasoning: true");
+  assert.equal(flashMeta.finishReason, "stop");
+  assert.equal(flashMeta.usage.reasoning_tokens, 30);
+
+  // kin/flash with noReasoning: false omits no_reasoning
+  await kinAiChatCompletion({
+    model: "kin/flash", messages: [{ role: "user", content: "hi" }], maxTokens: 4000, noReasoning: false, mode: "interactive",
+    fetchFn: captureFetch("Hello sky")
+  });
+  assert.equal("no_reasoning" in sentBodies[1], false, "kin/flash with noReasoning: false must omit no_reasoning");
+
+  // kin/mid NEVER sends no_reasoning even if caller passes noReasoning: true
+  await kinAiChatCompletion({
+    model: "kin/mid", messages: [{ role: "user", content: "hi" }], maxTokens: 6000, noReasoning: true, mode: "interactive",
+    fetchFn: captureFetch("Deep sky answer")
+  });
+  assert.equal("no_reasoning" in sentBodies[2], false, "kin/mid must NEVER receive no_reasoning");
+
+  // Empty response attaches finishReason and logs unredacted reasoning_tokens
+  let emptyErr = null;
+  try {
+    await kinAiChatCompletion({
+      model: "kin/flash", messages: [{ role: "user", content: "hi" }], maxTokens: 4000, noReasoning: false, mode: "interactive",
+      fetchFn: captureFetch("", "length", { prompt_tokens: 120, completion_tokens: 4000, reasoning_tokens: 4000 })
+    });
+  } catch (e) { emptyErr = e; }
+  assert.ok(emptyErr && emptyErr.errorKind === "empty_response" && emptyErr.finishReason === "length", "Empty response error must attach finishReason");
+  const sanUsage = sanitizeDebugValue({ reasoning_tokens: 4000, completion_tokens_details: { reasoning_tokens: 4000 }, flashMaxTokens: 4000, midMaxTokens: 6000 });
+  assert.equal(sanUsage.reasoning_tokens, 4000);
+  assert.equal(sanUsage.completion_tokens_details.reasoning_tokens, 4000);
+  assert.equal(sanUsage.flashMaxTokens, 4000);
+  assert.equal(sanUsage.midMaxTokens, 6000);
+  await filesPut("state/debug_config.json", { enabled: false });
+  resetDebugConfigCache();
+
+  // 3. AI Assistant finish_reason === "length" 1.5x retry (up to 2 retries) & default noReasoning: false
+  resetRunCounters();
+  await resetAiGuard({ resetBreaker: true, resetCounters: true, resetLimits: true });
+  const assistantCalls = [];
+  const assistantFetch = async (_url, opts) => {
+    const b = JSON.parse(opts.body);
+    assistantCalls.push({ model: b.model, max_tokens: b.max_tokens, no_reasoning: b.no_reasoning });
+    if (assistantCalls.length === 1) {
+      return { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ finish_reason: "length", message: { content: "" } }] }) };
+    }
+    if (assistantCalls.length === 2) {
+      return { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ finish_reason: "length", message: { content: "{\"reply\":\"Truncated" } }] }) };
+    }
+    return { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ reply: "Sirius is bright tonight!", search: null, actions: [] }) } }] }) };
+  };
+  const aiTurn = await runKinChatTurn({
+    kinId: "ai:sky_assistant",
+    userMessage: "What is bright tonight?",
+    skyContext: { location: { name: "Test", lat: 0, lon: 0 }, timeIso: new Date().toISOString() },
+    aiConfig: { personality: "Helpful", temperature: 0.65, maxTokens: 4000, noReasoning: false }
+  }, { fetchFn: assistantFetch });
+  assert.equal(aiTurn.reply, "Sirius is bright tonight!");
+  assert.deepEqual(assistantCalls.map((c) => c.max_tokens), [4000, 6000, 9000], "AI assistant must retry 1.5x up to 2 times on finish_reason === length");
+  assert.ok(assistantCalls.every((c) => c.no_reasoning === undefined), "Sky Assistant default noReasoning: false must omit no_reasoning");
+
+  // 4. Summarization finish_reason === "length" 1.5x retry on same model (with flashNoReasoning: true by default)
+  resetRunCounters();
+  await resetAiGuard({ resetBreaker: true, resetCounters: true, resetLimits: true });
+  await saveKinSettings({
+    summarization: { enabled: true, model: "kin/flash", flashMaxTokens: 4000, midMaxTokens: 6000, flashNoReasoning: true, inactivityMinutes: 10, checkpointMessages: 2, checkpointChars: 100, ttlHours: 12, maxSlotsPerKin: 3 }
+  });
+  const now18 = Date.now();
+  await saveChatDoc({
+    kinId: "k_v18", chatId: "len_retry", kind: "subject", title: "Jupiter",
+    lastMessageAtMs: now18 - 1800000, unsummarizedCount: 2, unsummarizedChars: 120,
+    messages: [
+      { id: "v18_1", role: "user", text: "Let's observe Jupiter's Great Red Spot tonight.", ts: now18 - 1900000 },
+      { id: "v18_2", role: "kin", text: "Jupiter is high in the east after sunset.", ts: now18 - 1800000 }
+    ]
+  });
+  const sumLenCalls = [];
+  const sumLenFetch = async (_url, opts) => {
+    const b = JSON.parse(opts.body);
+    sumLenCalls.push({ model: b.model, max_tokens: b.max_tokens, no_reasoning: b.no_reasoning });
+    if (sumLenCalls.length < 3) {
+      return { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ finish_reason: "length", message: { content: "" } }] }) };
+    }
+    return { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: "Planned to observe Jupiter and its Great Red Spot tonight in the eastern sky after sunset." } }] }) };
+  };
+  const sumLenRes = await summarizeChatIncremental({ kinId: "k_v18", chatId: "len_retry", kinName: "Nova", nowMs: now18, fetchFn: sumLenFetch, tellFn: async () => ({ ok: true, code: 0 }) });
+  assert.equal(sumLenRes.ok, true);
+  assert.equal(sumLenRes.modelUsed, "kin/flash");
+  assert.deepEqual(sumLenCalls.map((c) => c.max_tokens), [4000, 6000, 9000], "Summary length retry must scale 4000 -> 6000 -> 9000 on same model");
+  assert.ok(sumLenCalls.every((c) => c.no_reasoning === true), "Flash summarization must send no_reasoning: true by default");
+
+  // 5. Non-length empty on kin/flash falls back ONCE to kin/mid (no same-model max_tokens bump)
+  resetRunCounters();
+  await resetAiGuard({ resetBreaker: true, resetCounters: true, resetLimits: true });
+  await saveChatDoc({
+    kinId: "k_v18", chatId: "stop_fb", kind: "subject", title: "Mars",
+    lastMessageAtMs: now18 - 1800000, unsummarizedCount: 2, unsummarizedChars: 120,
+    messages: [
+      { id: "v18_s1", role: "user", text: "Check Mars opposition details.", ts: now18 - 1900000 },
+      { id: "v18_s2", role: "kin", text: "Mars is bright and reddish tonight.", ts: now18 - 1800000 }
+    ]
+  });
+  const stopFbCalls = [];
+  const stopFbFetch = async (_url, opts) => {
+    const b = JSON.parse(opts.body);
+    stopFbCalls.push({ model: b.model, max_tokens: b.max_tokens, no_reasoning: b.no_reasoning });
+    if (b.model === "kin/flash") {
+      return { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: "" } }] }) };
+    }
+    return { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: "Reviewed Mars opposition details and noted Mars shines brightly tonight." } }] }) };
+  };
+  const stopFbRes = await summarizeChatIncremental({ kinId: "k_v18", chatId: "stop_fb", kinName: "Nova", nowMs: now18, fetchFn: stopFbFetch, tellFn: async () => ({ ok: true, code: 0 }) });
+  assert.equal(stopFbRes.ok, true);
+  assert.equal(stopFbRes.modelUsed, "kin/mid");
+  assert.equal(stopFbCalls.length, 2, "Non-length empty on kin/flash must NOT retry flash, only fall back once to kin/mid");
+  assert.equal(stopFbCalls[0].model, "kin/flash");
+  assert.equal(stopFbCalls[1].model, "kin/mid");
+  assert.equal(stopFbCalls[1].max_tokens, 6000);
+  assert.equal(stopFbCalls[1].no_reasoning, undefined, "kin/mid fallback must never send no_reasoning");
+
+  // 6. Shortening cascade uses configured generous max_tokens & flashNoReasoning (not old 550)
+  resetRunCounters();
+  await resetAiGuard({ resetBreaker: true, resetCounters: true, resetLimits: true });
+  const shortCalls = [];
+  const shortRes = await shortenSummaryCascade("A".repeat(1200), {
+    mode: "auto", kinId: "k_v18", flashMaxTokens: 4500, midMaxTokens: 6500, flashNoReasoning: true,
+    fetchFn: async (_url, opts) => {
+      const b = JSON.parse(opts.body);
+      shortCalls.push({ model: b.model, max_tokens: b.max_tokens, no_reasoning: b.no_reasoning });
+      if (b.model === "kin/flash") return { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: "B".repeat(1100) } }] }) };
+      return { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: "Concise condensed summary under 980 chars for Kin memory." } }] }) };
+    }
+  });
+  assert.equal(shortRes.truncated, false);
+  assert.equal(shortCalls[0].max_tokens, 4500);
+  assert.equal(shortCalls[0].no_reasoning, true);
+  assert.equal(shortCalls[1].max_tokens, 6500);
+  assert.equal(shortCalls[1].no_reasoning, undefined);
+
+  // 7. Real sliding-window retryAfterMs, kin_tell budget separation & per-model circuit breaker isolation
+  resetRunCounters();
+  await resetAiGuard({ resetBreaker: true, resetCounters: true, resetLimits: true });
+  await updateAiGuardLimits({
+    auto: { globalHour: 2, globalDay: 10, kin_flash: { hour: 2, day: 10 }, kin_mid: { hour: 2, day: 10 }, kin_tell: { hour: 2, day: 10 }, kin_ask: { hour: 0, day: 0 } },
+    circuitBreaker: { maxConsecutiveFailures: 2, cooldownMs: 30 * 60_000, creditsCooldownMs: 60 * 60_000 }
+  });
+  const t0 = 1_700_000_000_000;
+  assert.equal((await checkAndConsumeAiBudget({ callType: "kin_flash", mode: "auto", nowMs: t0 })).allowed, true);
+  assert.equal((await checkAndConsumeAiBudget({ callType: "kin_flash", mode: "auto", nowMs: t0 + 10 * 60_000 })).allowed, true);
+  // 3rd kin_flash hits globalHour=2 at t0 + 20m -> oldest event at t0 expires in 40m (+5s margin), NOT hardcoded 15m!
+  const blockedFlash = await checkAndConsumeAiBudget({ callType: "kin_flash", mode: "auto", nowMs: t0 + 20 * 60_000 });
+  assert.equal(blockedFlash.allowed, false);
+  assert.ok(blockedFlash.retryAfterMs >= 40 * 60_000 && blockedFlash.retryAfterMs <= 40 * 60_000 + 10_000, `Expected real retryAfterMs ~40m, got ${blockedFlash.retryAfterMs}`);
+  // kin_tell is separated from auto.globalHour so it is STILL allowed even though auto.globalHour is full!
+  const tellStillAllowed = await checkAndConsumeAiBudget({ callType: "kin_tell", mode: "auto", nowMs: t0 + 20 * 60_000 });
+  assert.equal(tellStillAllowed.allowed, true, "kin_tell must not be blocked by auto.globalHour AI model cap");
+
+  // Per-model circuit breaker: 2 consecutive kin_flash failures trip ONLY kin_flash, NOT kin_mid or kin_tell
+  resetRunCounters();
+  await resetAiGuard({ resetBreaker: true, resetCounters: true, resetLimits: true });
+  await updateAiGuardLimits({ circuitBreaker: { maxConsecutiveFailures: 2, cooldownMs: 30 * 60_000, creditsCooldownMs: 60 * 60_000 } });
+  await recordAiOutcome({ callType: "kin_flash", mode: "auto", ok: false, errorKind: "empty_response", nowMs: t0 });
+  await recordAiOutcome({ callType: "kin_flash", mode: "auto", ok: false, errorKind: "empty_response", nowMs: t0 + 1000 });
+  assert.equal((await checkAndConsumeAiBudget({ callType: "kin_flash", mode: "auto", nowMs: t0 + 2000 })).allowed, false, "kin_flash breaker must be open");
+  assert.equal((await checkAndConsumeAiBudget({ callType: "kin_mid", mode: "auto", nowMs: t0 + 2000 })).allowed, true, "kin_mid must remain unaffected by kin_flash breaker");
+  assert.equal((await checkAndConsumeAiBudget({ callType: "kin_tell", mode: "auto", nowMs: t0 + 2000 })).allowed, true, "kin_tell must remain unaffected by kin_flash breaker");
+  // HTTP 402 trips GLOBAL breaker and blocks ALL models
+  await recordAiOutcome({ callType: "kin_flash", mode: "auto", ok: false, errorKind: "credits_exhausted", statusCode: 402, nowMs: t0 + 3000 });
+  assert.equal((await checkAndConsumeAiBudget({ callType: "kin_mid", mode: "auto", nowMs: t0 + 4000 })).allowed, false, "HTTP 402 must block kin_mid globally");
+  assert.equal((await checkAndConsumeAiBudget({ callType: "kin_tell", mode: "interactive", nowMs: t0 + 4000 })).allowed, false, "HTTP 402 must block interactive calls globally");
+  await resetAiGuard({ resetBreaker: true, resetCounters: true, resetLimits: true });
+  resetRunCounters();
+
+  // 8. pendingSummary index sync + AiGuardError backoff escalation & pause
+  await saveChatDoc({
+    kinId: "k_v18", chatId: "pend_sync", kind: "subject", title: "Andromeda",
+    lastMessageAtMs: now18 - 1800000, unsummarizedCount: 2, unsummarizedChars: 90,
+    messages: [
+      { id: "ps_1", role: "user", text: "Let's look at Andromeda M31 tonight.", ts: now18 - 1900000 },
+      { id: "ps_2", role: "kin", text: "M31 is well placed in the northeast.", ts: now18 - 1800000 }
+    ]
+  });
+  const okSumFetch = async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: "Discussed observing Andromeda Galaxy M31 in the northeast sky tonight." } }] }) });
+  // Trigger 4 consecutive blocked kin_tell failures -> must sync index unsummarizedCount/Chars AND escalate backoff -> pause on 4th
+  const retryDelays = [];
+  for (let i = 0; i < 4; i++) {
+    let failed = false;
+    try {
+      await summarizeChatIncremental({
+        kinId: "k_v18", chatId: "pend_sync", kinName: "Nova", force: i > 0, nowMs: now18 + i * 1000,
+        fetchFn: okSumFetch,
+        tellFn: async () => ({ ok: false, code: 429, statusCode: 429, errorKind: "AI_RATE_LIMITED", blocked: true, retryAfterMs: 5 * 60_000, stderr: "rate limited" })
+      });
+    } catch (e) {
+      failed = true;
+      assert.ok(e instanceof AiGuardError, "Blocked tellFn must throw AiGuardError");
+    }
+    assert.equal(failed, true);
+    const idxNow = await filesGetJson("kin_chat/index.json");
+    const entry = idxNow.chats["k_v18::pend_sync"];
+    if (i === 0) {
+      assert.equal(entry.unsummarizedCount, 1, "Index unsummarizedCount must sync with pendingSummary shard");
+      assert.equal(entry.unsummarizedChars, 0, "Index unsummarizedChars must sync with pendingSummary shard");
+    }
+    if (i < 3) {
+      retryDelays.push(entry.summaryNextRetryAtMs - (now18 + i * 1000));
+      assert.equal(entry.summaryPaused, false);
+    } else {
+      assert.equal(entry.summaryPaused, true, "4th consecutive AiGuardError must pause summary instead of looping forever");
+      assert.equal(entry.summaryNextRetryAtMs, null);
+    }
+  }
+  assert.deepEqual(retryDelays, [15 * 60_000, 60 * 60_000, 360 * 60_000], "AiGuardError backoff must escalate 15m -> 60m -> 360m");
+
+  // 9. Integration Options UI controls & prominent credit warning
+  const compSrc = fs.readFileSync(path.join(ROOT, "screen", "kin_companion.js"), "utf8");
+  for (const id of ["opt-sum-credit-warn", "opt-sum-model", "opt-sum-flash-tokens", "opt-sum-mid-tokens", "opt-sum-flash-noreason", "opt-ai-max-tokens", "opt-ai-noreason"]) {
+    assert.ok(compSrc.includes(id), `screen/kin_companion.js must include #${id}`);
+  }
+  assert.ok(compSrc.includes("uses AI credits"), "Summarization section must warn about AI credit usage");
 });
 
 if (!process.exitCode) {

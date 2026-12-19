@@ -10,16 +10,23 @@ export const CHAT_INDEX_PATH = "kin_chat/index.json";
 export const KIN_SETTINGS_PATH = "state/kin_settings.json";
 export const MAX_CHAT_MSGS = 120;
 
+export const MIN_AI_MAX_TOKENS = 500;
+export const MAX_AI_MAX_TOKENS = 16000;
+
 export const DEFAULT_KIN_SETTINGS = {
  version: 1,
  autoApplyActions: true,
  lastSelectedId: null,
  assistants: {
-  sky_assistant: { personality: DEFAULT_AI_PERSONALITY, temperature: 0.65 },
-  sky_expert: { personality: DEFAULT_AI_PERSONALITY, temperature: 0.7 }
+  sky_assistant: { personality: DEFAULT_AI_PERSONALITY, temperature: 0.65, maxTokens: 4000, noReasoning: false },
+  sky_expert: { personality: DEFAULT_AI_PERSONALITY, temperature: 0.7, maxTokens: 6000 }
  },
  summarization: {
   enabled: true,
+  model: "kin/flash",
+  flashMaxTokens: 4000,
+  midMaxTokens: 6000,
+  flashNoReasoning: true,
   inactivityMinutes: 15,
   checkpointMessages: 12,
   checkpointChars: 4000,
@@ -60,11 +67,17 @@ export function normalizeKinSettings(raw) {
  const ret = s.retention && typeof s.retention === "object" ? s.retention : {};
  const rem = s.reminderDefaults && typeof s.reminderDefaults === "object" ? s.reminderDefaults : {};
  const ast = s.assistants && typeof s.assistants === "object" ? s.assistants : {};
- const normAi = (src, def) => {
+ const normAi = (src, def, allowNoReasoning = false) => {
   const o = src && typeof src === "object" ? src : {};
   const p = typeof o.personality === "string" && o.personality.trim() ? o.personality.trim().slice(0, 800) : def.personality;
   const t = Number(o.temperature);
-  return { personality: p, temperature: Number.isFinite(t) ? Math.max(0, Math.min(1.2, Math.round(t * 20) / 20)) : def.temperature };
+  const out = {
+   personality: p,
+   temperature: Number.isFinite(t) ? Math.max(0, Math.min(1.2, Math.round(t * 20) / 20)) : def.temperature,
+   maxTokens: clampInt(o.maxTokens, MIN_AI_MAX_TOKENS, MAX_AI_MAX_TOKENS, def.maxTokens)
+  };
+  if (allowNoReasoning) out.noReasoning = o.noReasoning === true;
+  return out;
  };
  const maxAgeRaw = ret.maxChatAgeDays;
  const maxChatAgeDays = maxAgeRaw === null || maxAgeRaw === "unlimited" ? null : clampInt(maxAgeRaw, 1, 3650, DEFAULT_KIN_SETTINGS.retention.maxChatAgeDays);
@@ -75,11 +88,15 @@ export function normalizeKinSettings(raw) {
   autoApplyActions: s.autoApplyActions !== false,
   lastSelectedId: typeof s.lastSelectedId === "string" && s.lastSelectedId.trim() ? s.lastSelectedId.trim().slice(0, 128) : null,
   assistants: {
-   sky_assistant: normAi(ast.sky_assistant, DEFAULT_KIN_SETTINGS.assistants.sky_assistant),
-   sky_expert: normAi(ast.sky_expert, DEFAULT_KIN_SETTINGS.assistants.sky_expert)
+   sky_assistant: normAi(ast.sky_assistant, DEFAULT_KIN_SETTINGS.assistants.sky_assistant, true),
+   sky_expert: normAi(ast.sky_expert, DEFAULT_KIN_SETTINGS.assistants.sky_expert, false)
   },
   summarization: {
    enabled: sum.enabled !== false,
+   model: sum.model === "kin/mid" ? "kin/mid" : "kin/flash",
+   flashMaxTokens: clampInt(sum.flashMaxTokens, MIN_AI_MAX_TOKENS, MAX_AI_MAX_TOKENS, DEFAULT_KIN_SETTINGS.summarization.flashMaxTokens),
+   midMaxTokens: clampInt(sum.midMaxTokens, MIN_AI_MAX_TOKENS, MAX_AI_MAX_TOKENS, DEFAULT_KIN_SETTINGS.summarization.midMaxTokens),
+   flashNoReasoning: sum.flashNoReasoning !== false,
    inactivityMinutes: clampInt(sum.inactivityMinutes, 1, 240, DEFAULT_KIN_SETTINGS.summarization.inactivityMinutes),
    checkpointMessages: clampInt(sum.checkpointMessages, 2, 200, DEFAULT_KIN_SETTINGS.summarization.checkpointMessages),
    checkpointChars: clampInt(sum.checkpointChars, 500, 40000, DEFAULT_KIN_SETTINGS.summarization.checkpointChars),

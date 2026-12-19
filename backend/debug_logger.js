@@ -56,7 +56,7 @@ export function normalizeDebugConfig(raw, base = null) {
  };
 }
 
-const NON_SECRET_TOKEN_KEY_RE = /^(?:max|min|prompt|completion|input|output|total|used|remaining|cached)[_-]?tokens?$/i;
+const NON_SECRET_TOKEN_KEY_RE = /^(?:(?:flash|mid)[_-]?)?(?:max|min|prompt|completion|input|output|total|used|remaining|cached|reasoning|thought|thinking)[_-]?tokens?(?:[_-]?details)?$/i;
 const SENSITIVE_KEY_RE = /token|secret|password|passwd|authorization|api[_-]?key|private[_-]?key/i;
 
 /**

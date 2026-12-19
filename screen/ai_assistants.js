@@ -17,6 +17,8 @@ export const AI_ASSISTANTS = [
     name: "Sky Assistant",
     model: "kin/flash",
     defaultTemperature: 0.65,
+    defaultMaxTokens: 4000,
+    defaultNoReasoning: false,
     defaultPersonality: DEFAULT_AI_PERSONALITY,
     introText:
       "Hi! I'm Sky Assistant — a lightweight astronomy guide designed to use fewer credits than chatting with a Kindroid Kin (and fewer than Sky Expert). Because I'm a built-in assistant rather than a full Kin, my personality can't be customized as deeply and I don't have access to your Kindroid chat memory. Ask me what's up tonight, or have me slew the dome!",
@@ -29,6 +31,7 @@ export const AI_ASSISTANTS = [
     name: "Sky Expert",
     model: "kin/mid",
     defaultTemperature: 0.7,
+    defaultMaxTokens: 6000,
     defaultPersonality: DEFAULT_AI_PERSONALITY,
     introText:
       "Hello! I'm Sky Expert — a deeper astronomy companion built for trickier observing plans, astrophysics questions, and multi-target sessions. I use fewer credits than chatting with a Kindroid Kin, though more than Sky Assistant in exchange for stronger reasoning. Unlike a full Kin, my personality can't be customized as deeply and I don't have access to your Kindroid chat memory.",

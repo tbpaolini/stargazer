@@ -670,7 +670,7 @@ export function createKinCompanion(host) {
   sendingKeys.add(key);
   if (sendBtn) { sendBtn.disabled = true; sendBtn.textContent = "Thinking…"; }
   try {
-   const aiConfig = assistant ? (kinSettings.assistants?.[assistant.key] || { personality: assistant.defaultPersonality, temperature: assistant.defaultTemperature }) : null;
+   const aiConfig = assistant ? (kinSettings.assistants?.[assistant.key] || { personality: assistant.defaultPersonality, temperature: assistant.defaultTemperature, maxTokens: assistant.defaultMaxTokens, ...(assistant.model === "kin/flash" ? { noReasoning: false } : {}) }) : null;
    const res = await submitMailboxJob("kin_chat_ask", {
     kinId,
     kinName,
@@ -1205,16 +1205,24 @@ export function createKinCompanion(host) {
   q("#kin-opt-title").textContent = ai ? `${ai.name} Options` : "Integration Options";
 
   if (ai) {
-   const cfg = s.assistants?.[ai.key] || { personality: ai.defaultPersonality, temperature: ai.defaultTemperature };
+   const cfg = s.assistants?.[ai.key] || { personality: ai.defaultPersonality, temperature: ai.defaultTemperature, maxTokens: ai.defaultMaxTokens, noReasoning: false };
    q("#opt-ai-about-summary").textContent = `About ${ai.name} & Limitations`;
    q("#opt-ai-about-text").textContent = ai.aboutText;
    q("#opt-ai-about-details").open = false;
    q("#opt-ai-personality").value = cfg.personality;
    q("#opt-ai-temp").value = String(cfg.temperature);
    q("#opt-ai-temp-val").textContent = Number(cfg.temperature).toFixed(2);
+   q("#opt-ai-max-tokens").value = String(cfg.maxTokens ?? ai.defaultMaxTokens);
+   const isFlashAi = ai.model === "kin/flash";
+   q("#opt-ai-noreason-wrap").classList.toggle("hidden", !isFlashAi);
+   q("#opt-ai-noreason").checked = isFlashAi && cfg.noReasoning === true;
   }
 
   q("#opt-sum-enabled").checked = s.summarization.enabled !== false;
+  q("#opt-sum-model").value = s.summarization.model === "kin/mid" ? "kin/mid" : "kin/flash";
+  q("#opt-sum-flash-tokens").value = String(s.summarization.flashMaxTokens ?? 4000);
+  q("#opt-sum-mid-tokens").value = String(s.summarization.midMaxTokens ?? 6000);
+  q("#opt-sum-flash-noreason").checked = s.summarization.flashNoReasoning !== false;
   q("#opt-sum-idle").value = String(s.summarization.inactivityMinutes);
   q("#opt-sum-msgs").value = String(s.summarization.checkpointMessages);
   q("#opt-sum-chars").value = String(s.summarization.checkpointChars);
@@ -1286,7 +1294,9 @@ export function createKinCompanion(host) {
   if (ai) {
    nextAssistants[ai.key] = {
     personality: q("#opt-ai-personality").value.trim() || ai.defaultPersonality,
-    temperature: Number(q("#opt-ai-temp").value)
+    temperature: Number(q("#opt-ai-temp").value),
+    maxTokens: Number(q("#opt-ai-max-tokens").value),
+    ...(ai.model === "kin/flash" ? { noReasoning: q("#opt-ai-noreason").checked } : {})
    };
   }
   return {
@@ -1296,6 +1306,10 @@ export function createKinCompanion(host) {
    assistants: nextAssistants,
    summarization: {
     enabled: q("#opt-sum-enabled").checked,
+    model: q("#opt-sum-model").value === "kin/mid" ? "kin/mid" : "kin/flash",
+    flashMaxTokens: Number(q("#opt-sum-flash-tokens").value),
+    midMaxTokens: Number(q("#opt-sum-mid-tokens").value),
+    flashNoReasoning: q("#opt-sum-flash-noreason").checked,
     inactivityMinutes: Number(q("#opt-sum-idle").value),
     checkpointMessages: Number(q("#opt-sum-msgs").value),
     checkpointChars: Number(q("#opt-sum-chars").value),
@@ -1470,7 +1484,13 @@ export function createKinCompanion(host) {
       <label class="muted-small" for="opt-ai-temp">Temperature: <strong id="opt-ai-temp-val">0.65</strong></label>
       <button id="btn-opt-ai-reset" type="button" class="mini-btn">Reset to default</button>
      </div>
-     <input id="opt-ai-temp" type="range" min="0" max="1.2" step="0.05" value="0.65" class="slider" />
+     <input id="opt-ai-temp" type="range" min="0" max="1.2" step="0.05" value="0.65" class="slider mb-8" />
+     <div class="coord-row mb-8">
+      <label class="muted-small" style="flex:1;">Max tokens (500–16000)<input id="opt-ai-max-tokens" type="number" min="500" max="16000" step="250" class="input-dark input-compact" /></label>
+     </div>
+     <div id="opt-ai-noreason-wrap" class="hidden">
+      <label class="toggle"><input id="opt-ai-noreason" type="checkbox" /> Disable reasoning (faster / cheaper)</label>
+     </div>
     </section>
     <section class="card">
      <h3>Behavior</h3>
@@ -1478,7 +1498,18 @@ export function createKinCompanion(host) {
     </section>
     <section id="opt-sec-summaries" class="card">
      <h3>AI Chat Memory Summaries (kin tell)</h3>
-     <label class="toggle mb-8"><input id="opt-sum-enabled" type="checkbox" checked /> Enable automatic chat summaries</label>
+     <div class="mb-8" style="padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:rgba(255,255,255,0.03);">
+      <label class="toggle" style="font-weight:600;margin-bottom:6px;"><input id="opt-sum-enabled" type="checkbox" checked /> Enable automatic chat summaries</label>
+      <div id="opt-sum-credit-warn" class="kin-warn" style="margin:0;">Automatic chat summarization runs in the background and uses AI credits. You can turn it off at any time above.</div>
+     </div>
+     <div class="coord-row mb-8">
+      <label class="muted-small" style="flex:1;">Summary model<select id="opt-sum-model" class="input-dark input-compact"><option value="kin/flash">kin/flash (Fast / Default)</option><option value="kin/mid">kin/mid (Higher quality)</option></select></label>
+     </div>
+     <label class="toggle mb-8"><input id="opt-sum-flash-noreason" type="checkbox" checked /> Disable reasoning on kin/flash (faster / cheaper)</label>
+     <div class="coord-row mb-8">
+      <label class="muted-small" style="flex:1;">Flash max tokens<input id="opt-sum-flash-tokens" type="number" min="500" max="16000" step="250" class="input-dark input-compact" /></label>
+      <label class="muted-small" style="flex:1;">Mid max tokens<input id="opt-sum-mid-tokens" type="number" min="500" max="16000" step="250" class="input-dark input-compact" /></label>
+     </div>
      <div class="coord-row mb-8">
       <label class="muted-small" style="flex:1;">Inactivity (min)<input id="opt-sum-idle" type="number" min="1" max="240" class="input-dark input-compact" /></label>
       <label class="muted-small" style="flex:1;">Checkpoint msgs<input id="opt-sum-msgs" type="number" min="2" max="200" class="input-dark input-compact" /></label>
@@ -1692,6 +1723,8 @@ export function createKinCompanion(host) {
    q("#opt-ai-personality").value = ai.defaultPersonality;
    q("#opt-ai-temp").value = String(ai.defaultTemperature);
    q("#opt-ai-temp-val").textContent = Number(ai.defaultTemperature).toFixed(2);
+   q("#opt-ai-max-tokens").value = String(ai.defaultMaxTokens);
+   q("#opt-ai-noreason").checked = false;
    optionsDirty = true;
    triggerAutoSaveOptions();
   });
@@ -1797,13 +1830,13 @@ export function createKinCompanion(host) {
     triggerAutoSaveOptions();
    });
   }
-  for (const id of ["#opt-auto-actions", "#opt-sum-enabled", "#opt-rem-delivery", "#opt-rem-light"]) {
+  for (const id of ["#opt-auto-actions", "#opt-ai-noreason", "#opt-sum-enabled", "#opt-sum-model", "#opt-sum-flash-noreason", "#opt-rem-delivery", "#opt-rem-light"]) {
    q(id).addEventListener("change", () => {
     optionsDirty = true;
     triggerAutoSaveOptions();
    });
   }
-  const textNumIds = ["#opt-ai-personality", "#opt-sum-idle", "#opt-sum-msgs", "#opt-sum-chars", "#opt-sum-ttl", "#opt-sum-slots", "#opt-ret-age-custom", "#opt-ret-bytes-custom"];
+  const textNumIds = ["#opt-ai-personality", "#opt-ai-max-tokens", "#opt-sum-flash-tokens", "#opt-sum-mid-tokens", "#opt-sum-idle", "#opt-sum-msgs", "#opt-sum-chars", "#opt-sum-ttl", "#opt-sum-slots", "#opt-ret-age-custom", "#opt-ret-bytes-custom"];
   for (const id of textNumIds) {
    const el = q(id);
    if (!el) continue;
