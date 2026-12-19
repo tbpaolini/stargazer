@@ -1486,7 +1486,7 @@ export function createKinCompanion(host) {
      </div>
      <input id="opt-ai-temp" type="range" min="0" max="1.2" step="0.05" value="0.65" class="slider mb-8" />
      <div class="coord-row mb-8">
-      <label class="muted-small" style="flex:1;">Max tokens (500–16000)<input id="opt-ai-max-tokens" type="number" min="500" max="16000" step="250" class="input-dark input-compact" /></label>
+      <label class="kin-opt-field"><span class="muted-small">Max tokens (500–16000)</span><input id="opt-ai-max-tokens" type="number" min="500" max="16000" step="250" class="input-dark input-compact" /></label>
      </div>
      <div id="opt-ai-noreason-wrap" class="hidden">
       <label class="toggle"><input id="opt-ai-noreason" type="checkbox" /> Disable reasoning (faster / cheaper)</label>
@@ -1503,22 +1503,22 @@ export function createKinCompanion(host) {
       <div id="opt-sum-credit-warn" class="kin-warn" style="margin:0;">Automatic chat summarization runs in the background and uses AI credits. You can turn it off at any time above.</div>
      </div>
      <div class="coord-row mb-8">
-      <label class="muted-small" style="flex:1;">Summary model<select id="opt-sum-model" class="input-dark input-compact"><option value="kin/flash">kin/flash (Fast / Default)</option><option value="kin/mid">kin/mid (Higher quality)</option></select></label>
+      <label class="kin-opt-field"><span class="muted-small">Summary model</span><select id="opt-sum-model" class="input-dark input-compact"><option value="kin/flash">kin/flash (Fast / Default)</option><option value="kin/mid">kin/mid (Higher quality)</option></select></label>
      </div>
      <label class="toggle mb-8"><input id="opt-sum-flash-noreason" type="checkbox" checked /> Disable reasoning on kin/flash (faster / cheaper)</label>
      <div class="coord-row mb-8">
-      <label class="muted-small" style="flex:1;">Flash max tokens<input id="opt-sum-flash-tokens" type="number" min="500" max="16000" step="250" class="input-dark input-compact" /></label>
-      <label class="muted-small" style="flex:1;">Mid max tokens<input id="opt-sum-mid-tokens" type="number" min="500" max="16000" step="250" class="input-dark input-compact" /></label>
+      <label class="kin-opt-field"><span class="muted-small">Flash max tokens</span><input id="opt-sum-flash-tokens" type="number" min="500" max="16000" step="250" class="input-dark input-compact" /></label>
+      <label class="kin-opt-field"><span class="muted-small">Mid max tokens</span><input id="opt-sum-mid-tokens" type="number" min="500" max="16000" step="250" class="input-dark input-compact" /></label>
      </div>
      <div class="coord-row mb-8">
-      <label class="muted-small" style="flex:1;">Inactivity (min)<input id="opt-sum-idle" type="number" min="1" max="240" class="input-dark input-compact" /></label>
-      <label class="muted-small" style="flex:1;">Checkpoint msgs<input id="opt-sum-msgs" type="number" min="2" max="200" class="input-dark input-compact" /></label>
+      <label class="kin-opt-field"><span class="muted-small">Inactivity (min)</span><input id="opt-sum-idle" type="number" min="1" max="240" class="input-dark input-compact" /></label>
+      <label class="kin-opt-field"><span class="muted-small">Checkpoint msgs</span><input id="opt-sum-msgs" type="number" min="2" max="200" class="input-dark input-compact" /></label>
      </div>
      <div class="coord-row mb-8">
-      <label class="muted-small" style="flex:1;">Checkpoint chars<input id="opt-sum-chars" type="number" min="500" max="40000" step="250" class="input-dark input-compact" /></label>
-      <label class="muted-small" style="flex:1;">TTL hours (1-168)<input id="opt-sum-ttl" type="number" min="1" max="168" class="input-dark input-compact" /></label>
+      <label class="kin-opt-field"><span class="muted-small">Checkpoint chars</span><input id="opt-sum-chars" type="number" min="500" max="40000" step="250" class="input-dark input-compact" /></label>
+      <label class="kin-opt-field"><span class="muted-small">TTL hours (1-168)</span><input id="opt-sum-ttl" type="number" min="1" max="168" class="input-dark input-compact" /></label>
      </div>
-     <label class="muted-small">Max summary slots per Kin (1-10)<input id="opt-sum-slots" type="number" min="1" max="10" class="input-dark input-compact" /></label>
+     <label class="kin-opt-field"><span class="muted-small">Max summary slots per Kin (1-10)</span><input id="opt-sum-slots" type="number" min="1" max="10" class="input-dark input-compact" /></label>
     </section>
     <section class="card">
      <h3>Chat Retention &amp; Storage</h3>
