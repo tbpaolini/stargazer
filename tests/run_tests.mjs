@@ -3072,6 +3072,9 @@ await test("47. v1.8.0 AI Reasoning, Configurable max_tokens, finish_reason Retr
     assert.ok(compSrc.includes(id), `screen/kin_companion.js must include #${id}`);
   }
   assert.ok(compSrc.includes("uses AI credits"), "Summarization section must warn about AI credit usage");
+  const stylesSrc = fs.readFileSync(path.join(ROOT, "screen", "styles.css"), "utf8");
+  assert.ok(stylesSrc.includes(".kin-opt-field"), "styles.css must define .kin-opt-field stacked layout");
+  assert.equal(/<label class="muted-small"[^>]*>[^<]*<(?:input|select)/.test(compSrc), false, "Integration Options labels must use stacked .kin-opt-field instead of unspaced inline labels");
 });
 
 if (!process.exitCode) {

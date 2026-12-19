@@ -419,7 +419,8 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 .kin-rem-kin-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kin-rem-region-grid { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
 .kin-rem-field { display: flex; flex-direction: column; gap: 3px; min-width: 74px; flex: 1 1 74px; }
-.kin-rem-field input, .kin-rem-field select { width: 100%; }
+.kin-opt-field { display: flex; flex-direction: column; gap: 4px; min-width: 110px; flex: 1 1 110px; }
+.kin-rem-field input, .kin-rem-field select, .kin-opt-field input, .kin-opt-field select { width: 100%; box-sizing: border-box; }
 
 /* Dark & Night Vision Scrollbars, Form Controls, & Mobile Polish (UX Audit) */
 .app { color-scheme: dark; }
