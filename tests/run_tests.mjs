@@ -112,9 +112,14 @@ await test("1. Astronomy Engine: Julian Date, GMST, Equatorial<->Horizontal roun
 
   const date = new Date("2026-12-08T05:00:00Z");
   const h = astro.equatorialToHorizontal(6.7525, -16.716, 35.2, -111.65, date, false);
-  const eq = astro.horizontalToEquatorial(h.alt, h.az, 35.2, -111.65, date);
+  const eq = astro.horizontalToEquatorial(h.alt, h.az, 35.2, -111.65, date, { applyRefraction: false });
   assert.ok(Math.abs(eq.ra - 6.7525) < 0.005);
   assert.ok(Math.abs(eq.dec - -16.716) < 0.05);
+  // With atmospheric refraction enabled on both sides (Sæmundsson + Bennett inverse)
+  const hRef = astro.equatorialToHorizontal(6.7525, -16.716, 35.2, -111.65, date, true);
+  const eqRef = astro.horizontalToEquatorial(hRef.alt, hRef.az, 35.2, -111.65, date);
+  assert.ok(Math.abs(eqRef.ra - 6.7525) < 0.001);
+  assert.ok(Math.abs(eqRef.dec - -16.716) < 0.01);
 });
 
 await test("2. Astronomy Engine: Sun, Moon phase, Planets, Rise/Set, B-V, Bortle NELM", () => {
@@ -923,11 +928,12 @@ await test("24. Smooth Fades, Convex Clouds, Hourly Lerp, Vis Chart Colors/PNG, 
   assert.ok(html.includes('id="btn-vis-png"') && html.includes("Above Horizon, Not Visible"));
   assert.ok(html.includes("Active Location's Time") && html.includes('id="pack-delete-confirm"'));
   assert.ok(html.includes('id="events-time-filter"') && html.includes('id="events-range-summary"'));
-  assert.ok(css.includes(":active:not(:disabled)") && css.includes("scale(0.93)"));
+  assert.ok(css.includes(":active:not(:disabled)") && css.includes("scale(.93)"));
 
-  // 5. Playback reversal fix in app.js
+  // 5. Playback reversal fix (via shared_utils stepPlaybackSpeed)
   const appSrc = fs.readFileSync(path.join(ROOT, "screen", "app.js"), "utf8");
-  assert.ok(appSrc.includes("state.playbackSpeed <= 0 ? 1") && appSrc.includes("state.playbackSpeed >= 0 ? 1"));
+  const sharedSrc = fs.readFileSync(path.join(ROOT, "screen", "shared_utils.js"), "utf8");
+  assert.ok(appSrc.includes("stepPlaybackSpeed(") && sharedSrc.includes("TM_SPEEDS"));
 
   // 6. Deterministic Solar/Lunar eclipses + Periodic comets + DB precedence dedup
   const calc2026 = astro.upcomingEvents(new Date("2026-01-01T00:00:00Z"), 365, 35.2, -111.65);
@@ -1091,7 +1097,8 @@ await test("27. Procedural Milky Way Galactic Transform, 6h/s Speed, Left Search
   assert.ok(html.includes('id="location-popover" class="loc-popover anim-panel"'));
   assert.ok(html.includes('id="btn-loc-pop-manage"') && html.includes("Delete Pack"));
   assert.ok(css.includes(".drawer-left") && css.includes(".anim-panel.is-open") && css.includes("prefers-reduced-motion"));
-  assert.ok(appSrc.includes("21600") && appSrc.includes('"6h/s"') && appSrc.includes('"Live"') && appSrc.includes('"Paused"'));
+  const sharedSrc27 = fs.readFileSync(path.join(ROOT, "screen", "shared_utils.js"), "utf8");
+  assert.ok(sharedSrc27.includes("21600") && sharedSrc27.includes('"6h/s"') && sharedSrc27.includes('"Live"') && sharedSrc27.includes('"Paused"') && appSrc.includes("formatPlaybackSpeed("));
   assert.ok(appSrc.includes("recentLocations") && appSrc.includes("parseCoordQuery") && appSrc.includes(".inert = !open"));
   assert.ok(appSrc.includes("lower Bortle") && !appSrc.includes("raise Bortle") && !appSrc.includes("[fuzzy]"));
 });
@@ -1106,13 +1113,13 @@ await test("28. Narrow-Screen Time/Location Pills, Interface Animations Toggle &
   assert.ok(html.includes('id="btn-time" class="pill-btn pill-time"'));
   assert.ok(html.includes('<span class="marquee-wrap"><span id="hud-time-text" class="marquee-inner">LIVE</span></span>'));
   assert.ok(html.includes('class="search-btn-label">Search</span>'));
-  assert.ok(css.includes(".pill-grow") && css.includes("min-width: 84px"));
-  assert.ok(css.includes(".pill-time") && css.includes("min-width: 74px") && css.includes("@media (max-width: 440px)"));
+  assert.ok(css.includes(".pill-grow") && css.includes("min-width:84px"));
+  assert.ok(css.includes(".pill-time") && css.includes("min-width:74px") && css.includes("@media (max-width:440px)"));
   assert.ok(appSrc.includes("lastHudTimeText"));
 
   // 2. Interface Animations toggle (default ON; off disables panel/button animations while keeping marquee)
   assert.ok(html.includes('id="tog-ui-anim" type="checkbox" checked'));
-  const noAnimLine = css.split(/\r?\n/).find((l) => l.startsWith(".app.no-animations "));
+  const noAnimLine = css.split(/\r?\n/).find((l) => l.startsWith(".no-animations "));
   assert.ok(noAnimLine && noAnimLine.includes(".anim-panel") && !noAnimLine.includes(".marquee-inner"));
   assert.ok(appSrc.includes("uiAnimations: true") && appSrc.includes('"no-animations"'));
   assert.equal(sampleCfg.toggles.uiAnimations, true);
@@ -1266,7 +1273,7 @@ await test("31. Modular Kin Companion: Grants, Prompt/2-Step Search/Actions, Scr
   const modSrc = fs.readFileSync(path.join(ROOT, "screen", "kin_companion.js"), "utf8");
   const storeSrc = fs.readFileSync(path.join(ROOT, "screen", "kin_chat_store.js"), "utf8");
   const html = fs.readFileSync(path.join(ROOT, "screen", "index.html"), "utf8");
-  assert.ok(appSrc.includes("FEATURE_KIN_COMPANION") && appSrc.includes('submitMailboxJob("lookup_timezone"') && appSrc.includes('submitMailboxJob("fetch_historical_weather"'));
+  assert.ok(appSrc.includes("createKinCompanion(") && appSrc.includes('submitMailboxJob("lookup_timezone"') && appSrc.includes('submitMailboxJob("fetch_historical_weather"'));
   assert.ok(bridgeSrc.includes("getKinAvatarObjectUrl") && bridgeSrc.includes("revokeAllKinAvatarUrls"));
   assert.ok(storeSrc.includes("kin_chat/") && storeSrc.includes("StorageReadError") && storeSrc.includes("kin_delete_chats"));
   assert.ok(modSrc.includes("Clear All Kins") && modSrc.includes("openForSubject") && modSrc.includes("fallbackBackend") && modSrc.includes("kin-detached-box"));
@@ -1356,9 +1363,9 @@ await test("33. Responsive Layout (360px & Large Screens), Security Hardening & 
   const css = fs.readFileSync(path.join(ROOT, "screen", "styles.css"), "utf8");
   const appSrc = fs.readFileSync(path.join(ROOT, "screen", "app.js"), "utf8");
   assert.ok(html.includes('class="hud-bottom-stack"'), "Bottom dock must use hud-bottom-stack wrapper");
-  assert.ok(css.includes(".hud-bottom-stack") && css.includes("flex-direction: column") && css.includes("align-items: flex-end"));
-  assert.ok(css.includes("@media (max-width: 359px)") && css.includes("@media (min-width: 1024px)") && css.includes("@media (min-width: 1440px)"));
-  assert.ok(css.includes("78dvh") && css.includes("touch-action: none") && css.includes("flex-shrink: 0"));
+  assert.ok(css.includes(".hud-bottom-stack") && css.includes("flex-direction:column") && css.includes("align-items:flex-end"));
+  assert.ok(css.includes("@media (max-width:359px)") && css.includes("@media (min-width:1024px)") && css.includes("@media (min-width:1440px)"));
+  assert.ok(css.includes("78dvh") && css.includes("touch-action:none") && css.includes("flex-shrink:0"));
   assert.ok(appSrc.includes("Bino/Scope") && appSrc.includes("Long Exp") && appSrc.includes("tier-short"));
 
   // 2. Custom Pack URL strict HTTPS raw.githubusercontent.com allowlist & Manifest hardening
@@ -1749,7 +1756,7 @@ await test("38. IANA Timezones in Actions, Chat Search CSS, Reminder Optics, Sca
   // 2. Chat search input single-line CSS + optics selector + pending placeholders CSS/UI
   const css = fs.readFileSync(path.join(ROOT, "screen", "styles.css"), "utf8");
   const remUiSrc = fs.readFileSync(path.join(ROOT, "screen", "kin_reminders_ui.js"), "utf8");
-  assert.ok(css.includes("#kin-sidebar-search") && css.includes("flex: 0 0 auto"));
+  assert.ok(css.includes("#kin-sidebar-search") && css.includes("flex:0 0 auto"));
   assert.ok(css.includes(".kin-rem-card.is-pending") && css.includes(".vis-spinner"));
   assert.ok(remUiSrc.includes('id="rem-optics-mode"') && remUiSrc.includes("Binoculars / Scope") && remUiSrc.includes("Long Exposure"));
   assert.ok(remUiSrc.includes("pendingOps") && remUiSrc.includes("Creating & scheduling reminder…") && remUiSrc.includes("Updating reminder…") && remUiSrc.includes("Deleting reminder…"));
@@ -1815,7 +1822,11 @@ await test("38. IANA Timezones in Actions, Chat Search CSS, Reminder Optics, Sca
       recurrence: "once",
       locationSpec: { mode: "current", snapshot: { name: "Flagstaff", lat: 35.2, lon: -111.65 } }
     }, { nowMs: ongoingNow });
-    assert.ok(ongoingWin && Date.parse(ongoingWin.nextEventIso) <= ongoingNow + 90000, `${trig} must match actively ongoing Full Moon`);
+    if (trig === "event_before") {
+      assert.ok(ongoingWin && Date.parse(ongoingWin.nextEventIso) <= ongoingNow + 90000, `${trig} must match actively ongoing Full Moon`);
+    } else {
+      assert.ok(ongoingWin && Date.parse(ongoingWin.nextEventIso) >= ongoingNow - 90000 && Date.parse(ongoingWin.nextEventIso) <= ongoingNow + 6 * 3600000, `${trig} must pick best visibility inside ongoing Full Moon span`);
+    }
     const postWin = computeNextReminderWindow({
       id: `post_${trig}`,
       enabled: true,
@@ -1860,8 +1871,8 @@ await test("38. IANA Timezones in Actions, Chat Search CSS, Reminder Optics, Sca
   }, { nowMs: longNightStart });
   assert.ok(circWin && Date.parse(circWin.nextEventEndIso) - Date.parse(circWin.nextEventIso) >= 20 * 3600000, "Continuous circumpolar window must span ~23h so it never double-fires 13h later");
 
-  // 5c. Pre-save feasibility gaps closed: planets>7, event skyRegion block, until_date horizon, & fine-step Moon window
-  const tooManyPlanets = checkReminderFeasibility({ triggerType: "visible_count", minCount: 8, category: "planets", useLightSettings: false }, { loc: { name: "Flagstaff", lat: 35.2, lon: -111.65 }, cats, nowMs: baseNow });
+  // 5c. Pre-save feasibility gaps closed: planets>8 (incl. Pluto), event skyRegion block, until_date horizon, & fine-step Moon window
+  const tooManyPlanets = checkReminderFeasibility({ triggerType: "visible_count", minCount: 9, category: "planets", useLightSettings: false }, { loc: { name: "Flagstaff", lat: 35.2, lon: -111.65 }, cats, nowMs: baseNow });
   assert.equal(tooManyPlanets.ok, false);
   assert.ok(tooManyPlanets.hardErrors[0].includes("planets"));
 
@@ -2285,7 +2296,7 @@ await test("42. Comprehensive Help Pages, SVG Illustrations, A–Z Glossary & Cr
     assert.equal(src.includes("fetch("), false, `${label} must not call fetch()`);
     assert.equal(src.includes("localStorage") || src.includes("sessionStorage"), false, `${label} must not use Web Storage`);
   }
-  assert.ok(css.includes(".help-sheet") && css.includes(".help-svg") && css.includes(".app.night-vision .hsvg-bg"), "styles.css must style the Help window and Night Vision SVG overrides");
+  assert.ok(css.includes(".help-sheet") && css.includes(".help-svg") && css.includes(".night-vision .hsvg-bg"), "styles.css must style the Help window and Night Vision SVG overrides");
 });
 
 await test("43. QoL Updates: Trivia Pack, Soft Spirals, AI Assistants (Sky Assistant/Expert), Action Labels/Undo, Lazy History, Reminders & UX Audit", async () => {
@@ -2420,10 +2431,10 @@ await test("43. QoL Updates: Trivia Pack, Soft Spirals, AI Assistants (Sky Assis
   const remUiSrc = fs.readFileSync(path.join(ROOT, "screen", "kin_reminders_ui.js"), "utf8");
   const rendererSrc = fs.readFileSync(path.join(ROOT, "screen", "renderer.js"), "utf8");
   const helpSrc = fs.readFileSync(path.join(ROOT, "screen", "help_content.js"), "utf8");
-  assert.ok(css.includes(".kin-content-shell") && css.includes(".kin-loading-overlay { position: absolute; inset: 0;"), "Loading overlay must be scoped inside .kin-content-shell with inset: 0");
-  assert.ok(css.includes(".kin-compose { display: flex; gap: 6px; align-items: center; padding-right: 22px; }"), "Compose row must clear bottom-right resize grip");
-  assert.ok(css.includes(".help-footer") && css.includes("padding: 8px 26px 8px 12px"), "Help footer must clear bottom-right resize grip");
-  assert.ok(css.includes("color-scheme: dark;") && css.includes(".app.night-vision *::-webkit-scrollbar-thumb"), "Night Vision dark/red scrollbars must be styled");
+  assert.ok(css.includes(".kin-content-shell") && css.includes(".kin-loading-overlay,.kin-list-busy-overlay{position:absolute;inset:0;"), "Loading overlay must be scoped inside .kin-content-shell with inset: 0");
+  assert.ok(css.includes(".kin-compose{display:flex;gap:6px;align-items:center;padding-right:22px}"), "Compose row must clear bottom-right resize grip");
+  assert.ok(css.includes(".help-footer") && css.includes("padding:8px 26px 8px 12px"), "Help footer must clear bottom-right resize grip");
+  assert.ok(css.includes("color-scheme:dark") && css.includes(".night-vision *::-webkit-scrollbar-thumb"), "Night Vision dark/red scrollbars must be styled");
   assert.ok(kinUiSrc.includes("kin-content-shell") && kinUiSrc.includes("CHAT_RENDER_BATCH"), "kin_companion.js must use .kin-content-shell and lazy chat paging");
   assert.ok(!kinUiSrc.includes("btn-kin-opt-save") && kinUiSrc.includes("kin-opt-save-status") && kinUiSrc.includes("kin-sb-status"), "Options Save button must be replaced by auto-save status badge alongside sidebar delete status badge");
   assert.ok(kinUiSrc.includes("Saving...") && kinUiSrc.includes("Saved!") && kinUiSrc.includes("Deleting...") && kinUiSrc.includes("Deleted!"), "Auto-save and delete status labels must be wired");
@@ -2683,9 +2694,9 @@ await test("45. v1.7.0 Hardening: AI Guard, Wake/Summary/Reminder Backoff, Short
   assert.ok(formatStorageReadHint({ status: 402, error: "credits_exhausted" }).includes("credits/allowance"));
 
   const css = fs.readFileSync(path.join(ROOT, "screen", "styles.css"), "utf8");
-  assert.ok(css.includes(".app.night-vision .guide-btn > span:first-child"), "Night Vision guide button must use direct-child selector");
-  assert.ok(!css.includes(".app.night-vision .guide-btn span:first-child"), "Descendant guide-btn selector leak must be removed");
-  assert.ok(css.includes(".vis-dot-lp") && css.includes(".app.night-vision .hsvg-bortle-1") && css.includes(".kin-msg-body { user-select: text;"), "Night Vision overrides and selectable chat body must be present");
+  assert.ok(css.includes(".night-vision .guide-btn>span:first-child"), "Night Vision guide button must use direct-child selector");
+  assert.ok(!css.includes(".guide-btn span:first-child"), "Descendant guide-btn selector leak must be removed");
+  assert.ok(css.includes(".vis-dot-lp") && css.includes(".night-vision .hsvg-bortle-1") && css.includes(".kin-msg-body{user-select:text"), "Night Vision overrides and selectable chat body must be present");
   const helpContentSrc = fs.readFileSync(path.join(ROOT, "screen", "help_content.js"), "utf8");
   assert.ok(helpContentSrc.includes("7 times within 15 seconds"), "Kin Companion help page must document the 7-tap Debug window gesture");
   const debugUiSrc = fs.readFileSync(path.join(ROOT, "screen", "debug_ui.js"), "utf8");
@@ -3075,6 +3086,156 @@ await test("47. v1.8.0 AI Reasoning, Configurable max_tokens, finish_reason Retr
   const stylesSrc = fs.readFileSync(path.join(ROOT, "screen", "styles.css"), "utf8");
   assert.ok(stylesSrc.includes(".kin-opt-field"), "styles.css must define .kin-opt-field stacked layout");
   assert.equal(/<label class="muted-small"[^>]*>[^<]*<(?:input|select)/.test(compSrc), false, "Integration Options labels must use stacked .kin-opt-field instead of unspaced inline labels");
+});
+
+await test("48. v1.9.0: Custom Speeds, Reminder Time Window, Debug Token Preservation, Payload Budgeting, Astronomy Overhaul & Night Vision", async () => {
+  const {
+    formatPlaybackSpeed,
+    stepPlaybackSpeed,
+    normalizeTimeWindow,
+    formatTimeWindowLabel,
+    isMinutesInTimeWindow,
+    clampWakeIntoTimeWindow,
+    chatStoragePath,
+    optNum
+  } = await import("../screen/shared_utils.js");
+  const { checkReminderFeasibility } = await import("../screen/reminder_feasibility.js");
+  const { computeNextReminderWindow, pruneExpiredReminders } = await import("../backend/reminders.js");
+  const { sanitizeDebugValue } = await import("../backend/debug_logger.js");
+  const { buildStructuredAskPrompt, buildAiAssistantMessages, normalizeAlternatingHistory } = await import("../backend/kin_companion.js");
+  const { HELP_PAGES, HELP_CREDITS } = await import("../screen/help_content.js");
+
+  // 1. Custom playback speed formatting & smooth stepping
+  assert.equal(formatPlaybackSpeed(0, { timeLive: true }), "Live");
+  assert.equal(formatPlaybackSpeed(0), "Paused");
+  assert.equal(formatPlaybackSpeed(1800), "30m/s");
+  assert.equal(formatPlaybackSpeed(-120), "-2m/s");
+  assert.equal(formatPlaybackSpeed(15), "15x");
+  assert.equal(formatPlaybackSpeed(7200), "2h/s");
+  assert.equal(formatPlaybackSpeed(172800), "2d/s");
+  assert.equal(formatPlaybackSpeed(900), "15m/s");
+  assert.equal(stepPlaybackSpeed(1800, 1), 3600);
+  assert.equal(stepPlaybackSpeed(-1800, -1), -3600);
+  assert.equal(stepPlaybackSpeed(15, 1), 60);
+  assert.equal(stepPlaybackSpeed(0, -1), -60);
+
+  // 2. Reminder Time Window (normal + overnight wraparound + clamping + feasibility + scheduling)
+  const normDay = normalizeTimeWindow({ enabled: true, start: "19:00", end: "23:30" });
+  assert.equal(formatTimeWindowLabel(normDay), "19:00–23:30");
+  assert.equal(isMinutesInTimeWindow(20 * 60, normDay), true);
+  assert.equal(isMinutesInTimeWindow(18 * 60, normDay), false);
+  const normWrap = normalizeTimeWindow({ enabled: true, start: "21:00", end: "02:00" });
+  assert.equal(isMinutesInTimeWindow(23 * 60, normWrap), true);
+  assert.equal(isMinutesInTimeWindow(90, normWrap), true);
+  assert.equal(isMinutesInTimeWindow(12 * 60, normWrap), false);
+  const evMs = Date.UTC(2026, 11, 20, 21, 15, 0);
+  const clamped = clampWakeIntoTimeWindow(evMs - 40 * 60000, evMs, 0, normWrap);
+  assert.equal(clamped, Date.UTC(2026, 11, 20, 21, 0, 0), "Wake before window start must clamp to window start");
+  // Feasibility rejects daytime-only window for dark-sky target
+  const dayTwFeas = checkReminderFeasibility({
+    triggerType: "object_best_vis",
+    targets: [{ name: "M42", kind: "dso", ra: 5.588, dec: -5.39, mag: 4.0 }],
+    useLightSettings: true,
+    timeWindow: { enabled: true, start: "10:00", end: "14:00" }
+  }, { loc: { name: "UTC Test", lat: 35.2, lon: 0, tz: "UTC" }, bortle: 3, equipmentMode: "naked_eye", nowMs: Date.UTC(2026, 11, 1, 0, 0, 0) });
+  assert.equal(dayTwFeas.ok, false, "Daytime-only window must fail feasibility for dark-sky M42");
+  // Backend scheduling respects overnight window
+  const twWin = computeNextReminderWindow({
+    id: "tw_sched", enabled: true, triggerType: "object_best_vis",
+    targets: [{ name: "Sirius", kind: "star", ra: 6.7525, dec: -16.716, mag: -1.44 }],
+    useLightSettings: false, delivery: "soon", recurrence: "once",
+    timeWindow: { enabled: true, start: "22:00", end: "03:00" },
+    locationSpec: { mode: "current", snapshot: { name: "UTC Spot", lat: 35.2, lon: 0, tz: "UTC" } }
+  }, { nowMs: Date.UTC(2026, 11, 15, 12, 0, 0) });
+  assert.ok(twWin, "Sirius should find window in 22:00–03:00 UTC");
+  const evMin = new Date(twWin.nextEventIso).getUTCHours() * 60 + new Date(twWin.nextEventIso).getUTCMinutes();
+  assert.equal(isMinutesInTimeWindow(evMin, normWrap), true, `Scheduled event ${twWin.nextEventIso} must fall inside 21:00–02:00`);
+
+  // 3. Debug logger preserves all AI usage token counters while redacting secrets
+  const dbg = sanitizeDebugValue({
+    maxTokens: 4000,
+    prompt_tokens_details: { cached_tokens: 1152, cache_write_tokens: 256, audio_tokens: 0, video_tokens: 0 },
+    completion_tokens_details: { reasoning_tokens: 1117, image_tokens: 0, audio_tokens: 12 },
+    token: "secret_1",
+    kin_token: "kk_secret",
+    access_token: "acc_secret",
+    authorization: "Bearer eyJabc123",
+    api_key: "sk-12345"
+  });
+  assert.equal(dbg.prompt_tokens_details.cache_write_tokens, 256);
+  assert.equal(dbg.prompt_tokens_details.audio_tokens, 0);
+  assert.equal(dbg.prompt_tokens_details.video_tokens, 0);
+  assert.equal(dbg.completion_tokens_details.image_tokens, 0);
+  assert.equal(dbg.completion_tokens_details.audio_tokens, 12);
+  assert.equal(dbg.completion_tokens_details.reasoning_tokens, 1117);
+  for (const k of ["token", "kin_token", "access_token", "authorization", "api_key"]) {
+    assert.equal(dbg[k], "[REDACTED]", `${k} must stay redacted`);
+  }
+
+  // 4. Budget-aware progressive trimming, history dedup, collision-proof chatStoragePath & Number(null) guards
+  const hugeCtx = {
+    location: { name: "Flagstaff", lat: 35.2, lon: -111.65, bortle: 3 },
+    timeIso: "2026-12-20T03:00:00Z",
+    selected: { name: "Andromeda Galaxy", kind: "dso", summary: "S".repeat(140) },
+    logSummary: { pinned: Array.from({ length: 40 }, (_, i) => `Very Long Pinned Object Name #${i} ${"X".repeat(60)}`) },
+    reminders: Array.from({ length: 20 }, (_, i) => ({ id: `r${i}`, title: `Long Reminder Title ${i} ${"Y".repeat(60)}` })),
+    topObjects: Array.from({ length: 15 }, (_, i) => ({ name: `Obj ${i}`, kind: "star", alt: 40, az: 180 })),
+    topEvents: Array.from({ length: 15 }, (_, i) => ({ name: `Event ${i} ${"Z".repeat(50)}`, type: "comet" }))
+  };
+  const fittedPrompt = buildStructuredAskPrompt({
+    kinName: "Nova",
+    userMessage: "What am I looking at?",
+    history: Array.from({ length: 8 }, (_, i) => ({ role: i % 2 ? "kin" : "user", text: "H".repeat(260) })),
+    skyContext: hugeCtx
+  });
+  assert.ok(fittedPrompt.length <= 7800, `Prompt exceeded 7800 chars: ${fittedPrompt.length}`);
+  assert.ok(fittedPrompt.includes("Andromeda Galaxy"), "Selected object must survive progressive context trimming");
+  const aiMsgs = buildAiAssistantMessages({ assistant: { key: "sky_assistant", name: "Sky Assistant" }, userMessage: "Hi", skyContext: hugeCtx });
+  assert.ok(aiMsgs[1].content.includes("Andromeda Galaxy"));
+  const longMsg = "Q".repeat(600);
+  const dedup = normalizeAlternatingHistory([{ role: "user", text: longMsg }], longMsg, { maxChars: 320 });
+  assert.equal(dedup.length, 0, "Long currentUserText must dedup against sliced history");
+  const pA = chatStoragePath("k1", "subj_dso_" + "a".repeat(60) + "_1");
+  const pB = chatStoragePath("k1", "subj_dso_" + "a".repeat(60) + "_2");
+  assert.notEqual(pA, pB, "Long chatIds with same 48-char prefix must hash to distinct paths");
+  assert.equal(optNum(null), null);
+  assert.equal(optNum(""), null);
+  assert.equal(optNum(false), null);
+  assert.equal(optNum(0), 0);
+  const pruned = pruneExpiredReminders([{ id: "u1", status: "expired", expiredAtMs: null }, { id: "u2", status: "expired", expiredAtMs: Date.now() - 40 * 86400000 }], Date.now());
+  assert.equal(pruned.kept.some((x) => x.id === "u1"), true, "Null expiredAtMs must NOT coerce to 0 and get pruned");
+  assert.equal(pruned.kept.some((x) => x.id === "u2"), false);
+
+  // 5. Astronomy accuracy benchmarks (ΔT, ELP-2000/82, WGS-84 parallax, eclipses, JPL/Mallama, comet Halley, extinction)
+  assert.ok(Math.abs(astro.deltaTSeconds(2026) - 75.07) < 0.5, "Espenak 2005–2050 ΔT polynomial at 2026 = 75.07s");
+  const m47 = astro.moonPosition(new Date("1992-04-11T23:59:01.6Z"));
+  assert.ok(Math.abs(m47.eclLon - 133.16726) < 0.01 && Math.abs(m47.eclLat - -3.22913) < 0.01 && Math.abs(m47.distKm - 368409.7) < 25, "Meeus Ex. 47.a ELP-2000/82 check");
+  const geoM = astro.moonPosition(new Date("2026-12-20T00:00:00Z"));
+  const topoM = astro.topocentricMoonPosition(new Date("2026-12-20T00:00:00Z"), 40.71, -74.01);
+  assert.ok(Math.abs(topoM.dec - geoM.dec) > 0.1 || Math.abs(topoM.ra - geoM.ra) > 0.01, "Topocentric parallax must shift lunar position");
+  const ec24 = astro.findGreatestSolarEclipsePoint(new Date("2024-04-08T18:18:00Z"));
+  assert.ok(ec24 && Math.abs(ec24.lat - 25.3) < 0.5 && Math.abs(ec24.lon - -104.2) < 0.5, "2024-04-08 greatest eclipse point");
+  const ec26 = astro.findGreatestSolarEclipsePoint(new Date("2026-08-12T17:46:00Z"));
+  assert.ok(ec26 && Math.abs(ec26.lat - 65.2) < 0.5 && Math.abs(ec26.lon - -25.2) < 0.5, "2026-08-12 greatest eclipse point");
+  const tpJd = astro.julianDate(new Date(Date.UTC(2026, 5, 1)));
+  const cNear = astro.cometPosition({ q: 0.5, e: 0.9998, i: 30, node: 40, argP: 50, tpJd, h: 5 }, new Date(Date.UTC(2026, 6, 15)));
+  const cHyp = astro.cometPosition({ q: 0.5, e: 1.00015, i: 30, node: 40, argP: 50, tpJd, h: 5 }, new Date(Date.UTC(2026, 6, 15)));
+  assert.ok(cNear && cHyp && Number.isFinite(cNear.distAU) && Number.isFinite(cHyp.distAU), "Halley solver must converge for near-parabolic & hyperbolic comets");
+  assert.ok(astro.extinctionMag(90) < astro.extinctionMag(10) && astro.extinctionMag(10) > 0.5, "Pickering extinction must grow toward horizon");
+
+  // 6. Help Chapter 6, Credits, Custom Help Dropdown & Night Vision wiring
+  const ch6 = HELP_PAGES.find((p) => p.id === "kin_companion");
+  assert.ok(ch6 && JSON.stringify(ch6.blocks).includes("Time Window"), "Help Chapter 6 must document Reminder Time Window");
+  const crJson = JSON.stringify(HELP_CREDITS.sources);
+  for (const s of ["Standish", "Mallama", "Espenak", "Sæmundsson", "Pickering"]) {
+    assert.ok(crJson.includes(s), `HELP_CREDITS must cite ${s}`);
+  }
+  const helpUi = fs.readFileSync(path.join(ROOT, "screen", "help_ui.js"), "utf8");
+  assert.ok(helpUi.includes('role="listbox"') || helpUi.includes('"listbox"'), "help_ui.js must use custom combobox/listbox chapter dropdown");
+  const appSrc = fs.readFileSync(path.join(ROOT, "screen", "app.js"), "utf8");
+  assert.ok(appSrc.includes('document.documentElement.classList.toggle("night-vision"'), "app.js must toggle night-vision on <html>");
+  const remUi = fs.readFileSync(path.join(ROOT, "screen", "kin_reminders_ui.js"), "utf8");
+  assert.ok(remUi.includes("kin-list-busy-overlay") && remUi.includes("rem-tw-mode"), "kin_reminders_ui.js must include Time Window controls and scoped busy overlay");
 });
 
 if (!process.exitCode) {
