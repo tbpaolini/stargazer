@@ -505,9 +505,9 @@ export async function handleLookupObject(input = {}, deps = {}, ctx = {}) {
  }
  return lines.join("\n").slice(0, 3900);
 }
-function targetCoordsAt(obj, dt) {
+function targetCoordsAt(obj, dt, loc = null) {
  if (obj.kind === "sun") return sunPosition(dt);
- if (obj.kind === "moon") return moonPosition(dt);
+ if (obj.kind === "moon") return topocentricMoonPosition(dt, loc?.lat ?? 0, loc?.lon ?? 0);
  if (obj.kind === "planet") return planetPositions(dt).find((p) => p.name === obj.name) || obj;
  if (obj.eventType === "comet" && obj.orbit) return cometPosition(obj.orbit, dt) || obj;
  return obj;
@@ -536,7 +536,7 @@ export async function handleSkyEvents(input = {}, deps = {}, ctx = {}) {
 		const sunH = equatorialToHorizontal(sun.ra, sun.dec, loc.lat, loc.lon, dt, true, { ofDate: true });
 		if (sunH.alt > -10) continue;
 	 }
-	 const pos = targetCoordsAt(obj, dt);
+	 const pos = targetCoordsAt(obj, dt, loc);
 	 const tH = equatorialToHorizontal(pos.ra, pos.dec, loc.lat, loc.lon, dt, true, { ofDate: obj.kind === "sun" || obj.kind === "moon" });
 	 if (tH.alt > 15 && (!best || tH.alt > best.alt)) {
 		best = { dt, alt: tH.alt, az: tH.az, compass: tH.compass };

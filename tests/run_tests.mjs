@@ -3238,6 +3238,263 @@ await test("48. v1.9.0: Custom Speeds, Reminder Time Window, Debug Token Preserv
   assert.ok(remUi.includes("kin-list-busy-overlay") && remUi.includes("rem-tw-mode"), "kin_reminders_ui.js must include Time Window controls and scoped busy overlay");
 });
 
+await test("49. v1.9.1 Static Undefined-Identifier Guard, Renderer hitTest/_drawMapEvents, sky_events Moon & QA Fixes", async () => {
+  // 1. Static import/export & undefined-call guard across all deployed backend/*.js and screen/*.js
+  const jsFiles = [];
+  for (const dir of ["backend", "screen"]) {
+    const absDir = path.join(ROOT, dir);
+    for (const name of fs.readdirSync(absDir)) {
+      if (name.endsWith(".js")) jsFiles.push(path.join(absDir, name));
+    }
+  }
+  const JS_GLOBALS = new Set([
+    "if", "for", "while", "switch", "catch", "return", "typeof", "await", "import", "super", "delete", "void",
+    "yield", "throw", "else", "do", "case", "with", "new", "function", "class", "get", "set", "async", "of", "in",
+    "Math", "Number", "String", "Boolean", "Object", "Array", "Date", "RegExp", "Error", "TypeError", "RangeError",
+    "SyntaxError", "Map", "Set", "WeakMap", "WeakSet", "Promise", "JSON", "Symbol", "BigInt", "Float32Array",
+    "Float64Array", "Int32Array", "Uint8Array", "Uint16Array", "Uint32Array", "ArrayBuffer", "DataView", "URL",
+    "URLSearchParams", "TextEncoder", "TextDecoder", "Blob", "FileReader", "AbortController", "Event", "CustomEvent",
+    "PointerEvent", "MouseEvent", "KeyboardEvent", "DOMParser", "Image", "Option", "Intl", "Reflect", "Proxy",
+    "console", "window", "document", "navigator", "location", "history", "localStorage", "sessionStorage",
+    "performance", "crypto", "fetch", "setTimeout", "clearTimeout", "setInterval", "clearInterval",
+    "requestAnimationFrame", "cancelAnimationFrame", "queueMicrotask", "structuredClone", "atob", "btoa",
+    "encodeURIComponent", "decodeURIComponent", "encodeURI", "decodeURI", "parseInt", "parseFloat", "isNaN",
+    "isFinite", "globalThis", "process", "Buffer", "getComputedStyle", "matchMedia", "ResizeObserver",
+    "IntersectionObserver", "MutationObserver", "CSS", "HTMLElement", "Node", "Element", "Path2D", "WebSocket"
+  ]);
+  const stripCode = (src) => {
+    let out = "";
+    let i = 0;
+    const skipStr = (q) => {
+      i++;
+      while (i < src.length && src[i] !== q) { if (src[i] === "\\") i++; i++; }
+      i++;
+    };
+    const skipTpl = () => {
+      out += " "; i++;
+      while (i < src.length) {
+        if (src[i] === "\\") { i += 2; continue; }
+        if (src[i] === "`") { i++; break; }
+        if (src[i] === "$" && src[i + 1] === "{") {
+          out += " "; i += 2;
+          let depth = 1;
+          while (i < src.length && depth > 0) {
+            const c = src[i], n = src[i + 1];
+            if (c === "'" || c === '"') { out += " "; skipStr(c); continue; }
+            if (c === "`") { skipTpl(); continue; }
+            if (c === "/" && n === "/") { while (i < src.length && src[i] !== "\n") i++; continue; }
+            if (c === "/" && n === "*") { i += 2; while (i < src.length && !(src[i] === "*" && src[i + 1] === "/")) i++; i += 2; continue; }
+            if (c === "{") depth++;
+            else if (c === "}") { depth--; if (depth === 0) { out += " "; i++; break; } }
+            out += c; i++;
+          }
+          continue;
+        }
+        i++;
+      }
+    };
+    const prevNonWs = () => {
+      for (let p = out.length - 1; p >= 0; p--) if (!/\s/.test(out[p])) return out[p];
+      return "";
+    };
+    const skipRegex = () => {
+      const start = i;
+      let j = i + 1, inCls = false;
+      while (j < src.length && src[j] !== "\n") {
+        if (src[j] === "\\") { j += 2; continue; }
+        if (src[j] === "[") inCls = true;
+        else if (src[j] === "]") inCls = false;
+        else if (src[j] === "/" && !inCls) {
+          j++; while (j < src.length && /[a-z]/i.test(src[j])) j++;
+          out += " "; i = j; return true;
+        }
+        j++;
+      }
+      i = start; return false;
+    };
+    while (i < src.length) {
+      const ch = src[i], nx = src[i + 1];
+      if (ch === "/" && nx === "/") { while (i < src.length && src[i] !== "\n") i++; continue; }
+      if (ch === "/" && nx === "*") { i += 2; while (i < src.length && !(src[i] === "*" && src[i + 1] === "/")) i++; i += 2; continue; }
+      const pnw = prevNonWs();
+      const afterRegexKw = /\b(?:return|case|throw|in|of|typeof|void|delete|await|yield)\s*$/.test(out.slice(-24));
+      if (ch === "/" && ((pnw && "=([,:!&|?;{~+-*%^".includes(pnw)) || afterRegexKw) && skipRegex()) continue;
+      if (ch === "'" || ch === '"') { out += " 0 "; skipStr(ch); continue; }
+      if (ch === "`") { skipTpl(); out += " 0 "; continue; }
+      out += ch; i++;
+    }
+    return out;
+  };
+  const exportsByFile = new Map();
+  for (const fp of jsFiles) {
+    const raw = fs.readFileSync(fp, "utf8");
+    const exps = new Set();
+    for (const m of raw.matchAll(/export\s+(?:async\s+)?(?:function|class|const|let|var)\s+([A-Za-z_$][\w$]*)/g)) exps.add(m[1]);
+    for (const m of raw.matchAll(/export\s*\{([^}]+)\}/g)) {
+      for (const part of m[1].split(",")) {
+        const toks = part.trim().split(/\s+as\s+/);
+        const expName = (toks[1] || toks[0] || "").trim();
+        if (expName) exps.add(expName);
+      }
+    }
+    exportsByFile.set(path.resolve(fp), exps);
+  }
+  const importErrors = [];
+  const callErrors = [];
+  for (const fp of jsFiles) {
+    const raw = fs.readFileSync(fp, "utf8");
+    const rel = path.relative(ROOT, fp);
+    const decls = new Set();
+    // Validate relative imports & collect imported bindings
+    for (const m of raw.matchAll(/import\s+([\s\S]*?)\s+from\s+["']([^"']+)["']/g)) {
+      const clause = m[1].trim(), spec = m[2];
+      const named = clause.match(/\{([\s\S]*?)\}/);
+      const isRel = spec.startsWith(".");
+      const targetPath = isRel ? path.resolve(path.dirname(fp), spec) : null;
+      if (isRel && !fs.existsSync(targetPath)) importErrors.push(`${rel}: missing import target ${spec}`);
+      const targetExps = targetPath ? exportsByFile.get(targetPath) : null;
+      if (named) {
+        for (const item of named[1].split(",")) {
+          const clean = item.trim();
+          if (!clean) continue;
+          const [orig, alias] = clean.split(/\s+as\s+/).map((s) => s.trim());
+          decls.add(alias || orig);
+          if (targetExps && !targetExps.has(orig)) importErrors.push(`${rel}: "${orig}" not exported by ${spec}`);
+        }
+      }
+      const defPart = clause.replace(/\{[\s\S]*?\}/, "").replace(/,/g, "").trim();
+      if (defPart && !defPart.startsWith("*")) decls.add(defPart);
+      const ns = clause.match(/\*\s+as\s+([A-Za-z_$][\w$]*)/);
+      if (ns) decls.add(ns[1]);
+    }
+    const code = stripCode(raw);
+    for (const m of code.matchAll(/\b(?:function|class)\s+([A-Za-z_$][\w$]*)/g)) decls.add(m[1]);
+    for (const m of code.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)/g)) decls.add(m[1]);
+    // Collect comma-separated declarations (`const a = ..., b = ...`)
+    for (const m of code.matchAll(/,\s*([A-Za-z_$][\w$]*)\s*=/g)) decls.add(m[1]);
+    // Collect single- and multi-line destructured bindings (`const { a, b } = ...` or `const [a, b] = ...`)
+    for (const m of code.matchAll(/\b(?:const|let|var)\s*[\[{]([\s\S]{1,1200}?)[\]}]\s*=/g)) {
+      for (const id of m[1].matchAll(/\b([A-Za-z_$][\w$]*)\b/g)) decls.add(id[1]);
+    }
+    for (const m of code.matchAll(/\b([A-Za-z_$][\w$]*)\s*=>/g)) decls.add(m[1]);
+    // Collect balanced parameter lists for functions, methods, and arrows
+    for (let idx = 0; idx < code.length; idx++) {
+      if (code[idx] !== "(") continue;
+      let d = 1, k = idx + 1;
+      while (k < code.length && d > 0) { if (code[k] === "(") d++; else if (code[k] === ")") d--; k++; }
+      const rest = code.slice(k).trimStart();
+      if (rest.startsWith("=>") || rest.startsWith("{")) {
+        const inner = code.slice(idx + 1, k - 1);
+        for (const id of inner.matchAll(/\b([A-Za-z_$][\w$]*)\b/g)) decls.add(id[1]);
+      }
+    }
+    for (const m of code.matchAll(/(?:^|[;\n{},=\s!?:(&|+-])([A-Za-z_$][\w$]*)\s*\(/g)) {
+      const name = m[1];
+      if (JS_GLOBALS.has(name) || decls.has(name)) continue;
+      // Ignore class method definitions like `foo(a, b) {`
+      const after = code.slice(m.index + m[0].length);
+      let depth = 1, j = 0;
+      while (j < after.length && depth > 0) { if (after[j] === "(") depth++; else if (after[j] === ")") depth--; j++; }
+      const nextTok = after.slice(j).trimStart();
+      if (nextTok.startsWith("{")) continue;
+      callErrors.push(`${rel}: undeclared call ${name}()`);
+    }
+  }
+  assert.deepEqual(importErrors, [], `Broken imports detected:\n${importErrors.join("\n")}`);
+  assert.deepEqual(callErrors, [], `Undeclared function calls detected:\n${callErrors.join("\n")}`);
+
+  // 2. Regression test: handleSkyEvents({ target: "Moon" }) must not throw ReferenceError: moonPosition is not defined
+  const moonEvRes = await handleSkyEvents({ target: "Moon", days: 7 });
+  assert.equal(typeof moonEvRes, "string");
+  assert.ok(moonEvRes.includes("Moon") && (moonEvRes.includes("BEST OBSERVING WINDOW") || moonEvRes.includes("does not rise")), `Unexpected Moon sky_events reply: ${moonEvRes}`);
+
+  // 3. Regression test: SkyRenderer hitTest() & _drawMapEvents() (day & Night Vision) with 0 ReferenceErrors
+  const { SkyRenderer } = await import("../screen/renderer.js");
+  const noop = () => {};
+  const mkGrad = () => ({ addColorStop: noop });
+  const mockCtx2d = {
+    save: noop, restore: noop, beginPath: noop, closePath: noop, moveTo: noop, lineTo: noop,
+    quadraticCurveTo: noop, arc: noop, ellipse: noop, fill: noop, stroke: noop, fillRect: noop,
+    clearRect: noop, setLineDash: noop, translate: noop, rotate: noop, scale: noop, clip: noop,
+    rect: noop, fillText: noop, strokeText: noop, setTransform: noop,
+    measureText: (t) => ({ width: String(t || "").length * 6 }),
+    createLinearGradient: mkGrad, createRadialGradient: mkGrad,
+    fillStyle: "", strokeStyle: "", lineWidth: 1, font: "", textAlign: "left", textBaseline: "alphabetic", globalAlpha: 1
+  };
+  const mockCanvas = { width: 800, height: 600, clientWidth: 800, clientHeight: 600, getContext: (t) => (t === "2d" ? mockCtx2d : null) };
+  const testDate = new Date("2026-12-21T02:00:00Z");
+  const testState = {
+    location: { name: "São Paulo", lat: -23.55, lon: -46.63 },
+    camera: { az: 0, alt: 45, fov: 60 },
+    bortle: 4, equipmentMode: "amateur", manualMagLimit: null, fovReticleDeg: 0,
+    toggles: {
+      stars: true, constellations: true, constellationLabels: true, dsos: true, planets: true,
+      moon: true, sun: true, horizon: false, milkyWay: false, weather: false, daylight: false,
+      lightPollution: false, nightVision: false, events: true, eventAnimations: true, pinnedMarkers: true,
+      eqGrid: false, azGrid: false, ecliptic: false
+    },
+    weather: { cloudCoverPct: 0 },
+    selectedObject: null,
+    pinnedObjects: [{ key: "star:32349", kind: "star", hip: 32349, name: "Sirius", ra: 6.7525, dec: -16.716 }]
+  };
+  const prevWindow = globalThis.window;
+  globalThis.window = { devicePixelRatio: 1 };
+  let renderer;
+  try {
+    renderer = new SkyRenderer(mockCanvas, mockCanvas, testState);
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+  }
+  renderer.width = 800; renderer.height = 600;
+  const sun = astro.sunPosition(testDate);
+  const moon = astro.topocentricMoonPosition(testDate, -23.55, -46.63);
+  const planets = astro.planetPositions(testDate);
+  // Aim camera directly at Moon
+  const moonH = astro.equatorialToHorizontal(moon.ra, moon.dec, -23.55, -46.63, testDate, true, { ofDate: true });
+  testState.camera.az = moonH.az;
+  testState.camera.alt = moonH.alt;
+  const mapEvents = [
+    { id: "ev_ms", kind: "event", eventType: "meteor_shower", name: "Ursids", shortName: "Ursids", ra: moon.raJ2000 ?? moon.ra, dec: moon.decJ2000 ?? moon.dec, zhr: 10, visible: true, activeNow: true },
+    { id: "ev_se", kind: "event", eventType: "solar_eclipse", name: "Total Solar Eclipse", ra: sun.raJ2000 ?? sun.ra, dec: sun.decJ2000 ?? sun.dec, visible: true, activeNow: true, visibleLocally: true },
+    { id: "ev_le", kind: "event", eventType: "lunar_eclipse", name: "Total Lunar Eclipse", ra: moon.raJ2000 ?? moon.ra, dec: moon.decJ2000 ?? moon.dec, visible: true, activeNow: true, visibleLocally: true, lunarPhase: "total" },
+    { id: "ev_cm", kind: "event", eventType: "comet", name: "C/2026 Test", designation: "C/2026 Test", ra: moon.raJ2000 ?? moon.ra, dec: moon.decJ2000 ?? moon.dec, mag: 6.5, visible: true, activeNow: true }
+  ];
+  const snap = {
+    date: testDate,
+    limiting: { nelm: 6.5, daylightFactor: 0 },
+    sun, moon,
+    sunHoriz: astro.equatorialToHorizontal(sun.ra, sun.dec, -23.55, -46.63, testDate, true, { ofDate: true }),
+    moonHoriz: moonH,
+    planets, dsos: [], constellations: [], mapEvents
+  };
+  for (const nvFlag of [false, true]) {
+    testState.toggles.nightVision = nvFlag;
+    renderer.renderFrame(Date.now(), snap);
+  }
+  testState.toggles.nightVision = false;
+  // Click center of viewport (400, 300) where Moon + active events sit — Moon has higher priority bias (8 vs 6)
+  const hitMoon = renderer.hitTest(400, 300, snap);
+  assert.ok(hitMoon && hitMoon.kind === "moon", `Expected moon hit at center, got ${JSON.stringify(hitMoon?.kind)}`);
+  // Disable Moon and click center again — must hit active map event
+  testState.toggles.moon = false;
+  const hitEvent = renderer.hitTest(400, 300, snap);
+  assert.ok(hitEvent && hitEvent.kind === "event", `Expected event hit at center, got ${JSON.stringify(hitEvent?.kind)}`);
+
+  // 4. Single Small Magellanic Cloud (NGC 292 + SMC alias) & UI/CSS invariants
+  const { DSO_CORE_TSV } = await import("../screen/data_dso.js");
+  const dsoLines = DSO_CORE_TSV.trim().split(/\r?\n/).slice(1);
+  const smcRows = dsoLines.filter((l) => l.includes("Small Magellanic Cloud"));
+  assert.equal(smcRows.length, 1, `Expected exactly 1 Small Magellanic Cloud row, got ${smcRows.length}`);
+  assert.ok(smcRows[0].startsWith("NGC 292\t") && smcRows[0].includes("\tSMC\t") && smcRows[0].endsWith("\t200000"), "NGC 292 row must include SMC alias and 200000 ly distance");
+  const css = fs.readFileSync(path.join(ROOT, "screen", "styles.css"), "utf8");
+  const html = fs.readFileSync(path.join(ROOT, "screen", "index.html"), "utf8");
+  const appSrc = fs.readFileSync(path.join(ROOT, "screen", "app.js"), "utf8");
+  assert.ok(css.includes("overflow:hidden;overflow:clip"), "styles.css must set overflow:clip on html,body and .app");
+  assert.ok(html.includes('id="close-info" class="icon-btn" title="Close" aria-label="Close"'), "index.html must include aria-label on #close-info");
+  assert.ok(appSrc.includes("searchQueries:") && appSrc.includes('setAttribute("aria-pressed"') && appSrc.includes("Active comet"), "app.js must include independent searchQueries, aria-pressed sync, and Active comet label");
+});
+
 if (!process.exitCode) {
   console.log(`\nALL ${passed} TESTS PASSED!`);
 }

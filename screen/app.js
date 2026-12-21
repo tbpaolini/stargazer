@@ -165,6 +165,7 @@ const state = {
  },
  showHiddenInSearch: false,
  searchTab: "objects",
+ searchQueries: { objects: "", favorites: "", events: "" },
  eventsDateEdited: false,
  eventsFilterSpan: "30d",
  eventsFilterDate: "",
@@ -1619,7 +1620,7 @@ function updateInfoSheet() {
  if (obj.kind === "star") {
 	const rgb = bvToRgb(obj.bv);
 	colorLabel = rgb.label;
-	tempText = `${bvToKelvin(obj.bv).toLocaleString()} K`;
+	tempText = `${bvToKelvin(obj.bv).toLocaleString("en-US")} K`;
 	swatch.style.background = rgb.hex;
  } else {
 	swatch.style.background = obj.color || (obj.kind === "dso" ? "#5eead4" : "#7dd3fc");
@@ -2058,12 +2059,16 @@ function renderEventSearchResults(q) {
 	return;
  }
  for (const { ev, vis } of evaluated) {
-	const datePart = ev.date ? `${formatDateTimeInTz(ev.date, tzOff, { includeYear: true })} ${tzLbl}` : "Active now";
+	const isComet = ev.eventType === "comet";
+	const datePart = isComet
+	 ? (ev.date ? `Perihelion ${formatDateTimeInTz(ev.date, tzOff, { includeDate: true, includeTime: false, includeYear: true })}` : "Active now")
+	 : (ev.date ? `${formatDateTimeInTz(ev.date, tzOff, { includeYear: true })} ${tzLbl}` : "Active now");
+	const typeLbl = isComet ? "Active comet" : eventTypeLabel(ev.eventType);
 	const statusTxt = (ev.eventType === "solar_eclipse" || ev.eventType === "lunar_eclipse") ? vis.reason : (vis.visible ? "" : vis.reason);
 	const cls = `list-item${!vis.visible ? " search-item-hidden" : " search-item-intense"}`;
 	box.appendChild(mkItem(
 	 ev.fuzzy ? `${ev.name} (closest match)` : ev.name,
-	 `${eventTypeLabel(ev.eventType)} • ${datePart}${statusTxt ? " • " + statusTxt : ""}`,
+	 `${typeLbl} • ${datePart}${statusTxt ? " • " + statusTxt : ""}`,
 	 () => selectEvent(ev, { fromPanelId: "search-panel" }),
 	 vis.alt != null ? `${vis.alt.toFixed(0)}° ${vis.compass}` : "Info",
 	 cls
@@ -2217,10 +2222,15 @@ function renderPresets() {
 		ev.stopPropagation();
 		const nextName = nameIn.value.trim().slice(0, 60);
 		if (!nextName) { showToast("Preset name cannot be empty."); return; }
-		const bVal = Number(bortleIn.value), mVal = Number(magIn.value);
+		const bVal = Number(bortleIn.value), mVal = Number(magIn.value), oldName = p.name;
+		const isActivePreset = state.location.name === oldName && Math.abs(state.location.lat - p.lat) < 1e-4 && Math.abs(state.location.lon - p.lon) < 1e-4;
 		p.name = nextName;
 		p.bortle = bVal;
 		p.lightSettings = { bortle: bVal, lightPollution: lpCb.cb.checked, daylight: dlCb.cb.checked, weather: wxCb.cb.checked, manualMagLimit: mVal >= 14 ? null : mVal };
+		if (isActivePreset) {
+		 state.location.name = nextName;
+		 applyLightSettings(p.lightSettings);
+		}
 		editingPresetIndex = -1;
 		scheduleSaveSettings();
 		syncUiControls();
@@ -2265,6 +2275,7 @@ function renderPresets() {
 	 else if (editingPresetIndex > i) editingPresetIndex--;
 	 scheduleSaveSettings();
 	 renderPresets();
+	 if (isPanelOpen($("location-popover"))) renderLocationPopover();
 	 showToast(`Deleted preset "${p.name}".`);
 	});
 	actions.append(editBtn, del);
@@ -2286,24 +2297,26 @@ function renderPinnedTab() {
  for (let i = 0; i < state.pinnedObjects.length; i++) {
 	const pin = state.pinnedObjects[i], resolved = renderer._resolveObjEq(pin, snapshot) || pin;
 	const h = Number.isFinite(resolved.ra) ? equatorialToHorizontal(resolved.ra, resolved.dec, state.location.lat, state.location.lon, snapshot.date) : null;
-	const row = mk("div", "list-item"), left = mk("div"), nameEl = mk("strong");
+	const row = mk("div", "preset-row"), selectBtn = mk("button", "preset-select-btn"), nameEl = mk("strong");
+	selectBtn.type = "button";
 	appendTextWithNvEmojis(nameEl, `📌 ${pin.name}`);
-	left.append(
+	selectBtn.append(
 	 nameEl,
 	 mk("div", "muted-small", h ? `Alt ${h.alt.toFixed(0)}° ${h.compass}${h.alt <= 0 ? " (below horizon)" : ""}` : "Event marker")
 	);
-	const rmBtn = mk("button", "mini-btn danger", "✕");
-	rmBtn.title = "Unpin object";
-	rmBtn.addEventListener("click", (ev) => {
-	 ev.stopPropagation(); state.pinnedObjects.splice(i, 1); saveObservingLog(); renderPinnedTab(); updateInfoSheet(); showToast(`Unpinned ${pin.name}.`);
-	});
-	row.append(left, rmBtn);
-	makeKeyboardActivatable(row);
-	row.addEventListener("click", () => {
+	selectBtn.addEventListener("click", () => {
 	 const full = findFullObjectForEntry({ key: pin.key || objectKey(pin), ...pin });
 	 if (h) slewAndInspect(full, h.az, h.alt, "tonight-panel");
 	 else { setPanelOpen($("tonight-panel"), false); openInfoSheet(full); }
 	});
+	const rmBtn = mk("button", "mini-btn danger", "✕");
+	rmBtn.type = "button";
+	rmBtn.title = "Unpin object";
+	rmBtn.setAttribute("aria-label", `Unpin ${pin.name}`);
+	rmBtn.addEventListener("click", (ev) => {
+	 ev.stopPropagation(); state.pinnedObjects.splice(i, 1); saveObservingLog(); renderPinnedTab(); updateInfoSheet(); showToast(`Unpinned ${pin.name}.`);
+	});
+	row.append(selectBtn, rmBtn);
 	list.appendChild(row);
  }
 }
@@ -2397,7 +2410,9 @@ function syncUiControls() {
  $("btn-tier").classList.toggle("active", state.equipmentMode !== "naked_eye");
  if ($("optics-mode-select")) $("optics-mode-select").value = state.equipmentMode;
  $("btn-const").classList.toggle("active", state.toggles.constellations);
+ $("btn-const").setAttribute("aria-pressed", state.toggles.constellations ? "true" : "false");
  $("btn-horizon").classList.toggle("active", state.toggles.horizon);
+ $("btn-horizon").setAttribute("aria-pressed", state.toggles.horizon ? "true" : "false");
  const anyEnvOn = Boolean(state.toggles.weather || state.toggles.daylight || state.toggles.lightPollution);
  $("btn-env-toggle").classList.toggle("active", anyEnvOn);
  $("env-toggle-label").textContent = anyEnvOn ? "Filters On" : "Filters Off";
@@ -2783,7 +2798,7 @@ function bindEvents() {
 	if (!dragMoved && pointers.size === 0) {
 	 const rect = canvas.getBoundingClientRect();
 	 const hit = renderer.hitTest(ev.clientX - rect.left, ev.clientY - rect.top, snapshot);
-	 if (hit) openInfoSheet(hit);
+	 if (hit) openInfoSheet(hit.key ? findFullObjectForEntry(hit) : hit);
 	 else { setPanelOpen($("info-sheet"), false); closePopovers(); }
 	}
  });
@@ -2886,17 +2901,30 @@ function bindEvents() {
  $("btn-search").addEventListener("click", () => {
 	closePopovers();
 	closeAllDrawers("search-panel");
+	$("search-input").value = state.searchQueries[state.searchTab] || "";
 	renderSearchPanel();
 	setPanelOpen($("search-panel"), true);
 	$("search-input").focus();
  });
  $("close-search").addEventListener("click", () => setPanelOpen($("search-panel"), false));
- $("tab-search-objects").addEventListener("click", () => { state.searchTab = "objects"; renderSearchPanel(); });
- $("tab-search-favorites").addEventListener("click", () => { state.searchTab = "favorites"; state.favoritesPage = 1; renderSearchPanel(); });
- $("tab-search-events").addEventListener("click", () => { state.searchTab = "events"; renderSearchPanel(); });
- $("search-input").addEventListener("input", () => { state.favoritesPage = 1; renderSearchPanel(); });
+ const switchSearchTab = (tab) => {
+	state.searchQueries[state.searchTab] = $("search-input").value;
+	state.searchTab = tab;
+	if (tab === "favorites") state.favoritesPage = 1;
+	$("search-input").value = state.searchQueries[tab] || "";
+	renderSearchPanel();
+ };
+ $("tab-search-objects").addEventListener("click", () => switchSearchTab("objects"));
+ $("tab-search-favorites").addEventListener("click", () => switchSearchTab("favorites"));
+ $("tab-search-events").addEventListener("click", () => switchSearchTab("events"));
+ $("search-input").addEventListener("input", () => {
+	state.searchQueries[state.searchTab] = $("search-input").value;
+	state.favoritesPage = 1;
+	renderSearchPanel();
+ });
  $("search-clear").addEventListener("click", () => {
 	$("search-input").value = "";
+	state.searchQueries[state.searchTab] = "";
 	state.favoritesPage = 1;
 	renderSearchPanel();
  });
@@ -2969,8 +2997,13 @@ function bindEvents() {
  });
  on("tm-close", "click", () => setPanelOpen($("time-machine"), false));
  on("tm-now", "click", () => {
-	state.timeLive = true; state.fixedTimeMs = null; state.playbackSpeed = 0; state.sliderBaseMs = Date.now();
-	lastEphemerisMs = 0; $("tm-slider").value = "0"; syncTimeMachineSpeedUi(); selectWeatherForScreenDate(new Date()); syncUiControls();
+	const now = new Date();
+	state.timeLive = true; state.fixedTimeMs = null; state.playbackSpeed = 0; state.sliderBaseMs = now.getTime();
+	snapshot.date = now; lastEphemerisMs = 0; lastHudTimeText = ""; $("tm-slider").value = "0";
+	const tzInfo = getDisplayTzInfo(now), tzOff = tzInfo.offsetMin, tzLbl = formatTzLabel(tzOff, tzInfo.fallbackToUtc ? "utc" : state.timezoneMode);
+	const liveClock = formatDateTimeInTz(now, tzOff, { includeDate: false, includeTime: true });
+	$("hud-time-text").textContent = state.timezoneMode === "user" ? `LIVE • ${liveClock}` : `LIVE • ${liveClock} ${tzLbl}`;
+	syncTimeMachineSpeedUi(); selectWeatherForScreenDate(now); syncUiControls();
  });
  on("tm-slider", "input", (e) => { if (state.timeLive) state.sliderBaseMs = Date.now(); setFixedTime(state.sliderBaseMs + Number(e.target.value) * 60000, false); });
  on("tm-datetime", "change", (e) => { const d = parseDatetimeInputInTz(e.target.value, getDisplayTzOffsetMinutes()); if (d) setFixedTime(d.getTime(), true); });

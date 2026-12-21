@@ -1270,7 +1270,7 @@ export class SkyRenderer {
  ctx.restore();
  }
  _drawMapEvents(ctx, snapshot, eqToEnu, camBasis, scale, lim, daylightNorm, bortleNorm, cloudNorm, nowMs, redTint, labelQueue = null) {
- const events = snapshot.mapEvents || [], animate = Boolean(this.state.toggles.eventAnimations);
+ const events = snapshot.mapEvents || [], animate = Boolean(this.state.toggles.eventAnimations), nv = Boolean(this.state.toggles.nightVision);
  const selectedId = this.state.selectedObject?.kind === "event" ? this.state.selectedObject.id : null;
  ctx.save();
  for (const ev of events) {
@@ -1381,7 +1381,7 @@ export class SkyRenderer {
  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
  }
  hitTest(px, py, snapshot) {
- const st = this.state, jd = julianDate(snapshot.date), eqToEnu = buildEqToEnuMatrix(lmst(jd, st.location.lon), st.location.lat);
+ const st = this.state, jd = julianDate(snapshot.date), eqToEnu = buildEqToEnuMatrix(lastHours(jd, st.location.lon), st.location.lat, undefined, snapshot.date);
  const camBasis = buildEnuToCamMatrix(st.camera.az, st.camera.alt), scale = this._stereographicScale();
  const lim = snapshot.limiting || {};
  const nelm = lim.nelm ?? 6.2;
@@ -1420,7 +1420,7 @@ export class SkyRenderer {
 	}
  }
  if (st.toggles.sun && snapshot.sun) {
-	const enu = this._eqToEnuVec(snapshot.sun.ra, snapshot.sun.dec, eqToEnu);
+	const enu = this._eqToEnuVec(snapshot.sun.raJ2000 ?? snapshot.sun.ra, snapshot.sun.decJ2000 ?? snapshot.sun.dec, eqToEnu);
 	if (!st.toggles.horizon || enu[2] >= -0.02) {
 	const pt = this._projectVecEnu(enu, camBasis, scale);
 	if (pt) {
