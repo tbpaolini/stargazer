@@ -1,6 +1,4 @@
-/**
- * @file Backend Kin companion turn runner: builds structured context prompts, executes 2-step search, and validates UI actions.
- */
+/** @file Backend Kin companion turn runner: builds structured context prompts, executes 2-step search and validates UI actions */
 import { kinKins, kinAsk, kinAiChatCompletion, filesGetJson, filesPut, debugLog } from "./kin_cli.js";
 import { loadAllCatalogs, searchCelestialObjects } from "./catalog_loader.js";
 import { getCachedEvents } from "./events_updater.js";
@@ -25,181 +23,144 @@ const EQUIP_MODES = new Set(["naked_eye", "amateur", "long_exposure"]);
 const REM_TRIGGERS = new Set(["object_best_vis", "event_before", "event_best_vis", "visible_count"]);
 const REM_CATS = new Set(["any", "planets", "dsos", "events"]);
 const BASE_ACTION_SPEC = `{"type":"slew","az":0..360,"alt":-85..89,"fov":5..120}; {"type":"select_object","query":"..."}; {"type":"jump_event","query":"...","bestLocation?":true}; {"type":"set_location","name":"...","lat":0,"lon":0}|{"type":"set_location","query":"..."}; {"type":"set_time","iso":"..."}|{"type":"set_time","live":true}; {"type":"playback","speed":±0..86400}; {"type":"follow","query":"..."}|{"type":"follow","stop":true}; {"type":"pin","query":"...","remove?":true}|{"type":"pin","clearAll":true}; {"type":"toggle_filter","lightPollution|daylight|weather|constellations|constellationLabels|starLabels|dsos|planets|events|milkyWay|horizon|altAzGrid|eqGrid|ecliptic|nightVision":bool}; {"type":"set_optics","equipmentMode":"naked_eye"|"amateur"|"long_exposure","bortle":1..9,"fovReticleDeg":0..20,"manualMagLimit":null|1..14}; {"type":"log_object","query":"...","favorite?":bool,"observed?":bool}`;
-const REM_ACTION_SPEC = `{"type":"manage_reminder","mode":"create"|"cancel","id?":"...","title?":"...","triggerType?":"object_best_vis"|"event_before"|"event_best_vis"|"visible_count","query?":"...","leadMinutes?":60,"category?":"any|planets|dsos|events","minCount?":1,"delivery?":"soon|now|memory","recurrence?":"once|always"}`;
+const REM_ACTION_SPEC = `{"type":"manage_reminder","mode":"create"|"cancel","id?":"...","title?":"...","triggerType?":"object_best_vis"|"event_before"|"event_best_vis"|"visible_count","query?":"...","leadMinutes?":60,"category?":"any|planets|dsos|events","minCount?":1,"delivery?":"soon|now|memory","recurrence?":"once|always","timeWindowStart?":"HH:MM","timeWindowEnd?":"HH:MM"}`;
 const REM_DELIVS = new Set(["soon", "now", "memory"]);
-/**
- * Strictly convert a JSON field to a finite number, rejecting `null`, `undefined`, `""`, and booleans.
- * Prevents JavaScript `Number(null) === 0` / `Number("") === 0` coercion bugs.
- * @param {any} v Raw candidate value.
- * @returns {number|null} Finite numeric value or null.
- */
+/** Strictly convert a JSON field to a finite num, rejecting `null`, `undefined`, `""` and booleans; Prevents JavaScript `Number(null) === 0` / `Number("") === 0` coercion bugs @param {any} v Raw candidate value @returns {num|null} Finite numeric value or null */
 function toFiniteNum(v) {
  if (v === null || v === undefined || v === "" || typeof v === "boolean") return null;
  const n = Number(v);
  return Number.isFinite(n) ? n : null;
 }
-/**
- * Escape raw unescaped control characters (`\n`, `\r`, `\t`) appearing inside JSON string literals.
- * @param {string} jsonStr Candidate JSON substring.
- * @returns {string} Repaired JSON string.
- */
+/** Escape raw unescaped control characters (`\n`, `\r`, `\t`) appearing inside JSON str literals @param {str} jsonStr Candidate JSON substring @returns {str} Repaired JSON str */
 function escapeControlCharsInJsonStrings(jsonStr) {
  let out = "", inStr = false, esc = false;
  for (let i = 0; i < jsonStr.length; i++) {
-  const ch = jsonStr[i];
-  if (inStr) {
-   if (esc) { out += ch; esc = false; continue; }
-   if (ch === "\\") { out += ch; esc = true; continue; }
-   if (ch === '"') { out += ch; inStr = false; continue; }
-   if (ch === "\n") { out += "\\n"; continue; }
-   if (ch === "\r") { out += "\\r"; continue; }
-   if (ch === "\t") { out += "\\t"; continue; }
-   if (ch.charCodeAt(0) < 0x20) { out += " "; continue; }
-   out += ch;
-  } else {
-   if (ch === '"') inStr = true;
-   out += ch;
-  }
+	const ch = jsonStr[i];
+	if (inStr) {
+	 if (esc) { out += ch; esc = false; continue; }
+	 if (ch === "\\") { out += ch; esc = true; continue; }
+	 if (ch === '"') { out += ch; inStr = false; continue; }
+	 if (ch === "\n") { out += "\\n"; continue; }
+	 if (ch === "\r") { out += "\\r"; continue; }
+	 if (ch === "\t") { out += "\\t"; continue; }
+	 if (ch.charCodeAt(0) < 0x20) { out += " "; continue; }
+	 out += ch;
+	} else {
+	 if (ch === '"') inStr = true;
+	 out += ch;
+	}
  }
  return out;
 }
-/**
- * Normalize escaped literal `\n` and hallucinated standalone `/n` sequences into real line breaks
- * without corrupting URLs or normal slash words (`y/n`, `yes/no`, `and/no`).
- * @param {string} text Raw reply text.
- * @returns {string} Text with normalized line breaks.
- */
+/** Normalize escaped literal `\n` and hallucinated standalone `/n` sequences into real line breaks without corrupting URLs or normal slash words (`y/n`, `yes/no`, `and/no`) @param {str} text Raw reply text @returns {str} Text with norm. line breaks */
 export function normalizeReplyNewlines(text) {
  return String(text || "")
-  .replace(/\\r\\n|\\n/g, "\n")
-  .replace(/(?<![:/A-Za-z0-9])\/n(?![A-Za-z0-9_/-])/g, "\n")
-  .replace(/(?<=[.!?:;])\s*\/n(?=[A-Z0-9•*#-])/g, "\n")
-  .replace(/(^|\s)\/n(?=[A-Z0-9•*#-])/g, "\n")
-  .replace(/\r\n/g, "\n")
-  .replace(/\n{3,}/g, "\n\n")
-  .trim();
+	.replace(/\\r\\n|\\n/g, "\n")
+	.replace(/(?<![:/A-Za-z0-9])\/n(?![A-Za-z0-9_/-])/g, "\n")
+	.replace(/(?<=[.!?:;])\s*\/n(?=[A-Z0-9•*#-])/g, "\n")
+	.replace(/(^|\s)\/n(?=[A-Z0-9•*#-])/g, "\n")
+	.replace(/\r\n/g, "\n")
+	.replace(/\n{3,}/g, "\n\n")
+	.trim();
 }
-/**
- * Extract the first balanced top-level JSON object literal from a raw LLM string.
- * Ignores quotes outside braces and retries with escaped control characters inside JSON strings.
- * @param {string} str Raw reply text.
- * @returns {object|null} Parsed JSON object or null.
- */
+/** Extract the first balanced top-level JSON obj literal from a raw LLM str; Ignores quotes outside braces and retries with escaped control characters inside JSON strings @param {str} str Raw reply text @returns {obj|null} Parsed JSON obj or null */
 function extractFirstJsonObject(str) {
  let depth = 0, start = -1, inStr = false, esc = false;
  for (let i = 0; i < str.length; i++) {
-  const ch = str[i];
-  if (depth > 0 && inStr) {
-   if (esc) { esc = false; continue; }
-   if (ch === "\\") { esc = true; continue; }
-   if (ch === '"') inStr = false;
-   continue;
-  }
-  if (depth > 0 && ch === '"') { inStr = true; continue; }
-  if (ch === "{") { if (depth === 0) start = i; depth++; }
-  else if (ch === "}" && depth > 0) {
-   depth--;
-   if (depth === 0 && start >= 0) {
-    const slice = str.slice(start, i + 1);
-    try { return JSON.parse(slice); } catch {
-     try { return JSON.parse(escapeControlCharsInJsonStrings(slice)); } catch { start = -1; }
-    }
-   }
-  }
+	const ch = str[i];
+	if (depth > 0 && inStr) {
+	 if (esc) { esc = false; continue; }
+	 if (ch === "\\") { esc = true; continue; }
+	 if (ch === '"') inStr = false;
+	 continue;
+	}
+	if (depth > 0 && ch === '"') { inStr = true; continue; }
+	if (ch === "{") { if (depth === 0) start = i; depth++; }
+	else if (ch === "}" && depth > 0) {
+	 depth--;
+	 if (depth === 0 && start >= 0) {
+		const slice = str.slice(start, i + 1);
+		try { return JSON.parse(slice); } catch {
+		 try { return JSON.parse(escapeControlCharsInJsonStrings(slice)); } catch { start = -1; }
+		}
+	 }
+	}
  }
  return null;
 }
-/**
- * Salvage the `"reply"` string (and any complete `"actions"` items) from a truncated JSON envelope
- * so raw JSON never leaks into the chat UI when a model hits `max_tokens`.
- * @param {string} raw Cleaned raw response string.
- * @returns {{reply: string, actions: Array<object>}|null} Salvaged fields or null.
- */
+/** Salvage the `"reply"` str (and any complete `"actions"` items) from a truncated JSON envelope so raw JSON never leaks into the chat UI when a model hits `max_tokens` @param {str} raw Cleaned raw response str @returns {{reply:str,actions:Array<obj>}|null} Salvaged fields or null */
 function salvageTruncatedReplyJson(raw) {
  const m = raw.match(/"reply"\s*:\s*"/);
  if (!m) return null;
  let i = m.index + m[0].length;
  let out = "";
  while (i < raw.length) {
-  const ch = raw[i];
-  if (ch === "\\") {
-   const nxt = raw[i + 1];
-   if (nxt === undefined) break;
-   if (nxt === "n") out += "\n";
-   else if (nxt === "r") out += "\r";
-   else if (nxt === "t") out += "\t";
-   else if (nxt === '"' || nxt === "\\" || nxt === "/") out += nxt;
-   else if (nxt === "u" && /^[0-9a-fA-F]{4}$/.test(raw.slice(i + 2, i + 6))) {
-    out += String.fromCharCode(parseInt(raw.slice(i + 2, i + 6), 16));
-    i += 4;
-   } else out += nxt;
-   i += 2;
-   continue;
-  }
-  if (ch === '"') break;
-  out += ch;
-  i++;
+	const ch = raw[i];
+	if (ch === "\\") {
+	 const nxt = raw[i + 1];
+	 if (nxt === undefined) break;
+	 if (nxt === "n") out += "\n";
+	 else if (nxt === "r") out += "\r";
+	 else if (nxt === "t") out += "\t";
+	 else if (nxt === '"' || nxt === "\\" || nxt === "/") out += nxt;
+	 else if (nxt === "u" && /^[0-9a-fA-F]{4}$/.test(raw.slice(i + 2, i + 6))) {
+		out += String.fromCharCode(parseInt(raw.slice(i + 2, i + 6), 16));
+		i += 4;
+	 } else out += nxt;
+	 i += 2;
+	 continue;
+	}
+	if (ch === '"') break;
+	out += ch;
+	i++;
  }
  const actions = [];
  const actMatch = raw.slice(i).match(/"actions"\s*:\s*\[/);
  if (actMatch) {
-  let pos = i + actMatch.index + actMatch[0].length;
-  while (pos < raw.length) {
-   const brace = raw.indexOf("{", pos);
-   if (brace < 0) break;
-   const obj = extractFirstJsonObject(raw.slice(brace));
-   if (!obj) break;
-   actions.push(obj);
-   pos = brace + 1;
-   // Advance past this matched object
-   let d = 0, s = false, e = false;
-   for (let j = brace; j < raw.length; j++) {
-    const c = raw[j];
-    if (s) { if (e) e = false; else if (c === "\\") e = true; else if (c === '"') s = false; continue; }
-    if (c === '"') { s = true; continue; }
-    if (c === "{") d++;
-    else if (c === "}") { d--; if (d === 0) { pos = j + 1; break; } }
-   }
-  }
+	let pos = i + actMatch.index + actMatch[0].length;
+	while (pos < raw.length) {
+	 const brace = raw.indexOf("{", pos);
+	 if (brace < 0) break;
+	 const obj = extractFirstJsonObject(raw.slice(brace));
+	 if (!obj) break;
+	 actions.push(obj);
+	 pos = brace + 1;
+	 // Advance past this matched object
+	 let d = 0, s = false, e = false;
+	 for (let j = brace; j < raw.length; j++) {
+		const c = raw[j];
+		if (s) { if (e) e = false; else if (c === "\\") e = true; else if (c === '"') s = false; continue; }
+		if (c === '"') { s = true; continue; }
+		if (c === "{") d++;
+		else if (c === "}") { d--; if (d === 0) { pos = j + 1; break; } }
+	 }
+	}
  }
  return out.trim() ? { reply: out.trim(), actions } : null;
 }
-/**
- * Normalize prior conversation turns into a strictly alternating `user`/`assistant` array
- * (dropping failed turns, duplicate trailing user messages, leading assistant turns, and orphaned
- * trailing user turns so Claude-backed `kin/flash`/`kin/mid` endpoints never reject a chat).
- * @param {Array<object>} history Raw prior messages.
- * @param {string} currentUserText Current turn's user message.
- * @param {object} [opts] Sizing limits (`maxTurns`, `maxChars`).
- * @returns {Array<{role: string, content: string}>} Strictly alternating history ending in `"assistant"` (or empty).
- */
+/** Normalize prior conversation turns into a strictly alternating `user`/`assistant` array (dropping failed turns, duplicate trailing user messages, leading assistant turns and orphaned trailing user turns so Claude-backed `kin/flash`/`kin/mid` endpoints never reject a chat) @param {Array<obj>} history Raw prior messages @param {str} currentUserText cur turn's user message @param {obj} [opts] Sizing limits (`maxTurns`, `maxChars`) @returns {Array<{role:str,content:str}>} Strictly alternating history ending in `"assistant"` (or empty) */
 export function normalizeAlternatingHistory(history = [], currentUserText = "", { maxTurns = 8, maxChars = 400 } = {}) {
- const curTrim = String(currentUserText || "").trim();
+ const curTrim = String(currentUserText || "").trim().slice(0, maxChars);
  const filtered = (Array.isArray(history) ? history : [])
-  .filter((m) => m && typeof m === "object" && !m.synthetic && !m.failed && typeof m.text === "string" && m.text.trim())
-  .map((m) => ({ role: m.role === "user" ? "user" : "assistant", content: String(m.text).trim().slice(0, maxChars) }));
- if (filtered.length && filtered[filtered.length - 1].role === "user" && filtered[filtered.length - 1].content === curTrim) {
-  filtered.pop();
+	.filter((m) => m && typeof m === "object" && !m.synthetic && !m.failed && typeof m.text === "string" && m.text.trim())
+	.map((m) => ({ role: m.role === "user" ? "user" : "assistant", content: String(m.text).trim().slice(0, maxChars) }));
+ if (filtered.length && curTrim && filtered[filtered.length - 1].role === "user" && filtered[filtered.length - 1].content === curTrim) {
+	filtered.pop();
  }
  const sliced = filtered.slice(-maxTurns);
  const out = [];
  for (const m of sliced) {
-  if (!out.length && m.role !== "user") continue;
-  if (out.length && out[out.length - 1].role === m.role) {
-   out[out.length - 1].content = `${out[out.length - 1].content}\n\n${m.content}`.slice(0, maxChars * 2);
-  } else {
-   out.push({ ...m });
-  }
+	if (!out.length && m.role !== "user") continue;
+	if (out.length && out[out.length - 1].role === m.role) {
+	 out[out.length - 1].content = `${out[out.length - 1].content}\n\n${m.content}`.slice(0, maxChars * 2);
+	} else {
+	 out.push({ ...m });
+	}
  }
  if (out.length && out[out.length - 1].role === "user") out.pop();
  return out;
 }
-/**
- * Unwrap nested (`{"set_time":{"iso":"..."}}`), alias (`{"action":"set_time",...}`), or scalar
- * shorthand (`{"select_object":"Sirius"}`) action objects into canonical flat `{ type, ... }` form.
- * @param {any} a Raw action candidate from a Kin or AI Assistant JSON reply.
- * @returns {object|null} Flat action object ready for parameter validation, or null.
- */
+/** Unwrap nested (`{"set_time":{"iso":"..."}}`), alias (`{"action":"set_time",...}`) or scalar shorthand (`{"select_object":"Sirius"}`) action objects into canonical flat `{ type,... }` form @param {any} a Raw action candidate from a Kin or AI Assistant JSON reply @returns {obj|null} Flat action obj ready for param validation or null */
 function normalizeRawAction(a) {
  if (!a || typeof a !== "object" || Array.isArray(a)) return null;
  if (typeof a.type === "string" && VALID_ACTIONS.has(a.type)) return a;
@@ -209,22 +170,17 @@ function normalizeRawAction(a) {
  const k = keys[0], v = a[k];
  if (v && typeof v === "object" && !Array.isArray(v)) return { ...v, type: k };
  if (typeof v === "string" && v.trim()) {
-  const s = v.trim();
-  if (k === "set_time") return s.toLowerCase() === "live" ? { type: k, live: true } : { type: k, iso: s };
-  if (k === "set_optics") return { type: k, equipmentMode: s };
-  if (k === "select_object" || k === "jump_event" || k === "follow" || k === "pin" || k === "set_location") return { type: k, query: s };
+	const s = v.trim();
+	if (k === "set_time") return s.toLowerCase() === "live" ? { type: k, live: true } : { type: k, iso: s };
+	if (k === "set_optics") return { type: k, equipmentMode: s };
+	if (k === "select_object" || k === "jump_event" || k === "follow" || k === "pin" || k === "set_location") return { type: k, query: s };
  }
  if (k === "playback" && toFiniteNum(v) !== null) return { type: k, speed: v };
  if (k === "set_time" && v === true) return { type: k, live: true };
  if (k === "follow" && v === false) return { type: k, stop: true };
  return null;
 }
-/**
- * Validate and clamp a single Kin-emitted UI action object.
- * Accepts both flat (`{"type":"set_time","iso":"..."}`) and nested (`{"set_time":{"iso":"..."}}`) forms.
- * @param {object} a Raw action object from a Kin JSON reply.
- * @returns {object|null} Sanitized action object or null if invalid.
- */
+/** Validate and clamp a single Kin-emitted UI action obj; Accepts both flat (`{"type":"set_time","iso":"..."}`) and nested (`{"set_time":{"iso":"..."}}`) forms @param {obj} a Raw action obj from a Kin JSON reply @returns {obj|null} Sanitized action obj or null if invalid */
 export function sanitizeKinAction(a, { allowReminders = true } = {}) {
  const raw = normalizeRawAction(a);
  if (!raw || !VALID_ACTIONS.has(raw.type)) return null;
@@ -232,207 +188,222 @@ export function sanitizeKinAction(a, { allowReminders = true } = {}) {
  if (!allowReminders && a.type === "manage_reminder") return null;
  const t = a.type;
  if (t === "slew") {
-  const out = { type: t };
-  const az = toFiniteNum(a.az), alt = toFiniteNum(a.alt), fov = toFiniteNum(a.fov);
-  if (az !== null) out.az = ((az % 360) + 360) % 360;
-  if (alt !== null) out.alt = Math.max(-85, Math.min(89, alt));
-  if (fov !== null) out.fov = Math.max(5, Math.min(120, fov));
-  return (az !== null || alt !== null || fov !== null) ? out : null;
+	const out = { type: t };
+	const az = toFiniteNum(a.az), alt = toFiniteNum(a.alt), fov = toFiniteNum(a.fov);
+	if (az !== null) out.az = ((az % 360) + 360) % 360;
+	if (alt !== null) out.alt = Math.max(-85, Math.min(89, alt));
+	if (fov !== null) out.fov = Math.max(5, Math.min(120, fov));
+	return (az !== null || alt !== null || fov !== null) ? out : null;
  }
  if (t === "select_object") {
-  const q = String(a.query || "").trim().slice(0, 120);
-  return q ? { type: t, query: q } : null;
+	const q = String(a.query || "").trim().slice(0, 120);
+	return q ? { type: t, query: q } : null;
  }
  if (t === "jump_event") {
-  const q = String(a.query || "").trim().slice(0, 120);
-  return q ? { type: t, query: q, ...(a.bestLocation === true ? { bestLocation: true } : {}) } : null;
+	const q = String(a.query || "").trim().slice(0, 120);
+	return q ? { type: t, query: q, ...(a.bestLocation === true ? { bestLocation: true } : {}) } : null;
  }
  if (t === "follow") {
-  if (a.stop === true) return { type: t, stop: true };
-  const q = String(a.query || "").trim().slice(0, 120);
-  return q ? { type: t, query: q } : null;
+	if (a.stop === true) return { type: t, stop: true };
+	const q = String(a.query || "").trim().slice(0, 120);
+	return q ? { type: t, query: q } : null;
  }
  if (t === "pin") {
-  if (a.clearAll === true) return { type: t, clearAll: true };
-  const q = String(a.query || "").trim().slice(0, 120);
-  return q ? { type: t, query: q, ...(a.remove === true ? { remove: true } : {}) } : null;
+	if (a.clearAll === true) return { type: t, clearAll: true };
+	const q = String(a.query || "").trim().slice(0, 120);
+	return q ? { type: t, query: q, ...(a.remove === true ? { remove: true } : {}) } : null;
  }
  if (t === "set_location") {
-  const lat = toFiniteNum(a.lat), lon = toFiniteNum(a.lon);
-  if (lat !== null && lon !== null) {
-   return { type: t, name: String(a.name || "Custom Location").trim().slice(0, 80), lat: Math.max(-90, Math.min(90, lat)), lon: Math.max(-180, Math.min(180, lon)) };
-  }
-  const q = String(a.query || a.name || "").trim().slice(0, 120);
-  return q ? { type: t, query: q } : null;
+	const lat = toFiniteNum(a.lat), lon = toFiniteNum(a.lon);
+	if (lat !== null && lon !== null) {
+	 return { type: t, name: String(a.name || "Custom Location").trim().slice(0, 80), lat: Math.max(-90, Math.min(90, lat)), lon: Math.max(-180, Math.min(180, lon)) };
+	}
+	const q = String(a.query || a.name || "").trim().slice(0, 120);
+	return q ? { type: t, query: q } : null;
  }
  if (t === "set_time") {
-  if (a.live === true) return { type: t, live: true };
-  if (typeof a.iso === "string" && Number.isFinite(Date.parse(a.iso))) return { type: t, iso: new Date(Date.parse(a.iso)).toISOString() };
-  return null;
+	if (a.live === true) return { type: t, live: true };
+	if (typeof a.iso === "string" && Number.isFinite(Date.parse(a.iso))) return { type: t, iso: new Date(Date.parse(a.iso)).toISOString() };
+	return null;
  }
  if (t === "playback") {
-  const sp = toFiniteNum(a.speed);
-  return sp !== null ? { type: t, speed: Math.max(-86400, Math.min(86400, Math.round(sp))) } : null;
+	const sp = toFiniteNum(a.speed);
+	return sp !== null ? { type: t, speed: Math.max(-86400, Math.min(86400, Math.round(sp))) } : null;
  }
  if (t === "toggle_filter") {
-  const out = { type: t };
-  let count = 0;
-  for (const k of FILTER_KEYS) { if (typeof a[k] === "boolean") { out[k] = a[k]; count++; } }
-  return count > 0 ? out : null;
+	const out = { type: t };
+	let count = 0;
+	for (const k of FILTER_KEYS) { if (typeof a[k] === "boolean") { out[k] = a[k]; count++; } }
+	return count > 0 ? out : null;
  }
  if (t === "set_optics") {
-  const out = { type: t };
-  let count = 0;
-  if (typeof a.equipmentMode === "string" && EQUIP_MODES.has(a.equipmentMode)) { out.equipmentMode = a.equipmentMode; count++; }
-  const bortle = toFiniteNum(a.bortle), ret = toFiniteNum(a.fovReticleDeg);
-  if (bortle !== null) { out.bortle = Math.max(1, Math.min(9, Math.round(bortle))); count++; }
-  if (ret !== null) { out.fovReticleDeg = Math.max(0, Math.min(20, ret)); count++; }
-  if (a.manualMagLimit === null) { out.manualMagLimit = null; count++; }
-  else {
-   const mml = toFiniteNum(a.manualMagLimit);
-   if (mml !== null) { out.manualMagLimit = Math.max(1, Math.min(14, mml)); count++; }
-  }
-  return count > 0 ? out : null;
+	const out = { type: t };
+	let count = 0;
+	if (typeof a.equipmentMode === "string" && EQUIP_MODES.has(a.equipmentMode)) { out.equipmentMode = a.equipmentMode; count++; }
+	const bortle = toFiniteNum(a.bortle), ret = toFiniteNum(a.fovReticleDeg);
+	if (bortle !== null) { out.bortle = Math.max(1, Math.min(9, Math.round(bortle))); count++; }
+	if (ret !== null) { out.fovReticleDeg = Math.max(0, Math.min(20, ret)); count++; }
+	if (a.manualMagLimit === null) { out.manualMagLimit = null; count++; }
+	else {
+	 const mml = toFiniteNum(a.manualMagLimit);
+	 if (mml !== null) { out.manualMagLimit = Math.max(1, Math.min(14, mml)); count++; }
+	}
+	return count > 0 ? out : null;
  }
  if (t === "log_object") {
-  const q = String(a.query || "").trim().slice(0, 120);
-  if (!q) return null;
-  const out = { type: t, query: q };
-  let count = 0;
-  if (typeof a.favorite === "boolean") { out.favorite = a.favorite; count++; }
-  if (typeof a.observed === "boolean") { out.observed = a.observed; count++; }
-  return count > 0 ? out : null;
+	const q = String(a.query || "").trim().slice(0, 120);
+	if (!q) return null;
+	const out = { type: t, query: q };
+	let count = 0;
+	if (typeof a.favorite === "boolean") { out.favorite = a.favorite; count++; }
+	if (typeof a.observed === "boolean") { out.observed = a.observed; count++; }
+	return count > 0 ? out : null;
  }
  if (t === "manage_reminder") {
-  const mode = String(a.mode || "").toLowerCase();
-  if (mode !== "create" && mode !== "cancel") return null;
-  const out = { type: t, mode };
-  const id = typeof a.id === "string" ? a.id.trim().slice(0, 64) : "";
-  const title = typeof a.title === "string" ? a.title.trim().slice(0, 80) : "";
-  const query = typeof a.query === "string" ? a.query.trim().slice(0, 120) : "";
-  if (id) out.id = id;
-  if (title) out.title = title;
-  if (query) out.query = query;
-  if (mode === "cancel") return (id || query || title) ? out : null;
-  const minC = toFiniteNum(a.minCount);
-  const lead = toFiniteNum(a.leadMinutes);
-  const trig = REM_TRIGGERS.has(a.triggerType) ? a.triggerType : ((REM_CATS.has(a.category) || minC !== null) ? "visible_count" : "object_best_vis");
-  out.triggerType = trig;
-  if (trig !== "visible_count" && !query) return null;
-  if (lead !== null) out.leadMinutes = Math.max(5, Math.min(1440, Math.round(lead)));
-  if (REM_CATS.has(a.category)) out.category = a.category;
-  if (minC !== null) out.minCount = Math.max(1, Math.min(50, Math.round(minC)));
-  if (REM_DELIVS.has(a.delivery)) out.delivery = a.delivery;
-  const rawRec = String(a.recurrence || "").toLowerCase();
-  if (rawRec === "once") out.recurrence = "once";
-  else if (rawRec === "always" || rawRec === "forever") out.recurrence = "forever";
-  return out;
+	const mode = String(a.mode || "").toLowerCase();
+	if (mode !== "create" && mode !== "cancel") return null;
+	const out = { type: t, mode };
+	const id = typeof a.id === "string" ? a.id.trim().slice(0, 64) : "";
+	const title = typeof a.title === "string" ? a.title.trim().slice(0, 80) : "";
+	const query = typeof (a.query || a.target || a.event) === "string" ? String(a.query || a.target || a.event).trim().slice(0, 120) : "";
+	if (id) out.id = id;
+	if (title) out.title = title;
+	if (query) out.query = query;
+	if (mode === "cancel") return (id || query || title) ? out : null;
+	const minC = toFiniteNum(a.minCount);
+	const lead = toFiniteNum(a.leadMinutes);
+	const trig = REM_TRIGGERS.has(a.triggerType) ? a.triggerType : ((REM_CATS.has(a.category) || minC !== null) ? "visible_count" : "object_best_vis");
+	out.triggerType = trig;
+	if (trig !== "visible_count" && !query) return null;
+	if (lead !== null) out.leadMinutes = Math.max(5, Math.min(1440, Math.round(lead)));
+	if (REM_CATS.has(a.category)) out.category = a.category;
+	if (minC !== null) out.minCount = Math.max(1, Math.min(50, Math.round(minC)));
+	if (REM_DELIVS.has(a.delivery)) out.delivery = a.delivery;
+	const rawRec = String(a.recurrence || "").toLowerCase();
+	if (rawRec === "once") out.recurrence = "once";
+	else if (rawRec === "always" || rawRec === "forever") out.recurrence = "forever";
+	const twStart = typeof a.timeWindowStart === "string" && /^\d{1,2}:\d{2}$/.test(a.timeWindowStart.trim()) ? a.timeWindowStart.trim() : null;
+	const twEnd = typeof a.timeWindowEnd === "string" && /^\d{1,2}:\d{2}$/.test(a.timeWindowEnd.trim()) ? a.timeWindowEnd.trim() : null;
+	if (twStart && twEnd) { out.timeWindowStart = twStart; out.timeWindowEnd = twEnd; }
+	return out;
  }
  return null;
 }
-/**
- * Query Kindroid CLI for attached Kins and group chats, updating `cache/kins.json`.
- * @returns {Promise<{kins: Array<object>}>} Attached Kins list.
- */
+/** Query Kindroid CLI for attached Kins and group chats, updating `cache/kins.json` @returns {Promise<{kins:Array<obj>}>} Attached Kins list */
 export async function listAttachedKinsWithGroups() {
  const kins = await kinKins();
  try { await filesPut("cache/kins.json", { updatedAtMs: Date.now(), kins }); } catch (err) { debugLog("kins_cache_warn", { error: err.message }); }
  return { kins };
 }
-/**
- * Build a condensed role/task + JSON context prompt for structured `kin ask` replies.
- * @param {object} opts Prompt builder inputs.
- * @returns {string} Prompt string bounded under 7,800 chars.
- */
+/** Build a condensed role/task + JSON context prompt for structured `kin ask` replies @param {obj} opts Prompt builder inputs @returns {str} Prompt str bounded under 7,800 chars */
+/** Progressively trim `skyContext` arrays/strings to fit within a JSON character budget, keeping `selected` intact until the final fallback tier @param {obj} safeCtx Shallow copy of skyContext @param {num} maxLen Target JSON byte/char ceiling @returns {obj} Budget-fitted context obj */
+function fitContextToBudget(safeCtx, maxLen) {
+ const clone = {
+	...safeCtx,
+	...(safeCtx.logSummary ? { logSummary: { ...safeCtx.logSummary, pinned: Array.isArray(safeCtx.logSummary.pinned) ? [...safeCtx.logSummary.pinned] : [] } } : {}),
+	...(Array.isArray(safeCtx.reminders) ? { reminders: [...safeCtx.reminders] } : {}),
+	...(Array.isArray(safeCtx.topObjects) ? { topObjects: [...safeCtx.topObjects] } : {}),
+	...(Array.isArray(safeCtx.topEvents) ? { topEvents: [...safeCtx.topEvents] } : {})
+ };
+ const steps = [
+	() => { if (clone.logSummary?.pinned) clone.logSummary.pinned = clone.logSummary.pinned.slice(0, 6).map((n) => String(n || "").slice(0, 32)); if (clone.reminders) clone.reminders = clone.reminders.slice(0, 4).map((r) => ({ ...r, title: String(r?.title || "").slice(0, 40) })); },
+	() => { delete clone.toggles; if (clone.selected?.summary) clone.selected = { ...clone.selected, summary: String(clone.selected.summary).slice(0, 80) }; },
+	() => { if (clone.topObjects) clone.topObjects = clone.topObjects.slice(0, 4); if (clone.topEvents) clone.topEvents = clone.topEvents.slice(0, 3).map((e) => ({ name: String(e?.name || "").slice(0, 45), type: e?.type })); },
+	() => { delete clone.logSummary; delete clone.reminders; if (clone.topObjects) clone.topObjects = clone.topObjects.slice(0, 2); },
+	() => {
+	 const base = { location: clone.location, timeIso: clone.timeIso, camera: clone.camera, ...(clone.selected ? { selected: { name: String(clone.selected.name || "").slice(0, 40), kind: clone.selected.kind } } : {}) };
+	 Object.keys(clone).forEach((k) => delete clone[k]);
+	 Object.assign(clone, base);
+	}
+ ];
+ if (JSON.stringify(clone).length <= maxLen) return clone;
+ for (const step of steps) {
+	step();
+	if (JSON.stringify(clone).length <= maxLen) return clone;
+ }
+ return { location: clone.location, timeIso: clone.timeIso };
+}
 export function buildStructuredAskPrompt({ kinName = "Kin", userMessage = "", threadKind = "main", threadMeta = null, history = [], skyContext = {}, searchResults = null, allowSearch = true }) {
  const safeCtx = skyContext && typeof skyContext === "object" ? skyContext : {};
  const recentHist = (Array.isArray(history) ? history : [])
-  .filter((m) => m && typeof m === "object")
-  .slice(-6)
-  .map((m) => ({ from: m.role === "user" ? "User" : kinName, text: String(m.text || "").slice(0, 260) }));
+	.filter((m) => m && typeof m === "object")
+	.slice(-6)
+	.map((m) => ({ from: m.role === "user" ? "User" : kinName, text: String(m.text || "").slice(0, 260) }));
  const buildWith = (hist, ctx, sr) => {
-  const ctxObj = { sky: ctx, thread: threadKind === "subject" && threadMeta ? threadMeta : { kind: "main" }, recent: hist, ...(sr ? { searchResults: sr } : {}) };
-  const searchInst = allowSearch
-   ? `Need data not in CONTEXT? Return {"reply":"","search":{"scope":"objects|events|cities|log","query":"term","days":30},"actions":[]} (scope:"log" accepts "all"|"observed"|"favorites"|"pinned" or name).`
-   : `Use "searchResults" in CONTEXT, set "search":null, and write your final reply.`;
-  return [
-   `ROLE & TASK: You are ${kinName} in Stargazer (3D planetarium). Reply warmly and concisely in character using CONTEXT JSON.`,
-   `USER MESSAGE: ${String(userMessage || "").slice(0, 1000)}`,
-   `CONTEXT JSON: ${JSON.stringify(ctxObj)}`,
-   `INSTRUCTIONS: Return ONLY the raw JSON object starting with { and ending with } (no prose before/after, no markdown fences, <=1500 chars). ${searchInst} Optional "actions" (<=6): each item MUST be a flat object with "type" (never nest under the action name), e.g. {"type":"set_time","iso":"..."} or {"type":"select_object","query":"Sirius"}. Allowed "type" schemas: ${BASE_ACTION_SPEC}; ${REM_ACTION_SPEC}.`,
-   `RESPONSE TEMPLATE: {"reply":"your in-character response","search":null,"actions":[]}`
-  ].join("\n\n");
+	const ctxObj = { sky: ctx, thread: threadKind === "subject" && threadMeta ? threadMeta : { kind: "main" }, recent: hist, ...(sr ? { searchResults: sr } : {}) };
+	const searchInst = allowSearch
+	 ? `Need data not in CONTEXT? Return {"reply":"","search":{"scope":"objects|events|cities|log","query":"term","days":30},"actions":[]} (scope:"log" accepts "all"|"observed"|"favorites"|"pinned" or name).`
+	 : `Use "searchResults" in CONTEXT, set "search":null, and write your final reply.`;
+	return [
+	 `ROLE & TASK: You are ${kinName} in Stargazer (3D planetarium). Reply warmly and concisely in character using CONTEXT JSON.`,
+	 `USER MESSAGE: ${String(userMessage || "").slice(0, 1000)}`,
+	 `CONTEXT JSON: ${JSON.stringify(ctxObj)}`,
+	 `INSTRUCTIONS: Return ONLY the raw JSON object starting with { and ending with } (no prose before/after, no markdown fences, <=1500 chars). ${searchInst} Optional "actions" (<=6): each item MUST be a flat object with "type" (never nest under the action name), e.g. {"type":"set_time","iso":"..."} or {"type":"select_object","query":"Sirius"}. Allowed "type" schemas: ${BASE_ACTION_SPEC}; ${REM_ACTION_SPEC}.`,
+	 `RESPONSE TEMPLATE: {"reply":"your in-character response","search":null,"actions":[]}`
+	].join("\n\n");
  };
  let prompt = buildWith(recentHist, safeCtx, searchResults);
  if (prompt.length > PROMPT_MAX_CHARS && recentHist.length > 2) prompt = buildWith(recentHist.slice(-2), safeCtx, searchResults);
  if (prompt.length > PROMPT_MAX_CHARS) {
-  const { logSummary: _ls, reminders: _rm, toggles: _tg, ...trimmedCtx } = safeCtx;
-  prompt = buildWith(recentHist.slice(-2), trimmedCtx, searchResults);
+	const overhead = prompt.length - JSON.stringify(safeCtx).length;
+	const fitted = fitContextToBudget(safeCtx, Math.max(250, PROMPT_MAX_CHARS - overhead - 20));
+	prompt = buildWith(recentHist.slice(-2), fitted, searchResults);
  }
  if (prompt.length > PROMPT_MAX_CHARS) {
-  const slimCtx = { location: safeCtx.location, timeIso: safeCtx.timeIso, camera: safeCtx.camera, topObjects: (safeCtx.topObjects || []).slice(0, 4), topEvents: (safeCtx.topEvents || []).slice(0, 3) };
-  const slimSr = searchResults ? { scope: searchResults.scope, query: searchResults.query, count: searchResults.count, items: (searchResults.items || []).slice(0, 5) } : null;
-  prompt = buildWith([], slimCtx, slimSr);
+	const slimSr = searchResults ? { scope: searchResults.scope, query: searchResults.query, count: searchResults.count, items: (searchResults.items || []).slice(0, 5) } : null;
+	prompt = buildWith([], fitContextToBudget(safeCtx, 1200), slimSr);
  }
  if (prompt.length > PROMPT_MAX_CHARS) {
-  prompt = buildWith([], { location: safeCtx.location, timeIso: safeCtx.timeIso }, searchResults ? { scope: searchResults.scope, query: searchResults.query, items: (searchResults.items || []).slice(0, 3) } : null);
+	prompt = buildWith([], { location: safeCtx.location, timeIso: safeCtx.timeIso }, searchResults ? { scope: searchResults.scope, query: searchResults.query, items: (searchResults.items || []).slice(0, 3) } : null);
  }
  return prompt;
 }
-/**
- * Extract the first balanced JSON object from a Kin reply string and clamp action parameters.
- * @param {string} rawText Raw stdout from `kin ask`.
- * @returns {{reply: string, search: object|null, actions: Array<object>, rawFallback: boolean}} Parsed reply envelope.
- */
+/** Extract the first balanced JSON obj from a Kin reply str and clamp action params @param {str} rawText Raw stdout from `kin ask` @returns {{reply:str,search:obj|null,actions:Array<obj>,rawFallback:bool}} Parsed reply envelope */
 export function parseKinJsonReply(rawText, { allowReminders = true } = {}) {
  const raw = String(rawText || "").trim();
  if (!raw) return { reply: "", search: null, actions: [], rawFallback: true };
  const cleaned = raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
  const obj = extractFirstJsonObject(cleaned);
  if (obj && typeof obj === "object" && !Array.isArray(obj)) {
-  const rawScope = String(obj.search?.scope || "objects").toLowerCase();
-  const qRaw = typeof obj.search?.query === "string" ? obj.search.query.trim().slice(0, 120) : "";
-  const q = qRaw && !EMPTY_SEARCH_TERMS.has(qRaw.toLowerCase()) ? qRaw : "";
-  const search = q ? { scope: VALID_SCOPES.has(rawScope) ? rawScope : "objects", query: q, days: Math.max(1, Math.min(365, Number(obj.search.days) || 30)) } : null;
-  const actions = Array.isArray(obj.actions) ? obj.actions.map((a) => sanitizeKinAction(a, { allowReminders })).filter(Boolean).slice(0, 6) : [];
-  return { reply: typeof obj.reply === "string" ? normalizeReplyNewlines(obj.reply) : "", search, actions, rawFallback: false };
+	const rawScope = String(obj.search?.scope || "objects").toLowerCase();
+	const qRaw = typeof obj.search?.query === "string" ? obj.search.query.trim().slice(0, 120) : "";
+	const q = qRaw && !EMPTY_SEARCH_TERMS.has(qRaw.toLowerCase()) ? qRaw : "";
+	const search = q ? { scope: VALID_SCOPES.has(rawScope) ? rawScope : "objects", query: q, days: Math.max(1, Math.min(365, Number(obj.search.days) || 30)) } : null;
+	const actions = Array.isArray(obj.actions) ? obj.actions.map((a) => sanitizeKinAction(a, { allowReminders })).filter(Boolean).slice(0, 6) : [];
+	return { reply: typeof obj.reply === "string" ? normalizeReplyNewlines(obj.reply) : "", search, actions, rawFallback: false };
  }
  const salvaged = salvageTruncatedReplyJson(cleaned);
  if (salvaged) {
-  const actions = salvaged.actions.map((a) => sanitizeKinAction(a, { allowReminders })).filter(Boolean).slice(0, 6);
-  return { reply: normalizeReplyNewlines(salvaged.reply), search: null, actions, rawFallback: false };
+	const actions = salvaged.actions.map((a) => sanitizeKinAction(a, { allowReminders })).filter(Boolean).slice(0, 6);
+	return { reply: normalizeReplyNewlines(salvaged.reply), search: null, actions, rawFallback: false };
  }
  return { reply: normalizeReplyNewlines(cleaned), search: null, actions: [], rawFallback: true };
 }
-/**
- * Execute a scoped backend catalog/event/city search requested by a Kin during Pass 1.
- * @param {object} opts Search scope, query, horizon days, and skyContext.
- * @returns {Promise<{scope: string, query: string, count: number, items: Array<object>}>} Matching items.
- */
+/** Execute a scoped backend catalog/event/city search requested by a Kin during Pass 1 @param {obj} opts Search scope, query, horizon days and skyContext @returns {Promise<{scope:str,query:str,count:num,items:Array<obj>}>} Matching items */
 export async function executeBackendSearch({ scope = "objects", query = "", days = 30, skyContext = {} }) {
  const q = String(query || "").trim().slice(0, 120);
  if (!q) return { scope, query: q, count: 0, items: [] };
  const sc = VALID_SCOPES.has(String(scope || "").toLowerCase()) ? String(scope).toLowerCase() : "objects";
  if (sc === "log") {
-  const doc = (await filesGetJson("state/observing_log.json")) || {};
-  const observed = Array.isArray(doc.observed) ? doc.observed : [];
-  const favorites = Array.isArray(doc.favorites) ? doc.favorites : [];
-  const pinned = Array.isArray(doc.pinned) ? doc.pinned : (Array.isArray(doc.pinnedObjects) ? doc.pinnedObjects : []);
-  const low = q.toLowerCase();
-  const qNorm = normalizeSearchText(q);
-  const items = [];
-  const pushList = (listName, arr) => {
-   for (const x of arr) {
-    if (!x) continue;
-    if (low === "all" || low === listName || normalizeSearchText(x.name || "").includes(qNorm) || normalizeSearchText(x.key || "").includes(qNorm)) {
-     items.push({ list: listName, key: x.key || null, name: x.name || x.id || "Object", ...(x.date ? { date: String(x.date).slice(0, 10) } : {}) });
-    }
-   }
-  };
-  pushList("observed", observed);
-  pushList("favorites", favorites);
-  pushList("pinned", pinned);
-  return { scope: "log", query: q, count: items.length, items: items.slice(0, 20) };
+	const doc = (await filesGetJson("state/observing_log.json")) || {};
+	const observed = Array.isArray(doc.observed) ? doc.observed : [];
+	const favorites = Array.isArray(doc.favorites) ? doc.favorites : [];
+	const pinned = Array.isArray(doc.pinned) ? doc.pinned : (Array.isArray(doc.pinnedObjects) ? doc.pinnedObjects : []);
+	const low = q.toLowerCase();
+	const qNorm = normalizeSearchText(q);
+	const items = [];
+	const pushList = (listName, arr) => {
+	 for (const x of arr) {
+		if (!x) continue;
+		if (low === "all" || low === listName || normalizeSearchText(x.name || "").includes(qNorm) || normalizeSearchText(x.key || "").includes(qNorm)) {
+		 items.push({ list: listName, key: x.key || null, name: x.name || x.id || "Object", ...(x.date ? { date: String(x.date).slice(0, 10) } : {}) });
+		}
+	 }
+	};
+	pushList("observed", observed);
+	pushList("favorites", favorites);
+	pushList("pinned", pinned);
+	return { scope: "log", query: q, count: items.length, items: items.slice(0, 20) };
  }
  const safeCtx = skyContext && typeof skyContext === "object" ? skyContext : {};
  const refDate = safeCtx.timeIso ? new Date(safeCtx.timeIso) : new Date();
@@ -441,27 +412,21 @@ export async function executeBackendSearch({ scope = "objects", query = "", days
  const lon = Number.isFinite(safeCtx.location?.lon) ? safeCtx.location.lon : 0;
  const cats = await loadAllCatalogs({ includeAmateur: sc === "objects", includeCities: sc === "cities", autoDownload: false });
  if (sc === "cities") {
-  const { results } = searchCitiesWithFuzzy(cats.cities, q, { limit: 8 });
-  return { scope: "cities", query: q, count: results.length, items: results.map((c) => ({ name: c.n, region: c.s, country: c.cn || c.c, lat: c.lat, lon: c.lon, bortle: c.b, tz: c.tz || null })) };
+	const { results } = searchCitiesWithFuzzy(cats.cities, q, { limit: 8 });
+	return { scope: "cities", query: q, count: results.length, items: results.map((c) => ({ name: c.n, region: c.s, country: c.cn || c.c, lat: c.lat, lon: c.lon, bortle: c.b, tz: c.tz || null })) };
  }
  if (sc === "events") {
-  const dyn = await getCachedEvents(), all = buildUnifiedEvents(validDate, { lat, lon, dynamicEvents: dyn, days: Math.max(7, Math.min(365, Number(days) || 30)) }), hits = searchEvents(all, q, { limit: 8 });
-  return { scope: "events", query: q, count: hits.length, items: hits.map((ev) => ({ id: ev.id, name: ev.name, type: ev.eventType, dateIso: ev.dateIso || null, summary: ev.summary || "", visibleLocally: ev.visibleLocally ?? null })) };
+	const dyn = await getCachedEvents(), all = buildUnifiedEvents(validDate, { lat, lon, dynamicEvents: dyn, days: Math.max(7, Math.min(365, Number(days) || 30)) }), hits = searchEvents(all, q, { limit: 8 });
+	return { scope: "events", query: q, count: hits.length, items: hits.map((ev) => ({ id: ev.id, name: ev.name, type: ev.eventType, dateIso: ev.dateIso || null, summary: String(ev.summary || "").slice(0, 140), visibleLocally: ev.visibleLocally ?? null })) };
  }
  const dyn = await getCachedEvents();
  if (dyn?.comets?.length) {
-  cats.comets = dyn.comets.filter((c) => c?.orbit).map((c) => ({ kind: "event", eventType: "comet", name: c.name, designation: c.designation || c.name, orbit: c.orbit, mag: c.mag }));
+	cats.comets = dyn.comets.filter((c) => c?.orbit).map((c) => ({ kind: "event", eventType: "comet", name: c.name, designation: c.designation || c.name, orbit: c.orbit, mag: c.mag }));
  }
  const hits = searchCelestialObjects(q, cats, validDate, 8, { lat, lon, lim: { nelm: Number.isFinite(safeCtx.nelm) ? safeCtx.nelm : 6.2, daylightFactor: 0 } });
  return { scope: "objects", query: q, count: hits.length, items: hits.map((o) => ({ kind: o.kind, name: o.name || o.id || o.hip || "Object", type: o.type || o.kind, mag: Number.isFinite(o.mag) ? o.mag : null, constellation: o.con || null, ra: Number.isFinite(o.ra) ? Number(o.ra.toFixed(3)) : null, dec: Number.isFinite(o.dec) ? Number(o.dec.toFixed(2)) : null })) };
 }
-/**
- * Build OpenAI-compatible `messages` array for Sky Assistant (`kin/flash`) or Sky Expert (`kin/mid`).
- * Tailors prompt structure to Haiku (`kin/flash` — ultra-explicit JSON schema & concise steps) vs.
- * Sonnet (`kin/mid` — deeper astronomy synthesis & observing strategy) while omitting Kin-only reminders.
- * @param {object} opts Prompt builder inputs.
- * @returns {Array<{role: string, content: string}>} Chat completions messages array.
- */
+/** Build OpenAI-compatible `messages` array for Sky Assistant (`kin/flash`) or Sky Expert (`kin/mid`); Tailors prompt structure to Haiku (`kin/flash` — ultra-explicit JSON schema & concise steps) vs; Sonnet (`kin/mid` — deeper astronomy synthesis & observing strategy) while omitting Kin-only reminders @param {obj} opts Prompt builder inputs @returns {Array<{role:str,content:str}>} Chat completions messages array */
 export function buildAiAssistantMessages({
  assistant,
  personality = DEFAULT_AI_PERSONALITY,
@@ -479,48 +444,40 @@ export function buildAiAssistantMessages({
  delete safeCtx.reminders;
  const persona = String(personality || DEFAULT_AI_PERSONALITY).trim().slice(0, 800);
  const searchRule = allowSearch
-  ? `If you need catalog/event/city/log details not in SKY_CONTEXT, respond ONLY with {"reply":"","search":{"scope":"objects|events|cities|log","query":"term","days":30},"actions":[]} (scope:"log" accepts "all"|"observed"|"favorites"|"pinned" or name). Otherwise set "search":null (never set search.query to "null" or "none").`
-  : `Use "searchResults" in SKY_CONTEXT below, set "search":null, and write your final reply.`;
+	? `If you need catalog/event/city/log details not in SKY_CONTEXT, respond ONLY with {"reply":"","search":{"scope":"objects|events|cities|log","query":"term","days":30},"actions":[]} (scope:"log" accepts "all"|"observed"|"favorites"|"pinned" or name). Otherwise set "search":null (never set search.query to "null" or "none").`
+	: `Use "searchResults" in SKY_CONTEXT below, set "search":null, and write your final reply.`;
  const roleGuide = isExpert
-  ? `You are ${name} inside Stargazer (a 3D planetarium). Give insightful, scientifically accurate astronomy guidance—including equipment/Bortle suitability, observing strategy, and astrophysical context when helpful—while staying concise and grounded in SKY_CONTEXT. Never invent reminders (built-in assistants cannot create Kin reminders; gently suggest switching to a Kin if asked).`
-  : `You are ${name} inside Stargazer (a 3D planetarium). Give clear, friendly, accurate, concise sky answers grounded strictly in SKY_CONTEXT. Never invent reminders (built-in assistants cannot create Kin reminders; suggest switching to a Kin if asked).`;
+	? `You are ${name} inside Stargazer (a 3D planetarium). Give insightful, scientifically accurate astronomy guidance—including equipment/Bortle suitability, observing strategy, and astrophysical context when helpful—while staying concise and grounded in SKY_CONTEXT. Never invent reminders (built-in assistants cannot create Kin reminders; gently suggest switching to a Kin if asked).`
+	: `You are ${name} inside Stargazer (a 3D planetarium). Give clear, friendly, accurate, concise sky answers grounded strictly in SKY_CONTEXT. Never invent reminders (built-in assistants cannot create Kin reminders; suggest switching to a Kin if asked).`;
  const systemPrompt = [
-  roleGuide,
-  `PERSONALITY: ${persona}`,
-  `OUTPUT FORMAT: Return ONLY the raw JSON object starting with { and ending with } (no prose before/after the JSON, no markdown code fences around the JSON). Inside "reply", use standard JSON \\n for line breaks (never literal /n); basic Markdown (**bold**, *italic*, bullets) is supported. Schema: {"reply":"string","search":null|{"scope":"objects|events|cities|log","query":"string","days":30},"actions":[]}.`,
-  searchRule,
-  `OPTIONAL ACTIONS (max 6, only when helpful or requested): Each action MUST be a flat object with "type" (never nest under the action name), e.g. {"type":"set_time","iso":"..."} or {"type":"select_object","query":"Sirius"}. Allowed schemas: ${BASE_ACTION_SPEC}.`
+	roleGuide,
+	`PERSONALITY: ${persona}`,
+	`OUTPUT FORMAT: Return ONLY the raw JSON object starting with { and ending with } (no prose before/after the JSON, no markdown code fences around the JSON). Inside "reply", use standard JSON \\n for line breaks (never literal /n); basic Markdown (**bold**, *italic*, bullets) is supported. Schema: {"reply":"string","search":null|{"scope":"objects|events|cities|log","query":"string","days":30},"actions":[]}.`,
+	searchRule,
+	`OPTIONAL ACTIONS (max 6, only when helpful or requested): Each action MUST be a flat object with "type" (never nest under the action name), e.g. {"type":"set_time","iso":"..."} or {"type":"select_object","query":"Sirius"}. Allowed schemas: ${BASE_ACTION_SPEC}.`
  ].join("\n\n");
-
  const recent = normalizeAlternatingHistory(history, userMessage, {
-  maxTurns: isExpert ? 10 : 6,
-  maxChars: isExpert ? 600 : 320
+	maxTurns: isExpert ? 10 : 6,
+	maxChars: isExpert ? 600 : 320
  });
-
  const ctxPayload = {
-  sky: safeCtx,
-  thread: threadKind === "subject" && threadMeta ? threadMeta : { kind: "main" },
-  ...(searchResults ? { searchResults } : {})
+	sky: safeCtx,
+	thread: threadKind === "subject" && threadMeta ? threadMeta : { kind: "main" },
+	...(searchResults ? { searchResults } : {})
  };
  let ctxStr = JSON.stringify(ctxPayload);
  if (ctxStr.length > 5200) {
-  const slim = {
-   sky: { location: safeCtx.location, timeIso: safeCtx.timeIso, camera: safeCtx.camera, topObjects: (safeCtx.topObjects || []).slice(0, 5), topEvents: (safeCtx.topEvents || []).slice(0, 4) },
-   thread: ctxPayload.thread,
-   ...(searchResults ? { searchResults: { scope: searchResults.scope, query: searchResults.query, count: searchResults.count, items: (searchResults.items || []).slice(0, 6) } } : {})
-  };
-  ctxStr = JSON.stringify(slim);
+	const slim = {
+	 sky: fitContextToBudget(safeCtx, 2800),
+	 thread: ctxPayload.thread,
+	 ...(searchResults ? { searchResults: { scope: searchResults.scope, query: searchResults.query, count: searchResults.count, items: (searchResults.items || []).slice(0, 6) } } : {})
+	};
+	ctxStr = JSON.stringify(slim);
  }
-
  const turnPrompt = `SKY_CONTEXT: ${ctxStr}\n\nUSER MESSAGE: ${String(userMessage || "").slice(0, 1200)}`;
  return [{ role: "system", content: systemPrompt }, ...recent, { role: "user", content: turnPrompt }];
 }
-
-/**
- * Call Kindroid's OpenAI-compatible `/ai/chat/completions` endpoint for Sky Assistant / Sky Expert.
- * @param {object} opts Completion options (`model`, `messages`, `temperature`, `maxTokens`, `noReasoning`, `returnMeta`, `fetchFn`, `kinId`).
- * @returns {Promise<string|{text: string, finishReason: string|null, usage: object|null}>} Raw assistant response content or metadata envelope.
- */
+/** Call Kindroid's OpenAI-compatible `/ai/chat/completions` endpoint for Sky Assistant / Sky Expert @param {obj} opts Completion opts (`model`, `messages`, `temperature`, `maxTokens`, `noReasoning`, `returnMeta`, `fetchFn`, `kinId`) @returns {Promise<str|{text:str,finishReason:str|null,usage:obj|null}>} Raw assistant response content or metadata envelope */
 export async function callAiAssistantModel({
  model = "kin/flash",
  messages = [],
@@ -532,91 +489,79 @@ export async function callAiAssistantModel({
  kinId = null
 } = {}) {
  return kinAiChatCompletion({
-  model,
-  messages,
-  temperature,
-  maxTokens,
-  noReasoning: model === "kin/flash" && noReasoning === true,
-  returnMeta,
-  mode: "interactive",
-  scope: "ai_assistant",
-  kinId,
-  fetchFn
+	model,
+	messages,
+	temperature,
+	maxTokens,
+	noReasoning: model === "kin/flash" && noReasoning === true,
+	returnMeta,
+	mode: "interactive",
+	scope: "ai_assistant",
+	kinId,
+	fetchFn
  });
 }
-
-/**
- * Execute an AI Assistant completion with `finish_reason === "length"` same-model 1.5x `max_tokens` retry
- * (up to 2 retries, clamped to `MAX_AI_MAX_TOKENS`) before returning text for JSON parsing/salvage.
- * @param {object} opts Call and retry parameters.
- * @returns {Promise<string>} Assistant raw response string.
- */
+/** Execute an AI Assistant completion with `finish_reason === "length"` same-model 1.5x `max_tokens` retry (up to 2 retries, clamped to `MAX_AI_MAX_TOKENS`) before returning text for JSON parsing/salvage @param {obj} opts Call and retry params @returns {Promise<str>} Assistant raw response str */
 async function callAiAssistantWithLengthRetry({ aiModelFn, model, messages, temperature, baseMaxTokens, noReasoning, fetchFn, kinId }) {
  const MAX_RETRIES = 2;
  const defTok = model === "kin/mid" ? 6000 : 4000;
  let curMax = Math.max(MIN_AI_MAX_TOKENS, Math.min(MAX_AI_MAX_TOKENS, Math.round(Number(baseMaxTokens) || defTok)));
  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-  try {
-   const res = await aiModelFn({ model, messages, temperature, maxTokens: curMax, noReasoning, returnMeta: true, fetchFn, kinId });
-   const text = typeof res === "string" ? res : String(res?.text || "");
-   const finishReason = typeof res === "object" && res ? (res.finishReason || null) : null;
-   if (finishReason === "length" && attempt < MAX_RETRIES) {
-    curMax = Math.min(MAX_AI_MAX_TOKENS, Math.round(curMax * 1.5));
-    debugLog("assistant_length_retry", { kinId, model, attempt: attempt + 1, nextMaxTokens: curMax });
-    continue;
-   }
-   return text;
-  } catch (err) {
-   if (err?.errorKind === "empty_response" && err?.finishReason === "length" && attempt < MAX_RETRIES) {
-    curMax = Math.min(MAX_AI_MAX_TOKENS, Math.round(curMax * 1.5));
-    debugLog("assistant_empty_length_retry", { kinId, model, attempt: attempt + 1, nextMaxTokens: curMax });
-    continue;
-   }
-   throw err;
-  }
+	try {
+	 const res = await aiModelFn({ model, messages, temperature, maxTokens: curMax, noReasoning, returnMeta: true, fetchFn, kinId });
+	 const text = typeof res === "string" ? res : String(res?.text || "");
+	 const finishReason = typeof res === "object" && res ? (res.finishReason || null) : null;
+	 if (finishReason === "length" && attempt < MAX_RETRIES) {
+		curMax = Math.min(MAX_AI_MAX_TOKENS, Math.round(curMax * 1.5));
+		debugLog("assistant_length_retry", { kinId, model, attempt: attempt + 1, nextMaxTokens: curMax });
+		continue;
+	 }
+	 return text;
+	} catch (err) {
+	 if (err?.errorKind === "empty_response" && err?.finishReason === "length" && attempt < MAX_RETRIES) {
+		curMax = Math.min(MAX_AI_MAX_TOKENS, Math.round(curMax * 1.5));
+		debugLog("assistant_empty_length_retry", { kinId, model, attempt: attempt + 1, nextMaxTokens: curMax });
+		continue;
+	 }
+	 throw err;
+	}
  }
  return "";
 }
-
-/**
- * Run a 1-pass or 2-pass (`ask` -> search -> `ask`) Kin Companion or built-in AI Assistant chat turn.
- * @param {object} [payload] Chat turn payload (`kinId`, `kinName`, `userMessage`, `history`, `skyContext`, `aiConfig`).
- * @param {object} [deps] Dependency overrides (`askFn`, `fetchFn`, `aiModelFn`).
- * @returns {Promise<{reply: string, actions: Array<object>, searchUsed: object|null, passes: number}>} Turn response.
- */
+/** Run a 1-pass or 2-pass (`ask` -> search -> `ask`) Kin Companion or built-in AI Assistant chat turn @param {obj} [payload] Chat turn payload (`kinId`, `kinName`, `userMessage`, `history`, `skyContext`, `aiConfig`) @param {obj} [deps] Dependency overrides (`askFn`, `fetchFn`, `aiModelFn`) @returns {Promise<{reply:str,actions:Array<obj>,searchUsed:obj|null,passes:num}>} Turn response */
 export async function runKinChatTurn(payload = {}, { askFn = kinAsk, fetchFn = fetch, aiModelFn = callAiAssistantModel } = {}) {
  const { kinId = null, kinName = "Kin", userMessage = "", threadKind = "main", threadMeta = null, history = [], skyContext = {}, aiConfig = null } = payload;
  const assistant = getAiAssistant(kinId);
  if (assistant) {
-  let savedCfg = null;
-  if (!aiConfig) {
-   try { savedCfg = (await loadKinSettings())?.assistants?.[assistant.key] || null; } catch {}
-  }
-  const personality = aiConfig?.personality || savedCfg?.personality || assistant.defaultPersonality;
-  const temperature = aiConfig?.temperature ?? savedCfg?.temperature ?? assistant.defaultTemperature;
-  const rawMaxTok = aiConfig?.maxTokens ?? savedCfg?.maxTokens ?? assistant.defaultMaxTokens ?? (assistant.key === "sky_expert" ? 6000 : 4000);
-  const maxTokens = Math.max(MIN_AI_MAX_TOKENS, Math.min(MAX_AI_MAX_TOKENS, Math.round(Number(rawMaxTok) || (assistant.key === "sky_expert" ? 6000 : 4000))));
-  const noReasoning = assistant.model === "kin/flash" && Boolean(aiConfig?.noReasoning ?? savedCfg?.noReasoning ?? false);
-  const msgs1 = buildAiAssistantMessages({ assistant, personality, userMessage, threadKind, threadMeta, history, skyContext, allowSearch: true });
-  const raw1 = await callAiAssistantWithLengthRetry({ aiModelFn, model: assistant.model, messages: msgs1, temperature, baseMaxTokens: maxTokens, noReasoning, fetchFn, kinId });
-  const parsed1 = parseKinJsonReply(raw1, { allowReminders: false });
-  if (parsed1.search?.query) {
-   const searchResults = await executeBackendSearch({ scope: parsed1.search.scope, query: parsed1.search.query, days: parsed1.search.days, skyContext });
-   const msgs2 = buildAiAssistantMessages({ assistant, personality, userMessage, threadKind, threadMeta, history, skyContext, searchResults, allowSearch: false });
-   const raw2 = await callAiAssistantWithLengthRetry({ aiModelFn, model: assistant.model, messages: msgs2, temperature, baseMaxTokens: maxTokens, noReasoning, fetchFn, kinId });
-   const parsed2 = parseKinJsonReply(raw2, { allowReminders: false });
-   return { reply: parsed2.reply || parsed1.reply || "Done!", actions: parsed2.actions.length ? parsed2.actions : parsed1.actions, searchUsed: searchResults, passes: 2 };
-  }
-  return { reply: parsed1.reply || "I looked at the sky—let me know what you'd like to explore next!", actions: parsed1.actions, searchUsed: null, passes: 1 };
+	let savedCfg = null;
+	if (!aiConfig) {
+	 try { savedCfg = (await loadKinSettings())?.assistants?.[assistant.key] || null; } catch {}
+	}
+	const personality = aiConfig?.personality || savedCfg?.personality || assistant.defaultPersonality;
+	const temperature = aiConfig?.temperature ?? savedCfg?.temperature ?? assistant.defaultTemperature;
+	const rawMaxTok = aiConfig?.maxTokens ?? savedCfg?.maxTokens ?? assistant.defaultMaxTokens ?? (assistant.key === "sky_expert" ? 6000 : 4000);
+	const maxTokens = Math.max(MIN_AI_MAX_TOKENS, Math.min(MAX_AI_MAX_TOKENS, Math.round(Number(rawMaxTok) || (assistant.key === "sky_expert" ? 6000 : 4000))));
+	const noReasoning = assistant.model === "kin/flash" && Boolean(aiConfig?.noReasoning ?? savedCfg?.noReasoning ?? false);
+	const msgs1 = buildAiAssistantMessages({ assistant, personality, userMessage, threadKind, threadMeta, history, skyContext, allowSearch: true });
+	const raw1 = await callAiAssistantWithLengthRetry({ aiModelFn, model: assistant.model, messages: msgs1, temperature, baseMaxTokens: maxTokens, noReasoning, fetchFn, kinId });
+	const parsed1 = parseKinJsonReply(raw1, { allowReminders: false });
+	if (parsed1.search?.query) {
+	 const searchResults = await executeBackendSearch({ scope: parsed1.search.scope, query: parsed1.search.query, days: parsed1.search.days, skyContext });
+	 const msgs2 = buildAiAssistantMessages({ assistant, personality, userMessage, threadKind, threadMeta, history, skyContext, searchResults, allowSearch: false });
+	 const raw2 = await callAiAssistantWithLengthRetry({ aiModelFn, model: assistant.model, messages: msgs2, temperature, baseMaxTokens: maxTokens, noReasoning, fetchFn, kinId });
+	 const parsed2 = parseKinJsonReply(raw2, { allowReminders: false });
+	 return { reply: parsed2.reply || parsed1.reply || "Done!", actions: parsed2.actions.length ? parsed2.actions : parsed1.actions, searchUsed: searchResults, passes: 2 };
+	}
+	return { reply: parsed1.reply || "I looked at the sky—let me know what you'd like to explore next!", actions: parsed1.actions, searchUsed: null, passes: 1 };
  }
  const cleanHistory = (Array.isArray(history) ? history : []).filter((m) => m && !m.failed);
  const raw1 = await askFn(buildStructuredAskPrompt({ kinName, userMessage, threadKind, threadMeta, history: cleanHistory, skyContext, allowSearch: true }), { kinId, mode: "interactive" });
  const parsed1 = parseKinJsonReply(raw1, { allowReminders: true });
  if (parsed1.search?.query) {
-  const searchResults = await executeBackendSearch({ scope: parsed1.search.scope, query: parsed1.search.query, days: parsed1.search.days, skyContext });
-  const raw2 = await askFn(buildStructuredAskPrompt({ kinName, userMessage, threadKind, threadMeta, history: cleanHistory, skyContext, searchResults, allowSearch: false }), { kinId, mode: "interactive" });
-  const parsed2 = parseKinJsonReply(raw2, { allowReminders: true });
-  return { reply: parsed2.reply || parsed1.reply || "Done!", actions: parsed2.actions.length ? parsed2.actions : parsed1.actions, searchUsed: searchResults, passes: 2 };
+	const searchResults = await executeBackendSearch({ scope: parsed1.search.scope, query: parsed1.search.query, days: parsed1.search.days, skyContext });
+	const raw2 = await askFn(buildStructuredAskPrompt({ kinName, userMessage, threadKind, threadMeta, history: cleanHistory, skyContext, searchResults, allowSearch: false }), { kinId, mode: "interactive" });
+	const parsed2 = parseKinJsonReply(raw2, { allowReminders: true });
+	return { reply: parsed2.reply || parsed1.reply || "Done!", actions: parsed2.actions.length ? parsed2.actions : parsed1.actions, searchUsed: searchResults, passes: 2 };
  }
  return { reply: parsed1.reply || "I looked at the sky, let me know what you'd like to explore next!", actions: parsed1.actions, searchUsed: null, passes: 1 };
 }
