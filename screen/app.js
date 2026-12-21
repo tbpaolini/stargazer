@@ -1593,7 +1593,7 @@ function updateInfoSheet() {
  const isOfDate = obj.kind === "sun" || obj.kind === "moon";
  const h = equatorialToHorizontal(resolvedPos.ra, resolvedPos.dec, state.location.lat, state.location.lon, date, true, { ofDate: isOfDate });
  const rts = obj.kind === "sun"
-	? sunTimes(date, state.location.lat, state.location.lon)
+	? (() => { const st = sunTimes(date, state.location.lat, state.location.lon); return { rise: st.sunrise, transit: st.solarNoon, set: st.sunset, circumpolar: st.polarDay, neverRises: st.polarNight }; })()
 	: obj.kind === "moon"
 	? moonRiseTransitSet(date, state.location.lat, state.location.lon)
 	: riseTransitSet(resolvedPos.ra, resolvedPos.dec, state.location.lat, state.location.lon, date);
@@ -1671,12 +1671,12 @@ function updateInfoSheet() {
 	addCell("IAU Code", `${obj.id || "—"} (${obj.name})`);
  } else {
 	// Solar System (Sun, Moon, Planets)
-	const distStr = obj.kind === "moon" ? `${Math.round(obj.distKm).toLocaleString()} km` : `${obj.distAU} AU`;
+	const distStr = obj.kind === "moon" ? `${Math.round(obj.distKm).toLocaleString("en-US")} km` : `${Number.isFinite(obj.distAU) ? Number(obj.distAU.toFixed(4)) : obj.distAU} AU`;
 	addCell("Distance", distStr);
 	if (obj.kind === "moon") {
 	 addCell("Phase / Size", `${obj.phaseName} (${Math.round(obj.illumination * 100)}%) • ${(obj.angDiamArcsec / 60).toFixed(1)}′`);
 	} else if (obj.kind === "sun") {
-	 addCell("Ang. Size / Temp", `${(obj.angDiamArcsec / 60).toFixed(1)}′ • ${obj.tempK || 5778} K`);
+	 addCell("Ang. Size / Temp", `${(obj.angDiamArcsec / 60).toFixed(1)}′ • ${(obj.tempK || 5778).toLocaleString("en-US")} K`);
 	} else {
 	 const illumPct = Number.isFinite(obj.phaseDeg)
 		? Math.round(((1 + Math.cos((obj.phaseDeg * Math.PI) / 180)) / 2) * 100)

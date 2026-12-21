@@ -3493,6 +3493,10 @@ await test("49. v1.9.1 Static Undefined-Identifier Guard, Renderer hitTest/_draw
   assert.ok(css.includes("overflow:hidden;overflow:clip"), "styles.css must set overflow:clip on html,body and .app");
   assert.ok(html.includes('id="close-info" class="icon-btn" title="Close" aria-label="Close"'), "index.html must include aria-label on #close-info");
   assert.ok(appSrc.includes("searchQueries:") && appSrc.includes('setAttribute("aria-pressed"') && appSrc.includes("Active comet"), "app.js must include independent searchQueries, aria-pressed sync, and Active comet label");
+  assert.ok(appSrc.includes("rise: st.sunrise, transit: st.solarNoon, set: st.sunset"), "app.js must map sunTimes() fields to rise/transit/set");
+  assert.ok(appSrc.includes("obj.distAU.toFixed(4)") && appSrc.includes('(obj.tempK || 5778).toLocaleString("en-US")'), "app.js must round Sun distAU and format tempK with en-US commas");
+  const spSun = astro.sunTimes(new Date("2026-12-20T13:24:00Z"), -23.5505, -46.6333);
+  assert.ok(spSun.sunrise instanceof Date && spSun.solarNoon instanceof Date && spSun.sunset instanceof Date, "sunTimes() must return valid sunrise, solarNoon, and sunset Dates");
 });
 
 if (!process.exitCode) {

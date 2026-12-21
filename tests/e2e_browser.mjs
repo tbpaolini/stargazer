@@ -773,6 +773,25 @@ async function run() {
       `);
       await sleep(250);
       await evalScreen(`document.getElementById("close-info").click();`);
+
+      // Verify Sun Info Sheet shows real Rise/Set & Transit times, rounded AU distance, and 5,778 K
+      await evalScreen(`
+        document.getElementById("btn-search").click();
+        document.getElementById("tab-search-objects").click();
+        const inp = document.getElementById("search-input");
+        inp.value = "Sun";
+        inp.dispatchEvent(new Event("input", { bubbles: true }));
+      `);
+      await waitFor('document.querySelector("#search-results .list-item")', 5000, "Sun search result");
+      await evalScreen(`document.querySelector("#search-results .list-item").click();`);
+      await waitFor('document.getElementById("info-sheet").classList.contains("is-open") && document.getElementById("info-name").textContent === "Sun"', 5000, "Sun info sheet");
+      const sunGrid = await evalScreen(`return document.getElementById("info-grid").textContent;`);
+      assert.ok(/\d{2}:\d{2}\s*\/\s*\d{2}:\d{2}/.test(sunGrid), `Sun Rise/Set must display HH:MM / HH:MM, got: ${sunGrid}`);
+      assert.ok(/Transit[^0-9]*\d{2}:\d{2}/i.test(sunGrid), `Sun Transit must display HH:MM, got: ${sunGrid}`);
+      assert.ok(/Distance\s*\d+\.\d{1,4}\s*AU/.test(sunGrid) && !/\d+\.\d{5,}\s*AU/.test(sunGrid), `Sun Distance must be rounded to <= 4 decimals, got: ${sunGrid}`);
+      assert.ok(sunGrid.includes("5,778 K"), `Sun temperature must be formatted as 5,778 K, got: ${sunGrid}`);
+      await snapShot("05_sun_info_sheet");
+      await evalScreen(`document.getElementById("close-info").click();`);
     });
 
     // 6. Location Popover, Home & Presets (Active Preset Pill Sync)
