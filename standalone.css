@@ -1,0 +1,22 @@
+/* Standalone Visibility Planner, Watchlists, Catalog Summary & Backup Styling */
+.planner-sheet{width:min(560px,95vw);height:min(620px,84dvh);min-width:280px;min-height:300px;bottom:64px;right:14px;left:auto;border:1px solid var(--border);border-radius:16px}
+@media (max-width:719px){.planner-sheet{left:8px;right:8px;bottom:60px;width:auto;height:min(76dvh,580px)}}
+.planner-head-icon{font-size:15px;color:var(--accent);flex-shrink:0}
+.planner-body{gap:10px}
+.planner-feas{display:flex;flex-direction:column;gap:6px}
+.planner-feas-err{padding:7px 9px;border-radius:9px;border:1px solid var(--danger-border);background:var(--danger-bg);color:var(--danger-text);font-size:12px;line-height:1.4}
+.planner-res-head{font-size:12px;font-weight:700;color:var(--accent);padding:2px 2px 0}
+.planner-win-card,.planner-wl-card{display:flex;flex-direction:column;gap:6px;padding:10px 11px;border:1px solid var(--border);border-radius:11px;background:var(--surface)}
+.planner-win-card:hover,.planner-wl-card:hover{border-color:var(--accent)}
+.planner-win-head{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.planner-win-time{font-size:12.5px;color:var(--text)}
+.planner-win-detail{font-size:12px;color:var(--text);line-height:1.38}
+.planner-badge-row{display:flex;flex-wrap:wrap;gap:5px}
+.planner-win-actions{margin-top:2px}
+.catalog-summary-grid{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:6px}
+.catalog-stat{border:1px solid var(--border);border-radius:9px;padding:7px 9px;background:var(--surface);display:flex;flex-direction:column;gap:2px}
+.catalog-stat-val{font-size:15px;font-weight:700;color:var(--accent)}
+.catalog-stat-lbl{font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.backup-actions-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.night-vision .planner-head-icon,.night-vision .catalog-stat-val,.night-vision .planner-res-head{color:var(--accent)}
+.night-vision .planner-win-card,.night-vision .planner-wl-card,.night-vision .catalog-stat{background:var(--surface);border-color:var(--border)}
