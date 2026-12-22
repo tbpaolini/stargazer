@@ -29,7 +29,8 @@ jobs:
 
       - name: Preserve existing events.json from gh-pages (or fetch fresh)
         run: |
-          git fetch origin gh-pages || true
+          git fetch origin +refs/heads/gh-pages:refs/remotes/origin/gh-pages || true
+          git fetch origin +refs/heads/offline:refs/remotes/origin/offline || true
           mkdir -p tmp
           if git show origin/gh-pages:data/events.json > tmp/events_latest.json 2>/dev/null; then
             echo "Preserved data/events.json from gh-pages"

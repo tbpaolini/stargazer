@@ -35,7 +35,7 @@ jobs:
 
       - name: Sync & push kindroid branch
         run: |
-          git fetch origin kindroid || true
+          git fetch origin +refs/heads/kindroid:refs/remotes/origin/kindroid || true
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           node scripts/sync_branches.mjs --target kindroid --push
