@@ -344,3 +344,11 @@ export async function submitMailboxJob(type, payload = {}, onProgress = null) {
  }
  throw new Error("Timed out waiting for background runner.");
 }
+/** Standalone hook stubs (overridden by standalone/platform_bridge.js). */
+export function getRuntimeMode() { return "kindroid"; }
+export function hasPersistentStorage() { return isIframe; }
+export async function loadStandalonePacks() { return null; }
+export async function refreshStandaloneEvents() { return null; }
+export function bindStandaloneControls() {}
+export function syncStandaloneUi() {}
+

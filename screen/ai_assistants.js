@@ -1,10 +1,10 @@
 /** @file Shared registry, defaults, copy and Night-Vision-ready SVG avatars for built-in lower-credit AI assistants */
+import { DEFAULT_AI_PERSONALITY } from "./shared_utils.js";
+export { DEFAULT_AI_PERSONALITY };
 export const AI_ASSISTANT_IDS = {
  SKY_ASSISTANT: "ai:sky_assistant",
  SKY_EXPERT: "ai:sky_expert"
 };
-export const DEFAULT_AI_PERSONALITY =
- "A helpful, approachable astronomy AI assistant who explains the night sky clearly and concisely, with a touch of dry wit and gentle humor when the situation calls for it.";
 export const AI_ASSISTANTS = [
  {
 	id: AI_ASSISTANT_IDS.SKY_ASSISTANT,

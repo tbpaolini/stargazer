@@ -1,5 +1,5 @@
 /** @file Floating draggable/resizable Help & Astronomy Guide window for Stargazer; Renders all 8 progressive help pages,6 Night-Vision-compatible inline SVG diagrams, live search across pages and the A–Z glossary and Credits & Data Sources using strict DOM/SVG builders (no raw HTML str injection or network fetches) */
-import { HELP_PAGES, HELP_GLOSSARY, HELP_CREDITS } from "./help_content.js";
+import { HELP_PAGES, HELP_GLOSSARY, HELP_CREDITS, HELP_CUSTOM_DIAGRAMS } from "./help_content.js";
 import { createDebugPane } from "./debug_ui.js";
 import { appendTextWithNvEmojis } from "./shared_utils.js";
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -153,6 +153,23 @@ export function buildHelpDiagram(id) {
 	sT(364,126, "Opposition", "hsvg-lbl-strong", "middle"), sT(364,140, "Closest & Up", "hsvg-lbl-muted", "middle"), sT(364,153, "All Night", "hsvg-lbl-muted", "middle")
  );
  }
+ const custom = HELP_CUSTOM_DIAGRAMS?.[id];
+ if (custom && Array.isArray(custom.cols)) {
+ const rxList = [16, 153, 290];
+ return sWrap(custom.ariaLabel || custom.title || "",
+  sT(210, 20, custom.title || "", "hsvg-lbl-strong", "middle"),
+  ...custom.cols.flatMap((c, ci) => {
+   const rx = rxList[ci] ?? 16, cx = rx + 57;
+   return [
+    sR(rx, 42, 114, 106, c.accent ? "hsvg-box-accent" : "hsvg-box", 10),
+    sT(cx, 66, c.title || "", c.accent ? "hsvg-lbl-gold" : "hsvg-lbl-strong", "middle"),
+    ...(c.items || []).map((t, i) => sT(cx, 86 + i * 16, t, i === c.accentItem ? "hsvg-lbl-accent" : "hsvg-lbl-muted", "middle"))
+   ];
+  }),
+  sL(130, 95, 153, 95, "hsvg-stroke-accent", 2), sL(267, 95, 290, 95, "hsvg-stroke-gold", 2),
+  sT(210, 173, custom.footer || "", "hsvg-lbl-muted", "middle")
+ );
+ }
  const cols = [
  [16,73, "hsvg-box", "3D Sky Dome", "hsvg-lbl-strong", ["• Live view & FoV", "• Info Sheets", "• Observing Log", "↩ Undo Chips"],3],
  [153,210, "hsvg-box-accent", "In-App Kins", "hsvg-lbl-gold", ["• Topic Subchats", "• Floating Bubbles", "• Live Map Control", "• Sky Reminders"],-1],
@@ -274,8 +291,9 @@ export function createHelpWindow(host) {
  });
  let debugMode = false;
  const badgeClicks = [];
- const debugPane = createDebugPane({ host, onBack: () => setDebugMode(false) });
+ const debugPane = typeof createDebugPane === "function" ? createDebugPane({ host, onBack: () => setDebugMode(false) }) : null;
  function setDebugMode(on) {
+ if (!debugPane) return;
  debugMode = Boolean(on);
  toolbar.classList.toggle("hidden", debugMode);
  mainLayout.classList.toggle("hidden", debugMode);
@@ -288,7 +306,7 @@ export function createHelpWindow(host) {
  badgeEl.addEventListener("pointerdown", (e) => e.stopPropagation());
  badgeEl.addEventListener("click", (e) => {
  e.stopPropagation();
- if (debugMode) return;
+ if (!debugPane || debugMode) return;
  if (recordDebugTriggerClick(badgeClicks, Date.now())) setDebugMode(true);
  });
  const win = el("aside", {
@@ -298,7 +316,7 @@ export function createHelpWindow(host) {
  "aria-label": "Stargazer Help and Astronomy Guide",
  "aria-hidden": "true",
  inert: true
- }, head, toolbar, mainLayout, footer, debugPane.el, resizeHandle);
+ }, head, toolbar, mainLayout, footer, debugPane?.el || null, resizeHandle);
  appRoot.appendChild(win);
  if (host?.makeDraggableResizable) {
  host.makeDraggableResizable(win, head, resizeHandle, { minW: 280, minH: 300 });

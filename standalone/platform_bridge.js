@@ -1,0 +1,449 @@
+/** @file Standalone browser bridge replacing screen/kin_bridge.js in GH Pages (web) and single-file (offline) builds */
+import { PACK_CONFIG } from "../screen/pack_config.js";
+
+const STORAGE_PREFIX = "stargazer_v1:";
+const IDB_NAME = "stargazer_packs_v1";
+const IDB_STORE = "packs";
+const MAX_VIS_CHARTS = 10;
+const MAX_SAVE_BYTES = 100 * 1024 * 1024;
+const memStore = new Map();
+
+function getCfg() {
+  const raw = typeof window !== "undefined" && window.__SG_CONFIG__ && typeof window.__SG_CONFIG__ === "object"
+    ? window.__SG_CONFIG__
+    : {};
+  return {
+    mode: raw.mode === "offline" ? "offline" : "web",
+    eventsUrl: raw.eventsUrl || "./data/events.json",
+    packsBaseUrl: String(raw.packsBaseUrl || "./packs").replace(/\/+$/, "")
+  };
+}
+
+function lsGet(k) {
+  try {
+    if (typeof localStorage !== "undefined") return localStorage.getItem(STORAGE_PREFIX + k);
+  } catch {}
+  return memStore.has(k) ? memStore.get(k) : null;
+}
+
+function lsSet(k, v) {
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(STORAGE_PREFIX + k, v);
+      return true;
+    }
+  } catch {}
+  memStore.set(k, v);
+  return true;
+}
+
+function lsDel(k) {
+  try {
+    if (typeof localStorage !== "undefined") localStorage.removeItem(STORAGE_PREFIX + k);
+  } catch {}
+  memStore.delete(k);
+}
+
+/** Return active runtime mode ("web" or "offline"). */
+export function getRuntimeMode() { return getCfg().mode; }
+/** Browser storage is active for standalone builds. */
+export function hasPersistentStorage() { return true; }
+/** Standalone builds are never embedded inside Kindroid. */
+export function isEmbeddedInKindroid() { return false; }
+/** External HTTPS links are always permitted in standalone browsers. */
+export function canOpenExternalLinks() { return true; }
+export function revokeAllKinAvatarUrls() {}
+export function onAttachedKinsChanged() { return () => {}; }
+export async function getAttachedKins() { return { ok: false, kins: [], current: null, standalone: true }; }
+export async function fetchKinAvatarBlob() { return null; }
+export async function getKinAvatarObjectUrl() { return null; }
+export function formatStorageReadHint() { return "Browser storage read unavailable."; }
+export async function submitMailboxJob() { throw new Error("Background runner is not used in standalone mode."); }
+
+function getEmbeddedEvents() {
+  const emb = typeof window !== "undefined" ? window.__SG_EMBEDDED_EVENTS__ : null;
+  return emb && typeof emb === "object" && (emb.version || 1) >= 2 ? emb : null;
+}
+
+/** Read a text value from standalone browser storage. */
+export async function readKinText(path) {
+  const val = lsGet(path);
+  if (val === null) return { ok: true, missing: true, timeout: false, body: null };
+  return { ok: true, missing: false, timeout: false, body: val };
+}
+
+/** Read and parse a JSON value from standalone browser storage (with embedded events fallback). */
+export async function readKinJson(path) {
+  const raw = lsGet(path);
+  let parsed = null;
+  if (raw !== null) {
+    try { parsed = JSON.parse(raw); } catch {
+      return { ok: false, missing: false, timeout: false, data: null, parseError: true };
+    }
+  }
+  if (path === "cache/events.json") {
+    const emb = getEmbeddedEvents();
+    if (emb && (!parsed || Number(emb.updatedAtMs || 0) > Number(parsed.updatedAtMs || 0))) {
+      return { ok: true, missing: false, timeout: false, data: emb };
+    }
+  }
+  if (raw === null) return { ok: true, missing: true, timeout: false, data: null };
+  return { ok: true, missing: false, timeout: false, data: parsed };
+}
+
+/** Convenience JSON/text reader returning parsed value or null. */
+export async function readKinFile(path) {
+  const res = await readKinJson(path);
+  if (res.ok && !res.missing) return res.data;
+  const raw = lsGet(path);
+  return raw !== null ? raw : null;
+}
+
+function pruneVisChartsDoc(obj) {
+  if (!obj || typeof obj !== "object" || !obj.entries || typeof obj.entries !== "object") return obj;
+  const entries = { ...obj.entries };
+  const keys = Object.keys(entries);
+  if (keys.length > MAX_VIS_CHARTS) {
+    keys.sort((a, b) => Number(entries[a]?.computedAtMs || 0) - Number(entries[b]?.computedAtMs || 0));
+    while (keys.length > MAX_VIS_CHARTS) delete entries[keys.shift()];
+  }
+  return { ...obj, entries };
+}
+
+/** Write a string or JSON-serializable object into standalone browser storage. */
+export async function writeKinFile(path, bodyObj) {
+  if (typeof path !== "string" || !path || path.includes("..") || path.includes("\\")) return false;
+  let data = bodyObj;
+  if (path === "cache/vis_charts.json" && data && typeof data === "object") {
+    data = pruneVisChartsDoc(data);
+  }
+  let text;
+  try { text = typeof data === "string" ? data : JSON.stringify(data); } catch { return false; }
+  if (typeof text !== "string") return false;
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(STORAGE_PREFIX + path, text);
+      return true;
+    }
+  } catch {
+    if (path.startsWith("cache/")) {
+      memStore.set(path, text);
+      return true;
+    }
+  }
+  memStore.set(path, text);
+  return true;
+}
+
+/** Open an external HTTPS URL safely in a new tab. */
+export async function openExternalUrl(url) {
+  if (typeof url !== "string" || url.length > 2000 || !/^https:\/\//i.test(url)) return false;
+  window.open(url, "_blank", "noopener,noreferrer");
+  return true;
+}
+
+function guessMime(name) {
+  const low = name.toLowerCase();
+  if (low.endsWith(".json")) return "application/json;charset=utf-8";
+  if (low.endsWith(".csv")) return "text/csv;charset=utf-8";
+  if (low.endsWith(".ics")) return "text/calendar;charset=utf-8";
+  if (low.endsWith(".png")) return "image/png";
+  if (low.endsWith(".txt")) return "text/plain;charset=utf-8";
+  return "application/octet-stream";
+}
+
+/** Trigger a client-side file download via Blob ObjectURL. */
+export async function saveKinFile(name, body) {
+  const safeName = String(name || "stargazer_export.txt").replace(/[/\\:\0]/g, "_").slice(0, 120) || "stargazer_export.txt";
+  const byteSize = body instanceof Blob ? body.size : (typeof TextEncoder !== "undefined" ? new TextEncoder().encode(String(body ?? "")).byteLength : String(body ?? "").length);
+  if (byteSize > MAX_SAVE_BYTES) return { ok: false, mode: "browser", oversized: true };
+  let url = null;
+  try {
+    const blob = body instanceof Blob ? body : new Blob([String(body)], { type: guessMime(safeName) });
+    url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = safeName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    const revokeTarget = url;
+    setTimeout(() => { try { URL.revokeObjectURL(revokeTarget); } catch {} }, 10000);
+    return { ok: true, mode: "browser" };
+  } catch {
+    if (url) try { URL.revokeObjectURL(url); } catch {}
+    return { ok: false, mode: "browser" };
+  }
+}
+
+function base64ToBytes(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+/** Decompress a gzip Uint8Array to UTF-8 text using browser-native DecompressionStream. */
+export async function decompressGzipBytes(bytes) {
+  if (typeof DecompressionStream !== "function") {
+    throw new Error("This browser does not support DecompressionStream('gzip'). Please use a modern browser.");
+  }
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return await new Response(stream).text();
+}
+
+async function sha256HexIfAvailable(bytes) {
+  if (typeof crypto === "undefined" || !crypto.subtle || typeof crypto.subtle.digest !== "function") return null;
+  try {
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  } catch {
+    return null;
+  }
+}
+
+function openPacksDb() {
+  return new Promise((resolve) => {
+    if (typeof indexedDB === "undefined") { resolve(null); return; }
+    try {
+      const req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains(IDB_STORE)) req.result.createObjectStore(IDB_STORE);
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch { resolve(null); }
+  });
+}
+
+function idbGet(db, key) {
+  return new Promise((resolve) => {
+    if (!db) { resolve(null); return; }
+    try {
+      const req = db.transaction(IDB_STORE, "readonly").objectStore(IDB_STORE).get(key);
+      req.onsuccess = () => resolve(typeof req.result === "string" ? req.result : null);
+      req.onerror = () => resolve(null);
+    } catch { resolve(null); }
+  });
+}
+
+function idbPut(db, key, value) {
+  return new Promise((resolve) => {
+    if (!db) { resolve(false); return; }
+    try {
+      const tx = db.transaction(IDB_STORE, "readwrite");
+      tx.objectStore(IDB_STORE).put(value, key);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+    } catch { resolve(false); }
+  });
+}
+
+/** Load and decompress all 4 astronomy/city/trivia packs (embedded Base64 in offline mode; IndexedDB + ./packs/ in web mode). */
+export async function loadStandalonePacks(onProgress = null) {
+  const cfg = getCfg();
+  const keys = Object.keys(PACK_CONFIG.files);
+  const validTexts = {};
+  if (cfg.mode === "offline") {
+    const emb = typeof window !== "undefined" ? window.__SG_EMBEDDED_PACKS__ : null;
+    if (!emb) throw new Error("Embedded offline catalogs missing.");
+    let done = 0;
+    for (const key of keys) {
+      const b64 = emb[key];
+      if (!b64) continue;
+      onProgress?.(`Unpacking catalogs (${++done}/${keys.length})...`);
+      validTexts[key] = await decompressGzipBytes(base64ToBytes(b64));
+    }
+    return { validTexts, version: PACK_CONFIG.version, modeLabel: "offline_embedded" };
+  }
+  const db = await openPacksDb();
+  let done = 0;
+  for (const key of keys) {
+    const spec = PACK_CONFIG.files[key];
+    const cacheKey = `${key}:${spec.rawSha256}`;
+    onProgress?.(`Loading catalogs (${++done}/${keys.length})...`);
+    let text = await idbGet(db, cacheKey);
+    if (!text) {
+      const res = await fetch(`${cfg.packsBaseUrl}/${spec.gzName}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status} loading ${spec.gzName}`);
+      const gzBytes = new Uint8Array(await res.arrayBuffer());
+      if (spec.gzBytes && gzBytes.byteLength !== spec.gzBytes) {
+        throw new Error(`Compressed size mismatch for ${spec.gzName}`);
+      }
+      text = await decompressGzipBytes(gzBytes);
+      const rawBytes = new TextEncoder().encode(text);
+      if (spec.rawBytes && rawBytes.byteLength !== spec.rawBytes) {
+        throw new Error(`Uncompressed size mismatch for ${spec.name}`);
+      }
+      const rawSha = await sha256HexIfAvailable(rawBytes);
+      if (rawSha && spec.rawSha256 && rawSha !== String(spec.rawSha256).toLowerCase()) {
+        throw new Error(`SHA-256 mismatch for ${spec.name}`);
+      }
+      await idbPut(db, cacheKey, text);
+    }
+    validTexts[key] = text;
+  }
+  try { db?.close(); } catch {}
+  return { validTexts, version: PACK_CONFIG.version, modeLabel: "web_pwa" };
+}
+
+async function fetchWithTimeout(url, ms = 10000) {
+  if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+    return await fetch(url, { signal: AbortSignal.timeout(ms), cache: "no-cache" });
+  }
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), ms);
+  try {
+    return await fetch(url, { signal: ctrl.signal, cache: "no-cache" });
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+/** Refresh dynamic celestial events JSON from configured CORS-enabled URL, falling back gracefully when offline. */
+export async function refreshStandaloneEvents({ force = false, maxAgeDays = 7, allowAuto = true, current = null } = {}) {
+  const cfg = getCfg();
+  const emb = getEmbeddedEvents();
+  const cachedRes = await readKinJson("cache/events.json");
+  let baseline = cachedRes?.ok && !cachedRes.missing && cachedRes.data ? cachedRes.data : current;
+  if (emb && (!baseline || Number(emb.updatedAtMs || 0) > Number(baseline.updatedAtMs || 0))) {
+    baseline = emb;
+  }
+  const ageMs = Date.now() - Number(baseline?.updatedAtMs || 0);
+  const ttlMs = Math.max(1, Math.min(90, Number(maxAgeDays) || 7)) * 86400000;
+  if (!force) {
+    if (!allowAuto) return baseline || null;
+    if (baseline && Number(baseline.version || 0) >= 2 && Number.isFinite(ageMs) && ageMs < ttlMs) return baseline;
+  }
+  try {
+    const res = await fetchWithTimeout(cfg.eventsUrl, 10000);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (!data || Number(data.version || 0) < 2 || !Array.isArray(data.eclipses)) {
+      throw new Error("Invalid events payload");
+    }
+    await writeKinFile("cache/events.json", data);
+    return data;
+  } catch {
+    if (!force) return baseline || null;
+    throw new Error("Offline or events feed unreachable — using cached events.");
+  }
+}
+
+/** Export user settings, observing log, favorites, pins, and watchlists as a backup JSON object. */
+export async function exportBackupPayload() {
+  const [settings, log, watchlists] = await Promise.all([
+    readKinJson("state/settings.json"),
+    readKinJson("state/observing_log.json"),
+    readKinJson("state/planner_watchlists.json")
+  ]);
+  return {
+    app: "stargazer",
+    schema: 1,
+    exportedAtIso: new Date().toISOString(),
+    settings: settings?.ok && !settings.missing ? settings.data : null,
+    observingLog: log?.ok && !log.missing ? log.data : { favorites: [], observed: [], pinned: [] },
+    watchlists: watchlists?.ok && !watchlists.missing ? watchlists.data : { version: 1, items: [] }
+  };
+}
+
+/** Validate and import a JSON backup object into standalone browser storage. */
+export async function importBackupPayload(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, error: "Backup must be a JSON object." };
+  }
+  if (raw.app && raw.app !== "stargazer") {
+    return { ok: false, error: "Not a Stargazer backup file." };
+  }
+  const hasAny = raw.settings || raw.observingLog || raw.watchlists;
+  if (!hasAny) {
+    return { ok: false, error: "Backup contains no settings, observing log, or watchlists." };
+  }
+  if (raw.settings && typeof raw.settings === "object" && !Array.isArray(raw.settings)) {
+    await writeKinFile("state/settings.json", raw.settings);
+  }
+  if (raw.observingLog && typeof raw.observingLog === "object" && !Array.isArray(raw.observingLog)) {
+    await writeKinFile("state/observing_log.json", {
+      favorites: Array.isArray(raw.observingLog.favorites) ? raw.observingLog.favorites : [],
+      observed: Array.isArray(raw.observingLog.observed) ? raw.observingLog.observed : [],
+      pinned: Array.isArray(raw.observingLog.pinned) ? raw.observingLog.pinned : []
+    });
+  }
+  if (raw.watchlists && typeof raw.watchlists === "object" && Array.isArray(raw.watchlists.items)) {
+    await writeKinFile("state/planner_watchlists.json", {
+      version: 1,
+      updatedAtMs: Date.now(),
+      items: raw.watchlists.items.slice(0, 50)
+    });
+  }
+  const [sRes, lRes] = await Promise.all([readKinJson("state/settings.json"), readKinJson("state/observing_log.json")]);
+  return {
+    ok: true,
+    settings: sRes?.ok && !sRes.missing ? sRes.data : null,
+    log: lRes?.ok && !lRes.missing ? lRes.data : null
+  };
+}
+
+/** Update read-only catalog summary counters in standalone Settings UI. */
+export function syncStandaloneUi({ $, catalogs }) {
+  if (!$ || !catalogs) return;
+  const triviaCount = Object.keys(catalogs.trivia || {}).length;
+  const statusEl = $("pack-status-text");
+  if (statusEl) {
+    const modeLabel = getRuntimeMode() === "offline" ? "Embedded offline" : "Cached locally";
+    statusEl.textContent = `${catalogs.stars.length.toLocaleString()} stars • ${catalogs.dsos.length.toLocaleString()} DSOs • ${catalogs.cities.length.toLocaleString()} cities • ${triviaCount.toLocaleString()} trivia (${modeLabel})`;
+  }
+  if ($("cat-sum-stars")) $("cat-sum-stars").textContent = catalogs.stars.length.toLocaleString();
+  if ($("cat-sum-dsos")) $("cat-sum-dsos").textContent = catalogs.dsos.length.toLocaleString();
+  if ($("cat-sum-cities")) $("cat-sum-cities").textContent = catalogs.cities.length.toLocaleString();
+  if ($("cat-sum-trivia")) $("cat-sum-trivia").textContent = triviaCount.toLocaleString();
+}
+
+/** Wire standalone Backup Export / Import controls inside Settings. */
+export function bindStandaloneControls({ $, applyLoadedSettingsDoc, applyLoadedLogDoc, backfillLocationTimezones, syncUiControls, showConfirmDialog, showExportFallbackModal, showToast, getCompanion }) {
+  const expBtn = $("btn-backup-export");
+  const impBtn = $("btn-backup-import");
+  const impFile = $("backup-import-file");
+  expBtn?.addEventListener("click", async () => {
+    const payload = await exportBackupPayload();
+    const content = JSON.stringify(payload, null, 2);
+    const filename = `stargazer_backup_${new Date().toISOString().slice(0, 10)}.json`;
+    const res = await saveKinFile(filename, content);
+    if (res.ok) showToast("Backup JSON exported!");
+    else showExportFallbackModal?.({ filename, content });
+  });
+  impBtn?.addEventListener("click", () => impFile?.click());
+  impFile?.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text());
+      const ok = await showConfirmDialog({
+        title: "Restore Backup",
+        message: "Replace saved settings, observing log, favorites, pins, and watchlists with this backup?",
+        confirmLabel: "Restore",
+        danger: false
+      });
+      if (!ok) return;
+      const res = await importBackupPayload(parsed);
+      if (!res.ok) throw new Error(res.error || "Invalid backup file");
+      if (res.settings) applyLoadedSettingsDoc(res.settings);
+      if (res.log) applyLoadedLogDoc(res.log);
+      await getCompanion?.()?.reloadWatchlists?.();
+      backfillLocationTimezones();
+      syncUiControls();
+      showToast("Backup restored!");
+    } catch (err) {
+      showToast(`Restore failed: ${err.message}`);
+    }
+  });
+}
+
+/** Remove all standalone state keys (utility used by tests). */
+export function __clearStandaloneStorage() {
+  for (const k of ["state/settings.json", "state/observing_log.json", "state/planner_watchlists.json", "cache/events.json", "cache/vis_charts.json"]) {
+    lsDel(k);
+  }
+  memStore.clear();
+}

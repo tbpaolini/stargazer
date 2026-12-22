@@ -1,0 +1,41 @@
+name: Sync Kindroid Release Branch
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync-kindroid:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout dev
+        uses: actions/checkout@v4
+        with:
+          ref: dev
+          fetch-depth: 0
+
+      - name: Checkout stargazer_dist_pack for verification tests
+        uses: actions/checkout@v4
+        with:
+          repository: tbpaolini/stargazer_dist_pack
+          path: dist_pack
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run automated test suite
+        run: node tests/run_tests.mjs
+
+      - name: Build Kindroid target
+        run: node scripts/build_targets.mjs --target kindroid
+
+      - name: Sync & push kindroid branch
+        run: |
+          git fetch origin kindroid || true
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          node scripts/sync_branches.mjs --target kindroid --push
