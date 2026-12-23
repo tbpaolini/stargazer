@@ -1,4 +1,4 @@
-/** @file Floating draggable/resizable Help & Astronomy Guide window (8 chapters, 6 NV-safe SVG diagrams, search, A–Z glossary, Credits) */
+/** @file Floating draggable/resizable Help & Astronomy Guide window (9 chapters, 7 NV-safe SVG diagrams, search, A–Z glossary, Credits) */
 import { HELP_PAGES, HELP_GLOSSARY, HELP_CREDITS, HELP_CUSTOM_DIAGRAMS } from "./help_content.js";
 import { createDebugPane } from "./debug_stub.js";
 import { appendTextWithNvEmojis, el } from "./shared_utils.js";
@@ -12,7 +12,7 @@ export function recordDebugTriggerClick(timestamps, nowMs = Date.now()) {
  return false;
 }
 /** List of supported inline SVG diagram identifiers referenced by HELP_PAGES @type {str[]} */
-export const HELP_DIAGRAM_IDS = ["sky_dome", "coords_mag", "bortle_reticles", "vis_chart_guide", "eclipse_opposition", "kin_flow"];
+export const HELP_DIAGRAM_IDS = ["sky_dome", "coords_mag", "bortle_reticles", "vis_chart_guide", "eclipse_opposition", "planner_flow", "kin_flow"];
 /** Create an SVG element in the SVG namespace with optional attributes and children @param {str} tag SVG tag name @param {Record<str,str|num|null|undef>} [attrs] SVG attributes @param {...(Node|str|null|undef)} children Child SVG nodes or text @returns {SVGElement} Created SVG element */
 function svgEl(tag, attrs = {}, ...children) {
  const node = document.createElementNS(SVG_NS, tag);
@@ -26,7 +26,7 @@ const sL = (x1, y1, x2, y2, cls, sw = 1, ex) => svgEl("line", { x1, y1, x2, y2, 
 const sP = (d, cls, ex) => svgEl("path", { d, class: cls, ...ex });
 const sT = (x, y, text, cls = "hsvg-lbl-muted", anchor) => svgEl("text", { x, y, class: cls, ...(anchor ? { "text-anchor": anchor } : {}), text });
 const sWrap = (label, ...kids) => svgEl("svg", { viewBox: "0 0 420 190", class: "help-svg", role: "img", "aria-label": label }, sR(0,0,420,190, "hsvg-bg",10), ...kids);
-/** Build one of Stargazer's 6 vector SVG illustrations for the Help pages; Uses CSS classes and variables so colors adapt automatically in Night Vision Red Mode @param {str} id Diagram ID from HELP_DIAGRAM_IDS @returns {SVGSVGElement} Responsive SVG diagram element */
+/** Build one of Stargazer's 7 vector SVG illustrations for the Help pages; Uses CSS classes and variables so colors adapt automatically in Night Vision Red Mode @param {str} id Diagram ID from HELP_DIAGRAM_IDS @returns {SVGSVGElement} Responsive SVG diagram element */
 export function buildHelpDiagram(id) {
  if (id === "sky_dome") {
  const stars = [[118,76,2.2,"hsvg-fill-star"],[152,52,1.8,"hsvg-fill-star"],[256,66,2.5,"hsvg-fill-gold"],[306,74,2.1,"hsvg-fill-star"],[132,102,1.5,"hsvg-fill-star"]];
@@ -76,6 +76,17 @@ export function buildHelpDiagram(id) {
 	sC(166,96,6.5, "hsvg-fill-star"), sT(152,52, "Solar Eclipse", "hsvg-lbl-accent", "middle"), sT(152,64, "(New Moon)", "hsvg-lbl-muted", "middle"), sL(156,69,164,88, "hsvg-stroke-accent",1),
 	sC(210,96,12, "hsvg-fill-accent"), sT(210,156, "Earth", "hsvg-lbl-strong", "middle"), sC(254,96,6.5, "hsvg-fill-copper"), sT(274,52, "Lunar Eclipse", "hsvg-lbl-gold", "middle"), sT(274,64, "(Full Moon)", "hsvg-lbl-muted", "middle"),
 	sL(266,69,256,88, "hsvg-stroke-gold",1), sC(364,96,11, "hsvg-fill-gold", { opacity: 0.9 }), sT(364,126, "Opposition", "hsvg-lbl-strong", "middle"), sT(364,140, "Closest & Up", "hsvg-lbl-muted", "middle"), sT(364,153, "All Night", "hsvg-lbl-muted", "middle"));
+ }
+ if (id === "planner_flow") {
+  const pCols = [
+  [16,73, "hsvg-box", "1. Conditions", "hsvg-lbl-strong", ["• 1–10 Targets", "• Events or Count", "• Location & Optics", "• Region & Time Win"],-1],
+  [153,210, "hsvg-box-accent", "2. Scan Engine", "hsvg-lbl-gold", ["• Feasibility Check", "• Bortle & Twilight", "• Weather Forecast", "• 30d–365d Horizon"],-1],
+  [290,347, "hsvg-box", "3. Observe", "hsvg-lbl-strong", ["• Up to 10 Windows", "→ Jump to Sky", "• Export .ics Alert", "• Saved Watchlists"],1]
+  ];
+  return sWrap("How Visibility Planner evaluates targets and conditions to find observing windows, jump the sky dome, or export calendar files",
+  sT(210,20, "Visibility Planner Workflow", "hsvg-lbl-strong", "middle"),
+  ...pCols.flatMap(([rx, cx, bCls, ttl, tCls, items, accIdx]) => [sR(rx,42,114,106, bCls,10), sT(cx,66, ttl, tCls, "middle"), ...items.map((t, i) => sT(cx,86 + i * 16, t, i === accIdx ? "hsvg-lbl-accent" : "hsvg-lbl-muted", "middle"))]),
+  sL(130,95,153,95, "hsvg-stroke-accent",2), sL(267,95,290,95, "hsvg-stroke-gold",2), sT(210,173, "Open anytime via ✦ Planner or Find Windows on any Info Sheet", "hsvg-lbl-muted", "middle"));
  }
  const customDiagram = HELP_CUSTOM_DIAGRAMS?.[id];
  if (customDiagram && Array.isArray(customDiagram.cols)) {
