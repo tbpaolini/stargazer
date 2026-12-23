@@ -206,6 +206,11 @@ await test("3. Standalone Help Content & Backup/Restore Payload Validation", asy
   });
   assert.equal(/\bKindroid\b/i.test(allStandaloneHelpText), false, "Standalone help must contain zero Kindroid references");
   assert.equal(/\bKin Companion\b|\bAsk Kin\b|\bKins\b/i.test(allStandaloneHelpText), false, "Standalone help must contain zero Kin Companion/Kins references");
+  const standaloneWelcome = JSON.stringify(standaloneHelp.HELP_PAGES.find((p) => p.id === "welcome"));
+  assert.ok(standaloneWelcome.includes("Visibility Planner button (✦ Planner)"), "Standalone welcome chapter must include Visibility Planner button (✦ Planner)");
+  const standaloneSearchInfo = JSON.stringify(standaloneHelp.HELP_PAGES.find((p) => p.id === "search_info"));
+  const findWinMatches = standaloneSearchInfo.match(/Find Windows \(🔭\)/g) || [];
+  assert.equal(findWinMatches.length, 1, `Standalone search_info must include Find Windows (🔭) exactly once, found ${findWinMatches.length}`);
 
   const platformBridge = await import("../standalone/platform_bridge.js");
   platformBridge.__clearStandaloneStorage();

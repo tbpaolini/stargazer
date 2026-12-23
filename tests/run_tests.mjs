@@ -2294,6 +2294,12 @@ await test("42. Comprehensive Help Pages, SVG Illustrations, A–Z Glossary & Cr
   for (const s of HELP_CREDITS.sources) {
     assert.ok(s.name && s.origin && s.usage && s.usage.length > 20, `Credit source "${s.name}" must state where it is used`);
   }
+  assert.ok(teamJson.includes("Visibility Planner"), "Credits team must mention Visibility Planner");
+  assert.ok(srcJson.includes("Location, Visibility Planner & Reminders"), "GeoNames credit must mention Visibility Planner");
+  const welcomeJson = JSON.stringify(HELP_PAGES.find((p) => p.id === "welcome"));
+  const searchInfoJson = JSON.stringify(HELP_PAGES.find((p) => p.id === "search_info"));
+  assert.ok(welcomeJson.includes("Visibility Planner (✦ Planner)") && welcomeJson.includes("Kin Companion button (✦ Kins)"), "Welcome chapter must list both Visibility Planner and Kin Companion");
+  assert.ok(searchInfoJson.includes("Find Windows (🔭)"), "Search & Info chapter must document Find Windows (🔭)");
 
   // 5. Security, offline safety & Night Vision styling hygiene
   for (const [label, src] of [["help_content.js", helpContentSrc], ["help_ui.js", helpUiSrc]]) {

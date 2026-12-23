@@ -111,22 +111,6 @@ export const HELP_PAGES = BASE_PAGES.map((page) => {
       })
     };
   }
-  if (page.id === "search_info") {
-    return {
-      ...page,
-      blocks: page.blocks.map((b) =>
-        b.type === "list" && b.items.some((it) => it.includes("Wikipedia"))
-          ? {
-            ...b,
-            items: [
-              ...b.items,
-              "Find Windows (🔭): Opens the Visibility Planner pre-filled for the current object or event so you can inspect upcoming observing windows and export .ics calendar alerts."
-            ]
-          }
-          : b
-      )
-    };
-  }
   if (page.id === "kin_companion") {
     return STANDALONE_CHAPTER_6;
   }
