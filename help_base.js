@@ -55,7 +55,7 @@ export const HELP_GLOSSARY = [
 export const HELP_CREDITS = {
  team: [
  { role: "App Designer", name: "Tiago Becerra Paolini", detail: "Concept, user experience, astronomy workflow design, and creative direction." },
- { role: "Code Builder", name: "Gemini (Neon and Carbon models)", detail: "Application architecture, 3D WebGL sky dome, ephemeris engine, Kindroid integration, and testing." }
+ { role: "Code Builder", name: "Gemini (Neon and Carbon models)", detail: "Application architecture, 3D WebGL sky dome, ephemeris engine, Visibility Planner, Kindroid integration, and testing." }
  ],
  sources: [
  {
@@ -76,7 +76,7 @@ export const HELP_CREDITS = {
  {
 	name: "GeoNames Geographic Database",
 	origin: "cities15000, admin1CodesASCII, countryInfo (CC-BY-4.0) + curated dark-sky reserves",
-	usage: "Powers global city search (12,496+ cities, national capitals, regions, coordinates, and IANA timezones) in Location & Reminders."
+	usage: "Powers global city search (12,496+ cities, national capitals, regions, coordinates, and IANA timezones) in Location, Visibility Planner & Reminders."
  },
  {
 	name: "Open-Meteo Weather & ERA5 Historical Archive",
@@ -174,7 +174,7 @@ export const HELP_PAGES = [
 	{ type: "heading", text: "Quick Tour of the Screen" },
 	{ type: "list", items: [
 	"Top Bar: Search (⌕), Active Location & sky brightness pill, Home snap button (🏠), Time pill (LIVE or custom date), Night Vision Red Mode (☾), and Settings & Location (⚙).",
-	"Bottom Bar: Quick Optics mode switcher, Constellation Lines, Horizon toggle, Sky Realism Filters (Filters On/Off), Observing Guide (📖), and—when enabled—the Kin Companion button (✦ Kins)."
+	"Bottom Bar: Quick Optics mode switcher, Constellation Lines, Horizon toggle, Sky Realism Filters (Filters On/Off), Observing Guide (📖), Visibility Planner (✦ Planner), and—when enabled—the Kin Companion button (✦ Kins)."
 	] },
 	{ type: "tip", text: "Stargazing outdoors at night? Tap the crescent moon (☾) in the top-right corner to switch on Night Vision Red Mode. Red light helps your eyes stay adapted to the dark." }
  ]
@@ -277,7 +277,8 @@ export const HELP_PAGES = [
 	"Pin Object (📌): Leaves a persistent marker on the sky dome so you can keep track of multiple targets at once (manage your pin limit in Settings or the Observing Guide).",
 	"Follow: Locks the sky camera onto the object so it stays centered as time moves forward or while playing back the Time Machine.",
 	"Favorite (☆) & Observed (✓): Save objects to your personal Favorites list or mark them as Observed in your log.",
-	"Wikipedia ↗ & SIMBAD ↗: Jump out to encyclopedic or professional astronomy pages when you want to read even more."
+	"Wikipedia ↗ & SIMBAD ↗: Jump out to encyclopedic or professional astronomy pages when you want to read even more.",
+	"Find Windows (🔭): Opens the Visibility Planner pre-filled for the current object or event so you can inspect upcoming observing windows and export .ics calendar alerts."
 	] },
 	{ type: "heading", text: "Annual Visibility Window Chart" },
 	{ type: "p", text: "Inside an object's Info Sheet, expand 'Annual Visibility Window' to see a full-year heatmap of when that object is best seen from your active location:" },
