@@ -3695,6 +3695,78 @@ await test("50. Solar System Fixes, Eclipses, Saturn Tilt, Renderer Polarity, No
   assert.ok(html.includes('id="btn-open-help-guide"') && html.includes("drawer-header-actions"), "Observing Guide must include '?' help button inside .drawer-header-actions");
 });
 
+await test("51. Cross-Version Backup & Restore (Category Toggles, Build-Key Preservation, Chat Merge & Markup)", async () => {
+  const html = fs.readFileSync(path.join(ROOT, "screen", "index.html"), "utf8");
+  assert.ok(html.includes('id="cfg-backup-card"') && html.includes('id="backup-kin-opts"') && html.includes('id="app-import-modal"'), "index.html must include Backup card, Kindroid toggles wrapper, and Import modal");
+  assert.ok(/id="bak-kin-chats"[^>]*\/>/.test(html) && !/id="bak-kin-chats"[^>]*checked/.test(html), "Kin Chat Logs export checkbox must be unchecked by default");
+
+  // Run in a fresh subprocess so kin_bridge.js initializes with the mocked iframe window
+  const probe = `
+    import assert from "node:assert/strict";
+    const store = new Map();
+    let handler = null;
+    globalThis.window = {
+      parent: {
+        postMessage(msg) {
+          queueMicrotask(() => {
+            if (msg.kin === "files.read") handler?.({ source: globalThis.window.parent, data: { kin: "files.read", id: msg.id, ok: true, body: store.has(msg.path) ? store.get(msg.path) : null } });
+            else if (msg.kin === "files.write") {
+              store.set(msg.path, typeof msg.body === "string" ? msg.body : JSON.stringify(msg.body));
+              if (msg.path.startsWith("jobs/req_")) {
+                const req = JSON.parse(store.get(msg.path));
+                store.set(\`jobs/res_\${req.jobId}.json\`, JSON.stringify({ ok: true, data: { synced: true } }));
+              }
+              handler?.({ source: globalThis.window.parent, data: { kin: "files.write", id: msg.id, ok: true } });
+            }
+            else if (msg.kin === "action") handler?.({ source: globalThis.window.parent, data: { kin: "action", id: msg.id, ok: true } });
+          });
+        }
+      },
+      addEventListener(ev, fn) { if (ev === "message") handler = fn; },
+      removeEventListener() {}
+    };
+    const bm = await import("./screen/backup_manager.js");
+    store.set("state/settings.json", JSON.stringify({ bortle: 6, packSource: { useCustomBaseUrl: true, customBaseUrl: "https://raw.githubusercontent.com/x/y/z" }, toggles: { kinIntegration: false, nightVision: false } }));
+    store.set("kin_chat/c_kinB_main.json", JSON.stringify({ version: 2, kinId: "kinB", chatId: "main", title: "Main Chat", messages: [{ id: "mB", role: "user", text: "Hi Kin B", ts: 100 }] }));
+    store.set("kin_chat/index.json", JSON.stringify({ version: 2, updatedAtMs: 100, migratedKins: [], chats: { "kinB::main": { kinId: "kinB", chatId: "main", filePath: "kin_chat/c_kinB_main.json", kind: "main", title: "Main Chat", messageCount: 1, lastMessageAtMs: 100 } } }));
+    const standaloneBackup = {
+      app: "stargazer", schema: 1,
+      settings: { bortle: 2, toggles: { nightVision: true } },
+      observingLog: { favorites: [{ name: "Vega" }], observed: [], pinned: [] },
+      watchlists: { version: 1, items: [{ id: "w1", title: "Vega Watch" }] }
+    };
+    const r1 = await bm.importBackupPayload(standaloneBackup, { isStandalone: false });
+    assert.equal(r1.ok, true);
+    assert.equal(r1.settings.bortle, 2);
+    assert.equal(r1.settings.toggles.nightVision, true);
+    assert.equal(r1.settings.toggles.kinIntegration, false);
+    assert.equal(r1.settings.packSource.useCustomBaseUrl, true);
+    const kinBackup = {
+      app: "stargazer", schema: 1,
+      kinSettings: { autoApplyActions: false },
+      kinReminders: { version: 1, reminders: [{ id: "rem1", title: "Mars Opposition" }] },
+      kinChats: { version: 2, chats: [{ kinId: "kinA", chatId: "main", title: "Main Chat", messages: [{ id: "mA", role: "user", text: "Hi Kin A", ts: 200 }] }] }
+    };
+    const r2 = await bm.importBackupPayload(kinBackup, { isStandalone: false });
+    assert.equal(r2.ok, true);
+    assert.equal(r2.kinChanged, true);
+    const mergedIdx = JSON.parse(store.get("kin_chat/index.json"));
+    assert.ok(mergedIdx.chats["kinA::main"] && mergedIdx.chats["kinB::main"]);
+    assert.equal(JSON.parse(store.get("state/kin_settings.json")).autoApplyActions, false);
+    assert.equal(JSON.parse(store.get("state/kin_reminders.json")).reminders.length, 1);
+    const expDef = await bm.exportBackupPayload();
+    assert.equal("kinChats" in expDef, false);
+    assert.ok(expDef.settings && expDef.observingLog && expDef.watchlists && expDef.kinSettings && expDef.kinReminders);
+    const expAll = await bm.exportBackupPayload({ includeKinChats: true });
+    assert.equal(expAll.kinChats.chats.length, 2);
+    const sumSa = bm.summarizeBackupPayload({ ...standaloneBackup, ...kinBackup }, { isStandalone: true });
+    assert.equal(sumSa.ok, true);
+    assert.equal(sumSa.ignored.length, 3);
+  `;
+  const res = spawnSync(process.execPath, ["--input-type=module", "-e", probe], { cwd: ROOT, encoding: "utf8" });
+  assert.equal(res.status, 0, `Backup subprocess test failed: ${res.stderr || res.stdout}`);
+});
+
 if (!process.exitCode) {
   console.log(`\nALL ${passed} TESTS PASSED!`);
 }

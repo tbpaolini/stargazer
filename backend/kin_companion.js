@@ -127,7 +127,7 @@ function salvageTruncatedReplyJson(raw) {
  }
  return out.trim() ? { reply: out.trim(), actions } : null;
 }
-/** Normalize prior conversation turns into a strictly alternating `user`/`assistant` array (dropping failed turns, duplicate trailing user messages, leading assistant turns and orphaned trailing user turns so Claude-backed `kin/flash`/`kin/mid` endpoints never reject a chat) @param {Array<obj>} history Raw prior messages @param {str} currentUserText cur turn's user message @param {obj} [opts] Sizing limits (`maxTurns`, `maxChars`) @returns {Array<{role:str,content:str}>} Strictly alternating history ending in `"assistant"` (or empty) */
+/** Normalize prior turns into strictly alternating `user`/`assistant` history ending in `"assistant"` @param {Array<obj>} history Raw turns @param {str} currentUserText Current msg @param {obj} [opts] `{maxTurns,maxChars}` @returns {Array<{role:str,content:str}>} */
 export function normalizeAlternatingHistory(history = [], currentUserText = "", { maxTurns = 8, maxChars = 400 } = {}) {
  const curTrim = String(currentUserText || "").trim().slice(0, maxChars);
  const filtered = (Array.isArray(history) ? history : [])
@@ -149,7 +149,7 @@ export function normalizeAlternatingHistory(history = [], currentUserText = "", 
  if (out.length && out[out.length - 1].role === "user") out.pop();
  return out;
 }
-/** Unwrap nested (`{"set_time":{"iso":"..."}}`), alias (`{"action":"set_time",...}`) or scalar shorthand (`{"select_object":"Sirius"}`) action objects into canonical flat `{ type,... }` form @param {any} a Raw action candidate from a Kin or AI Assistant JSON reply @returns {obj|null} Flat action obj ready for param validation or null */
+/** Unwrap nested, alias, or shorthand action payloads into flat `{type,...}` form @param {any} a Candidate action @returns {obj|null} */
 function normalizeRawAction(a) {
  if (!a || typeof a !== "object" || Array.isArray(a)) return null;
  if (typeof a.type === "string" && VALID_ACTIONS.has(a.type)) return a;
@@ -413,7 +413,7 @@ export async function executeBackendSearch({ scope = "objects", query = "", days
  const hits = searchCelestialObjects(q, cats, validDate, 8, { lat, lon, lim: { nelm: Number.isFinite(safeCtx.nelm) ? safeCtx.nelm : 6.2, daylightFactor: 0 } });
  return { scope: "objects", query: q, count: hits.length, items: hits.map((o) => ({ kind: o.kind, name: o.name || o.id || o.hip || "Object", type: o.type || o.kind, mag: Number.isFinite(o.mag) ? o.mag : null, constellation: o.con || null, ra: Number.isFinite(o.ra) ? Number(o.ra.toFixed(3)) : null, dec: Number.isFinite(o.dec) ? Number(o.dec.toFixed(2)) : null })) };
 }
-/** Build OpenAI-compatible `messages` array for Sky Assistant (`kin/flash`) or Sky Expert (`kin/mid`); Tailors prompt structure to Haiku (`kin/flash` — ultra-explicit JSON schema & concise steps) vs; Sonnet (`kin/mid` — deeper astronomy synthesis & observing strategy) while omitting Kin-only reminders @param {obj} opts Prompt builder inputs @returns {Array<{role:str,content:str}>} Chat completions messages array */
+/** Build messages array for Sky Assistant (`kin/flash`) or Sky Expert (`kin/mid`) @param {obj} opts Prompt inputs @returns {Array<{role:str,content:str}>} */
 export function buildAiAssistantMessages({
  assistant,
  personality = DEFAULT_AI_PERSONALITY,
@@ -455,7 +455,7 @@ export function buildAiAssistantMessages({
  }
  return [{ role: "system", content: systemPrompt }, ...recent, { role: "user", content: `SKY_CONTEXT: ${ctxStr}\n\nUSER MESSAGE: ${String(userMessage || "").slice(0, 1200)}` }];
 }
-/** Call Kindroid's OpenAI-compatible `/ai/chat/completions` endpoint for Sky Assistant / Sky Expert @param {obj} opts Completion opts (`model`, `messages`, `temperature`, `maxTokens`, `noReasoning`, `returnMeta`, `fetchFn`, `kinId`) @returns {Promise<str|{text:str,finishReason:str|null,usage:obj|null}>} Raw assistant response content or metadata envelope */
+/** Call `/ai/chat/completions` for Sky Assistant / Sky Expert @param {obj} opts Completion opts @returns {Promise<str|{text:str,finishReason:str|null,usage:obj|null}>} */
 export async function callAiAssistantModel({ model = "kin/flash", messages = [], temperature = 0.65, maxTokens = model === "kin/mid" ? 6000 : 4000, noReasoning = false, returnMeta = false, fetchFn = fetch, kinId = null } = {}) {
  return kinAiChatCompletion({ model, messages, temperature, maxTokens, noReasoning: model === "kin/flash" && noReasoning === true, returnMeta, mode: "interactive", scope: "ai_assistant", kinId, fetchFn });
 }
@@ -477,7 +477,7 @@ async function callAiAssistantWithLengthRetry({ aiModelFn, model, messages, temp
  }
  return "";
 }
-/** Run a 1-pass or 2-pass (`ask` -> search -> `ask`) Kin Companion or built-in AI Assistant chat turn @param {obj} [payload] Chat turn payload (`kinId`, `kinName`, `userMessage`, `history`, `skyContext`, `aiConfig`) @param {obj} [deps] Dependency overrides (`askFn`, `fetchFn`, `aiModelFn`) @returns {Promise<{reply:str,actions:Array<obj>,searchUsed:obj|null,passes:num}>} Turn response */
+/** Run a 1- or 2-pass Kin/AI Assistant chat turn @param {obj} [payload] Turn payload @param {obj} [deps] Overrides @returns {Promise<{reply:str,actions:Array<obj>,searchUsed:obj|null,passes:num}>} */
 export async function runKinChatTurn(payload = {}, { askFn = kinAsk, fetchFn = fetch, aiModelFn = callAiAssistantModel } = {}) {
  const { kinId = null, kinName = "Kin", userMessage = "", threadKind = "main", threadMeta = null, history = [], skyContext = {}, aiConfig = null } = payload;
  const assistant = getAiAssistant(kinId);

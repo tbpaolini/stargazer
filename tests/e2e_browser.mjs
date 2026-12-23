@@ -1068,6 +1068,34 @@ async function run() {
       await snapShot("05_planner_verified");
     });
 
+    await suite("E2E 13. Backup & Restore Card, Category Toggles & Paste JSON Import Modal", async () => {
+      await evalScreen(`
+        if (!document.getElementById("config-panel")?.classList.contains("is-open")) document.getElementById("btn-settings").click();
+        document.getElementById("tab-cfg-settings").click();
+      `);
+      await waitFor('Boolean(document.getElementById("cfg-backup-card"))', 4000, "Backup card present");
+      const toggles = await evalScreen(`return {
+        settings: document.getElementById("bak-settings")?.checked,
+        log: document.getElementById("bak-log")?.checked,
+        watchlists: document.getElementById("bak-watchlists")?.checked,
+        kinSettings: document.getElementById("bak-kin-settings")?.checked,
+        kinReminders: document.getElementById("bak-kin-reminders")?.checked,
+        kinChats: document.getElementById("bak-kin-chats")?.checked
+      };`);
+      assert.deepEqual(toggles, { settings: true, log: true, watchlists: true, kinSettings: true, kinReminders: true, kinChats: false }, `Unexpected backup toggle defaults: ${JSON.stringify(toggles)}`);
+      await evalScreen(`document.getElementById("btn-backup-import").click();`);
+      await waitFor('!document.getElementById("app-import-modal")?.classList.contains("hidden")', 3000, "Import modal opens");
+      await evalScreen(`
+        const ta = document.getElementById("import-modal-text");
+        ta.value = JSON.stringify({ app: "stargazer", schema: 1, settings: { bortle: 1 }, observingLog: { favorites: [{ name: "Sirius", kind: "star" }], observed: [], pinned: [] } });
+        document.getElementById("btn-import-apply").click();
+      `);
+      await waitFor('!document.getElementById("app-confirm-modal")?.classList.contains("hidden")', 3000, "Restore confirm opens");
+      await evalScreen(`document.getElementById("btn-confirm-ok").click();`);
+      await waitFor('document.getElementById("app-import-modal")?.classList.contains("hidden") && (document.getElementById("bortle-val")?.textContent || "").startsWith("1")', 5000, "Backup restore updates Bortle to 1");
+      await evalScreen(`document.getElementById("close-config").click();`);
+    });
+
     console.log(`\nALL ${passed} E2E SUITES PASSED (0 console/page errors)!`);
   } finally {
     cdp.close();

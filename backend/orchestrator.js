@@ -41,7 +41,7 @@ const PRIO_TABLE = {
 	lookup_timezone: { lane: "default", basePriority: 85, agingRate: 3, keys: ["weather_io"] },
 	refresh_events: { lane: "default", basePriority: 80, agingRate: 3, keys: ["events_io"] }
 };
-/** Classify a Screen mailbox job request into a TaskScheduler lane, priority and lock key set @param {str} reqType Mailbox request type str @param {obj|null} [payload] job payload for per-entity key sharding @returns {{lane:str,basePriority:num,agingRate:num,keys:str[]}} Scheduling descriptor */
+/** Classify mailbox job into lane, priority, and lock keys @param {str} reqType Type @param {obj|null} [payload] Args @returns {obj} */
 export function classifyJobPriority(reqType, payload = null) {
 	if (PRIO_TABLE[reqType]) return PRIO_TABLE[reqType];
 	if (DEBUG_REQ_TYPES.has(reqType)) return { lane: "control", basePriority: 92, agingRate: 0, keys: ["debug_io"] };
@@ -109,7 +109,7 @@ function filterUnansweredReqs(allFiles, dispatchedReqs = null) {
 	const answeredIds = parseAnsweredJobIds(allFiles);
 	return parseReqPaths(allFiles).filter((p) => !(dispatchedReqs && dispatchedReqs.has(p)) && !answeredIds.has(sanitizeJobId(null, p)));
 }
-/** Prune stale `jobs/res_*` and `jobs/prog_*` mailbox files oldest-first; Parses embedded base-36 timestamps directly from standard job filenames to avoid unnecessary reads and skips files on transient read errors rather than deleting potentially active jobs @param {num} [nowMs] Ref epoch ms @param {num} [maxSweep] Maximum stale candidates processed per sweep @returns {Promise<num>} Number of pruned files */
+/** Prune stale `jobs/res_*` and `jobs/prog_*` files oldest-first @param {num} [nowMs] Now @param {num} [maxSweep] Max @returns {Promise<num>} */
 export async function pruneStaleJobFiles(nowMs = Date.now(), maxSweep = 100) {
 	let pruned = 0;
 	try {
@@ -129,7 +129,7 @@ export async function pruneStaleJobFiles(nowMs = Date.now(), maxSweep = 100) {
 	return pruned;
 }
 /* Daily Cron Housekeeping & Main Orchestrator Loop */
-/** Run daily cron housekeeping: events refresh, pack integrity repair, idle chat summarization and chat retention pruning @param {obj} [opts] Dependency opts @param {Function} [opts.fetchFn] Custom fetch implementation @returns {Promise<{events:str,pack:str,summaries:str,chatRetention:str}>} Housekeeping status report */
+/** Run daily cron housekeeping (events, packs, summaries, retention) @param {obj} [opts] `{fetchFn}` @returns {Promise<obj>} */
 export async function runCronHousekeeping({ fetchFn = fetch } = {}) {
 	const settings = (await filesGetJson("state/settings.json")) || {}, report = { events: "skipped", pack: "skipped", summaries: "skipped", chatRetention: "skipped" };
 	const step = async (key, logTag, fn) => { try { report[key] = await fn(); } catch (err) { report[key] = `error: ${err.message}`; debugLog(logTag, { error: err.message }); } };
@@ -149,7 +149,7 @@ export function pickEarliestWakeIso(candidates) {
 	}
 	return bestIso;
 }
-/** Compute unified earliest `kin end --next` wake timestamp across pending mailbox jobs, scheduled reminders and idle unsummarized chats so no exit path clobbers an earlier wake @param {num} [nowMs] Ref epoch ms @returns {Promise<str|null>} Earliest ISO wake timestamp or null if no wake is needed */
+/** Earliest `kin end --next` wake ISO across jobs, reminders & idle chats @param {num} [nowMs] Now @returns {Promise<str|null>} */
 export async function computeUnifiedNextWakeIso(nowMs = Date.now()) {
 	const safe = async (tag, fn) => { try { return await fn(); } catch (err) { debugLog(tag, { error: err?.message }); return null; } };
 	const jobNext = await safe("job_next_err", async () => (filterUnansweredReqs(await filesLs("jobs")).length > 0 ? new Date(nowMs + 60000).toISOString() : null));
@@ -157,7 +157,7 @@ export async function computeUnifiedNextWakeIso(nowMs = Date.now()) {
 	const sumNext = await safe("sum_next_err", async () => getEarliestSummaryWakeIso(await loadChatIndex(), await loadKinSettings(), nowMs));
 	return pickEarliestWakeIso([jobNext, remNext, sumNext]);
 }
-/** Execute the single-runner orchestrator loop for `process_queue`, `wake` and `schedule` triggers @param {obj} [triggerEvent] Incoming trigger JSON from Kindroid stdin @param {obj} [opts] Timing and test dependency overrides @returns {Promise<{ok:bool,processedCount:num,remaining:num,nextIso:str|null,cronReport:obj|null,reminderReport:obj|null}>} Run outcome summary */
+/** Single-runner orchestrator loop for `process_queue`, `wake` & `schedule` @param {obj} [triggerEvent] Trigger @param {obj} [opts] Overrides @returns {Promise<obj>} */
 export async function runOrchestrator(triggerEvent = { trigger: "action", action: "process_queue" }, { sliceBudgetMs = 220000, idleGraceMs = 4500, pollIntervalMs = 1000, drainTimeoutMs = 30000, fetchFn = fetch, skipKinEnd = false } = {}) {
 	resetRunCounters();
 	const runId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, startedAtMs = Date.now();

@@ -508,3 +508,4 @@ button:disabled{opacity:.55;cursor:not-allowed}
 .rem-feas-err{border-color:rgba(248,113,113,.6);color:#fca5a5}
 .planner-max-field{flex:0 0 74px;min-width:68px}
 .planner-tw-field{min-width:130px;flex:1}
+.backup-actions-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}

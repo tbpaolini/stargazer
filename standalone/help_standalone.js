@@ -107,6 +107,9 @@ export const HELP_PAGES = BASE_PAGES.map((page) => {
         if (b.type === "p" && b.text.includes("Amateur Pack")) {
           return { ...b, text: "Stargazer includes the full extended astronomy and city catalogs right out of the box—over 119,000 stars, 4,000+ deep-sky objects, 12,496 global cities, and astronomical trivia ready offline with zero extra downloads." };
         }
+        if (b.type === "p" && b.text.includes("Kin Chat Logs")) {
+          return { ...b, text: "Transfer or back up your setup anytime via Settings → Backup & Restore Data. Choose which categories to export as JSON (Settings, Observing Log, and Watchlists) and restore via file picker or pasted JSON; unsupported categories from other editions are skipped automatically." };
+        }
         return b;
       })
     };

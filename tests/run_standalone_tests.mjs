@@ -160,11 +160,11 @@ await test("2. Pure-Node ESM Bundler & Multi-Target Builds (kindroid, web, offli
   const webFiles = fs.readdirSync(webDir);
   assert.equal(webFiles.some((f) => f.startsWith("kin_")), false, `dist/web must contain zero kin_* filenames, found: ${webFiles.filter((f) => f.startsWith("kin_"))}`);
   const webHtml = fs.readFileSync(path.join(webDir, "index.html"), "utf8");
-  for (const forbidden of ["Ask Kin", "Kin Companion", "btn-kin-companion", "btn-info-ask-kin", "btn-info-remind-kin", "kin-highlight-bar", "cfg-kin-card", "pack-delete-confirm"]) {
+  for (const forbidden of ["Ask Kin", "Kin Companion", "btn-kin-companion", "btn-info-ask-kin", "btn-info-remind-kin", "kin-highlight-bar", "cfg-kin-card", "pack-delete-confirm", "backup-kin-opts", "bak-kin-settings", "bak-kin-reminders", "bak-kin-chats"]) {
     assert.equal(webHtml.includes(forbidden), false, `dist/web/index.html must not contain "${forbidden}"`);
   }
   assert.ok(webHtml.includes('<link rel="icon"'), "Web index.html must include a favicon link");
-  assert.ok(webHtml.includes('id="btn-planner"') && webHtml.includes('id="btn-info-find-windows"') && webHtml.includes('id="btn-open-help-guide"') && webHtml.includes("Included Astronomy Catalogs") && webHtml.includes("Backup &amp; Restore Data"));
+  assert.ok(webHtml.includes('id="btn-planner"') && webHtml.includes('id="btn-info-find-windows"') && webHtml.includes('id="btn-open-help-guide"') && webHtml.includes('id="cfg-backup-card"') && webHtml.includes('id="app-import-modal"') && webHtml.includes("Included Astronomy Catalogs") && webHtml.includes("Backup &amp; Restore Data"));
 
   const webStyles = fs.readFileSync(path.join(webDir, "styles.css"), "utf8");
   assert.ok(
@@ -189,9 +189,10 @@ await test("2. Pure-Node ESM Bundler & Multi-Target Builds (kindroid, web, offli
   assert.ok(offHtml.includes('<link rel="icon"'), "Offline stargazer.html must include an inline SVG favicon link");
   assert.ok(offHtml.includes("__SG_EMBEDDED_PACKS__") && offHtml.includes("__SG_EMBEDDED_EVENTS__") && offHtml.includes('"mode":"offline"'));
   const offMarkup = offHtml.replace(/<script[\s\S]*?<\/script>/g, "");
-  for (const forbidden of ["Ask Kin", "Kin Companion", "kin-highlight-bar", "cfg-kin-card", "pack-delete-confirm"]) {
+  for (const forbidden of ["Ask Kin", "Kin Companion", "kin-highlight-bar", "cfg-kin-card", "pack-delete-confirm", "backup-kin-opts", "bak-kin-chats"]) {
     assert.equal(offMarkup.includes(forbidden), false, `stargazer.html markup must not contain "${forbidden}"`);
   }
+  assert.ok(offMarkup.includes('id="cfg-backup-card"') && offMarkup.includes('id="app-import-modal"'), "stargazer.html must include Backup card and Import modal");
 });
 
 await test("3. Standalone Help Content & Backup/Restore Payload Validation", async () => {
@@ -212,22 +213,32 @@ await test("3. Standalone Help Content & Backup/Restore Payload Validation", asy
   const findWinMatches = standaloneSearchInfo.match(/Find Windows \(🔭\)/g) || [];
   assert.equal(findWinMatches.length, 1, `Standalone search_info must include Find Windows (🔭) exactly once, found ${findWinMatches.length}`);
 
-  const platformBridge = await import("../standalone/platform_bridge.js");
+  const platformBridge = await import("../dist/web/platform_bridge.js");
+  const backupMgr = await import("../dist/web/backup_manager.js");
   platformBridge.__clearStandaloneStorage();
-  const rejected = await platformBridge.importBackupPayload({ app: "other_app" });
+  const rejected = await backupMgr.importBackupPayload({ app: "other_app" }, { isStandalone: true });
   assert.equal(rejected.ok, false, "Backup import must reject foreign app payload");
-  const imported = await platformBridge.importBackupPayload({
+  const kinOnly = await backupMgr.importBackupPayload({ app: "stargazer", schema: 1, kinSettings: { autoApplyActions: false }, kinChats: { version: 2, chats: [] } }, { isStandalone: true });
+  assert.equal(kinOnly.ok, false, "Standalone must reject backup containing only Kindroid categories");
+  await platformBridge.writeKinFile("state/settings.json", { bortle: 7, eventsAutoRefresh: false });
+  const imported = await backupMgr.importBackupPayload({
     app: "stargazer",
     schema: 1,
-    settings: { bortle: 2, eventsAutoRefresh: false },
+    settings: { bortle: 2 },
     observingLog: { favorites: [{ name: "Sirius" }], observed: [], pinned: [] },
-    watchlists: { version: 1, items: [{ id: "wl_1", title: "Orion Night" }] }
-  });
+    watchlists: { version: 1, items: [{ id: "wl_1", title: "Orion Night" }] },
+    kinSettings: { autoApplyActions: false },
+    kinReminders: { version: 1, reminders: [{ id: "r1" }] },
+    kinChats: { version: 2, chats: [{ kinId: "k1", chatId: "main", messages: [] }] }
+  }, { isStandalone: true });
   assert.equal(imported.ok, true);
   assert.equal(imported.settings.bortle, 2);
+  assert.equal(imported.settings.eventsAutoRefresh, false, "Standalone must preserve local eventsAutoRefresh when absent in backup");
   assert.equal(imported.log.favorites.length, 1);
-  const exported = await platformBridge.exportBackupPayload();
+  assert.equal(imported.ignored.length, 3, "Standalone must ignore all 3 Kindroid-only backup categories");
+  const exported = await backupMgr.exportBackupPayload({ isStandalone: true });
   assert.equal(exported.app, "stargazer");
+  assert.equal("kinSettings" in exported || "kinReminders" in exported || "kinChats" in exported, false, "Standalone export must omit Kindroid-only categories");
   assert.equal(exported.settings.eventsAutoRefresh, false);
   assert.equal(exported.watchlists.items[0].title, "Orion Night");
   platformBridge.__clearStandaloneStorage();

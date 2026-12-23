@@ -119,7 +119,7 @@ function transformApp(source, mode) {
   output = replaceExact(
     output,
     " isEmbeddedInKindroid,\n canOpenExternalLinks,",
-    " isEmbeddedInKindroid,\n getRuntimeMode,\n hasPersistentStorage,\n loadStandalonePacks,\n refreshStandaloneEvents,\n bindStandaloneControls,\n syncStandaloneUi,\n canOpenExternalLinks,",
+    " isEmbeddedInKindroid,\n getRuntimeMode,\n hasPersistentStorage,\n loadStandalonePacks,\n refreshStandaloneEvents,\n syncStandaloneUi,\n canOpenExternalLinks,",
     "app: import standalone bridge hooks"
   );
   output = replaceExact(
@@ -300,9 +300,14 @@ function transformApp(source, mode) {
     output,
     ' on("events-age-input", "change", (e) => { state.eventsMaxAgeDays = Math.max(1, Math.min(90, parseInt(e.target.value, 10) || 7)); scheduleSaveSettings(); syncUiControls(); });',
     ` on("events-age-input", "change", (e) => { state.eventsMaxAgeDays = Math.max(1, Math.min(90, parseInt(e.target.value, 10) || 7)); scheduleSaveSettings(); syncUiControls(); });
- on("tog-events-auto-refresh", "change", (e) => { state.eventsAutoRefresh = e.target.checked; scheduleSaveSettings(); syncUiControls(); });
- bindStandaloneControls({ $, applyLoadedSettingsDoc, applyLoadedLogDoc, backfillLocationTimezones, syncUiControls, showConfirmDialog, showExportFallbackModal, showToast, getPlanner: () => visibilityPlanner });`,
-    "app: bind eventsAutoRefresh and standalone backup controls"
+ on("tog-events-auto-refresh", "change", (e) => { state.eventsAutoRefresh = e.target.checked; scheduleSaveSettings(); syncUiControls(); });`,
+    "app: bind eventsAutoRefresh"
+  );
+  output = replaceExact(
+    output,
+    "getCompanion: () => kinCompanion });",
+    "getCompanion: () => kinCompanion, isStandalone });",
+    "app: pass isStandalone to bindBackupControls"
   );
   output = replaceExact(
     output,
@@ -343,7 +348,7 @@ export function transformScreenModuleForStandalone(filenameOrPath, source, { mod
   const baseName = path.basename(filenameOrPath);
   if (baseName === "shared_utils.js") return transformSharedUtils(source);
   if (baseName === "help_ui.js") return transformHelpUi(source, mode);
-  if (mode === "web" && (baseName === "visibility_planner_ui.js" || baseName === "query_form_ui.js")) {
+  if (mode === "web" && (baseName === "visibility_planner_ui.js" || baseName === "query_form_ui.js" || baseName === "backup_manager.js")) {
     return source.replace(/from "\.\/kin_bridge\.js"/g, 'from "./platform_bridge.js"');
   }
   if (baseName === "app.js") return transformApp(source, mode);

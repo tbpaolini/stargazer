@@ -11,7 +11,7 @@ function readRepoDefaultConfig() {
  try { return JSON.parse(fs.readFileSync(process.env.STARGAZER_DEBUG_CONFIG_PATH || path.join(ROOT_DIR, "debug_config.json"), "utf8")); }
  catch { return null; }
 }
-/** Normalize an opt-in disk debug config obj @param {any} raw Raw config obj (from `debug_config.json` or `state/debug_config.json`) @param {obj|null} [base] repo defaults to fall back to @returns {{enabled:bool,detail_level:"minimal"|"standard"|"full",categories:str[],include_raw_payloads:bool,max_files:num,max_payload_chars:num}} norm. config */
+/** Normalize opt-in debug config @param {any} raw Raw config @param {obj|null} [base] Defaults @returns {obj} */
 export function normalizeDebugConfig(raw, base = null) {
  const src = raw && typeof raw === "object" ? raw : (base && typeof base === "object" ? base : {});
  const level = src.detail_level === "minimal" || src.detail_level === "standard" || src.detail_level === "full" ? src.detail_level : "full";
@@ -28,7 +28,7 @@ const AUTH_TOKEN_KEY_RE = /^(?:(?:auth|access|refresh|session|csrf|oauth|bearer|
 const USAGE_TOKEN_KEY_RE = /(?:^|[_-])tokens?(?:[_-]?details|[_-]?(?:count|used|limit))?$/i;
 const MODEL_TOKEN_PARAM_RE = /^(?:(?:flash|mid)[_-]?)?(?:max|min)[_-]?tokens?$/i;
 const SENSITIVE_KEY_RE = /secret|password|passwd|authorization|api[_-]?key|private[_-]?key/i;
-/** Check if an obj key represents an auth/API secret that must be redacted in debug logs, while preserving AI usage/billing metrics (`cache_write_tokens`, `audio_tokens`, `video_tokens`, `image_tokens`, `reasoning_tokens`, `*_tokens_details`) and model params (`maxTokens`) @param {str} k Object key name @returns {bool} True when the key's value must be replaced with `"[REDACTED]"` */
+/** True if key holds an auth/API secret (preserves AI usage metrics & `maxTokens`) @param {str} k Key @returns {bool} */
 function isSensitiveDebugKey(k) {
  const key = String(k || "").trim();
  if (!key) return false;
@@ -70,7 +70,7 @@ export async function saveDebugConfig(nextRaw) {
  cachedCfg = merged; cachedAtMs = Date.now(); return merged;
 }
 const RESERVED_DATA_KEYS = new Set(["status", "duration_ms", "kin_id", "error", "params", "cli_args", "prompt", "response", "payload"]);
-/** Write a structured JSON debug log entry to `debug_logs/log_<ts>_<cat>_<shortId>.json` and update `debug_logs/index.json` newest-first, enforcing the rolling `max_files` cap; Supports single or overlapping category arrays @param {str|str[]} categoryOrList Primary category or overlapping category list @param {str} event Short event tag @param {obj} [data] metadata, error, duration_ms, prompt, response or payload @returns {Promise<str|null>} Written log path or null if disabled/filtered */
+/** Append JSON entry to `debug_logs/` and update rolling index @param {str|str[]} categoryOrList Category(ies) @param {str} event Tag @param {obj} [data] Payload @returns {Promise<str|null>} */
 export async function writeDebugLog(categoryOrList, event, data = {}) {
  try {
 	const cfg = await loadDebugConfig({ force: false });

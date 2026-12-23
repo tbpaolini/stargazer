@@ -433,60 +433,6 @@ export function __clearPlannerWeatherCache() {
   plannerWeatherCache.clear();
 }
 
-/** Export user settings, observing log, favorites, pins, and watchlists as a backup JSON object. */
-export async function exportBackupPayload() {
-  const [settings, log, watchlists] = await Promise.all([
-    readKinJson("state/settings.json"),
-    readKinJson("state/observing_log.json"),
-    readKinJson("state/planner_watchlists.json")
-  ]);
-  return {
-    app: "stargazer",
-    schema: 1,
-    exportedAtIso: new Date().toISOString(),
-    settings: settings?.ok && !settings.missing ? settings.data : null,
-    observingLog: log?.ok && !log.missing ? log.data : { favorites: [], observed: [], pinned: [] },
-    watchlists: watchlists?.ok && !watchlists.missing ? watchlists.data : { version: 1, items: [] }
-  };
-}
-
-/** Validate and import a JSON backup object into standalone browser storage. */
-export async function importBackupPayload(raw) {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    return { ok: false, error: "Backup must be a JSON object." };
-  }
-  if (raw.app && raw.app !== "stargazer") {
-    return { ok: false, error: "Not a Stargazer backup file." };
-  }
-  const hasAny = raw.settings || raw.observingLog || raw.watchlists;
-  if (!hasAny) {
-    return { ok: false, error: "Backup contains no settings, observing log, or watchlists." };
-  }
-  if (raw.settings && typeof raw.settings === "object" && !Array.isArray(raw.settings)) {
-    await writeKinFile("state/settings.json", raw.settings);
-  }
-  if (raw.observingLog && typeof raw.observingLog === "object" && !Array.isArray(raw.observingLog)) {
-    await writeKinFile("state/observing_log.json", {
-      favorites: Array.isArray(raw.observingLog.favorites) ? raw.observingLog.favorites : [],
-      observed: Array.isArray(raw.observingLog.observed) ? raw.observingLog.observed : [],
-      pinned: Array.isArray(raw.observingLog.pinned) ? raw.observingLog.pinned : []
-    });
-  }
-  if (raw.watchlists && typeof raw.watchlists === "object" && Array.isArray(raw.watchlists.items)) {
-    await writeKinFile("state/planner_watchlists.json", {
-      version: 1,
-      updatedAtMs: Date.now(),
-      items: raw.watchlists.items.slice(0, 50)
-    });
-  }
-  const [sRes, lRes] = await Promise.all([readKinJson("state/settings.json"), readKinJson("state/observing_log.json")]);
-  return {
-    ok: true,
-    settings: sRes?.ok && !sRes.missing ? sRes.data : null,
-    log: lRes?.ok && !lRes.missing ? lRes.data : null
-  };
-}
-
 /** Update read-only catalog summary counters in standalone Settings UI. */
 export function syncStandaloneUi({ $, catalogs }) {
   if (!$ || !catalogs) return;
@@ -500,47 +446,6 @@ export function syncStandaloneUi({ $, catalogs }) {
   if ($("cat-sum-dsos")) $("cat-sum-dsos").textContent = catalogs.dsos.length.toLocaleString();
   if ($("cat-sum-cities")) $("cat-sum-cities").textContent = catalogs.cities.length.toLocaleString();
   if ($("cat-sum-trivia")) $("cat-sum-trivia").textContent = triviaCount.toLocaleString();
-}
-
-/** Wire standalone Backup Export / Import controls inside Settings. */
-export function bindStandaloneControls({ $, applyLoadedSettingsDoc, applyLoadedLogDoc, backfillLocationTimezones, syncUiControls, showConfirmDialog, showExportFallbackModal, showToast, getPlanner, getCompanion }) {
-  const expBtn = $("btn-backup-export");
-  const impBtn = $("btn-backup-import");
-  const impFile = $("backup-import-file");
-  expBtn?.addEventListener("click", async () => {
-    const payload = await exportBackupPayload();
-    const content = JSON.stringify(payload, null, 2);
-    const filename = `stargazer_backup_${new Date().toISOString().slice(0, 10)}.json`;
-    const res = await saveKinFile(filename, content);
-    if (res.ok) showToast("Backup JSON exported!");
-    else showExportFallbackModal?.({ filename, content });
-  });
-  impBtn?.addEventListener("click", () => impFile?.click());
-  impFile?.addEventListener("change", async (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    try {
-      const parsed = JSON.parse(await file.text());
-      const ok = await showConfirmDialog({
-        title: "Restore Backup",
-        message: "Replace saved settings, observing log, favorites, pins, and watchlists with this backup?",
-        confirmLabel: "Restore",
-        danger: false
-      });
-      if (!ok) return;
-      const res = await importBackupPayload(parsed);
-      if (!res.ok) throw new Error(res.error || "Invalid backup file");
-      if (res.settings) applyLoadedSettingsDoc(res.settings);
-      if (res.log) applyLoadedLogDoc(res.log);
-      await (getPlanner?.() || getCompanion?.())?.reloadWatchlists?.();
-      backfillLocationTimezones();
-      syncUiControls();
-      showToast("Backup restored!");
-    } catch (err) {
-      showToast(`Restore failed: ${err.message}`);
-    }
-  });
 }
 
 /** Remove all standalone state keys (utility used by tests). */

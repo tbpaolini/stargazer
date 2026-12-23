@@ -103,7 +103,7 @@ function extractHostErr(res) {
  const s = res?.status ?? res?.statusCode;
  return { error: detail || null, status: Number.isFinite(Number(s)) ? Number(s) : null };
 }
-/** Format a clear user-facing hint for a failed Kindroid storage read, surfacing any host error detail and reminding the user to check their connection or Kindroid Apps credits/allowance @param {{timeout?:bool,error?:str|null,status?:num|null,parseError?:bool}} [res] Read result obj @returns {str} Human-readable hint str */
+/** Format user-facing hint for a failed Kindroid storage read @param {obj} [res] Read result @returns {str} */
 export function formatStorageReadHint(res = {}) {
  if (res?.parseError) return "Stored data could not be parsed cleanly. Check connection or retry.";
  const detail = res?.error ? ` (${res.error})` : (res?.status ? ` (HTTP ${res.status})` : "");
@@ -111,13 +111,13 @@ export function formatStorageReadHint(res = {}) {
  if (res?.timeout) return "Storage read timed out. Check your connection or Kindroid Apps credits/allowance and retry.";
  return `Storage read failed${detail}. Check your connection or Kindroid Apps credits/allowance and retry.`;
 }
-/** Read a text file via `files.read`, distinguishing transport failure (`ok: false`) from missing (`missing: true`) @param {str} path Relative path in program storage @param {num} [timeoutMs] Request timeout ms @returns {Promise<{ok:bool,missing:bool,timeout:bool,body:str|null,error?:str|null,status?:num|null}>} Structured read result */
+/** Read text via `files.read` (`ok:false` on failure, `missing:true` if absent) @param {str} path Path @param {num} [timeoutMs] Timeout @returns {Promise<obj>} */
 export async function readKinText(path, timeoutMs = 25000) {
  const res = await sendKinRequest({ kin: "files.read", path }, timeoutMs);
  if (!res.ok) return { ok: false, missing: false, timeout: Boolean(res.timeout), body: null, ...extractHostErr(res) };
  return res.body == null ? { ok: true, missing: true, timeout: false, body: null } : { ok: true, missing: false, timeout: false, body: typeof res.body === "string" ? res.body : String(res.body) };
 }
-/** Read and parse a JSON file safely, returning `{ ok,missing,timeout,data,parseError,error,status }`; Callers MUST treat `ok: false` as a read error and never overwrite the remote file with defaults @param {str} path Relative path in program storage @param {num} [timeoutMs] Request timeout ms @returns {Promise<{ok:bool,missing:bool,timeout:bool,data:any|null,parseError?:bool,error?:str|null,status?:num|null}>} Safe JSON read outcome */
+/** Read & parse JSON safely; treat `ok:false` as transient error (never overwrite with defaults) @param {str} path Path @param {num} [timeoutMs] Timeout @returns {Promise<obj>} */
 export async function readKinJson(path, timeoutMs = 6000) {
  const res = await sendKinRequest({ kin: "files.read", path }, timeoutMs);
  if (!res.ok) return { ok: false, missing: false, timeout: Boolean(res.timeout), data: null, standalone: Boolean(res.standalone), ...extractHostErr(res) };
@@ -136,7 +136,7 @@ export async function readKinFile(path, timeoutMs = 6000) {
  return res.body;
 }
 const MAX_KIN_WRITE_BYTES = 5 * 1024 * 1024, MAX_KIN_SAVE_BYTES = 100 * 1024 * 1024;
-/** Write a str or JSON-serializable obj via `files.write`, enforcing Kindroid's 5 MB file cap and path safety @param {str} path Relative target path inside program storage @param {str|obj} bodyObj Data to store @param {num} [timeoutMs] Host acknowledgement timeout ms (def 8000) @returns {Promise<bool>} True if host acknowledged write */
+/** Write string/JSON via `files.write` (5 MB cap, path check) @param {str} path Path @param {str|obj} bodyObj Data @param {num} [timeoutMs] Timeout @returns {Promise<bool>} */
 export async function writeKinFile(path, bodyObj, timeoutMs = 8000) {
  if (typeof path !== "string" || !path || path.startsWith("/") || path.startsWith("-") || path.includes("\\") || path.includes("\0") || /(?:^|\/)\.\.(?:\/|$)/.test(path)) return false;
  let body;
@@ -192,7 +192,7 @@ function maybeWakeOrchestrator() {
  })();
  return wakePromise;
 }
-/** Enqueue a backend job via `jobs/req_*`, wake `process_queue` if needed and poll `jobs/res_*` for completion @param {str} type Backend job type ID @param {obj} [payload] Job arguments @param {Function|null} [onProgress] progress callback `(progDoc) => void` @returns {Promise<any>} Job result payload */
+/** Enqueue `jobs/req_*`, wake `process_queue`, and poll `jobs/res_*` @param {str} type Job type @param {obj} [payload] Args @param {Function|null} [onProgress] Progress cb @returns {Promise<any>} */
 export async function submitMailboxJob(type, payload = {}, onProgress = null) {
  if (!isIframe) throw new Error("Background jobs require running inside Kindroid Apps.");
  const jobId = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;

@@ -60,7 +60,7 @@ function normalizeState(raw, nowMs = Date.now()) {
 	breaker: normalizeBreakerSlot(raw.breaker), breakers: Object.fromEntries(CALL_TYPES.map((k) => [k, normalizeBreakerSlot(rawBreakers[k])]))
  };
 }
-/** Compute sliding-window 1h and 24h usage counts across `auto` and `interactive` modes; Excludes `kin_tell` from `auto.globalHour` / `auto.globalDay` so summary delivery never competes with AI-model caps @param {Array<{t:num,k:str,m:str}>} events Recorded call events @param {num} nowMs Now ms @returns {{auto:obj,interactive:obj}} Usage snapshot */
+/** Compute 1h/24h usage counts across `auto`/`interactive` (excludes `kin_tell` from `auto` global caps) @param {Array<obj>} events Events @param {num} nowMs Now @returns {{auto:obj,interactive:obj}} */
 function computeWindowUsage(events, nowMs) {
  const hCut = nowMs - HOUR_MS;
  const mk = () => ({ globalHour: 0, globalDay: 0, kin_ask: { hour: 0, day: 0 }, kin_tell: { hour: 0, day: 0 }, kin_flash: { hour: 0, day: 0 }, kin_mid: { hour: 0, day: 0 } });
@@ -75,7 +75,7 @@ function computeWindowUsage(events, nowMs) {
  }
  return usage;
 }
-/** Compute actual remaining wait time until enough oldest events expire from a sliding window to drop below `cap` @param {Array<{t:num,k:str,m:str}>} events Recorded call events @param {obj} opts Filter opts (`mode`, `callType`, `windowMs`, `cap`, `excludeTellFromGlobal`, `nowMs`) @returns {num} Wait duration ms (at least `RETRY_SAFETY_MARGIN_MS`) */
+/** Compute remaining wait ms until a sliding window drops below `cap` @param {Array<obj>} events Events @param {obj} opts Filter opts @returns {num} Wait ms */
 function computeWindowRetryAfterMs(events, { mode, callType = null, windowMs, cap, excludeTellFromGlobal = false, nowMs }) {
  if (cap <= 0) return windowMs;
  const cut = nowMs - windowMs, times = [];
@@ -89,7 +89,7 @@ function computeWindowRetryAfterMs(events, { mode, callType = null, windowMs, ca
  return Math.max(RETRY_SAFETY_MARGIN_MS, (times[times.length - cap] + windowMs) - nowMs + RETRY_SAFETY_MARGIN_MS);
 }
 const formatRetryMins = (ms) => { const mins = Math.max(1, Math.ceil(ms / 60_000)); return mins >= 60 ? `${Math.ceil(mins / 60)}h` : `${mins}m`; };
-/** Check per-run caps, sliding-window hourly/daily limits and global/per-model circuit breaker state before an AI/Kin call; Atomically records the call timestamp when allowed; Retractions (`isRetraction: true`) bypass blocking @param {obj} opts Guard check opts @param {"kin_ask"|"kin_tell"|"kin_flash"|"kin_mid"} opts.callType AI/Kin call category @param {"auto"|"interactive"} [opts.mode] Trigger class (`auto` is stricter than `interactive`) @param {bool} [opts.isRetraction] True for `kin tell --ttl 0` memory retractions (never blocked) @param {num} [opts.nowMs] Now ms @returns {Promise<{allowed:bool,code?:str,reason?:str,userMessage?:str,retryAfterMs?:num}>} Decision */
+/** Enforce per-run caps, rate limits, and breakers before an AI/Kin call (retractions exempt) @param {obj} opts `{callType,mode,isRetraction,nowMs}` @returns {Promise<{allowed:bool,code?:str,reason?:str,userMessage?:str,retryAfterMs?:num}>} */
 export async function checkAndConsumeAiBudget({ callType, mode = "auto", isRetraction = false, nowMs = Date.now() } = {}) {
  if (isRetraction || !CALL_TYPES.includes(callType)) return { allowed: true };
  const effMode = mode === "interactive" ? "interactive" : "auto", isTell = callType === "kin_tell";
@@ -127,7 +127,7 @@ export async function checkAndConsumeAiBudget({ callType, mode = "auto", isRetra
  if (!decision.allowed) await writeDebugLog(["rate_limiter", "errors", callType], "ai_guard_blocked", { status: "blocked", params: { callType, mode: effMode, reason: decision.reason, retryAfterMs: decision.retryAfterMs }, error: decision.userMessage });
  return decision;
 }
-/** Record the outcome of an AI/Kin call to update the global credits breaker or per-model circuit breaker; Trips the global breaker immediately on `credits_exhausted` (HTTP 402) and tracks non-credit failures independently per `callType` (`kin_flash`, `kin_mid`, `kin_ask`, `kin_tell`) @param {obj} opts Outcome metadata (`callType`, `mode`, `ok`, `errorKind`, `statusCode`, `message`, `nowMs`) @returns {Promise<{tripped:bool,openUntilMs:num}>} Updated breaker state */
+/** Record AI/Kin call outcome to update global (402) or per-model breakers @param {obj} opts `{callType,mode,ok,errorKind,statusCode,message,nowMs}` @returns {Promise<{tripped:bool,openUntilMs:num}>} */
 export async function recordAiOutcome({ callType, mode = "auto", ok = true, errorKind = "", statusCode = null, message = "", nowMs = Date.now() } = {}) {
  let tripped = false, openUntilMs = 0;
  const targetKey = CALL_TYPES.includes(callType) ? callType : null;

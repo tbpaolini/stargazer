@@ -53,7 +53,7 @@ function fetchWithTimeout(fetchFn, url, opts = {}, timeoutMs = 30000) {
  }
  return fetchFn(url, merged);
 }
-/** Stream/read an HTTP response body into a Buffer while enforcing a hard `maxBytes` ceiling against zip/payload bombs @param {Response} res Fetch response obj @param {num} maxBytes Hard byte limit @param {str} [label] Diagnostic label for error messages @returns {Promise<Buffer>} Bounded response bytes */
+/** Read HTTP response body up to `maxBytes` @param {Response} res Response @param {num} maxBytes Limit @param {str} [label] Label @returns {Promise<Buffer>} */
 export async function readResponseBytesBounded(res, maxBytes, label = "response") {
  const clHeader = res?.headers && typeof res.headers.get === "function" ? res.headers.get("content-length") : null;
  if (clHeader !== null && clHeader !== undefined) {
@@ -154,7 +154,7 @@ function splitUtf8Chunks(text, maxChunkBytes) {
  }
  return chunks;
 }
-/** Persist a catalog TSV to `kin files`, transparently splitting files exceeding `maxChunkBytes` (4.5 MB) into `.partN` + `.chunks.json` @param {str} targetPath Logical target path (e.g. `packs/stars_amateur.tsv`) @param {str} text UTF-8 file contents @param {obj} [opts] Chunking opts (`maxChunkBytes`) @returns {Promise<{chunked:bool,parts:num,bytes:num}>} Write metadata */
+/** Write TSV to `kin files`, chunking >4.5 MB into `.partN` + `.chunks.json` @param {str} targetPath Path @param {str} text TSV @param {obj} [opts] Opts @returns {Promise<{chunked:bool,parts:num,bytes:num}>} */
 export async function writePackFile(targetPath, text, { maxChunkBytes = MAX_SINGLE_FILE_BYTES } = {}) {
  const buf = Buffer.from(text, "utf8");
  const metaPath = `${targetPath}.chunks.json`;
@@ -306,7 +306,7 @@ export function validateManifestSchema(manifest) {
 	files: cleanFiles
  };
 }
-/** Resolve the active pack source (bundled tamper-hardened def vs optional custom base URL manifest) @param {obj} [opts] Resolution opts (`settings`, `useCustomBaseUrl`, `baseUrl`, `refreshRemoteManifest`, `fetchFn`) @returns {Promise<{mode:str,baseUrl:str,manifest:obj}>} Active pack source config */
+/** Resolve active pack source (bundled vs custom URL manifest) @param {obj} [opts] Opts @returns {Promise<{mode:str,baseUrl:str,manifest:obj}>} */
 export async function resolveActivePackSource({
  settings = null,
  useCustomBaseUrl = null,
@@ -434,7 +434,7 @@ export function extractUstarTar(tarBuffer) {
  }
  return entries;
 }
-/** Enforce 4-point validation on the full `stargazer_pack.tar.gz` bundle and every extracted catalog TSV @param {Buffer} tarGzBuffer Compressed `.tar.gz` bundle bytes @param {obj} [bundleSpec] Bundle integrity spec @param {obj} [fileSpecs] Per-file integrity specs @returns {Record<str,str>} Verified TSV texts keyed by catalog key */
+/** 4-point verify `.tar.gz` bundle and each extracted TSV @param {Buffer} tarGzBuffer Bundle @param {obj} [bundleSpec] Spec @param {obj} [fileSpecs] File specs @returns {Record<str,str>} */
 export function verifyAndUnpackTarGz(tarGzBuffer, bundleSpec = PACK_CONFIG.bundle, fileSpecs = PACK_CONFIG.files) {
  const tarBuffer = verifyGzPayload4Point(tarGzBuffer, bundleSpec, "Bundle", ".tar.gz bundle");
  const extracted = extractUstarTar(tarBuffer), verifiedTexts = {};
@@ -448,7 +448,7 @@ export function verifyAndUnpackTarGz(tarGzBuffer, bundleSpec = PACK_CONFIG.bundl
  }
  return verifiedTexts;
 }
-/** Inspect local pack files in `kin files` and partition them into verified `valid` texts vs `missingOrCorrupt` keys @param {str[]} [keys] Catalog keys to inspect @param {obj} [manifest] Active manifest for integrity comparison @returns {Promise<{valid:Record<str,str>,invalidKeys:str[],readErrors:str[]}>} Inspection result */
+/** Partition local packs into valid texts vs missing/corrupt keys @param {str[]} [keys] Keys @param {obj} [manifest] Manifest @returns {Promise<obj>} */
 export async function inspectLocalPackFiles(keys = Object.keys(PACK_CONFIG.files), manifest = LOCAL_MANIFEST) {
  const valid = {}, invalidKeys = [], readErrors = [], fileMap = manifest?.files || PACK_CONFIG.files;
  await Promise.all(keys.map(async (key) => {
@@ -467,7 +467,7 @@ async function downloadBoundedGz(fetchFn, baseUrl, spec, debugTag, meta) {
  if (!res.ok) throw new Error(`Failed downloading ${spec.gzName}: HTTP ${res.status}`);
  return readResponseBytesBounded(res, spec.gzBytes, spec.gzName);
 }
-/** Verify local pack files and fetch either the full `.tar.gz` bundle (when all missing) or targeted `.tsv.gz` repairs @param {obj} [opts] Sync opts (`keys`, `settings`, `useCustomBaseUrl`, `baseUrl`, `forceRedownload`, `refreshRemoteManifest`, `fetchFn`, `onProgress`) @returns {Promise<obj>} Sync outcome */
+/** Verify local packs; fetch full `.tar.gz` bundle or targeted `.tsv.gz` repairs @param {obj} [opts] Sync opts @returns {Promise<obj>} */
 export async function ensurePackFiles({ keys = null, settings = null, useCustomBaseUrl = null, baseUrl = null, fetchFn = fetch, onProgress = null, forceRedownload = false, refreshRemoteManifest = false, maxChunkBytes = MAX_SINGLE_FILE_BYTES } = {}) {
  const report = async (stage, detail) => { if (onProgress) await onProgress(stage, detail); };
  const source = await resolveActivePackSource({ settings, useCustomBaseUrl, baseUrl, fetchFn, refreshRemoteManifest });

@@ -14,7 +14,7 @@ try {
 } catch {
  // Default disabled
 }
-/** Classify an HTTP status code or Kindroid CLI exit code + stderr snippet into a structured error category; Distinguishes `credits_exhausted` (HTTP 402), `rate_limited` (429 / exit 75), `timeout` (exit 124), `not_found` (404), `auth` (401/403), `bad_request` (400) and `server_error` (5xx) @param {num|null|undef} codeOrStatus HTTP status or CLI exit code @param {str} [text] Error body or stderr text @returns {{kind:str,statusCode:num|null,retryable:bool,message:str}} Structured classification */
+/** Classify HTTP status or CLI exit code/stderr @param {num|null|undef} codeOrStatus Status/exit @param {str} [text] Error text @returns {{kind:str,statusCode:num|null,retryable:bool,message:str}} */
 export function classifyError(codeOrStatus, text = "") {
  const msg = String(text || "").trim();
  const statusMatch = msg.match(/\b(400|401|402|403|404|408|429|5\d\d)\b/);
@@ -186,7 +186,7 @@ function isNotFoundResult(res) {
  const err = String(res.stderr || "");
  return /\b404\b|not found|no such file|does not exist/i.test(err) && !/\b5\d\d\b|timeout|timed out|could not reach|econn|enotfound|rate/i.test(err);
 }
-/** Safely read raw UTF-8 text from `kin files`, distinguishing missing (`404`) from transient CLI/timeout errors; Retries exit code `75` (rate limit) with linear backoff @param {str} relPath Relative path inside program storage @returns {Promise<{ok:bool,missing:bool,code:num,data:str|null,stderr:str}>} Structured read result */
+/** Read UTF-8 text from `kin files` (retries exit 75) @param {str} relPath Path @returns {Promise<{ok:bool,missing:bool,code:num,data:str|null,stderr:str}>} */
 export async function filesGetSafe(relPath) {
  const p = validateRelPath(relPath);
  let res = { code: 1, stdout: "", stderr: "read failed" };
@@ -203,7 +203,7 @@ export async function filesGetSafe(relPath) {
  }
  return { ok: false, missing: false, code: res.code, statusCode: 429, errorKind: "rate_limited", data: null, stderr: res.stderr || `kin files get ${p} rate-limited (75)` };
 }
-/** Safely read and parse a JSON file from `kin files`, distinguishing missing (`404`) from transient errors and corrupt JSON @param {str} relPath Relative path inside program storage @returns {Promise<{ok:bool,missing:bool,code:num,data:any|null,stderr:str,parseError?:bool}>} Safe JSON read result */
+/** Read & parse JSON from `kin files` safely @param {str} relPath Path @returns {Promise<{ok:bool,missing:bool,code:num,data:any|null,stderr:str,parseError?:bool}>} */
 export async function filesGetJsonSafe(relPath) {
  const rd = await filesGetSafe(relPath);
  if (!rd.ok || rd.missing) return { ...rd, data: null };
@@ -375,7 +375,7 @@ async function failAndLogAiCall({ callType, mode, code, msg, isRetract = false, 
  }
  return cls;
 }
-/** Ask a Kin a question via `kin ask` without adding to chat history, protected by `ai_guard` and opt-in disk logging @param {str} question Prompt text (clamped <= 7900 chars) @param {obj} [opts] Target Kin, group and guard mode opts @param {str|null} [opts.kinId] Target Kin ID @param {str|null} [opts.groupId] Target group ID @param {"interactive"|"auto"} [opts.mode] Rate-limiter trigger class (def `"interactive"`) @returns {Promise<str>} Kin reply text */
+/** Ask a Kin via `kin ask` (guarded & logged) @param {str} question Prompt (<=7900 chars) @param {obj} [opts] `{kinId,groupId,mode}` @returns {Promise<str>} Reply */
 export async function kinAsk(question, { kinId = null, groupId = null, mode = "interactive" } = {}) {
  const gate = await checkAndConsumeAiBudget({ callType: "kin_ask", mode });
  if (!gate.allowed) throw new AiGuardError(gate.code, gate.userMessage, { callType: "kin_ask", mode, retryAfterMs: gate.retryAfterMs, reason: gate.reason });
@@ -389,7 +389,7 @@ export async function kinAsk(question, { kinId = null, groupId = null, mode = "i
  await writeDebugLog("kin_ask", "kin_ask_ok", { status: "ok", duration_ms, kin_id: kinId, params: { mode, groupId }, prompt: q, response: reply });
  return reply;
 }
-/** Push or retract a temporary fact in Kin memory via `kin tell`, protected by `ai_guard` (retractions exempt) and opt-in disk logging; Passing empty `fact` with `key` and `ttlHours === 0` retracts the fact immediately @param {str|null} fact Fact text (<= 980 chars) or empty when retracting @param {obj} [opts] Target, key, TTL, reach-out and guard mode opts @param {str|null} [opts.kinId] Target Kin ID @param {str|null} [opts.groupId] Target group ID @param {str|null} [opts.key] Deterministic slot key (<= 40 chars) @param {num|null} [opts.ttlHours] Time-to-live hr (0..168) @param {"soon"|"today"|"now"|null} [opts.reachOut] Proactive message hint @param {"interactive"|"auto"} [opts.mode] Rate-limiter trigger class (def `"auto"`) @returns {Promise<{ok:bool,code:num,statusCode?:num|null,errorKind?:str|null,stdout:str,stderr:str,blocked?:bool}>} CLI execution result */
+/** Push or retract (`fact=""`, `ttlHours=0`) a Kin memory fact via `kin tell` @param {str|null} fact Fact (<=980 chars) @param {obj} [opts] `{kinId,groupId,key,ttlHours,reachOut,mode}` @returns {Promise<{ok:bool,code:num,statusCode?:num|null,errorKind?:str|null,stdout:str,stderr:str,blocked?:bool}>} */
 export async function kinTell(fact, { kinId = null, groupId = null, key = null, ttlHours = null, reachOut = null, mode = "auto" } = {}) {
  const rawText = String(fact || "").replace(/\0/g, "").trim().slice(0, 980);
  const safeKey = key ? String(key).replace(/[^A-Za-z0-9._-]/g, "_").replace(/^-+/, "").slice(0, 40) : "";
@@ -412,7 +412,7 @@ export async function kinTell(fact, { kinId = null, groupId = null, key = null, 
  await writeDebugLog("kin_tell", isRetract ? "kin_tell_retract_ok" : "kin_tell_ok", { status: "ok", duration_ms, kin_id: kinId, params: { mode, groupId, key: safeKey, ttlHours, reachOut }, payload: rawText, response: res.stdout });
  return { ok: true, code: 0, statusCode: 200, errorKind: null, stdout: res.stdout, stderr: res.stderr };
 }
-/** Call Kindroid's OpenAI-compatible `/ai/chat/completions` endpoint with bounded response reading, optional `no_reasoning` (strictly for `kin/flash`), completion metadata logging (`finish_reason`, `usage`), structured error classification and `ai_guard` rate limiting/circuit breaking @param {obj} opts Completion params (`model`, `messages`, `temperature`, `maxTokens`, `noReasoning`, `returnMeta`, `mode`, `scope`, `kinId`, `timeoutMs`, `fetchFn`) @returns {Promise<str|{text:str,finishReason:str|null,usage:obj|null}>} Content str or metadata envelope when `returnMeta` is true */
+/** Call Kindroid `/ai/chat/completions` with guard, bounded read, and optional `no_reasoning` (flash) @param {obj} opts Completion opts @returns {Promise<str|{text:str,finishReason:str|null,usage:obj|null}>} */
 export async function kinAiChatCompletion({ model = "kin/flash", messages = [], temperature = 0.65, maxTokens = 4000, noReasoning = false, returnMeta = false, mode = "auto", scope = "ai_completion", kinId = null, timeoutMs = 45000, fetchFn = fetch } = {}) {
  const callType = model === "kin/mid" ? "kin_mid" : "kin_flash", applyNoReasoning = model === "kin/flash" && noReasoning === true;
  const gate = await checkAndConsumeAiBudget({ callType, mode });
@@ -462,7 +462,7 @@ export async function kinAiChatCompletion({ model = "kin/flash", messages = [], 
 	throw err;
  }
 }
-/** Conclude a backend run via `kin end` with an optional `--next` dynamic wake timestamp @param {str} summary One-line summary (<= 3950 chars) @param {obj} [opts] Completion opts @param {bool} [opts.failed] Marks run as failed @param {str|null} [opts.nextIso] ISO 8601 next wake time @returns {Promise<{code:num,stdout:str,stderr:str}>} CLI result */
+/** End run via `kin end` with optional `--next` wake ISO @param {str} summary Summary (<=3950 chars) @param {obj} [opts] `{failed,nextIso}` @returns {Promise<{code:num,stdout:str,stderr:str}>} */
 export async function kinEnd(summary, { failed = false, nextIso = null } = {}) {
  const text = guardPositional(String(summary || "Done").replace(/\0/g, "").slice(0, 3950));
  const args = ["end"];

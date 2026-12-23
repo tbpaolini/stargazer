@@ -111,6 +111,29 @@ export function chatStoragePath(kinId, chatId = "main") {
 export function chatIndexKey(kinId, chatId = "main") {
  return `${String(kinId || "default")}::${String(chatId || "main")}`;
 }
+/** Build a normalized `kin_chat/index.json` metadata row for a chat document @param {obj} doc Chat doc @param {obj|null} [oldMeta] Prior index row for backoff fields @returns {obj} Index metadata row */
+export function buildChatMetaRow(doc, oldMeta = null) {
+ const kinId = String(doc.kinId || "default"), chatId = String(doc.chatId || "main"), isMain = chatId === "main";
+ const msgs = Array.isArray(doc.messages) ? doc.messages : [];
+ const lastTs = msgs.length ? Number(msgs[msgs.length - 1].ts || doc.lastMessageAtMs || Date.now()) : Number(doc.lastMessageAtMs || doc.createdAtMs || Date.now());
+ const unsummarizedCount = Number(doc.unsummarizedCount || 0);
+ const row = {
+  kinId, chatId, filePath: doc.filePath || chatStoragePath(kinId, chatId),
+  kind: doc.kind || (isMain ? "main" : "subject"),
+  subjectKind: doc.subjectKind || doc.subject?.kind || (isMain ? "main" : "object"),
+  title: String(doc.title || (isMain ? "Main Chat" : chatId)),
+  createdAtMs: Number(doc.createdAtMs || lastTs), lastMessageAtMs: lastTs,
+  messageCount: msgs.length, unsummarizedCount,
+  unsummarizedChars: Number(doc.unsummarizedChars || 0), summarizedAtMs: Number(doc.summarizedAtMs || 0)
+ };
+ if (oldMeta !== null || doc.summaryFailCount != null || doc.summaryNextRetryAtMs != null || doc.summaryPaused != null) {
+  const grew = unsummarizedCount > Number(oldMeta?.unsummarizedCount || 0);
+  row.summaryFailCount = grew ? 0 : Number(doc.summaryFailCount ?? oldMeta?.summaryFailCount ?? 0);
+  row.summaryNextRetryAtMs = grew ? null : (doc.summaryNextRetryAtMs ?? oldMeta?.summaryNextRetryAtMs ?? null);
+  row.summaryPaused = grew ? false : Boolean(doc.summaryPaused ?? oldMeta?.summaryPaused ?? false);
+ }
+ return row;
+}
 /* Reminder Expiry Constants & Helpers                                        */
 export const REMINDERS_PATH = "state/kin_reminders.json";
 export const EXPIRED_RETENTION_MS = 30 * 86400000;
