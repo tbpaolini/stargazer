@@ -1,0 +1,48 @@
+name: Update Celestial Events
+
+on:
+  schedule:
+    - cron: "0 6 */3 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-events:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout dev (scripts)
+        uses: actions/checkout@v4
+        with:
+          ref: dev
+          path: src
+
+      - name: Checkout gh-pages (target)
+        uses: actions/checkout@v4
+        with:
+          ref: gh-pages
+          path: pages
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Fetch latest USNO & COBS events
+        run: |
+          mkdir -p pages/data
+          node src/scripts/update_events.mjs --existing pages/data/events.json --out pages/data/events.json
+
+      - name: Commit & push if events changed
+        working-directory: pages
+        run: |
+          if [ -z "$(git status --porcelain data/events.json)" ]; then
+            echo "No changes to data/events.json"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/events.json
+          git commit -m "chore(events): refresh dynamic USNO & COBS events"
+          git push origin gh-pages

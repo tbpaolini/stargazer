@@ -1,0 +1,40 @@
+/* Standalone Visibility Planner, Watchlists, Catalog Summary & Backup Styling */
+.planner-sheet{width:min(560px,95vw);height:min(620px,84dvh);min-width:280px;min-height:300px;bottom:64px;right:14px;left:auto;border:1px solid var(--border);border-radius:16px}
+@media (max-width:719px){.planner-sheet{left:8px;right:8px;bottom:60px;width:auto;height:min(76dvh,580px)}}
+.planner-head-icon{font-size:15px;color:var(--accent);flex-shrink:0}
+.planner-body{gap:10px}
+.planner-feas{display:flex;flex-direction:column;gap:6px}
+.planner-feas-err{padding:7px 9px;border-radius:9px;border:1px solid var(--danger-border);background:var(--danger-bg);color:var(--danger-text);font-size:12px;line-height:1.4}
+.planner-res-head{font-size:12px;font-weight:700;color:var(--accent);padding:2px 2px 0}
+.planner-win-card,.planner-wl-card{display:flex;flex-direction:column;gap:6px;padding:10px 11px;border:1px solid var(--border);border-radius:11px;background:var(--surface)}
+.planner-win-card:hover,.planner-wl-card:hover{border-color:var(--accent)}
+.planner-win-head{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.planner-win-time{font-size:12.5px;color:var(--text)}
+.planner-win-detail{font-size:12px;color:var(--text);line-height:1.38}
+.planner-badge-row{display:flex;flex-wrap:wrap;gap:5px}
+.planner-win-actions{margin-top:2px}
+.planner-scanning-card{display:flex;align-items:center;gap:10px;padding:14px 12px;border:1px solid var(--border);border-radius:11px;background:var(--surface);color:var(--text);font-size:12.5px}
+.planner-scanning-card .vis-spinner{width:16px;height:16px;flex-shrink:0}
+.planner-scanning-sub{font-size:11px;color:var(--muted);margin-top:2px}
+.planner-weather-note{font-size:11.5px;color:var(--muted);padding:6px 9px;border:1px solid var(--border);border-radius:9px;background:var(--surface)}
+.catalog-summary-grid{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:6px}
+.catalog-stat{border:1px solid var(--border);border-radius:9px;padding:7px 9px;background:var(--surface);display:flex;flex-direction:column;gap:2px}
+.catalog-stat-val{font-size:15px;font-weight:700;color:var(--accent)}
+.catalog-stat-lbl{font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.backup-actions-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+/* Moonlight Silver theme for standalone Planner & Find Windows (leaves Kindroid's orange theme untouched) */
+:root{--kin-bg:rgba(203,213,225,.16);--kin-border:rgba(226,232,240,.58);--kin-text:#e2e8f0}
+.kin-btn{border:1px solid rgba(241,245,249,.78);color:#0f172a;background:linear-gradient(125deg,#94a3b8,#e2e8f0,#f8fafc,#cbd5e1);background-size:220% 220%;animation:kinGradShift 6s ease infinite;text-shadow:0 1px 0 rgba(255,255,255,.55);box-shadow:0 2px 12px rgba(203,213,225,.32),inset 0 1px 0 rgba(255,255,255,.7)}
+.kin-btn:hover:not(:disabled){box-shadow:0 3px 16px rgba(226,232,240,.46),inset 0 1px 0 rgba(255,255,255,.85)}
+.mini-btn.kin-mini{background:linear-gradient(135deg,rgba(203,213,225,.2),rgba(241,245,249,.12));border-color:var(--kin-border);color:var(--kin-text)}
+.mini-btn.kin-mini:hover:not(:disabled){border-color:#f8fafc;background:linear-gradient(135deg,rgba(226,232,240,.28),rgba(248,250,252,.18))}
+.night-vision{--kin-bg:rgba(127,29,29,.38);--kin-border:rgba(255,80,65,.62);--kin-text:#f98}
+.night-vision .kin-btn{background:linear-gradient(125deg,#7f1d1d,#b91c1c);border-color:rgba(255,90,70,.5);color:#ffaaa0;text-shadow:0 1px 2px rgba(0,0,0,.45);box-shadow:none}
+.night-vision .mini-btn.kin-mini{background:var(--kin-bg);border-color:var(--kin-border);color:var(--kin-text)}
+.night-vision .planner-head-icon,.night-vision .catalog-stat-val,.night-vision .planner-res-head{color:var(--accent)}
+.night-vision .planner-win-card,.night-vision .planner-wl-card,.night-vision .catalog-stat,.night-vision .planner-scanning-card,.night-vision .planner-weather-note{background:var(--surface);border-color:var(--border)}
+html,body,#app{overflow:clip!important}
+.app-modal{position:fixed;inset:0}
+.planner-sheet .kin-ac-list{max-height:176px;overflow-y:auto;z-index:35}
+@media (hover:hover) and (min-width:600px){.time-bar{right:52px}}
+

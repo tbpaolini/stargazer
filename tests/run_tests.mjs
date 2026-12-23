@@ -74,11 +74,15 @@ const { deterministicSummaryKey, loadChatIndex, saveChatDoc, loadChatDoc, loadSu
 const { summarizeChatIncremental, splitUnsummarizedBatches, sweepIdleChatsForSummary, getEarliestSummaryWakeIso } = await import("../backend/chat_summarizer.js");
 const { formatChatsAsTxt, formatChatsAsJson } = await import("../screen/kin_chat_store.js");
 
+const DIST_PACK_DIR = fs.existsSync(path.join(ROOT, "dist_pack"))
+  ? path.join(ROOT, "dist_pack")
+  : path.resolve(ROOT, "..", "stargazer_dist_pack");
+
 function makeLocalDistFetch(requestedUrls = []) {
   return async (url) => {
     requestedUrls.push(url);
     const filename = url.split("/").pop();
-    const localPath = path.join(ROOT, "dist_pack", filename);
+    const localPath = path.join(DIST_PACK_DIR, filename);
     if (!fs.existsSync(localPath)) {
       return { ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) };
     }
@@ -176,7 +180,7 @@ await test("3. Static ES Core Catalogs, Manifest Sync, SIMBAD Mirror, UI Feature
 
   // Verify bundled screen/pack_config.js matches dist_pack/pack_manifest.json identically (and duplicate screen/pack_manifest.json is absent)
   assert.equal(fs.existsSync(path.join(ROOT, "screen", "pack_manifest.json")), false, "Duplicate screen/pack_manifest.json must be removed");
-  const distManifest = JSON.parse(fs.readFileSync(path.join(ROOT, "dist_pack", "pack_manifest.json"), "utf8"));
+  const distManifest = JSON.parse(fs.readFileSync(path.join(DIST_PACK_DIR, "pack_manifest.json"), "utf8"));
   assert.equal(PACK_CONFIG.version, distManifest.version);
   assert.deepEqual(PACK_CONFIG.bundle, distManifest.bundle);
   for (const key of ["amateur_stars", "amateur_dso", "cities", "trivia"]) {
@@ -186,7 +190,7 @@ await test("3. Static ES Core Catalogs, Manifest Sync, SIMBAD Mirror, UI Feature
   let totalChars = 0;
   function walk(dir) {
     for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
-      if ([".git", "node_modules", "tmp", "dist_pack", "tests", "scripts", "AGENTS.md", "DESIGN.md"].includes(ent.name)) continue;
+      if ([".git", "node_modules", "tmp", "dist_pack", "dist", "standalone", ".github", "tests", "scripts", "README.md", "LICENSE", "AGENTS.md", "DESIGN.md"].includes(ent.name)) continue;
       const p = path.join(dir, ent.name);
       if (ent.isDirectory()) walk(p);
       else if (/\.(js|mjs|json|html|css|tsv|md)$/i.test(ent.name)) {
@@ -208,12 +212,12 @@ await test("4. 4-Point .tsv.gz & .tar.gz Bundle Verification (Valid + Tamper/Bom
   assert.throws(() => verifyAndUnpackGz(Buffer.concat([gzBuf, Buffer.from([0])]), spec), /Compressed size mismatch/);
 
   for (const specItem of Object.values(PACK_CONFIG.files)) {
-    const p = path.join(ROOT, "dist_pack", specItem.gzName);
+    const p = path.join(DIST_PACK_DIR, specItem.gzName);
     const unpacked = verifyAndUnpackGz(fs.readFileSync(p), specItem);
     assert.equal(verifyLocalFile(unpacked, specItem), true);
   }
 
-  const bundleBuf = fs.readFileSync(path.join(ROOT, "dist_pack", PACK_CONFIG.bundle.gzName));
+  const bundleBuf = fs.readFileSync(path.join(DIST_PACK_DIR, PACK_CONFIG.bundle.gzName));
   const extracted = verifyAndUnpackTarGz(bundleBuf, PACK_CONFIG.bundle, PACK_CONFIG.files);
   assert.ok(extracted.amateur_stars.length > 1000000 && extracted.amateur_dso.length > 50000 && extracted.cities.length > 500000);
 });
@@ -826,7 +830,7 @@ await test("23. True IANA Location Timezones, DST Clamping, Ocean/Offline UTC Fa
   for (const c of CITIES_CORE) {
     assert.ok(isReliableIanaTz(c.tz), `CITIES_CORE city ${c.n} missing reliable tz: ${c.tz}`);
   }
-  const citiesGz = fs.readFileSync(path.join(ROOT, "dist_pack", "cities.tsv.gz"));
+  const citiesGz = fs.readFileSync(path.join(DIST_PACK_DIR, "cities.tsv.gz"));
   const citiesTsv = verifyAndUnpackGz(citiesGz, PACK_CONFIG.files.cities);
   const parsedCities = parseCitiesTsv(citiesTsv);
   assert.ok(parsedCities.length > 12000);
@@ -2301,12 +2305,12 @@ await test("42. Comprehensive Help Pages, SVG Illustrations, A–Z Glossary & Cr
 
 await test("43. QoL Updates: Trivia Pack, Soft Spirals, AI Assistants (Sky Assistant/Expert), Action Labels/Undo, Lazy History, Reminders & UX Audit", async () => {
   // 1. Downloadable Trivia Pack manifest & dist_pack integrity
-  const distManifest = JSON.parse(fs.readFileSync(path.join(ROOT, "dist_pack", "pack_manifest.json"), "utf8"));
+  const distManifest = JSON.parse(fs.readFileSync(path.join(DIST_PACK_DIR, "pack_manifest.json"), "utf8"));
   assert.ok(distManifest.files.trivia, "dist_pack/pack_manifest.json must include trivia pack");
   assert.ok(distManifest.bundle.entries.includes("trivia.tsv"), "bundle.entries must include trivia.tsv");
   assert.deepEqual(PACK_CONFIG.files.trivia, distManifest.files.trivia, "screen/pack_config.js must match dist_pack");
-  assert.ok(fs.existsSync(path.join(ROOT, "dist_pack", "trivia.tsv.gz")), "dist_pack/trivia.tsv.gz must exist");
-  const triviaRaw = zlib.gunzipSync(fs.readFileSync(path.join(ROOT, "dist_pack", "trivia.tsv.gz"))).toString("utf8");
+  assert.ok(fs.existsSync(path.join(DIST_PACK_DIR, "trivia.tsv.gz")), "dist_pack/trivia.tsv.gz must exist");
+  const triviaRaw = zlib.gunzipSync(fs.readFileSync(path.join(DIST_PACK_DIR, "trivia.tsv.gz"))).toString("utf8");
   const triviaRows = triviaRaw.trim().split(/\r?\n/);
   assert.ok(triviaRows.length >= 1000, `Expected >= 1000 trivia rows, got ${triviaRows.length}`);
   assert.ok(triviaRaw.includes("Orion\t") && triviaRaw.includes("Perseids Meteor Shower\t"), "Trivia pack must include constellations and recurring events");
@@ -2453,7 +2457,7 @@ await test("44. v1.6.0 QoL: Trivia Audit, Constellation/Label Hit-Testing, Remin
   assert.equal(cleanWikiExtract("Antlia (; from Ancient Greek ἀντλία) is a constellation."), "Antlia (from Ancient Greek ἀντλία) is a constellation.");
   assert.equal(cleanWikiExtract("Its apparent magnitude is 1.77 and it is bright. Second sentence."), "Its apparent magnitude is 1.77 and it is bright. Second sentence.");
 
-  const triviaRaw = zlib.gunzipSync(fs.readFileSync(path.join(ROOT, "dist_pack", "trivia.tsv.gz"))).toString("utf8");
+  const triviaRaw = zlib.gunzipSync(fs.readFileSync(path.join(DIST_PACK_DIR, "trivia.tsv.gz"))).toString("utf8");
   const triviaRows = triviaRaw.split("\n").slice(1).filter(Boolean);
   assert.ok(triviaRows.length >= 1300, "Trivia pack should have >= 1300 rows");
   for (const line of triviaRows) {

@@ -1,0 +1,55 @@
+name: Deploy Standalone Builds
+
+on:
+  push:
+    branches: ["dev"]
+    paths-ignore:
+      - "README.md"
+      - "LICENSE"
+      - ".github/workflows/sync-kindroid.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout dev
+        uses: actions/checkout@v4
+        with:
+          ref: dev
+          fetch-depth: 0
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Preserve existing events.json from gh-pages (or fetch fresh)
+        run: |
+          git fetch origin +refs/heads/gh-pages:refs/remotes/origin/gh-pages || true
+          git fetch origin +refs/heads/offline:refs/remotes/origin/offline || true
+          mkdir -p tmp
+          if git show origin/gh-pages:data/events.json > tmp/events_latest.json 2>/dev/null; then
+            echo "Preserved data/events.json from gh-pages"
+          else
+            rm -f tmp/events_latest.json
+            node scripts/update_events.mjs --existing sample/cache/events.json --out tmp/events_latest.json
+          fi
+
+      - name: Build web (PWA) & offline single-file HTML
+        run: |
+          node scripts/build_targets.mjs --target web --events tmp/events_latest.json
+          node scripts/build_targets.mjs --target offline --events tmp/events_latest.json
+
+      - name: Configure git author
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Sync & push gh-pages and offline branches
+        run: |
+          node scripts/sync_branches.mjs --target gh-pages --push
+          node scripts/sync_branches.mjs --target offline --push
