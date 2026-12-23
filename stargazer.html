@@ -490,9 +490,20 @@ button:disabled{opacity:.55;cursor:not-allowed}
 .catalog-stat-val{font-size:15px;font-weight:700;color:var(--accent)}
 .catalog-stat-lbl{font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
 .backup-actions-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+/* Moonlight Silver theme for standalone Planner & Find Windows (leaves Kindroid's orange theme untouched) */
+:root{--kin-bg:rgba(203,213,225,.16);--kin-border:rgba(226,232,240,.58);--kin-text:#e2e8f0}
+.kin-btn{border:1px solid rgba(241,245,249,.78);color:#0f172a;background:linear-gradient(125deg,#94a3b8,#e2e8f0,#f8fafc,#cbd5e1);background-size:220% 220%;animation:kinGradShift 6s ease infinite;text-shadow:0 1px 0 rgba(255,255,255,.55);box-shadow:0 2px 12px rgba(203,213,225,.32),inset 0 1px 0 rgba(255,255,255,.7)}
+.kin-btn:hover:not(:disabled){box-shadow:0 3px 16px rgba(226,232,240,.46),inset 0 1px 0 rgba(255,255,255,.85)}
+.mini-btn.kin-mini{background:linear-gradient(135deg,rgba(203,213,225,.2),rgba(241,245,249,.12));border-color:var(--kin-border);color:var(--kin-text)}
+.mini-btn.kin-mini:hover:not(:disabled){border-color:#f8fafc;background:linear-gradient(135deg,rgba(226,232,240,.28),rgba(248,250,252,.18))}
+.night-vision{--kin-bg:rgba(127,29,29,.38);--kin-border:rgba(255,80,65,.62);--kin-text:#f98}
+.night-vision .kin-btn{background:linear-gradient(125deg,#7f1d1d,#b91c1c);border-color:rgba(255,90,70,.5);color:#ffaaa0;text-shadow:0 1px 2px rgba(0,0,0,.45);box-shadow:none}
+.night-vision .mini-btn.kin-mini{background:var(--kin-bg);border-color:var(--kin-border);color:var(--kin-text)}
 .night-vision .planner-head-icon,.night-vision .catalog-stat-val,.night-vision .planner-res-head{color:var(--accent)}
 .night-vision .planner-win-card,.night-vision .planner-wl-card,.night-vision .catalog-stat{background:var(--surface);border-color:var(--border)}
-</style></head><body><div id="app" class="app"><svg aria-hidden="true" width="0" height="0" style="position:absolute;pointer-events:none;"><defs><filter id="nv-red-filter" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="0.32 0.56 0.12 0 0  0.03 0.05 0.01 0 0  0.01 0.02 0.01 0 0  0 0 0 1 0"/></filter></defs></svg><!-- Dual-layer Sky Viewport --><canvas id="gl-canvas" class="sky-canvas"></canvas><canvas id="hud-canvas" class="sky-canvas"></canvas><!-- Top Floating HUD --><header class="hud-top"><div class="hud-row"><button id="btn-search" class="pill-btn" title="Search &amp; Go-To" aria-label="Search sky objects" aria-expanded="false"><span class="icon">⌕</span><span class="search-btn-label">Search</span></button><button id="btn-location" class="pill-btn pill-grow" title="Quick Location &amp; Presets" aria-expanded="false"><span class="marquee-wrap"><span id="hud-loc-text" class="marquee-inner">Loading...</span></span></button><button id="btn-home" class="icon-btn" title="Snap to Default Location" aria-label="Snap to Default Location">🏠</button><button id="btn-time" class="pill-btn pill-time" title="Time Machine" aria-expanded="false"><span class="marquee-wrap"><span id="hud-time-text" class="marquee-inner">LIVE</span></span></button><button id="btn-night-vision" class="icon-btn" title="Night Vision Red Mode" aria-label="Toggle Night Vision Red Mode" aria-pressed="false">☾</button><button id="btn-settings" class="icon-btn" title="Sky Settings &amp; Layers" aria-label="Sky Settings &amp; Layers" aria-expanded="false">⚙</button></div><div id="hud-status-strip" class="status-strip hidden"></div></header><!-- Collapsible Time Machine Popover (anchored under top-right time pill) --><section id="time-machine" class="time-bar anim-panel" aria-hidden="true" inert><div class="time-bar-head"><span>Time Machine</span><button id="tm-close" class="mini-btn" title="Close Time Machine" aria-label="Close Time Machine">✕</button></div><div class="time-row"><input id="tm-datetime" type="datetime-local" class="input-dark" /><button id="tm-now" class="mini-btn accent">Now</button></div><div class="time-row"><label for="tm-tz-select" class="muted-small">TZ:</label><select id="tm-tz-select" class="input-dark input-compact"><option value="user">User Local</option><option value="utc">UTC</option><option value="location">Active Location's Time</option><option value="custom">Custom</option></select><span id="tm-tz-badge" class="muted-small"></span></div><div class="time-row"><input id="tm-slider" type="range" min="-720" max="720" value="0" step="5" class="slider" /></div><div class="time-row time-controls"><button id="tm-rev" class="mini-btn" title="Reverse Playback" aria-label="Step Backward">◀◀</button><button id="tm-play" class="mini-btn accent">Play</button><button id="tm-fwd" class="mini-btn" title="Fast Forward" aria-label="Step Forward">▶▶</button><span id="tm-speed-label" class="muted-small">Live</span></div></section><!-- Quick Location Switcher Popover (anchored under top location pill) --><section id="location-popover" class="loc-popover anim-panel" aria-hidden="true" inert><div class="time-bar-head"><span>Quick Location</span><button id="loc-pop-close" class="mini-btn" title="Close Quick Location" aria-label="Close Quick Location">✕</button></div><div class="input-group"><input id="loc-pop-input" type="text" class="input-dark" placeholder="City, state, country, ISO, or lat, lon..." /><button id="loc-pop-clear" class="mini-btn">Clear</button></div><div class="loc-pop-body"><div id="loc-pop-results" class="mini-list hidden"></div><div id="loc-pop-quick"><div id="loc-pop-recents-wrap" class="hidden"><div class="loc-pop-section-title">Recent Locations</div><div id="loc-pop-recents" class="mini-list"></div></div><div><div class="loc-pop-section-title">Saved Presets</div><div id="loc-pop-presets" class="mini-list"></div></div></div></div><button id="btn-loc-pop-manage" class="mini-btn accent loc-pop-manage">⚙ Manage Locations, Home &amp; Presets…</button></section><!-- Desktop / Non-Touch Vertical Zoom Rail --><div id="zoom-rail" class="zoom-rail" aria-label="Zoom controls"><button id="btn-zoom-in" class="zoom-btn" title="Zoom In (PageUp)">+</button><input id="zoom-slider" type="range" min="0" max="100" value="25" step="1" class="zoom-slider-vert" aria-label="Field of View Zoom" /><button id="btn-zoom-out" class="zoom-btn" title="Zoom Out (PageDown)">−</button><button id="btn-zoom-reset" class="zoom-btn zoom-reset" title="Reset Zoom (Home)">1×</button></div><!-- Transient Heading & FoV Telemetry Pill --><div id="nav-telemetry" class="nav-telemetry anim-panel" aria-hidden="true" aria-live="polite"></div><!-- Bottom Quick Controls --><footer class="hud-bottom"><div class="hud-bottom-stack"><button id="btn-kin-companion" class="kin-btn" title="Open Visibility Planner &amp; Watchlists" aria-expanded="false"><span class="kin-btn-icon">✦</span><span>Planner</span></button><div class="quick-bar"><button id="btn-tier" class="pill-btn" title="Cycle Optics: Naked Eye → Binoculars / Scope → Long Exposure"><span id="tier-label">Naked Eye</span></button><button id="btn-const" class="pill-btn active" title="Toggle Constellation Lines">Lines</button><button id="btn-horizon" class="pill-btn active" title="Toggle Horizon">Horizon</button><button id="btn-env-toggle" class="pill-btn" title="Toggle Weather, Daylight &amp; Light Pollution Filters Together"><span id="env-toggle-label">Filters Off</span></button><span class="quick-divider" aria-hidden="true"></span><button id="btn-tonight" class="guide-btn" title="Open Observing Guide (Tonight's Best, Pinned &amp; Log)" aria-expanded="false"><span>📖</span><span><span class="guide-long">Observing </span>Guide</span></button></div></div></footer><!-- Toast Notification --><div id="toast" class="toast anim-panel" aria-hidden="true"></div><!-- Left Search Modal (Objects | Favorites | Events) --><aside id="search-panel" class="drawer drawer-left anim-panel" aria-hidden="true" inert><div class="drawer-header"><h2>Search &amp; Go-To</h2><button id="close-search" class="icon-btn" title="Close Search" aria-label="Close Search">✕</button></div><div class="tab-bar"><button id="tab-search-objects" class="tab-btn active">Objects</button><button id="tab-search-favorites" class="tab-btn">Favorites</button><button id="tab-search-events" class="tab-btn">Events</button></div><div class="drawer-body"><div class="input-group"><input id="search-input" type="text" class="input-dark" placeholder="Sirius, Dog Star, M31, Orion..." /><button id="search-clear" class="mini-btn">Clear</button></div><label id="search-hidden-wrap" class="toggle"><input id="tog-search-hidden" type="checkbox" /><span id="search-hidden-label">Show objects not currently visible</span></label><div id="events-time-filter" class="events-filter-box hidden"><div class="coord-row"><select id="events-filter-span" class="input-dark input-compact"><option value="1d">1 day</option><option value="30d" selected>±30 days</option><option value="90d">±90 days</option><option value="365d">1 year</option><option value="custom">Custom range</option></select><input id="events-filter-date" type="date" class="input-dark input-compact" title="Anchor / From date" /><input id="events-filter-end" type="date" class="input-dark input-compact hidden" title="To date" /><button id="btn-events-reset-date" class="mini-btn" title="Reset date to displayed sky time">↺</button></div><div id="events-range-summary" class="muted-small"></div></div><div id="search-results" class="list-stack"></div><div id="favorites-pagination" class="pagination-bar hidden"></div></div></aside><!-- Draggable & Resizable Object / Event Info Sheet --><aside id="info-sheet" class="sheet anim-panel" aria-hidden="true" inert><div id="info-drag-handle" class="sheet-header" title="Drag to move"><div class="obj-title-wrap"><span class="drag-grip" aria-hidden="true">⋮⋮</span><span id="info-swatch" class="obj-swatch"></span><div class="obj-title-text"><div class="marquee-wrap"><h2 id="info-name" class="obj-name marquee-inner"></h2></div><div class="marquee-wrap"><div id="info-codes" class="muted-small marquee-inner"></div></div></div></div><button id="close-info" class="icon-btn" title="Close">✕</button></div><div class="sheet-body"><div class="badge-row"><span id="info-vis-badge" class="badge"></span><span id="info-type-badge" class="badge muted"></span></div><div id="info-alts" class="muted-small hidden"></div><div id="info-grid" class="spec-grid"></div><p id="info-trivia" class="trivia-box"></p><details id="vis-chart-details" class="vis-details"><summary>Annual Visibility Window (Daylight + Light Settings)</summary><div id="vis-chart-lp-note" class="muted-small hidden mt-6"></div><div id="vis-chart-status" class="vis-status hidden"><span class="vis-spinner"></span><span id="vis-chart-status-text">Calculating...</span></div><div class="vis-chart-wrap"><canvas id="vis-chart-canvas" class="vis-chart-canvas hidden" width="330" height="175"></canvas><div id="vis-chart-popover" class="vis-popover hidden"><button id="vis-pop-close" class="mini-btn vis-pop-close" title="Close">✕</button><div id="vis-pop-body" class="vis-pop-body"></div></div></div><div class="vis-legend"><span><span class="vis-dot vis-dot-lp"></span><span id="vis-legend-lp-label">Visible (Current LP)</span></span><span><span class="vis-dot vis-dot-dark"></span>Visible Only Without LP (Dark Sky)</span><span><span class="vis-dot vis-dot-off"></span>Above Horizon, Not Visible (Daylight / Too Faint)</span></div><div id="vis-chart-export-row" class="btn-row mt-6 hidden"><button id="btn-vis-csv" class="mini-btn">⬇ Export CSV</button><button id="btn-vis-json" class="mini-btn">⬇ Export JSON</button><button id="btn-vis-png" class="mini-btn">⬇ Export PNG</button></div><div id="vis-chart-footnote" class="muted-small mt-6">Centered on local midnight (12h–00h–12h). Models continuous daylight/twilight intensity, solar glare, and your active location's light settings; weather may affect actual visibility. Hover or tap the chart to inspect windows, right-click/long-tap to save, or use the Export buttons.</div></details><div id="info-credit" class="credit-line"></div><div class="action-row"><button id="btn-info-jump-event" class="mini-btn accent hidden"><span class="nv-emoji">⏱</span> Jump to Event Time</button><button id="btn-info-jump-event-loc" class="mini-btn accent hidden"><span class="nv-emoji">📍</span> Jump to Time &amp; Location</button><button id="btn-info-pin" class="mini-btn accent"><span class="nv-emoji">📌</span> <span id="btn-info-pin-lbl">Pin Object</span></button><button id="btn-info-follow" class="mini-btn">Follow</button><button id="btn-info-fav" class="mini-btn">☆ Favorite</button><button id="btn-info-obs" class="mini-btn">✓ Observed</button><button id="btn-info-remind-kin" class="mini-btn kin-mini" title="Find upcoming observing windows"><span class="nv-emoji">🔭</span> Find Windows</button><button id="btn-info-wiki" class="mini-btn hidden">Wikipedia ↗</button><button id="btn-info-simbad" class="mini-btn hidden">SIMBAD ↗</button></div></div><div id="info-resize-handle" class="resize-grip" title="Drag corner to resize" aria-label="Resize info box"></div></aside><!-- Merged Tabbed Settings & Location Drawer --><aside id="config-panel" class="drawer anim-panel" aria-hidden="true" inert><div class="drawer-header"><h2 id="config-panel-title">Settings &amp; Location</h2><div class="drawer-header-actions"><button id="btn-open-help" class="icon-btn" title="Help &amp; Astronomy Guide" aria-label="Open Help &amp; Astronomy Guide">?</button><button id="close-config" class="icon-btn" title="Close" aria-label="Close Settings">✕</button></div></div><div class="tab-bar"><button id="tab-cfg-settings" class="tab-btn active">Settings</button><button id="tab-cfg-location" class="tab-btn">Location</button></div><!-- Settings Tab Body --><div id="cfg-settings-body" class="drawer-body"><section class="card"><h3>Light Pollution, Weather &amp; Optics</h3><div class="control-row"><label for="bortle-slider">Bortle Scale: <strong id="bortle-val">3 — Rural Sky</strong></label><input id="bortle-slider" type="range" min="1" max="9" step="1" value="3" class="slider" /></div><div class="control-row"><label for="mag-slider">Magnitude Filter: <strong id="mag-val">Auto</strong></label><input id="mag-slider" type="range" min="1" max="14" step="0.5" value="14" class="slider" /></div><div class="control-row"><label for="optics-mode-select">Optics / Exposure Mode</label><select id="optics-mode-select" class="input-dark"><option value="naked_eye">Naked Eye (+0.0 mag)</option><option value="amateur">Binoculars / Scope (+3.2 mag)</option><option value="long_exposure">Long Exposure (+5.2 mag, Astro)</option></select></div><div class="control-row"><label for="reticle-select">Eyepiece Reticle</label><select id="reticle-select" class="input-dark"><option value="0">Off</option><option value="6.5">Binoculars (6.5°)</option><option value="1.5">Telescope Wide (1.5°)</option><option value="0.5">Telescope High (0.5°)</option></select></div><div class="toggle-grid"><label class="toggle"><input id="tog-lp" type="checkbox" /> Light Pollution</label><label class="toggle"><input id="tog-daylight" type="checkbox" /> Daylight &amp; Twilight</label><label class="toggle"><input id="tog-weather" type="checkbox" /> Weather (1940–+16d)</label></div><div id="weather-summary" class="muted-small mt-6"></div></section><section class="card"><h3>Display Timezone</h3><div class="control-row"><label for="tz-mode-select">Interface Timezone</label><select id="tz-mode-select" class="input-dark"><option value="user">User Local (Default)</option><option value="utc">UTC</option><option value="location">Active Location's Time</option><option value="custom">Custom (UTC±HH:MM)</option></select></div><div id="tz-custom-row" class="input-group mb-8 hidden"><input id="tz-custom-input" type="text" class="input-dark" placeholder="e.g. UTC-03:00 or +05:30" /><button id="tz-custom-apply" class="mini-btn accent">Apply</button></div><div id="tz-active-summary" class="muted-small"></div></section><section class="card"><h3>Sky Layers, Events &amp; Pins</h3><div class="toggle-grid mb-8"><label class="toggle"><input id="tog-const" type="checkbox" checked /> Constellation Lines</label><label class="toggle"><input id="tog-const-lbl" type="checkbox" checked /> Constellation Labels</label><label class="toggle"><input id="tog-star-lbl" type="checkbox" checked /> Star Labels</label><label class="toggle"><input id="tog-dsos" type="checkbox" checked /> Deep-Sky Objects</label><label class="toggle"><input id="tog-mw" type="checkbox" checked /> Milky Way Band</label><label class="toggle"><input id="tog-horizon" type="checkbox" checked /> Ground Horizon</label><label class="toggle"><input id="tog-sun" type="checkbox" checked /> Show Sun</label><label class="toggle"><input id="tog-moon" type="checkbox" checked /> Show Moon</label><label class="toggle"><input id="tog-planets" type="checkbox" checked /> Show Planets</label><label class="toggle"><input id="tog-events" type="checkbox" checked /> Show Events on Map</label><label class="toggle"><input id="tog-event-anim" type="checkbox" checked /> Event Animations</label><label class="toggle"><input id="tog-ui-anim" type="checkbox" checked /> Interface Animations</label><label class="toggle"><input id="tog-pinned" type="checkbox" checked /> Pinned Markers</label><label class="toggle"><input id="tog-altaz" type="checkbox" /> Alt / Az Grid</label><label class="toggle"><input id="tog-eq" type="checkbox" /> Equatorial RA / Dec Grid</label><label class="toggle"><input id="tog-ecliptic" type="checkbox" /> Ecliptic &amp; Galactic Lines</label></div><div class="coord-row"><label for="settings-max-pinned" class="muted-small" style="align-self:center;">Max Pinned Objects:</label><input id="settings-max-pinned" type="number" min="1" max="50" value="10" class="input-dark" style="max-width:76px;" /></div></section><section class="card"><h3>Dynamic Celestial Events</h3><div id="events-status-text" class="muted-small mb-8">Hybrid offline + USNO eclipses &amp; COBS comets.</div><div class="coord-row mb-8"><label for="events-age-input" class="muted-small" style="align-self:center;">Auto-refresh (days):</label><input id="events-age-input" type="number" min="1" max="90" value="7" class="input-dark" style="max-width:80px;" /><button id="btn-refresh-events" class="mini-btn accent">Update Events Now</button></div><label class="toggle"><input id="tog-events-auto-refresh" type="checkbox" checked /> Auto-refresh events when online</label></section><section class="card"><h3>Included Astronomy Catalogs</h3><div id="pack-status-text" class="muted-small mb-8">Loading full offline catalogs...</div><div class="catalog-summary-grid"><div class="catalog-stat"><span id="cat-sum-stars" class="catalog-stat-val">—</span><span class="catalog-stat-lbl">Stars (HYG v4.1)</span></div><div class="catalog-stat"><span id="cat-sum-dsos" class="catalog-stat-val">—</span><span class="catalog-stat-lbl">Deep-Sky Objects</span></div><div class="catalog-stat"><span id="cat-sum-cities" class="catalog-stat-val">—</span><span class="catalog-stat-lbl">Global Cities</span></div><div class="catalog-stat"><span id="cat-sum-trivia" class="catalog-stat-val">—</span><span class="catalog-stat-lbl">Trivia Notes</span></div></div></section><section class="card"><h3>Backup &amp; Restore Data</h3><div class="muted-small">Export or restore your settings, presets, favorites, observing log, pins, and watchlists as a single JSON file.</div><div class="backup-actions-row"><button id="btn-backup-export" type="button" class="mini-btn accent">⬇ Export Backup JSON</button><button id="btn-backup-import" type="button" class="mini-btn">⬆ Import Backup JSON</button><input id="backup-import-file" type="file" accept="application/json,.json" class="hidden" /></div></section></div><!-- Location Tab Body --><div id="cfg-location-body" class="drawer-body hidden"><section class="card"><h3>Default Location (Home)</h3><div id="default-loc-summary" class="muted-small mb-8">No default location set yet.</div><label class="toggle mb-8"><input id="tog-always-default" type="checkbox" />
+@media (hover:hover) and (min-width:600px){.time-bar{right:52px}}
+
+</style><link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20512%20512%22%20role%3D%22img%22%20aria-label%3D%22Stargazer%22%3E%0A%20%20%3Cdefs%3E%0A%20%20%20%20%3CradialGradient%20id%3D%22sky%22%20cx%3D%2250%25%22%20cy%3D%2238%25%22%20r%3D%2272%25%22%3E%0A%20%20%20%20%20%20%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%23172a52%22%2F%3E%0A%20%20%20%20%20%20%3Cstop%20offset%3D%2265%25%22%20stop-color%3D%22%23091229%22%2F%3E%0A%20%20%20%20%20%20%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%23040814%22%2F%3E%0A%20%20%20%20%3C%2FradialGradient%3E%0A%20%20%3C%2Fdefs%3E%0A%20%20%3Crect%20width%3D%22512%22%20height%3D%22512%22%20rx%3D%22108%22%20fill%3D%22url(%23sky)%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%22256%22%20cy%3D%22256%22%20r%3D%22186%22%20fill%3D%22none%22%20stroke%3D%22%2338bdf8%22%20stroke-opacity%3D%220.32%22%20stroke-width%3D%226%22%2F%3E%0A%20%20%3Cellipse%20cx%3D%22256%22%20cy%3D%22316%22%20rx%3D%22164%22%20ry%3D%2242%22%20fill%3D%22none%22%20stroke%3D%22%2338bdf8%22%20stroke-opacity%3D%220.45%22%20stroke-width%3D%225%22%20stroke-dasharray%3D%2212%2010%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M92%20316%20A164%20164%200%200%201%20420%20316%22%20fill%3D%22rgba(56%2C189%2C248%2C0.08)%22%20stroke%3D%22%2338bdf8%22%20stroke-width%3D%227%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M256%20128%20L278%20202%20L352%20224%20L278%20246%20L256%20320%20L234%20246%20L160%20224%20L234%20202%20Z%22%20fill%3D%22%23facc15%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%22256%22%20cy%3D%22224%22%20r%3D%2218%22%20fill%3D%22%23fef08a%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%22148%22%20cy%3D%22148%22%20r%3D%229%22%20fill%3D%22%23f1f5f9%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%22372%22%20cy%3D%22142%22%20r%3D%227%22%20fill%3D%22%23bae6fd%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%22384%22%20cy%3D%22248%22%20r%3D%226%22%20fill%3D%22%23e2e8f0%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%22128%22%20cy%3D%22246%22%20r%3D%225%22%20fill%3D%22%23e2e8f0%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%22196%22%20cy%3D%22356%22%20r%3D%225%22%20fill%3D%22%2394a3b8%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%22332%22%20cy%3D%22364%22%20r%3D%226%22%20fill%3D%22%2394a3b8%22%2F%3E%0A%3C%2Fsvg%3E%0A" /></head><body><div id="app" class="app"><svg aria-hidden="true" width="0" height="0" style="position:absolute;pointer-events:none;"><defs><filter id="nv-red-filter" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="0.32 0.56 0.12 0 0  0.03 0.05 0.01 0 0  0.01 0.02 0.01 0 0  0 0 0 1 0"/></filter></defs></svg><!-- Dual-layer Sky Viewport --><canvas id="gl-canvas" class="sky-canvas"></canvas><canvas id="hud-canvas" class="sky-canvas"></canvas><!-- Top Floating HUD --><header class="hud-top"><div class="hud-row"><button id="btn-search" class="pill-btn" title="Search &amp; Go-To" aria-label="Search sky objects" aria-expanded="false"><span class="icon">⌕</span><span class="search-btn-label">Search</span></button><button id="btn-location" class="pill-btn pill-grow" title="Quick Location &amp; Presets" aria-expanded="false"><span class="marquee-wrap"><span id="hud-loc-text" class="marquee-inner">Loading...</span></span></button><button id="btn-home" class="icon-btn" title="Snap to Default Location" aria-label="Snap to Default Location">🏠</button><button id="btn-time" class="pill-btn pill-time" title="Time Machine" aria-expanded="false"><span class="marquee-wrap"><span id="hud-time-text" class="marquee-inner">LIVE</span></span></button><button id="btn-night-vision" class="icon-btn" title="Night Vision Red Mode" aria-label="Toggle Night Vision Red Mode" aria-pressed="false">☾</button><button id="btn-settings" class="icon-btn" title="Sky Settings &amp; Layers" aria-label="Sky Settings &amp; Layers" aria-expanded="false">⚙</button></div><div id="hud-status-strip" class="status-strip hidden"></div></header><!-- Collapsible Time Machine Popover (anchored under top-right time pill) --><section id="time-machine" class="time-bar anim-panel" aria-hidden="true" inert><div class="time-bar-head"><span>Time Machine</span><button id="tm-close" class="mini-btn" title="Close Time Machine" aria-label="Close Time Machine">✕</button></div><div class="time-row"><input id="tm-datetime" type="datetime-local" class="input-dark" /><button id="tm-now" class="mini-btn accent">Now</button></div><div class="time-row"><label for="tm-tz-select" class="muted-small">TZ:</label><select id="tm-tz-select" class="input-dark input-compact"><option value="user">User Local</option><option value="utc">UTC</option><option value="location">Active Location's Time</option><option value="custom">Custom</option></select><span id="tm-tz-badge" class="muted-small"></span></div><div class="time-row"><input id="tm-slider" type="range" min="-720" max="720" value="0" step="5" class="slider" /></div><div class="time-row time-controls"><button id="tm-rev" class="mini-btn" title="Reverse Playback" aria-label="Step Backward">◀◀</button><button id="tm-play" class="mini-btn accent">Play</button><button id="tm-fwd" class="mini-btn" title="Fast Forward" aria-label="Step Forward">▶▶</button><span id="tm-speed-label" class="muted-small">Live</span></div></section><!-- Quick Location Switcher Popover (anchored under top location pill) --><section id="location-popover" class="loc-popover anim-panel" aria-hidden="true" inert><div class="time-bar-head"><span>Quick Location</span><button id="loc-pop-close" class="mini-btn" title="Close Quick Location" aria-label="Close Quick Location">✕</button></div><div class="input-group"><input id="loc-pop-input" type="text" class="input-dark" placeholder="City, state, country, ISO, or lat, lon..." /><button id="loc-pop-clear" class="mini-btn">Clear</button></div><div class="loc-pop-body"><div id="loc-pop-results" class="mini-list hidden"></div><div id="loc-pop-quick"><div id="loc-pop-recents-wrap" class="hidden"><div class="loc-pop-section-title">Recent Locations</div><div id="loc-pop-recents" class="mini-list"></div></div><div><div class="loc-pop-section-title">Saved Presets</div><div id="loc-pop-presets" class="mini-list"></div></div></div></div><button id="btn-loc-pop-manage" class="mini-btn accent loc-pop-manage">⚙ Manage Locations, Home &amp; Presets…</button></section><!-- Desktop / Non-Touch Vertical Zoom Rail --><div id="zoom-rail" class="zoom-rail" aria-label="Zoom controls"><button id="btn-zoom-in" class="zoom-btn" title="Zoom In (PageUp)">+</button><input id="zoom-slider" type="range" min="0" max="100" value="25" step="1" class="zoom-slider-vert" aria-label="Field of View Zoom" /><button id="btn-zoom-out" class="zoom-btn" title="Zoom Out (PageDown)">−</button><button id="btn-zoom-reset" class="zoom-btn zoom-reset" title="Reset Zoom (Home)">1×</button></div><!-- Transient Heading & FoV Telemetry Pill --><div id="nav-telemetry" class="nav-telemetry anim-panel" aria-hidden="true" aria-live="polite"></div><!-- Bottom Quick Controls --><footer class="hud-bottom"><div class="hud-bottom-stack"><button id="btn-kin-companion" class="kin-btn" title="Open Visibility Planner &amp; Watchlists" aria-expanded="false"><span class="kin-btn-icon">✦</span><span>Planner</span></button><div class="quick-bar"><button id="btn-tier" class="pill-btn" title="Cycle Optics: Naked Eye → Binoculars / Scope → Long Exposure"><span id="tier-label">Naked Eye</span></button><button id="btn-const" class="pill-btn active" title="Toggle Constellation Lines">Lines</button><button id="btn-horizon" class="pill-btn active" title="Toggle Horizon">Horizon</button><button id="btn-env-toggle" class="pill-btn" title="Toggle Weather, Daylight &amp; Light Pollution Filters Together"><span id="env-toggle-label">Filters Off</span></button><span class="quick-divider" aria-hidden="true"></span><button id="btn-tonight" class="guide-btn" title="Open Observing Guide (Tonight's Best, Pinned &amp; Log)" aria-expanded="false"><span>📖</span><span><span class="guide-long">Observing </span>Guide</span></button></div></div></footer><!-- Toast Notification --><div id="toast" class="toast anim-panel" aria-hidden="true"></div><!-- Left Search Modal (Objects | Favorites | Events) --><aside id="search-panel" class="drawer drawer-left anim-panel" aria-hidden="true" inert><div class="drawer-header"><h2>Search &amp; Go-To</h2><button id="close-search" class="icon-btn" title="Close Search" aria-label="Close Search">✕</button></div><div class="tab-bar"><button id="tab-search-objects" class="tab-btn active">Objects</button><button id="tab-search-favorites" class="tab-btn">Favorites</button><button id="tab-search-events" class="tab-btn">Events</button></div><div class="drawer-body"><div class="input-group"><input id="search-input" type="text" class="input-dark" placeholder="Sirius, Dog Star, M31, Orion..." /><button id="search-clear" class="mini-btn">Clear</button></div><label id="search-hidden-wrap" class="toggle"><input id="tog-search-hidden" type="checkbox" /><span id="search-hidden-label">Show objects not currently visible</span></label><div id="events-time-filter" class="events-filter-box hidden"><div class="coord-row"><select id="events-filter-span" class="input-dark input-compact"><option value="1d">1 day</option><option value="30d" selected>±30 days</option><option value="90d">±90 days</option><option value="365d">1 year</option><option value="custom">Custom range</option></select><input id="events-filter-date" type="date" class="input-dark input-compact" title="Anchor / From date" /><input id="events-filter-end" type="date" class="input-dark input-compact hidden" title="To date" /><button id="btn-events-reset-date" class="mini-btn" title="Reset date to displayed sky time">↺</button></div><div id="events-range-summary" class="muted-small"></div></div><div id="search-results" class="list-stack"></div><div id="favorites-pagination" class="pagination-bar hidden"></div></div></aside><!-- Draggable & Resizable Object / Event Info Sheet --><aside id="info-sheet" class="sheet anim-panel" aria-hidden="true" inert><div id="info-drag-handle" class="sheet-header" title="Drag to move"><div class="obj-title-wrap"><span class="drag-grip" aria-hidden="true">⋮⋮</span><span id="info-swatch" class="obj-swatch"></span><div class="obj-title-text"><div class="marquee-wrap"><h2 id="info-name" class="obj-name marquee-inner"></h2></div><div class="marquee-wrap"><div id="info-codes" class="muted-small marquee-inner"></div></div></div></div><button id="close-info" class="icon-btn" title="Close">✕</button></div><div class="sheet-body"><div class="badge-row"><span id="info-vis-badge" class="badge"></span><span id="info-type-badge" class="badge muted"></span></div><div id="info-alts" class="muted-small hidden"></div><div id="info-grid" class="spec-grid"></div><p id="info-trivia" class="trivia-box"></p><details id="vis-chart-details" class="vis-details"><summary>Annual Visibility Window (Daylight + Light Settings)</summary><div id="vis-chart-lp-note" class="muted-small hidden mt-6"></div><div id="vis-chart-status" class="vis-status hidden"><span class="vis-spinner"></span><span id="vis-chart-status-text">Calculating...</span></div><div class="vis-chart-wrap"><canvas id="vis-chart-canvas" class="vis-chart-canvas hidden" width="330" height="175"></canvas><div id="vis-chart-popover" class="vis-popover hidden"><button id="vis-pop-close" class="mini-btn vis-pop-close" title="Close">✕</button><div id="vis-pop-body" class="vis-pop-body"></div></div></div><div class="vis-legend"><span><span class="vis-dot vis-dot-lp"></span><span id="vis-legend-lp-label">Visible (Current LP)</span></span><span><span class="vis-dot vis-dot-dark"></span>Visible Only Without LP (Dark Sky)</span><span><span class="vis-dot vis-dot-off"></span>Above Horizon, Not Visible (Daylight / Too Faint)</span></div><div id="vis-chart-export-row" class="btn-row mt-6 hidden"><button id="btn-vis-csv" class="mini-btn">⬇ Export CSV</button><button id="btn-vis-json" class="mini-btn">⬇ Export JSON</button><button id="btn-vis-png" class="mini-btn">⬇ Export PNG</button></div><div id="vis-chart-footnote" class="muted-small mt-6">Centered on local midnight (12h–00h–12h). Models continuous daylight/twilight intensity, solar glare, and your active location's light settings; weather may affect actual visibility. Hover or tap the chart to inspect windows, right-click/long-tap to save, or use the Export buttons.</div></details><div id="info-credit" class="credit-line"></div><div class="action-row"><button id="btn-info-jump-event" class="mini-btn accent hidden"><span class="nv-emoji">⏱</span> Jump to Event Time</button><button id="btn-info-jump-event-loc" class="mini-btn accent hidden"><span class="nv-emoji">📍</span> Jump to Time &amp; Location</button><button id="btn-info-pin" class="mini-btn accent"><span class="nv-emoji">📌</span> <span id="btn-info-pin-lbl">Pin Object</span></button><button id="btn-info-follow" class="mini-btn">Follow</button><button id="btn-info-fav" class="mini-btn">☆ Favorite</button><button id="btn-info-obs" class="mini-btn">✓ Observed</button><button id="btn-info-remind-kin" class="mini-btn kin-mini" title="Find upcoming observing windows"><span class="nv-emoji">🔭</span> Find Windows</button><button id="btn-info-wiki" class="mini-btn hidden">Wikipedia ↗</button><button id="btn-info-simbad" class="mini-btn hidden">SIMBAD ↗</button></div></div><div id="info-resize-handle" class="resize-grip" title="Drag corner to resize" aria-label="Resize info box"></div></aside><!-- Merged Tabbed Settings & Location Drawer --><aside id="config-panel" class="drawer anim-panel" aria-hidden="true" inert><div class="drawer-header"><h2 id="config-panel-title">Settings &amp; Location</h2><div class="drawer-header-actions"><button id="btn-open-help" class="icon-btn" title="Help &amp; Astronomy Guide" aria-label="Open Help &amp; Astronomy Guide">?</button><button id="close-config" class="icon-btn" title="Close" aria-label="Close Settings">✕</button></div></div><div class="tab-bar"><button id="tab-cfg-settings" class="tab-btn active">Settings</button><button id="tab-cfg-location" class="tab-btn">Location</button></div><!-- Settings Tab Body --><div id="cfg-settings-body" class="drawer-body"><section class="card"><h3>Light Pollution, Weather &amp; Optics</h3><div class="control-row"><label for="bortle-slider">Bortle Scale: <strong id="bortle-val">3 — Rural Sky</strong></label><input id="bortle-slider" type="range" min="1" max="9" step="1" value="3" class="slider" /></div><div class="control-row"><label for="mag-slider">Magnitude Filter: <strong id="mag-val">Auto</strong></label><input id="mag-slider" type="range" min="1" max="14" step="0.5" value="14" class="slider" /></div><div class="control-row"><label for="optics-mode-select">Optics / Exposure Mode</label><select id="optics-mode-select" class="input-dark"><option value="naked_eye">Naked Eye (+0.0 mag)</option><option value="amateur">Binoculars / Scope (+3.2 mag)</option><option value="long_exposure">Long Exposure (+5.2 mag, Astro)</option></select></div><div class="control-row"><label for="reticle-select">Eyepiece Reticle</label><select id="reticle-select" class="input-dark"><option value="0">Off</option><option value="6.5">Binoculars (6.5°)</option><option value="1.5">Telescope Wide (1.5°)</option><option value="0.5">Telescope High (0.5°)</option></select></div><div class="toggle-grid"><label class="toggle"><input id="tog-lp" type="checkbox" /> Light Pollution</label><label class="toggle"><input id="tog-daylight" type="checkbox" /> Daylight &amp; Twilight</label><label class="toggle"><input id="tog-weather" type="checkbox" /> Weather (1940–+16d)</label></div><div id="weather-summary" class="muted-small mt-6"></div></section><section class="card"><h3>Display Timezone</h3><div class="control-row"><label for="tz-mode-select">Interface Timezone</label><select id="tz-mode-select" class="input-dark"><option value="user">User Local (Default)</option><option value="utc">UTC</option><option value="location">Active Location's Time</option><option value="custom">Custom (UTC±HH:MM)</option></select></div><div id="tz-custom-row" class="input-group mb-8 hidden"><input id="tz-custom-input" type="text" class="input-dark" placeholder="e.g. UTC-03:00 or +05:30" /><button id="tz-custom-apply" class="mini-btn accent">Apply</button></div><div id="tz-active-summary" class="muted-small"></div></section><section class="card"><h3>Sky Layers, Events &amp; Pins</h3><div class="toggle-grid mb-8"><label class="toggle"><input id="tog-const" type="checkbox" checked /> Constellation Lines</label><label class="toggle"><input id="tog-const-lbl" type="checkbox" checked /> Constellation Labels</label><label class="toggle"><input id="tog-star-lbl" type="checkbox" checked /> Star Labels</label><label class="toggle"><input id="tog-dsos" type="checkbox" checked /> Deep-Sky Objects</label><label class="toggle"><input id="tog-mw" type="checkbox" checked /> Milky Way Band</label><label class="toggle"><input id="tog-horizon" type="checkbox" checked /> Ground Horizon</label><label class="toggle"><input id="tog-sun" type="checkbox" checked /> Show Sun</label><label class="toggle"><input id="tog-moon" type="checkbox" checked /> Show Moon</label><label class="toggle"><input id="tog-planets" type="checkbox" checked /> Show Planets</label><label class="toggle"><input id="tog-events" type="checkbox" checked /> Show Events on Map</label><label class="toggle"><input id="tog-event-anim" type="checkbox" checked /> Event Animations</label><label class="toggle"><input id="tog-ui-anim" type="checkbox" checked /> Interface Animations</label><label class="toggle"><input id="tog-pinned" type="checkbox" checked /> Pinned Markers</label><label class="toggle"><input id="tog-altaz" type="checkbox" /> Alt / Az Grid</label><label class="toggle"><input id="tog-eq" type="checkbox" /> Equatorial RA / Dec Grid</label><label class="toggle"><input id="tog-ecliptic" type="checkbox" /> Ecliptic &amp; Galactic Lines</label></div><div class="coord-row"><label for="settings-max-pinned" class="muted-small" style="align-self:center;">Max Pinned Objects:</label><input id="settings-max-pinned" type="number" min="1" max="50" value="10" class="input-dark" style="max-width:76px;" /></div></section><section class="card"><h3>Dynamic Celestial Events</h3><div id="events-status-text" class="muted-small mb-8">Hybrid offline + USNO eclipses &amp; COBS comets.</div><div class="coord-row mb-8"><label for="events-age-input" class="muted-small" style="align-self:center;">Auto-refresh (days):</label><input id="events-age-input" type="number" min="1" max="90" value="7" class="input-dark" style="max-width:80px;" /><button id="btn-refresh-events" class="mini-btn accent">Update Events Now</button></div><label class="toggle"><input id="tog-events-auto-refresh" type="checkbox" checked /> Auto-refresh events when online</label></section><section class="card"><h3>Included Astronomy Catalogs</h3><div id="pack-status-text" class="muted-small mb-8">Loading full offline catalogs...</div><div class="catalog-summary-grid"><div class="catalog-stat"><span id="cat-sum-stars" class="catalog-stat-val">—</span><span class="catalog-stat-lbl">Stars (HYG v4.1)</span></div><div class="catalog-stat"><span id="cat-sum-dsos" class="catalog-stat-val">—</span><span class="catalog-stat-lbl">Deep-Sky Objects</span></div><div class="catalog-stat"><span id="cat-sum-cities" class="catalog-stat-val">—</span><span class="catalog-stat-lbl">Global Cities</span></div><div class="catalog-stat"><span id="cat-sum-trivia" class="catalog-stat-val">—</span><span class="catalog-stat-lbl">Trivia Notes</span></div></div></section><section class="card"><h3>Backup &amp; Restore Data</h3><div class="muted-small">Export or restore your settings, presets, favorites, observing log, pins, and watchlists as a single JSON file.</div><div class="backup-actions-row"><button id="btn-backup-export" type="button" class="mini-btn accent">⬇ Export Backup JSON</button><button id="btn-backup-import" type="button" class="mini-btn">⬆ Import Backup JSON</button><input id="backup-import-file" type="file" accept="application/json,.json" class="hidden" /></div></section></div><!-- Location Tab Body --><div id="cfg-location-body" class="drawer-body hidden"><section class="card"><h3>Default Location (Home)</h3><div id="default-loc-summary" class="muted-small mb-8">No default location set yet.</div><label class="toggle mb-8"><input id="tog-always-default" type="checkbox" />
 Always open app at Default Location
 </label><div class="btn-row mb-8"><button id="btn-set-default-loc" class="mini-btn accent">Set Active as Default</button><button id="btn-edit-default-light" class="mini-btn hidden">Edit Default Lights</button><button id="btn-clear-default-loc" class="mini-btn danger hidden">Clear Default</button></div><div id="default-light-editor" class="preset-edit-grid hidden"><div class="control-row"><label>Default Bortle: <strong id="def-bortle-val">3 — Rural Sky</strong></label><input id="def-bortle-slider" type="range" min="1" max="9" step="1" value="3" class="slider" /></div><div class="control-row"><label>Default Mag Filter: <strong id="def-mag-val">Auto</strong></label><input id="def-mag-slider" type="range" min="1" max="14" step="0.5" value="14" class="slider" /></div><div class="toggle-grid"><label class="toggle"><input id="def-tog-lp" type="checkbox" /> Light Pollution</label><label class="toggle"><input id="def-tog-daylight" type="checkbox" /> Daylight</label><label class="toggle"><input id="def-tog-weather" type="checkbox" /> Weather</label></div><div class="btn-row"><button id="btn-save-default-light" class="mini-btn accent">Save Default Settings</button><button id="btn-cancel-default-light" class="mini-btn">Cancel</button></div></div></section><section class="card"><h3 id="loc-search-heading">Search Global Cities</h3><div id="loc-current-label" class="muted-small mb-8"></div><div class="input-group mb-8"><input id="city-search-input" type="text" class="input-dark" placeholder="Type 3+ chars (city, state, country) or 2-letter ISO..." /></div><div id="city-results" class="mini-list mb-8"></div><div class="coord-row mb-8" style="align-items:flex-end;"><label class="kin-rem-field" for="manual-lat"><span class="muted-small">Lat (°)</span><input id="manual-lat" type="number" step="0.01" class="input-dark" placeholder="-23.55" /></label><label class="kin-rem-field" for="manual-lon"><span class="muted-small">Lon (°)</span><input id="manual-lon" type="number" step="0.01" class="input-dark" placeholder="-46.63" /></label><button id="btn-apply-coords" class="mini-btn">Set</button></div></section><section class="card"><h3>Saved Presets (with Light Settings)</h3><div class="input-group mb-8"><input id="preset-name-input" type="text" class="input-dark" placeholder="Preset name (optional)" /><button id="btn-save-preset" class="mini-btn accent">Save Preset</button></div><div id="presets-list" class="mini-list"></div></section></div></aside><!-- Observing Guide Drawer (Tonight's Best | Pinned | My Log) --><aside id="tonight-panel" class="drawer anim-panel" aria-hidden="true" inert><div class="drawer-header"><h2>Observing Guide</h2><button id="close-tonight" class="icon-btn" title="Close" aria-label="Close Observing Guide">✕</button></div><div class="tab-bar"><button id="tab-tonight" class="tab-btn active">Tonight's Best</button><button id="tab-pinned" class="tab-btn">Pinned</button><button id="tab-log" class="tab-btn">My Log</button></div><div class="drawer-body"><div id="tonight-content" class="list-stack"></div><div id="pinned-content" class="list-stack hidden"><div class="card"><div class="coord-row" style="align-items:center; justify-content:space-between;"><div class="coord-row" style="align-items:center;"><label for="guide-max-pinned" class="muted-small">Max Pinned:</label><input id="guide-max-pinned" type="number" min="1" max="50" value="10" class="input-dark" style="max-width:72px;" /></div><button id="btn-clear-all-pinned" class="mini-btn danger">Clear All</button></div></div><div id="pinned-list" class="list-stack"></div></div><div id="log-content" class="list-stack hidden"></div></div></aside><!-- Custom In-App Confirmation & Export Fallback Modals --><div id="app-confirm-modal" class="app-modal hidden" role="dialog" aria-modal="true" aria-hidden="true"><div class="app-modal-card"><h3 id="confirm-modal-title" style="margin:0 0 6px;font-size:14px;">Confirm</h3><div id="confirm-modal-msg" class="muted-small mb-8" style="white-space:pre-line;"></div><div class="btn-row" style="justify-content:flex-end;"><button id="btn-confirm-cancel" type="button" class="mini-btn">Cancel</button><button id="btn-confirm-ok" type="button" class="mini-btn accent">Confirm</button></div></div></div><div id="app-export-modal" class="app-modal hidden" role="dialog" aria-modal="true" aria-hidden="true"><div class="app-modal-card"><h3 id="export-modal-title" style="margin:0 0 6px;font-size:14px;">Export Preview</h3><div class="muted-small mb-8">File download is unavailable here. Copy the exported transcript below:</div><textarea id="export-modal-text" class="input-dark" rows="10" readonly style="width:100%;font-family:monospace;font-size:11px;resize:vertical;margin-bottom:8px;"></textarea><div class="btn-row" style="justify-content:flex-end;"><button id="btn-export-copy" type="button" class="mini-btn accent">Copy to clipboard</button><button id="btn-export-close" type="button" class="mini-btn">Close</button></div></div></div></div><script>window.__SG_CONFIG__={"mode":"offline","eventsUrl":"https://tbpaolini.github.io/stargazer/data/events.json"};
 window.__SG_EMBEDDED_EVENTS__={"version":2,"updatedAtMs":1797976389079,"updatedAtIso":"2026-12-22T21:53:09.079Z","eclipses":[{"kind":"solar_eclipse","name":"Annular Solar Eclipse of 17 February 2026","dateIso":"2026-02-17T12:00:00.000Z"},{"kind":"solar_eclipse","name":"Total Solar Eclipse of 12 August 2026","dateIso":"2026-08-12T12:00:00.000Z"},{"kind":"solar_eclipse","name":"Annular Solar Eclipse of 6 February 2027","dateIso":"2027-02-06T12:00:00.000Z"},{"kind":"solar_eclipse","name":"Total Solar Eclipse of 2 August 2027","dateIso":"2027-08-02T12:00:00.000Z"}],"seasons":[{"kind":"season","name":"Perihelion","dateIso":"2026-01-03T17:15:00.000Z"},{"kind":"season","name":"Equinox","dateIso":"2026-03-20T14:46:00.000Z"},{"kind":"season","name":"Solstice","dateIso":"2026-06-21T08:24:00.000Z"},{"kind":"season","name":"Aphelion","dateIso":"2026-07-06T17:30:00.000Z"},{"kind":"season","name":"Equinox","dateIso":"2026-09-23T00:05:00.000Z"},{"kind":"season","name":"Solstice","dateIso":"2026-12-21T20:50:00.000Z"},{"kind":"season","name":"Perihelion","dateIso":"2027-01-03T02:33:00.000Z"},{"kind":"season","name":"Equinox","dateIso":"2027-03-20T20:25:00.000Z"},{"kind":"season","name":"Solstice","dateIso":"2027-06-21T14:11:00.000Z"},{"kind":"season","name":"Aphelion","dateIso":"2027-07-05T05:06:00.000Z"},{"kind":"season","name":"Equinox","dateIso":"2027-09-23T06:02:00.000Z"},{"kind":"season","name":"Solstice","dateIso":"2027-12-22T02:42:00.000Z"}],"moonPhases":[{"kind":"moon_phase","name":"Full Moon","dateIso":"2026-01-03T10:03:00.000Z"},{"kind":"moon_phase","name":"Last Quarter","dateIso":"2026-01-10T15:48:00.000Z"},{"kind":"moon_phase","name":"New Moon","dateIso":"2026-01-18T19:52:00.000Z"},{"kind":"moon_phase","name":"First Quarter","dateIso":"2026-01-26T04:47:00.000Z"},{"kind":"moon_phase","name":"Full Moon","dateIso":"2026-02-01T22:09:00.000Z"},{"kind":"moon_phase","name":"Last Quarter","dateIso":"2026-02-09T12:43:00.000Z"},{"kind":"moon_phase","name":"New Moon","dateIso":"2026-02-17T12:01:00.000Z"},{"kind":"moon_phase","name":"First Quarter","dateIso":"2026-02-24T12:27:00.000Z"},{"kind":"moon_phase","name":"Full Moon","dateIso":"2026-03-03T11:38:00.000Z"},{"kind":"moon_phase","name":"Last Quarter","dateIso":"2026-03-11T09:38:00.000Z"},{"kind":"moon_phase","name":"New Moon","dateIso":"2026-03-19T01:23:00.000Z"},{"kind":"moon_phase","name":"First Quarter","dateIso":"2026-03-25T19:18:00.000Z"},{"kind":"moon_phase","name":"Full Moon","dateIso":"2026-04-02T02:12:00.000Z"},{"kind":"moon_phase","name":"Last Quarter","dateIso":"2026-04-10T04:51:00.000Z"},{"kind":"moon_phase","name":"New Moon","dateIso":"2026-04-17T11:52:00.000Z"},{"kind":"moon_phase","name":"First Quarter","dateIso":"2026-04-24T02:32:00.000Z"},{"kind":"moon_phase","name":"Full Moon","dateIso":"2026-05-01T17:23:00.000Z"},{"kind":"moon_phase","name":"Last Quarter","dateIso":"2026-05-09T21:10:00.000Z"},{"kind":"moon_phase","name":"New Moon","dateIso":"2026-05-16T20:01:00.000Z"},{"kind":"moon_phase","name":"First Quarter","dateIso":"2026-05-23T11:11:00.000Z"},{"kind":"moon_phase","name":"Full Moon","dateIso":"2026-05-31T08:45:00.000Z"},{"kind":"moon_phase","name":"Last Quarter","dateIso":"2026-06-08T10:00:00.000Z"},{"kind":"moon_phase","name":"New Moon","dateIso":"2026-06-15T02:54:00.000Z"},{"kind":"moon_phase","name":"First Quarter","dateIso":"2026-06-21T21:55:00.000Z"},{"kind":"moon_phase","name":"Full Moon","dateIso":"2026-06-29T23:56:00.000Z"},{"kind":"moon_phase","name":"Last Quarter","dateIso":"2026-07-07T19:29:00.000Z"},{"kind":"moon_phase","name":"New Moon","dateIso":"2026-07-14T09:43:00.000Z"},{"kind":"moon_phase","name":"First Quarter","dateIso":"2026-07-21T11:05:00.000Z"},{"kind":"moon_phase","name":"Full Moon","dateIso":"2026-07-29T14:36:00.000Z"},{"kind":"moon_phase","name":"Last Quarter","dateIso":"2026-08-06T02:21:00.000Z"},{"kind":"moon_phase","name":"New Moon","dateIso":"2026-08-12T17:37:00.000Z"},{"kind":"moon_phase","name":"First Quarter","dateIso":"2026-08-20T02:46:00.000Z"},{"kind":"moon_phase","name":"Full Moon","dateIso":"2026-08-28T04:18:00.000Z"},{"kind":"moon_phase","name":"Last Quarter","dateIso":"2026-09-04T07:51:00.000Z"},{"kind":"moon_phase","name":"New Moon","dateIso":"2026-09-11T03:27:00.000Z"},{"kind":"moon_phase","name":"First Quarter","dateIso":"2026-09-18T20:44:00.000Z"},{"kind":"moon_phase","name":"Full Moon","dateIso":"2026-09-26T16:49:00.000Z"},{"kind":"moon_phase","name":"Last Quarter","dateIso":"2026-10-03T13:25:00.000Z"},{"kind":"moon_phase","name":"New Moon","dateIso":"2026-10-10T15:50:00.000Z"},{"kind":"moon_phase","name":"First Quarter","dateIso":"2026-10-18T16:12:00.000Z"},{"kind":"moon_phase","name":"Full Moon","dateIso":"2026-10-26T04:12:00.000Z"},{"kind":"moon_phase","name":"Last Quarter","dateIso":"2026-11-01T20:28:00.000Z"},{"kind":"moon_phase","name":"New Moon","dateIso":"2026-11-09T07:02:00.000Z"},{"kind":"moon_phase","name":"First Quarter","dateIso":"2026-11-17T11:48:00.000Z"},{"kind":"moon_phase","name":"Full Moon","dateIso":"2026-11-24T14:53:00.000Z"},{"kind":"moon_phase","name":"Last Quarter","dateIso":"2026-12-01T06:08:00.000Z"},{"kind":"moon_phase","name":"New Moon","dateIso":"2026-12-09T00:52:00.000Z"},{"kind":"moon_phase","name":"First Quarter","dateIso":"2026-12-17T05:42:00.000Z"},{"kind":"moon_phase","name":"Full Moon","dateIso":"2026-12-24T01:28:00.000Z"},{"kind":"moon_phase","name":"Last Quarter","dateIso":"2026-12-30T18:59:00.000Z"},{"kind":"moon_phase","name":"New Moon","dateIso":"2027-01-07T20:24:00.000Z"},{"kind":"moon_phase","name":"First Quarter","dateIso":"2027-01-15T20:34:00.000Z"},{"kind":"moon_phase","name":"Full Moon","dateIso":"2027-01-22T12:17:00.000Z"},{"kind":"moon_phase","name":"Last Quarter","dateIso":"2027-01-29T10:55:00.000Z"},{"kind":"moon_phase","name":"New Moon","dateIso":"2027-02-06T15:56:00.000Z"},{"kind":"moon_phase","name":"First Quarter","dateIso":"2027-02-14T07:58:00.000Z"},{"kind":"moon_phase","name":"Full Moon","dateIso":"2027-02-20T23:23:00.000Z"},{"kind":"moon_phase","name":"Last Quarter","dateIso":"2027-02-28T05:16:00.000Z"},{"kind":"moon_phase","name":"New Moon","dateIso":"2027-03-08T09:29:00.000Z"},{"kind":"moon_phase","name":"First Quarter","dateIso":"2027-03-15T16:25:00.000Z"},{"kind":"moon_phase","name":"Full Moon","dateIso":"2027-03-22T10:44:00.000Z"},{"kind":"moon_phase","name":"Last Quarter","dateIso":"2027-03-30T00:54:00.000Z"},{"kind":"moon_phase","name":"New Moon","dateIso":"2027-04-06T23:51:00.000Z"},{"kind":"moon_phase","name":"First Quarter","dateIso":"2027-04-13T22:56:00.000Z"},{"kind":"moon_phase","name":"Full Moon","dateIso":"2027-04-20T22:27:00.000Z"},{"kind":"moon_phase","name":"Last Quarter","dateIso":"2027-04-28T20:18:00.000Z"},{"kind":"moon_phase","name":"New Moon","dateIso":"2027-05-06T10:58:00.000Z"},{"kind":"moon_phase","name":"First Quarter","dateIso":"2027-05-13T04:44:00.000Z"},{"kind":"moon_phase","name":"Full Moon","dateIso":"2027-05-20T10:59:00.000Z"},{"kind":"moon_phase","name":"Last Quarter","dateIso":"2027-05-28T13:58:00.000Z"},{"kind":"moon_phase","name":"New Moon","dateIso":"2027-06-04T19:40:00.000Z"},{"kind":"moon_phase","name":"First Quarter","dateIso":"2027-06-11T10:56:00.000Z"},{"kind":"moon_phase","name":"Full Moon","dateIso":"2027-06-19T00:44:00.000Z"},{"kind":"moon_phase","name":"Last Quarter","dateIso":"2027-06-27T04:54:00.000Z"},{"kind":"moon_phase","name":"New Moon","dateIso":"2027-07-04T03:02:00.000Z"},{"kind":"moon_phase","name":"First Quarter","dateIso":"2027-07-10T18:39:00.000Z"},{"kind":"moon_phase","name":"Full Moon","dateIso":"2027-07-18T15:45:00.000Z"},{"kind":"moon_phase","name":"Last Quarter","dateIso":"2027-07-26T16:55:00.000Z"},{"kind":"moon_phase","name":"New Moon","dateIso":"2027-08-02T10:05:00.000Z"},{"kind":"moon_phase","name":"First Quarter","dateIso":"2027-08-09T04:54:00.000Z"},{"kind":"moon_phase","name":"Full Moon","dateIso":"2027-08-17T07:29:00.000Z"},{"kind":"moon_phase","name":"Last Quarter","dateIso":"2027-08-25T02:27:00.000Z"},{"kind":"moon_phase","name":"New Moon","dateIso":"2027-08-31T17:41:00.000Z"},{"kind":"moon_phase","name":"First Quarter","dateIso":"2027-09-07T18:31:00.000Z"},{"kind":"moon_phase","name":"Full Moon","dateIso":"2027-09-15T23:03:00.000Z"},{"kind":"moon_phase","name":"Last Quarter","dateIso":"2027-09-23T10:20:00.000Z"},{"kind":"moon_phase","name":"New Moon","dateIso":"2027-09-30T02:36:00.000Z"},{"kind":"moon_phase","name":"First Quarter","dateIso":"2027-10-07T11:47:00.000Z"},{"kind":"moon_phase","name":"Full Moon","dateIso":"2027-10-15T13:47:00.000Z"},{"kind":"moon_phase","name":"Last Quarter","dateIso":"2027-10-22T17:29:00.000Z"},{"kind":"moon_phase","name":"New Moon","dateIso":"2027-10-29T13:36:00.000Z"},{"kind":"moon_phase","name":"First Quarter","dateIso":"2027-11-06T08:00:00.000Z"},{"kind":"moon_phase","name":"Full Moon","dateIso":"2027-11-14T03:26:00.000Z"},{"kind":"moon_phase","name":"Last Quarter","dateIso":"2027-11-21T00:48:00.000Z"},{"kind":"moon_phase","name":"New Moon","dateIso":"2027-11-28T03:24:00.000Z"},{"kind":"moon_phase","name":"First Quarter","dateIso":"2027-12-06T05:22:00.000Z"},{"kind":"moon_phase","name":"Full Moon","dateIso":"2027-12-13T16:09:00.000Z"},{"kind":"moon_phase","name":"Last Quarter","dateIso":"2027-12-20T09:11:00.000Z"},{"kind":"moon_phase","name":"New Moon","dateIso":"2027-12-27T20:12:00.000Z"}],"comets":[{"kind":"comet","name":"107P/Wilson-Harrington","designation":"107P/Wilson-Harrington","mag":8.9,"perihelion":"2022-08-24 15:45","orbit":{"tpJd":2459816.1569,"q":0.9667,"e":0.631659,"omegaDeg":95.4399,"nodeDeg":266.7783,"inclDeg":2.7992,"H":9,"k":4,"magFallback":8.9}},{"kind":"comet","name":"2P/Encke","designation":"2P/Encke","mag":11.5,"perihelion":"2027-02-10 05:27","orbit":{"tpJd":2461446.7272,"q":0.338583,"e":0.847331,"omegaDeg":187.2887,"nodeDeg":334.0197,"inclDeg":11.3479,"H":10,"k":13,"magFallback":11.5}},{"kind":"comet","name":"161P/Hartley-IRAS","designation":"161P/Hartley-IRAS","mag":12.1,"perihelion":"2026-11-27 04:15","orbit":{"tpJd":2461371.6773,"q":1.265111,"e":0.83615,"omegaDeg":47.0644,"nodeDeg":1.474,"inclDeg":95.7922,"H":10.5,"k":1.4,"magFallback":12.1}},{"kind":"comet","name":"P/2011 A2 (Scotti)","designation":"P/2011 A2 (Scotti)","mag":12.6,"perihelion":"2016-06-14 00:30","orbit":{"tpJd":2457553.5215,"q":1.552885,"e":0.499892,"omegaDeg":94.6481,"nodeDeg":54.6754,"inclDeg":4.4753,"H":9,"k":4,"magFallback":12.6}},{"kind":"comet","name":"P/2016 BA14 (PANSTARRS)","designation":"P/2016 BA14 (PANSTARRS)","mag":12.9,"perihelion":"2021-06-17 07:43","orbit":{"tpJd":2459382.8222,"q":1.012824,"e":0.665208,"omegaDeg":351.888,"nodeDeg":180.5265,"inclDeg":18.8938,"H":9,"k":4,"magFallback":12.9}},{"kind":"comet","name":"P/2006 S1 (Christensen)","designation":"P/2006 S1 (Christensen)","mag":13.4,"perihelion":"2019-10-25 11:27","orbit":{"tpJd":2458781.9774,"q":1.419197,"e":0.599384,"omegaDeg":133.6249,"nodeDeg":207.887,"inclDeg":12.3237,"H":9,"k":4,"magFallback":13.4}},{"kind":"comet","name":"10P/Tempel","designation":"10P/Tempel","mag":13.8,"perihelion":"2026-08-02 02:18","orbit":{"tpJd":2461254.5965,"q":1.417688,"e":0.537423,"omegaDeg":195.4548,"nodeDeg":117.7966,"inclDeg":12.0271,"H":11.9,"k":1,"magFallback":13.8}},{"kind":"comet","name":"P/2011 W2 (Rinner)","designation":"P/2011 W2 (Rinner)","mag":14,"perihelion":"2019-04-09 13:14","orbit":{"tpJd":2458583.0516,"q":2.313489,"e":0.392486,"omegaDeg":221.2027,"nodeDeg":231.9592,"inclDeg":13.758,"H":9,"k":4,"magFallback":14}}],"sources":["USNO Eclipses","USNO Moon Phases","USNO Seasons","COBS Comet Database"],"partialErrors":[]};
@@ -1245,10 +1256,24 @@ async function verifyAndSyncPackFiles({ autoDownload = false, refreshRemoteManif
 	packSyncInFlight = true;
 	try {
 	 setStatusStrip("Loading catalogs...");
-	 const r = await loadStandalonePacks((m) => setStatusStrip(m));
-	 if (r?.validTexts) { applyVerifiedPackTexts(r.validTexts); state.packStatus = { installed: true, version: r.version || PACK_CONFIG.version, manifestSource: r.modeLabel || getRuntimeMode() }; syncUiControls(); renderCityResults($("city-search-input")?.value || ""); }
-	} catch (err) { if ($("pack-status-text")) $("pack-status-text").textContent = `Catalog load issue: ${err.message}`; if (!silent) showToast(`Catalog load issue: ${err.message}`); }
-	finally { setStatusStrip(""); packSyncInFlight = false; }
+	 const packResult = await loadStandalonePacks((statusMessage) => setStatusStrip(statusMessage));
+	 if (packResult?.validTexts) {
+		applyVerifiedPackTexts(packResult.validTexts);
+		state.packStatus = {
+		 installed: true,
+		 version: packResult.version || PACK_CONFIG.version,
+		 manifestSource: packResult.modeLabel || getRuntimeMode()
+		};
+		syncUiControls();
+		renderCityResults($("city-search-input")?.value || "");
+	 }
+	} catch (err) {
+	 if ($("pack-status-text")) $("pack-status-text").textContent = `Catalog load issue: ${err.message}`;
+	 if (!silent) showToast(`Catalog load issue: ${err.message}`);
+	} finally {
+	 setStatusStrip("");
+	 packSyncInFlight = false;
+	}
 	return;
  }
  if (!isEmbeddedInKindroid() || packSyncInFlight) return;
@@ -2550,7 +2575,7 @@ function renderCityResults(query = "") {
 	item.append(mk("span", null, formatCityLabel(c)), mk("span", "muted-small", `Bortle ${c.b}`));
 	makeKeyboardActivatable(item);
 	item.addEventListener("click", () => {
-	 state.location = { name: [c.n, c.s, c.c].filter(Boolean).join(", "), lat: c.lat, lon: c.lon, tz: c.tz || null };
+	 state.location = { name: [c.n, c.s && c.s !== c.n ? c.s : "", c.c].filter(Boolean).join(", "), lat: c.lat, lon: c.lon, tz: c.tz || null };
 	 state.bortle = c.b; onLocationChanged(); showToast(`Location: ${state.location.name}`);
 	});
 	list.appendChild(item);
@@ -2581,7 +2606,7 @@ function renderLocationPopover() {
 	 empty.style.padding = "6px 8px"; resBox.appendChild(empty); return;
 	}
 	for (const c of results) {
-	 resBox.appendChild(mkItem(formatCityLabel(c), `${c.lat.toFixed(2)}°, ${c.lon.toFixed(2)}° • ${BORTLE_LABELS[c.b] || "Sky"}`, () => applyLocationEntry({ name: [c.n, c.s, c.c].filter(Boolean).join(", "), lat: c.lat, lon: c.lon, tz: c.tz || null, bortle: c.b }), `B${c.b}`));
+	 resBox.appendChild(mkItem(formatCityLabel(c), `${c.lat.toFixed(2)}°, ${c.lon.toFixed(2)}° • ${BORTLE_LABELS[c.b] || "Sky"}`, () => applyLocationEntry({ name: [c.n, c.s && c.s !== c.n ? c.s : "", c.c].filter(Boolean).join(", "), lat: c.lat, lon: c.lon, tz: c.tz || null, bortle: c.b }), `B${c.b}`));
 	}
 	return;
  }
@@ -2908,21 +2933,6 @@ function syncUiControls() {
  }
  if (isStandalone) {
 	syncStandaloneUi({ $, state, catalogs });
- } else {
-	const useCustomSource = Boolean(state.packSource?.useCustomBaseUrl && state.packSource?.customBaseUrl);
-	if ($("pack-manifest-mode")) $("pack-manifest-mode").textContent = useCustomSource
-	 ? `Validation Mode: Remote Manifest (${state.packSource.customBaseUrl})`
-	 : "Validation Mode: Local Bundled Manifest (tamper-hardened default)";
-	const packCountTxt = state.packStatus?.installed
-	 ? `Installed (${catalogs.stars.length.toLocaleString()} stars, ${catalogs.dsos.length.toLocaleString()} DSOs, ${catalogs.cities.length.toLocaleString()} cities) — 4-point SHA-256 verified`
-	 : `Core offline bundle active (${catalogs.stars.length.toLocaleString()} naked-eye stars, ${catalogs.dsos.length} DSOs, ${catalogs.cities.length} cities).`;
-	if ($("pack-status-text")) $("pack-status-text").textContent = packCountTxt;
-	if ($("btn-remove-pack")) $("btn-remove-pack").classList.toggle("hidden", !state.packStatus?.installed);
-	if ($("tog-custom-pack-url")) $("tog-custom-pack-url").checked = Boolean(state.packSource?.useCustomBaseUrl);
-	if ($("pack-url-input")) {
-	 $("pack-url-input").value = state.packSource?.customBaseUrl || "";
-	 $("pack-url-input").disabled = !state.packSource?.useCustomBaseUrl;
-	}
  }
  if ($("kin-highlight-bar")) {
 	if (state.kinHighlight) {
@@ -2970,36 +2980,88 @@ function attachDragAndResize(sheet, handle, resizer) {
  const endResize = () => { resizing = false; };
  resizer.addEventListener("pointerup", endResize); resizer.addEventListener("pointercancel", endResize);
 }
-function refreshSkySnapshotAt(dt) {
- snapshot.sun = sunPosition(dt); snapshot.sunHoriz = equatorialToHorizontal(snapshot.sun.ra, snapshot.sun.dec, state.location.lat, state.location.lon, dt, true, { ofDate: true });
- snapshot.moon = topocentricMoonPosition(dt, state.location.lat, state.location.lon); snapshot.moonHoriz = equatorialToHorizontal(snapshot.moon.ra, snapshot.moon.dec, state.location.lat, state.location.lon, dt, true, { ofDate: true });
- snapshot.planets = planetPositions(dt); snapshot.solarEclipse = solarEclipseState(dt, state.location.lat, state.location.lon); snapshot.lunarEclipse = lunarEclipseState(dt, state.location.lat, state.location.lon);
+/**
+ * Refresh solar, lunar, planetary, and eclipse ephemeris fields inside `snapshot` for `targetDate`.
+ * @param {Date} targetDate Timestamp to compute ephemeris at
+ */
+function refreshSkySnapshotAt(targetDate) {
+ snapshot.sun = sunPosition(targetDate);
+ snapshot.sunHoriz = equatorialToHorizontal(snapshot.sun.ra, snapshot.sun.dec, state.location.lat, state.location.lon, targetDate, true, { ofDate: true });
+ snapshot.moon = topocentricMoonPosition(targetDate, state.location.lat, state.location.lon);
+ snapshot.moonHoriz = equatorialToHorizontal(snapshot.moon.ra, snapshot.moon.dec, state.location.lat, state.location.lon, targetDate, true, { ofDate: true });
+ snapshot.planets = planetPositions(targetDate);
+ snapshot.solarEclipse = solarEclipseState(targetDate, state.location.lat, state.location.lon);
+ snapshot.lunarEclipse = lunarEclipseState(targetDate, state.location.lat, state.location.lon);
  unifiedEventsKey = "";
 }
 function jumpToEventState(ev, targetDate, bestLoc = null) {
  if (bestLoc) { state.location = { name: bestLoc.label, lat: bestLoc.lat, lon: bestLoc.lon, tz: bestLoc.tz || null }; onLocationChanged(); }
  if (targetDate) { state.timeLive = false; state.playbackSpeed = 0; state.fixedTimeMs = targetDate.getTime(); state.sliderBaseMs = targetDate.getTime(); lastEphemerisMs = 0; snapshot.date = targetDate; $("tm-slider").value = "0"; syncTimeMachineSpeedUi(); selectWeatherForScreenDate(targetDate); }
- const dt = snapshot.date; refreshSkySnapshotAt(dt);
- const freshEv = getUnifiedEvents(dt).find((x) => x.id === ev.id) || ev; state.selectedObject = freshEv;
+ const dt = snapshot.date;
+ refreshSkySnapshotAt(dt);
+ const freshEv = getUnifiedEvents(dt).find((x) => x.id === ev.id) || ev;
+ state.selectedObject = freshEv;
  const pos = resolveEventPosition(freshEv, dt);
  if (pos) { const h = equatorialToHorizontal(pos.ra, pos.dec, state.location.lat, state.location.lon, dt); renderer.slewTo(h.az, Math.max(-80, h.alt)); }
  syncUiControls(); updateInfoSheet();
 }
+/**
+ * Jump the sky dome, Time Machine, active location, and selection to a predicted Visibility Planner window.
+ * @param {{date?:Date,location?:object|null,targets?:Array<object>}} [options={}] Window target parameters
+ */
 function jumpToSkyWindow({ date, location = null, targets = [] } = {}) {
  if (location && Number.isFinite(location.lat) && Number.isFinite(location.lon) && !nearLoc(state.location, location.lat, location.lon, 0.02)) {
-	state.location = { name: String(location.name || "Observing Site"), lat: location.lat, lon: location.lon, tz: location.tz || null };
+	state.location = {
+	 name: String(location.name || "Observing Site"),
+	 lat: location.lat,
+	 lon: location.lon,
+	 tz: location.tz || null
+	};
 	if (Number.isFinite(location.bortle)) state.bortle = Math.max(1, Math.min(9, Math.round(location.bortle)));
 	if (["naked_eye", "amateur", "long_exposure"].includes(location.equipmentMode)) state.equipmentMode = location.equipmentMode;
 	onLocationChanged();
  }
- if (date instanceof Date && !Number.isNaN(date.getTime())) { state.timeLive = false; state.playbackSpeed = 0; state.fixedTimeMs = date.getTime(); state.sliderBaseMs = date.getTime(); lastEphemerisMs = 0; lastMapEventsMs = 0; snapshot.date = date; $("tm-slider").value = "0"; syncTimeMachineSpeedUi(); selectWeatherForScreenDate(date); }
- const dt = snapshot.date; refreshSkySnapshotAt(dt);
- const f = targets?.[0];
- if (f) {
-	const h = Number.isFinite(f.az) && Number.isFinite(f.alt) ? f : (Number.isFinite(f.ra) && Number.isFinite(f.dec) ? equatorialToHorizontal(f.ra, f.dec, state.location.lat, state.location.lon, dt) : null);
-	if (h) renderer.slewTo(h.az, Math.max(-80, h.alt));
-	const hit = f.kind === "event" ? getUnifiedEvents(dt).find((e) => (f.id && e.id === f.id) || e.name === f.name) : searchObjectsWithFuzzy(f.name, catalogs, dt, { lat: state.location.lat, lon: state.location.lon, showHidden: true, limit: 1 })[0]?.obj;
-	if (hit) { state.selectedObject = hit; updateInfoSheet(); }
+ if (date instanceof Date && !Number.isNaN(date.getTime())) {
+	state.timeLive = false;
+	state.playbackSpeed = 0;
+	state.fixedTimeMs = date.getTime();
+	state.sliderBaseMs = date.getTime();
+	lastEphemerisMs = 0;
+	lastMapEventsMs = 0;
+	lastHudTimeText = "";
+	snapshot.date = date;
+	$("tm-slider").value = "0";
+	syncTimeMachineSpeedUi();
+	selectWeatherForScreenDate(date);
+	// Update top HUD clock immediately so "LIVE" disappears synchronously without waiting for next tick()
+	const tzInfo = getDisplayTzInfo(date);
+	const tzLabel = formatTzLabel(tzInfo.offsetMin, tzInfo.fallbackToUtc ? "utc" : state.timezoneMode);
+	const jumpedTimeText = `${formatDateTimeInTz(date, tzInfo.offsetMin)}${state.timezoneMode === "user" ? "" : ` ${tzLabel}`}`;
+	if ($("hud-time-text")) $("hud-time-text").textContent = jumpedTimeText;
+	lastHudTimeText = jumpedTimeText;
+ }
+ const activeDate = snapshot.date;
+ refreshSkySnapshotAt(activeDate);
+ const firstTarget = targets?.[0];
+ if (firstTarget) {
+	const horiz = Number.isFinite(firstTarget.az) && Number.isFinite(firstTarget.alt)
+	 ? firstTarget
+	 : (Number.isFinite(firstTarget.ra) && Number.isFinite(firstTarget.dec)
+		? equatorialToHorizontal(firstTarget.ra, firstTarget.dec, state.location.lat, state.location.lon, activeDate)
+		: null);
+	if (horiz) renderer.slewTo(horiz.az, Math.max(-80, horiz.alt));
+	const resolvedObj = firstTarget.kind === "event"
+	 ? getUnifiedEvents(activeDate).find((ev) => (firstTarget.id && ev.id === firstTarget.id) || ev.name === firstTarget.name)
+	 : searchObjectsWithFuzzy(firstTarget.name, catalogs, activeDate, {
+		lat: state.location.lat,
+		lon: state.location.lon,
+		showHidden: true,
+		limit: 1
+	 })[0]?.obj;
+	if (resolvedObj) {
+	 state.selectedObject = resolvedObj;
+	 updateInfoSheet();
+	}
  }
  syncUiControls();
 }
@@ -3129,7 +3191,7 @@ async function executeKinUiAction(act) {
 	} else if (act.query || act.name) {
 	 await ensureCitiesLoaded();
 	 const c = searchCitiesWithFuzzy(catalogs.cities, String(act.query || act.name).slice(0, 120), { limit: 1 }).results[0];
-	 if (c) { state.location = { name: [c.n, c.s, c.c].filter(Boolean).join(", "), lat: c.lat, lon: c.lon, tz: c.tz || null }; state.bortle = c.b; onLocationChanged(); }
+	 if (c) { state.location = { name: [c.n, c.s && c.s !== c.n ? c.s : "", c.c].filter(Boolean).join(", "), lat: c.lat, lon: c.lon, tz: c.tz || null }; state.bortle = c.b; onLocationChanged(); }
 	}
  } else if (t === "set_time") {
 	if (act.live) { state.timeLive = true; state.fixedTimeMs = null; state.playbackSpeed = 0; }
@@ -3250,11 +3312,11 @@ function bindEvents() {
 	 if (downPos && Math.hypot(ev.clientX - downPos.x, ev.clientY - downPos.y) > 6) {
 		dragMoved = true;
 		state.followObject = null;
-		showNavTelemetry();
 	 }
 	 const degPerPx = state.camera.fov / Math.max(1, Math.min(renderer.width, renderer.height));
 	 state.camera.az = (state.camera.az - dx * degPerPx + 360) % 360;
 	 state.camera.alt = Math.max(-88, Math.min(88, state.camera.alt + dy * degPerPx));
+	 if (dragMoved) showNavTelemetry();
 	} else if (pointers.size === 2) {
 	 dragMoved = true;
 	 const pts = [...pointers.values()];
@@ -3856,6 +3918,7 @@ function tick(nowMs) {
 	requestAnimationFrame(tick);
 	return;
  }
+ try {
  const dtSec = Math.min(0.1, (nowMs - lastFrameMs) / 1000);
  lastFrameMs = nowMs;
  let simDate;
@@ -3937,13 +4000,20 @@ function tick(nowMs) {
 	}
  }
  renderer.renderFrame(nowMs, snapshot);
- requestAnimationFrame(tick);
+ } catch (err) {
+	if (!tick._errLogged) {
+	 tick._errLogged = true;
+	 console.error("Stargazer render frame error:", err);
+	}
+ } finally {
+	requestAnimationFrame(tick);
+ }
 }
 async function ensureEventsUpToDateOnBoot() {
  if (isStandalone) {
 	try {
-	 const res = await refreshStandaloneEvents({ force: false, maxAgeDays: state.eventsMaxAgeDays, allowAuto: state.eventsAutoRefresh, current: state.dynamicEvents });
-	 if (res && typeof res === "object") { state.dynamicEvents = res; unifiedEventsKey = ""; syncUiControls(); }
+	 const refreshedEvents = await refreshStandaloneEvents({ force: false, maxAgeDays: state.eventsMaxAgeDays, allowAuto: state.eventsAutoRefresh, current: state.dynamicEvents });
+	 if (refreshedEvents && typeof refreshedEvents === "object") { state.dynamicEvents = refreshedEvents; unifiedEventsKey = ""; syncUiControls(); }
 	} catch {}
 	return;
  }
@@ -9530,8 +9600,7 @@ Object.defineProperty(__exports, "__clearStandaloneStorage", { enumerable: true,
 __def(13, {"./pack_config.js":2}, function(__require, __exports) { // screen/shared_utils.js
 /** @file Shared pure-JS utilities consolidated across `screen/` and `backend/`: chat/settings schemas, TSV parsers, reminder expiry, URL validation and DOM micro-helpers */
 const __m1 = __require("./pack_config.js"); const { PACK_CONFIG } = __m1;
-const DEFAULT_AI_PERSONALITY =
- "A helpful, approachable astronomy AI assistant who explains the night sky clearly and concisely, with a touch of dry wit and gentle humor when the situation calls for it.";
+const DEFAULT_AI_PERSONALITY = "";
 /* Chat & Settings Constants & Normalizers                                    */
 const CHAT_INDEX_PATH = "kin_chat/index.json";
 const KIN_SETTINGS_PATH = "state/kin_settings.json";
@@ -9955,7 +10024,6 @@ async function copyTextSafe(text) {
  } catch { return false; }
 }
 
-Object.defineProperty(__exports, "DEFAULT_AI_PERSONALITY", { enumerable: true, get: () => DEFAULT_AI_PERSONALITY });
 Object.defineProperty(__exports, "CHAT_INDEX_PATH", { enumerable: true, get: () => CHAT_INDEX_PATH });
 Object.defineProperty(__exports, "KIN_SETTINGS_PATH", { enumerable: true, get: () => KIN_SETTINGS_PATH });
 Object.defineProperty(__exports, "MAX_CHAT_MSGS", { enumerable: true, get: () => MAX_CHAT_MSGS });
@@ -11264,6 +11332,7 @@ class SkyRenderer {
  }
  _drawMapEvents(ctx, snapshot, eqToEnu, camBasis, scale, lim, daylightNorm, bortleNorm, cloudNorm, nowMs, redTint, labelQueue = null) {
  const events = snapshot.mapEvents || [], animate = Boolean(this.state.toggles.eventAnimations);
+ const isNightVision = Boolean(this.state.toggles.nightVision);
  const selectedId = this.state.selectedObject?.kind === "event" ? this.state.selectedObject.id : null;
  ctx.save();
  for (const ev of events) {
@@ -11282,7 +11351,7 @@ class SkyRenderer {
 	 const ang = (a * Math.PI) / 4, r2 = a % 2 === 0 ? 11 : 7;
 	 ctx.beginPath(); ctx.moveTo(pt.x + Math.cos(ang) * 4, pt.y + Math.sin(ang) * 4); ctx.lineTo(pt.x + Math.cos(ang) * r2, pt.y + Math.sin(ang) * r2); ctx.stroke();
 	}
-	const evCol = redTint(253, 224, 71, 0.92 * fade), evTxt = `${nv ? "✦" : "☄"} ${ev.shortName || ev.name} (ZHR ${ev.zhr || "?"})`;
+	const evCol = redTint(253, 224, 71, 0.92 * fade), evTxt = `${isNightVision ? "✦" : "☄"} ${ev.shortName || ev.name} (ZHR ${ev.zhr || "?"})`;
 	if (labelQueue) this._pushLabel(ctx, labelQueue, { text: evTxt, ax: pt.x, ay: pt.y, x: pt.x + 14, y: pt.y + 3, color: evCol, font: "600 10px system-ui, sans-serif", priority: 91, foreground: true, target: ev });
 	else { ctx.font = "600 10px system-ui, sans-serif"; ctx.fillStyle = evCol; ctx.textAlign = "left"; ctx.fillText(evTxt, pt.x + 14, pt.y + 3); }
 	if (animate && daylightNorm < 0.55 && cloudNorm < 0.96) {
@@ -11299,7 +11368,7 @@ class SkyRenderer {
 	if (ev.visibleLocally) {
 	 const sunR = Math.max(14, Math.min(34, 0.27 * DEG * scale * 1.6));
 	 ctx.strokeStyle = redTint(251, 146, 60, animate ? 0.5 + 0.25 * Math.sin(nowMs * 0.004) : 0.65); ctx.lineWidth = 1.6; strokeArc(ctx, pt.x, pt.y, sunR * 1.35);
-	 const seCol = redTint(253, 186, 116, 0.95), seTxt = `${nv ? "●" : "🌑"} ${ev.name}`;
+	 const seCol = redTint(253, 186, 116, 0.95), seTxt = `${isNightVision ? "●" : "🌑"} ${ev.name}`;
 	 if (labelQueue) this._pushLabel(ctx, labelQueue, { text: seTxt, ax: pt.x, ay: pt.y, x: pt.x + sunR + 10, y: pt.y - 10, color: seCol, font: "600 10px system-ui, sans-serif", priority: 95, foreground: true, target: ev });
 	 else { ctx.font = "600 10px system-ui, sans-serif"; ctx.fillStyle = seCol; ctx.textAlign = "left"; ctx.fillText(seTxt, pt.x + sunR + 10, pt.y - 10); }
 	}
@@ -11308,7 +11377,7 @@ class SkyRenderer {
 	 const moonR = Math.max(12, Math.min(30, ((snapshot.moon?.angDiamArcsec || 1860) / 3600) * 0.5 * DEG * scale * 1.4)), isPen = ev.lunarPhase === "penumbral";
 	 ctx.strokeStyle = isPen ? redTint(203, 213, 225, animate ? 0.45 + 0.2 * Math.sin(nowMs * 0.004) : 0.55) : redTint(239, 68, 68, animate ? 0.55 + 0.25 * Math.sin(nowMs * 0.004) : 0.72);
 	 ctx.lineWidth = 1.6; strokeArc(ctx, pt.x, pt.y, moonR * 1.4);
-	 const leCol = isPen ? redTint(226, 232, 240, 0.92) : redTint(252, 165, 165, 0.95), leTxt = `${nv ? (isPen ? "○" : "◉") : (isPen ? "🌕" : "🩸")} ${ev.name}`;
+	 const leCol = isPen ? redTint(226, 232, 240, 0.92) : redTint(252, 165, 165, 0.95), leTxt = `${isNightVision ? (isPen ? "○" : "◉") : (isPen ? "🌕" : "🩸")} ${ev.name}`;
 	 if (labelQueue) this._pushLabel(ctx, labelQueue, { text: leTxt, ax: pt.x, ay: pt.y, x: pt.x + moonR * 1.4 + 6, y: pt.y - 10, color: leCol, font: "600 10px system-ui, sans-serif", priority: 95, foreground: true, target: ev });
 	 else { ctx.font = "600 10px system-ui, sans-serif"; ctx.fillStyle = leCol; ctx.textAlign = "left"; ctx.fillText(leTxt, pt.x + moonR * 1.4 + 6, pt.y - 10); }
 	}
@@ -11344,7 +11413,7 @@ class SkyRenderer {
 	const comaR = Math.max(5, 7.5 * eqScale);
 	ctx.fillStyle = radGrad(ctx, pt.x, pt.y, 1, pt.x, pt.y, comaR, [[0, redTint(235, 255, 250, Math.min(1, 0.95 * fade))], [0.45, redTint(95, 240, 200, Math.min(0.75, 0.52 * fade))], [1, redTint(70, 210, 190, 0)]]);
 	fillArc(ctx, pt.x, pt.y, comaR);
-	const cCol = redTint(165, 243, 252, Math.max(0.45, Math.min(0.95, 0.75 * fade))), cTxt = `${nv ? "✦" : "☄"} ${ev.designation || ev.name}`;
+	const cCol = redTint(165, 243, 252, Math.max(0.45, Math.min(0.95, 0.75 * fade))), cTxt = `${isNightVision ? "✦" : "☄"} ${ev.designation || ev.name}`;
 	if (labelQueue) this._pushLabel(ctx, labelQueue, { text: cTxt, ax: pt.x, ay: pt.y, x: pt.x + markR + 4, y: pt.y - 6, color: cCol, font: "600 10px system-ui, sans-serif", priority: 93, foreground: true, target: ev });
 	else { ctx.font = "600 10px system-ui, sans-serif"; ctx.fillStyle = cCol; ctx.textAlign = "left"; ctx.fillText(cTxt, pt.x + markR + 4, pt.y - 6); }
 	} else {
@@ -11374,7 +11443,7 @@ class SkyRenderer {
  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
  }
  hitTest(px, py, snapshot) {
- const st = this.state, jd = julianDate(snapshot.date), eqToEnu = buildEqToEnuMatrix(lmst(jd, st.location.lon), st.location.lat);
+ const st = this.state, jd = julianDate(snapshot.date), eqToEnu = buildEqToEnuMatrix(lastHours(jd, st.location.lon), st.location.lat, undefined, snapshot.date);
  const camBasis = buildEnuToCamMatrix(st.camera.az, st.camera.alt), scale = this._stereographicScale();
  const lim = snapshot.limiting || {};
  const nelm = lim.nelm ?? 6.2;
@@ -11648,6 +11717,7 @@ function createVisibilityPlanner(host) {
   let draftCustomLoc = null;
   let lastScan = null;
   let lastQuery = null;
+  let titleUserEdited = false;
 
   const appRoot = document.getElementById("app") || document.body;
 
@@ -12057,7 +12127,9 @@ function createVisibilityPlanner(host) {
     if (tw.enabled) { twStartInp.value = tw.start; twEndInp.value = tw.end; }
     horizonSel.value = ["30", "90", "180", "365"].includes(String(q.scanDays)) ? String(q.scanDays) : "90";
     maxWinInp.value = String(Math.max(1, Math.min(10, q.maxWindows || 5)));
-    wlTitleInp.value = q.title || "";
+    const autoTitle = buildAutoTitle(q);
+    wlTitleInp.value = q.title && (editingId || q.title !== autoTitle) ? q.title : "";
+    titleUserEdited = Boolean(wlTitleInp.value.trim());
     renderObjectRows();
     syncFormUi();
   }
@@ -12069,15 +12141,23 @@ function createVisibilityPlanner(host) {
       resultsBox.appendChild(el("div", { class: "card muted-small", text: `No matching windows found in the next ${scan?.scanDays ?? q.scanDays} days. Try widening the sky direction, time window, horizon, or disabling light/weather filters.` }));
       return;
     }
-    resultsHeader.textContent = `Found ${scan.windows.length} window${scan.windows.length === 1 ? "" : "s"} in next ${scan.scanDays} days for ${q.title} at ${scan.location.name}`;
+    const displayTitle = titleUserEdited || editingId ? q.title : buildAutoTitle(q);
+    resultsHeader.textContent = `Found ${scan.windows.length} window${scan.windows.length === 1 ? "" : "s"} in next ${scan.scanDays} days for ${displayTitle} at ${scan.location.name}`;
     resultsHeader.classList.remove("hidden");
+    const weatherOn = Boolean(host.getState().toggles?.weather);
+    const nowMs = Date.now();
     scan.windows.forEach((w, idx) => {
       const tFmt = formatWinRange(w, scan.location, host);
+      const beyond16d = (w.startMs - nowMs) > 16 * 86400000;
       const weatherTxt = !q.useLightSettings
         ? "Filters off"
         : w.cloudPct !== null && w.cloudPct !== undefined
         ? `${w.cloudPct}% clouds (forecast)`
-        : "Clear-sky model (beyond 16d forecast)";
+        : beyond16d
+        ? "Clear-sky model (beyond 16d forecast)"
+        : !weatherOn
+        ? "Clear-sky model (weather off)"
+        : "Clear-sky model (forecast unavailable)";
       const jumpBtn = el("button", { type: "button", class: "mini-btn accent" });
       appendTextWithNvEmojis(jumpBtn, "🔭 Jump to Window");
       jumpBtn.addEventListener("click", () => {
@@ -12086,18 +12166,18 @@ function createVisibilityPlanner(host) {
           location: scan.location,
           targets: w.matchedTargets
         });
-        host.showToast?.(`Jumped to Window #${idx + 1} (${q.title})`);
+        host.showToast?.(`Jumped to Window #${idx + 1} (${displayTitle})`);
       });
       const icsBtn = el("button", { type: "button", class: "mini-btn" });
       appendTextWithNvEmojis(icsBtn, "📅 .ics");
       icsBtn.addEventListener("click", async () => {
         const ics = buildWindowIcs({
-          title: `Stargazer: ${q.title}`,
+          title: `Stargazer: ${displayTitle}`,
           window: w,
           location: scan.location,
           summaryNote: `Optics: ${OPTICS_LABELS[scan.location.equipmentMode] || scan.location.equipmentMode} | Bortle ${scan.location.bortle}`
         });
-        const fname = `stargazer_${sanitizeFileSlug(q.title)}_${new Date(w.startMs).toISOString().slice(0, 10)}.ics`;
+        const fname = `stargazer_${sanitizeFileSlug(displayTitle)}_${new Date(w.startMs).toISOString().slice(0, 10)}.ics`;
         const res = await saveKinFile(fname, ics);
         if (res.ok) host.showToast?.("Calendar .ics exported!");
         else host.showExportFallbackModal?.({ filename: fname, content: ics });
@@ -12109,6 +12189,7 @@ function createVisibilityPlanner(host) {
         ),
         el("div", { class: "planner-win-detail", text: w.detail }),
         el("div", { class: "planner-badge-row" },
+          q.triggerType === "event_before" ? el("span", { class: "badge muted", text: `${q.leadMinutes || 30}m before start` }) : null,
           tFmt.peak ? el("span", { class: "badge muted", text: tFmt.peak }) : null,
           el("span", { class: "badge muted", text: `~${Number(w.durationHours || 1).toFixed(1)}h window` }),
           el("span", { class: "badge muted", text: weatherTxt })
@@ -12206,6 +12287,11 @@ function createVisibilityPlanner(host) {
       const delBtn = el("button", { type: "button", class: "mini-btn danger", text: "Delete" });
       delBtn.addEventListener("click", async () => {
         watchlists = watchlists.filter((w) => w.id !== item.id);
+        if (editingId === item.id) {
+          editingId = null;
+          titleUserEdited = false;
+          syncFormUi();
+        }
         await saveWatchlists();
         renderWatchlists();
         host.showToast?.("Removed watchlist item.");
@@ -12238,9 +12324,22 @@ function createVisibilityPlanner(host) {
   closeBtn.addEventListener("click", () => close());
   tabFinderBtn.addEventListener("click", () => switchTab("finder"));
   tabWatchBtn.addEventListener("click", () => switchTab("watch"));
-  triggerSel.addEventListener("change", () => { clearFeasBox(); syncFormUi(); });
+  triggerSel.addEventListener("change", () => {
+    clearFeasBox();
+    resultsHeader.classList.add("hidden");
+    resultsBox.replaceChildren();
+    lastScan = null;
+    if (!editingId && !titleUserEdited) wlTitleInp.value = "";
+    syncFormUi();
+  });
+  wlTitleInp.addEventListener("input", () => {
+    titleUserEdited = Boolean(wlTitleInp.value.trim());
+  });
   matchModeSel.addEventListener("change", () => syncFormUi());
-  locModeSel.addEventListener("change", () => syncFormUi());
+  locModeSel.addEventListener("change", () => {
+    if (locModeSel.value === "custom") host.ensureCitiesLoaded?.();
+    syncFormUi();
+  });
   locPresetSel.addEventListener("change", () => syncFormUi());
   opticsSel.addEventListener("change", () => syncFormUi());
   regionModeSel.addEventListener("change", () => syncFormUi());
@@ -12275,12 +12374,24 @@ function createVisibilityPlanner(host) {
     locCustomInp, locCustomAc,
     (term) => {
       const coords = parseCoordQuery(term);
-      if (coords) return [{ label: `${coords.lat.toFixed(2)}, ${coords.lon.toFixed(2)}`, sub: "Coordinates", item: { name: `Custom (${coords.lat.toFixed(2)}, ${coords.lon.toFixed(2)})`, lat: coords.lat, lon: coords.lon, tz: null, bortle: host.getState().bortle } }];
-      return searchCitiesWithFuzzy(term, host.getCatalogs()?.cities || [], 8).map((c) => ({
-        label: c.name,
-        sub: [c.admin1, c.country].filter(Boolean).join(", ") + (Number.isFinite(c.bortle) ? ` • B${c.bortle}` : ""),
-        item: { name: c.name, lat: c.lat, lon: c.lon, tz: c.tz || null, bortle: c.bortle ?? host.getState().bortle }
-      }));
+      if (coords) {
+        return [{
+          label: `${coords.lat.toFixed(2)}, ${coords.lon.toFixed(2)}`,
+          sub: "Coordinates",
+          item: { name: `Custom (${coords.lat.toFixed(2)}, ${coords.lon.toFixed(2)})`, lat: coords.lat, lon: coords.lon, tz: null, bortle: host.getState().bortle }
+        }];
+      }
+      host.ensureCitiesLoaded?.();
+      const { results } = searchCitiesWithFuzzy(host.getCatalogs()?.cities || [], term, { limit: 8 });
+      return results.map((city) => {
+        const displayName = [city.n, city.s && city.s !== city.n ? city.s : "", city.c].filter(Boolean).join(", ");
+        const regionLabel = [city.s && city.s !== city.n ? city.s : "", city.cn || city.c].filter(Boolean).join(", ");
+        return {
+          label: displayName,
+          sub: `${regionLabel}${Number.isFinite(city.b) ? ` • B${city.b}` : ""}`,
+          item: { name: displayName, lat: city.lat, lon: city.lon, tz: city.tz || null, bortle: city.b ?? host.getState().bortle }
+        };
+      });
     },
     (sel) => { draftCustomLoc = sel.item; locCustomInp.value = sel.label; syncFormUi(); }
   );
@@ -12290,6 +12401,7 @@ function createVisibilityPlanner(host) {
   });
   cancelEditBtn.addEventListener("click", () => {
     editingId = null;
+    titleUserEdited = false;
     syncFormUi();
   });
   saveWlBtn.addEventListener("click", async () => {
@@ -12340,6 +12452,9 @@ function createVisibilityPlanner(host) {
     const ok = await host.showConfirmDialog({ title: "Clear Watchlists", message: `Delete all ${watchlists.length} saved watchlist queries?`, confirmLabel: "Clear All", danger: true });
     if (!ok) return;
     watchlists = [];
+    editingId = null;
+    titleUserEdited = false;
+    syncFormUi();
     await saveWatchlists();
     renderWatchlists();
   });
@@ -12380,6 +12495,7 @@ function createVisibilityPlanner(host) {
 
   function openReminderForSubject(obj) {
     editingId = null;
+    titleUserEdited = false;
     if (!obj) { open("finder"); return; }
     opticsSel.value = host.getState().equipmentMode || "naked_eye";
     locModeSel.value = "current";
@@ -12427,11 +12543,11 @@ Object.defineProperty(__exports, "WATCHLISTS_PATH", { enumerable: true, get: () 
 Object.defineProperty(__exports, "createVisibilityPlanner", { enumerable: true, get: () => createVisibilityPlanner });
 
 });
-__def(16, {"../screen/events_engine.js":10,"../screen/shared_utils.js":13,"../screen/visibility_engine.js":17}, function(__require, __exports) { // standalone/planner_engine.js
+__def(16, {"../screen/events_engine.js":10,"../screen/shared_utils.js":13,"./visibility_engine.js":17}, function(__require, __exports) { // standalone/planner_engine.js
 /** @file Standalone Visibility Planner helpers: iterative multi-window scan, browser weather slot adapter, and RFC 5545 .ics calendar export */
 const __m1 = __require("../screen/events_engine.js"); const { buildUnifiedEvents } = __m1;
 const __m2 = __require("../screen/shared_utils.js"); const { parseUntilMs } = __m2;
-const __m3 = __require("../screen/visibility_engine.js"); const { resolveReminderLocation, computeNextWindow, SCAN_DAYS_BY_TRIGGER } = __m3;
+const __m3 = __require("./visibility_engine.js"); const { resolveReminderLocation, computeNextWindow, SCAN_DAYS_BY_TRIGGER } = __m3;
 
 const NEAR_NOW_MS = 90 * 60 * 1000;
 const RECENT_PAST_DAYS = 7;
@@ -12501,9 +12617,10 @@ function findUpcomingWindows(
     );
     if (!win || win.eventStartMs > horizonEndMs) break;
     if (Number.isFinite(untilMs) && win.eventStartMs > untilMs) break;
+    const isEventBefore = query?.triggerType === "event_before";
     windows.push({
-      startMs: win.windowStartMs ?? win.eventStartMs,
-      peakMs: win.peakMs ?? win.eventStartMs,
+      startMs: isEventBefore ? (win.notifyAtMs ?? win.windowStartMs ?? win.eventStartMs) : (win.windowStartMs ?? win.eventStartMs),
+      peakMs: isEventBefore ? win.eventStartMs : (win.peakMs ?? win.eventStartMs),
       endMs: win.eventEndMs ?? (win.eventStartMs + 3600000),
       durationHours: win.durationHours,
       detail: win.detail,
@@ -12587,201 +12704,847 @@ Object.defineProperty(__exports, "findUpcomingWindows", { enumerable: true, get:
 Object.defineProperty(__exports, "buildWindowIcs", { enumerable: true, get: () => buildWindowIcs });
 
 });
-__def(17, {"./astro.js":1,"./events_engine.js":10,"./reminder_feasibility.js":18,"./search_utils.js":8,"./shared_utils.js":13}, function(__require, __exports) { // screen/visibility_engine.js
-/** @file Shared astronomical visibility window scanner used by Kindroid reminders and standalone Visibility Planner */
-const __m1 = __require("./astro.js"); const { equatorialToHorizontal, sunPosition, moonPosition, topocentricMoonPosition, planetPositions, cometPosition, effectiveLimitingMag, extinctionMag, findLocalSolarEclipse, findLocalLunarEclipse } = __m1;
-const __m2 = __require("./events_engine.js"); const { buildUnifiedEvents, evaluateEventForLocation, evaluateEventVisibility, resolveEventPosition, searchEvents, resolveIanaOffsetMinutes } = __m2;
-const __m3 = __require("./reminder_feasibility.js"); const { isInSkyRegion, normalizeReminderTargets } = __m3;
-const __m4 = __require("./search_utils.js"); const { searchObjectsWithFuzzy } = __m4;
-const __m5 = __require("./shared_utils.js"); const { parseUntilMs, optNum, normalizeTimeWindow, getLocalMinutesOfDay, isMinutesInTimeWindow, clampWakeIntoTimeWindow } = __m5;
+__def(17, {"../screen/astro.js":1,"../screen/events_engine.js":10,"../screen/reminder_feasibility.js":18,"../screen/search_utils.js":8,"../screen/shared_utils.js":13}, function(__require, __exports) { // standalone/visibility_engine.js
+/** @file Standalone astronomical visibility window scanner used by the Visibility Planner */
+const __m1 = __require("../screen/astro.js"); const { equatorialToHorizontal, sunPosition, moonPosition, topocentricMoonPosition, planetPositions, cometPosition, effectiveLimitingMag, extinctionMag, findLocalSolarEclipse, findLocalLunarEclipse } = __m1;
+const __m2 = __require("../screen/events_engine.js"); const { buildUnifiedEvents, evaluateEventForLocation, evaluateEventVisibility, resolveEventPosition, searchEvents, resolveIanaOffsetMinutes } = __m2;
+const __m3 = __require("../screen/reminder_feasibility.js"); const { isInSkyRegion, normalizeReminderTargets } = __m3;
+const __m4 = __require("../screen/search_utils.js"); const { searchObjectsWithFuzzy } = __m4;
+const __m5 = __require("../screen/shared_utils.js"); const { parseUntilMs, optNum, normalizeTimeWindow, getLocalMinutesOfDay, isMinutesInTimeWindow, clampWakeIntoTimeWindow } = __m5;
+
+/** Maximum observing window duration in hours. */
 const MAX_TTL_HOURS = 168;
+/** Minimum observing window duration in hours. */
 const MIN_TTL_HOURS = 0.5;
+/** Cloud cover percentage threshold treated as overcast when weather filtering is active. */
 const OVERCAST_CLOUD_PCT = 80;
-const SCAN_DAYS_BY_TRIGGER = { object_best_vis: 45, visible_count: 14, event_before: 180, event_best_vis: 180 };
-const VALID_EQUIP = new Set(["naked_eye", "amateur", "long_exposure"]);
-const defaultSearch = (q, cats, dt, loc) => q && cats ? (searchObjectsWithFuzzy(q, cats, dt, { lat: loc.lat, lon: loc.lon, showHidden: true, limit: 1 })[0]?.obj || null) : null;
-const mapTgt = (t, h, p) => ({ name: t.name || t.query || "Target", kind: t.kind || p?.kind || "star", id: t.id || t.messier || (t.hip ? `HIP ${t.hip}` : null), ra: p?.ra ?? t.ra ?? null, dec: p?.dec ?? t.dec ?? null, alt: h.alt, az: h.az, compass: h.compass });
-const locOff = (dt, loc) => loc?.tz ? (resolveIanaOffsetMinutes(loc.tz, dt) ?? 0) : 0;
-function resolveReminderLocation(r, s = {}) {
- const sp = r?.locationSpec;
- let raw = sp && typeof sp === "object" ? (sp.mode === "default" && s?.defaultLocation?.lat != null && s?.defaultLocation?.lon != null ? { ...s.defaultLocation, bortle: s.defaultLocation.lightSettings?.bortle ?? s.defaultLocation.bortle, equipmentMode: s.equipmentMode } : sp.snapshot?.lat != null && sp.snapshot?.lon != null ? sp.snapshot : null) : null;
- if (!raw) raw = r?.location?.lat != null ? r.location : s?.location || { name: "Default", lat: 40.71, lon: -74.01 };
- const rl = Number(raw.lat), ro = Number(raw.lon);
- if (!Number.isFinite(rl) || !Number.isFinite(ro)) return null;
- const lat = Math.max(-90, Math.min(90, rl)), nl = (((ro + 180) % 360) + 360) % 360 - 180, lon = nl === -180 ? 180 : nl;
- const rb = optNum(raw.bortle), mb = optNum(r?.bortle), sb = optNum(s?.bortle);
- const bortle = rb !== null ? Math.max(1, Math.min(9, Math.round(rb))) : mb !== null ? Math.max(1, Math.min(9, Math.round(mb))) : sb !== null ? Math.max(1, Math.min(9, Math.round(sb))) : 5;
- const eq = (VALID_EQUIP.has(r?.equipmentMode) && r.equipmentMode) || (VALID_EQUIP.has(raw?.equipmentMode) && raw.equipmentMode) || (VALID_EQUIP.has(s?.equipmentMode) && s.equipmentMode) || "naked_eye";
- return { name: String(raw.name || "Active Location"), lat, lon, tz: raw.tz || null, bortle, equipmentMode: eq };
+/** Default forward scan horizon (in days) keyed by trigger type. */
+const SCAN_DAYS_BY_TRIGGER = {
+  object_best_vis: 45,
+  visible_count: 14,
+  event_before: 180,
+  event_best_vis: 180
+};
+
+const VALID_EQUIP_MODES = new Set(["naked_eye", "amateur", "long_exposure"]);
+
+/**
+ * Default catalog search adapter used when the caller does not inject one.
+ * @param {string} query Search string (object name, catalog ID, or alias)
+ * @param {object} catalogs Loaded astronomy catalogs
+ * @param {Date} refDate Reference date for horizontal position evaluation
+ * @param {{lat:number,lon:number}} location Observer coordinates
+ * @returns {object|null} Best matching celestial object or null
+ */
+function defaultSearchObject(query, catalogs, refDate, location) {
+  if (!query || !catalogs) return null;
+  const matches = searchObjectsWithFuzzy(query, catalogs, refDate, {
+    lat: location.lat,
+    lon: location.lon,
+    showHidden: true,
+    limit: 1
+  });
+  return matches[0]?.obj || null;
 }
-function formatNoWindowStatus(r, startMs = Date.now(), scanDaysOverride = null) {
- const d = Number.isFinite(scanDaysOverride) && scanDaysOverride > 0 ? Math.round(scanDaysOverride) : (SCAN_DAYS_BY_TRIGGER[r?.triggerType] || 180);
- if (r?.recurrence === "until_date" && r.untilIso) {
-  const u = parseUntilMs(r.untilIso);
-  if (Number.isFinite(u) && u < startMs + d * 86400000) return `No window before ${String(r.untilIso).trim().slice(0, 10)}`;
- }
- return `No window in next ${d} days`;
+
+/**
+ * Normalize a matched celestial target and its horizontal coordinates for window results.
+ * @param {object} target Source target record
+ * @param {{alt:number,az:number,compass:string}} horiz Computed horizontal position
+ * @param {object|null} resolvedPos Resolved equatorial position at the window timestamp
+ * @returns {{name:string,kind:string,id:string|null,ra:number|null,dec:number|null,alt:number,az:number,compass:string}} Normalized matched target entry
+ */
+function formatMatchedTarget(target, horiz, resolvedPos) {
+  return {
+    name: target.name || target.query || "Target",
+    kind: target.kind || resolvedPos?.kind || "star",
+    id: target.id || target.messier || (target.hip ? `HIP ${target.hip}` : null),
+    ra: resolvedPos?.ra ?? target.ra ?? null,
+    dec: resolvedPos?.dec ?? target.dec ?? null,
+    alt: horiz.alt,
+    az: horiz.az,
+    compass: horiz.compass
+  };
 }
-function resolveObjEqAt(t, dt, loc = null) {
- if (!t) return null;
- const low = String(t.name || t.query || "").trim().toLowerCase();
- if (t.kind === "sun" || low === "sun") return { ...sunPosition(dt), mag: -26.7, kind: "sun" };
- if (t.kind === "moon" || low === "moon") { const m = loc ? topocentricMoonPosition(dt, loc.lat, loc.lon) : moonPosition(dt); return { ...m, mag: Number.isFinite(m.mag) ? m.mag : -12.7, kind: "moon" }; }
- if (t.kind === "planet") { const p = planetPositions(dt).find((x) => x.name.toLowerCase() === low); if (p) return { ...p, kind: "planet" }; }
- if (t.eventType === "comet" && t.orbit) { const p = cometPosition(t.orbit, dt); if (p) return { ...p, mag: Number.isFinite(t.mag) ? t.mag : p.mag, kind: "event", eventType: "comet" }; }
- if (t.kind === "event") { const p = resolveEventPosition(t, dt); if (p) return { ra: p.ra, dec: p.dec, mag: p.mag ?? t.mag ?? 1.5, kind: "event" }; }
- return Number.isFinite(t.ra) && Number.isFinite(t.dec) ? { ra: t.ra, dec: t.dec, mag: t.mag ?? 4.0, kind: t.kind || "star" } : null;
+
+/**
+ * Resolve the IANA timezone offset (minutes east of UTC) for a location at a given date.
+ * @param {Date} date Target timestamp
+ * @param {{tz?:string|null}} location Observer location
+ * @returns {number} UTC offset in minutes (0 if timezone is unset or unavailable)
+ */
+function resolveLocationOffsetMin(date, location) {
+  return location?.tz ? (resolveIanaOffsetMinutes(location.tz, date) ?? 0) : 0;
 }
-function getLimForDate(dt, loc, bortle, useLight, weatherPayload, nowMs, settings = null, selectWeatherFn = null) {
- const sp = sunPosition(dt), sH = equatorialToHorizontal(sp.ra, sp.dec, loc.lat, loc.lon, dt, true, { ofDate: true });
- const mp = topocentricMoonPosition(dt, loc.lat, loc.lon);
- const mH = equatorialToHorizontal(mp.ra, mp.dec, loc.lat, loc.lon, dt, true, { ofDate: true });
- const slot = useLight && weatherPayload && selectWeatherFn ? selectWeatherFn(weatherPayload, dt, nowMs) : null;
- const cloudPct = slot ? slot.cloudCoverPct : 0;
- const lim = effectiveLimitingMag({ bortle, sunAlt: sH.alt, moonAlt: mH.alt, moonIllum: mp.illumination, cloudCoverPct: cloudPct, equipmentMode: loc.equipmentMode || settings?.equipmentMode || "naked_eye", useLightPollution: Boolean(useLight), useDaylight: Boolean(useLight), useWeather: Boolean(useLight && slot) });
- return { lim, sunAlt: sH.alt, slot, cloudPct, weatherUncertain: Boolean(useLight && !slot) };
-}
-function computeTargetWindow(r, loc, bortle, startMs, nowMs, cats, wp, settings, { scanDays = SCAN_DAYS_BY_TRIGGER.object_best_vis, selectWeatherFn = null, searchObjectsFn = defaultSearch } = {}) {
- const resolved = [];
- for (const rt of normalizeReminderTargets(r)) {
-  let t = Number.isFinite(rt.ra) && Number.isFinite(rt.dec) ? { kind: rt.kind || "star", name: rt.name || rt.query, id: rt.id || null, ra: rt.ra, dec: rt.dec, mag: rt.mag ?? 3.5, eventType: rt.eventType, orbit: rt.orbit } : null;
-  if (!t && rt.query && cats) t = searchObjectsFn(rt.query, cats, new Date(startMs), loc) || null;
-  if (t) resolved.push(t);
- }
- if (!resolved.length) return null;
- const tw = normalizeTimeWindow(r.timeWindow), mode = r.matchMode || "all";
- const needed = mode === "any" ? 1 : mode === "at_least" ? Math.max(1, Math.min(resolved.length, Math.round(Number(r.matchMinCount) || 1))) : resolved.length;
- const step = 30 * 60000, effDays = Math.max(1, Math.min(365, Number(scanDays) || 45));
- const passes = (tMs) => {
-  const dt = new Date(tMs);
-  if (tw.enabled && !isMinutesInTimeWindow(getLocalMinutesOfDay(dt, locOff(dt, loc)), tw)) return null;
-  const env = getLimForDate(dt, loc, bortle, r.useLightSettings, wp, nowMs, settings, selectWeatherFn);
-  if (r.useLightSettings && env.slot && env.cloudPct >= OVERCAST_CLOUD_PCT) return null;
-  const matched = [];
-  for (const tgt of resolved) {
-   const low = String(tgt.name || "").trim().toLowerCase(), dayObj = tgt.kind === "sun" || tgt.kind === "moon" || low === "venus";
-   if (!dayObj && env.sunAlt > -6) continue;
-   const pos = resolveObjEqAt(tgt, dt, loc);
-   if (!pos) continue;
-   const h = equatorialToHorizontal(pos.ra, pos.dec, loc.lat, loc.lon, dt, true, { ofDate: tgt.kind === "sun" || tgt.kind === "moon" });
-   if (!isInSkyRegion(h.az, h.alt, r.skyRegion)) continue;
-   if (r.useLightSettings && tgt.kind !== "constellation" && !dayObj && Number.isFinite(pos.mag) && pos.mag + extinctionMag(h.alt) * 0.5 > env.lim.nelm + 0.2) continue;
-   matched.push({ target: tgt, h, pos, isDayObj: dayObj });
+
+/**
+ * Resolve the geographic location, timezone, Bortle class, and optics mode for a reminder or planner query.
+ * When `locationSpec.mode === "default"`, dynamically follows `settings.defaultLocation` (with fallback snapshot).
+ * @param {object} reminder Reminder or planner query object
+ * @param {object} [settings={}] Active Stargazer `state/settings.json` document
+ * @returns {{name:string,lat:number,lon:number,tz:string|null,bortle:number,equipmentMode:string}|null} Resolved location or null if coordinates are invalid
+ */
+function resolveReminderLocation(reminder, settings = {}) {
+  const locationSpec = reminder?.locationSpec;
+  let rawLocation = null;
+
+  if (locationSpec && typeof locationSpec === "object") {
+    if (
+      locationSpec.mode === "default" &&
+      settings?.defaultLocation?.lat != null &&
+      settings?.defaultLocation?.lon != null
+    ) {
+      rawLocation = {
+        ...settings.defaultLocation,
+        bortle: settings.defaultLocation.lightSettings?.bortle ?? settings.defaultLocation.bortle,
+        equipmentMode: settings.equipmentMode
+      };
+    } else if (locationSpec.snapshot?.lat != null && locationSpec.snapshot?.lon != null) {
+      rawLocation = locationSpec.snapshot;
+    }
   }
-  if (matched.length < needed) return null;
-  const minAlt = matched.reduce((m, x) => Math.min(m, x.h.alt), 90), avgAlt = matched.reduce((s, x) => s + x.h.alt, 0) / matched.length;
-  const allDay = matched.every((x) => x.isDayObj);
-  return { matched, minAlt, env, score: matched.length * 100 + minAlt * 0.6 + avgAlt * 0.4 - (allDay ? 0 : Math.max(0, 18 + env.sunAlt) * 0.6) - env.cloudPct * 0.2 };
- };
- let best = null;
- for (let tMs = startMs; tMs <= startMs + effDays * 86400000; tMs += step) {
-  if (best && tMs - best.tMs > 10 * 3600000) break;
-  const ok = passes(tMs);
-  if (ok && (!best || ok.score > best.score)) best = { tMs, ...ok };
- }
- if (!best) return null;
- let wStart = best.tMs, wEnd = best.tMs, allDay = true;
- for (let t = best.tMs - step; t >= startMs && best.tMs - t <= 12 * 3600000; t -= step) { if (!passes(t)) break; wStart = t; }
- for (let t = best.tMs + step; t <= best.tMs + 24 * 3600000; t += step) { if (!passes(t)) { allDay = false; break; } wEnd = t; }
- const eventEndMs = allDay ? best.tMs + 23 * 3600000 : Math.max(best.tMs + 3600000, wEnd);
- const detail = resolved.length === 1 ? `${best.matched[0].target.name || r.targetQuery} peaks at ${best.matched[0].h.alt.toFixed(0)}° ${best.matched[0].h.compass}` : `${best.matched.map((m) => m.target.name).slice(0, 3).join(", ")}${best.matched.length > 3 ? "…" : ""} (${best.matched.length}/${resolved.length} visible, min ${best.minAlt.toFixed(0)}°)`;
- return { windowStartMs: wStart, peakMs: best.tMs, eventStartMs: best.tMs, eventEndMs, durationHours: Math.max(MIN_TTL_HOURS, Math.min(MAX_TTL_HOURS, (allDay ? 24 : (wEnd - wStart) / 3600000) || 2)), detail, weatherUncertain: best.env.weatherUncertain, cloudPct: best.env.slot ? best.env.cloudPct : null, matchedTargets: best.matched.map((m) => mapTgt(m.target, m.h, m.pos)), location: loc };
-}
-function computeVisibleCountWindow(r, loc, bortle, startMs, nowMs, cats, dynEv, wp, settings, { scanDays = SCAN_DAYS_BY_TRIGGER.visible_count, selectWeatherFn = null } = {}) {
- const minCount = Math.max(1, Math.min(50, Math.round(Number(r.minCount) || 3))), cat = r.category || "any", step = 60 * 60000, tw = normalizeTimeWindow(r.timeWindow);
- const effDays = Math.max(1, Math.min(365, Number(scanDays) || 14));
- const pool = (cat === "events" || cat === "any") ? buildUnifiedEvents(new Date(startMs), { lat: loc.lat, lon: loc.lon, dynamicEvents: dynEv, days: effDays + 6 }) : [];
- const evalAt = (tMs) => {
-  const dt = new Date(tMs);
-  if (tw.enabled && !isMinutesInTimeWindow(getLocalMinutesOfDay(dt, locOff(dt, loc)), tw)) return null;
-  const env = getLimForDate(dt, loc, bortle, r.useLightSettings, wp, nowMs, settings, selectWeatherFn);
-  if (r.useLightSettings && env.slot && env.cloudPct >= OVERCAST_CLOUD_PCT) return null;
-  const isDay = env.sunAlt > -6;
-  if (cat !== "events" && cat !== "any" && isDay) return null;
-  let count = 0; const limMag = r.useLightSettings ? env.lim.nelm : 6.2, sample = [];
-  if ((!isDay || cat === "planets") && (cat === "planets" || cat === "any")) for (const p of planetPositions(dt)) if (p.mag <= limMag) { const h = equatorialToHorizontal(p.ra, p.dec, loc.lat, loc.lon, dt); if (isInSkyRegion(h.az, h.alt, r.skyRegion)) { count++; if (sample.length < 5) sample.push(mapTgt(p, h, p)); } }
-  if (!isDay && (cat === "dsos" || cat === "any")) for (const d of cats?.dsos || []) if ((d.mag ?? 9.5) <= limMag) { const h = equatorialToHorizontal(d.ra, d.dec, loc.lat, loc.lon, dt); if (isInSkyRegion(h.az, h.alt, r.skyRegion)) { count++; if (sample.length < 5) sample.push(mapTgt(d, h, d)); } }
-  if (cat === "events" || cat === "any") for (const ev of pool) {
-   if ((cat === "any" && ev.eventType === "planet_highlight") || (isDay && ev.eventType !== "solar_eclipse")) continue;
-   const evVis = evaluateEventVisibility(ev, dt, { lat: loc.lat, lon: loc.lon, lim: env.lim, horizonOn: true, weatherOn: Boolean(r.useLightSettings && env.slot), cloudCoverPct: env.cloudPct });
-   if (evVis.visible && evVis.pos && isInSkyRegion(evVis.az, evVis.alt, r.skyRegion)) { count++; if (sample.length < 5) sample.push({ name: ev.name || "Event", kind: "event", id: ev.id || null, ra: evVis.pos.ra ?? null, dec: evVis.pos.dec ?? null, alt: evVis.alt, az: evVis.az, compass: evVis.compass || "" }); }
+
+  if (!rawLocation) {
+    rawLocation = reminder?.location?.lat != null
+      ? reminder.location
+      : settings?.location || { name: "Default", lat: 40.71, lon: -74.01 };
   }
-  return { count, env, sample };
- };
- for (let tMs = startMs; tMs <= startMs + effDays * 86400000; tMs += step) {
-  const first = evalAt(tMs);
-  if (!first || first.count < minCount) continue;
-  let wEnd = tMs, allDay = true;
-  for (let t = tMs + step; t <= tMs + 24 * 3600000; t += step) { const nx = evalAt(t); if (!nx || nx.count < minCount) { allDay = false; break; } wEnd = t; }
-  const eventEndMs = allDay ? tMs + 23 * 3600000 : Math.max(tMs + 3600000, wEnd + step);
-  return { windowStartMs: tMs, peakMs: tMs, eventStartMs: tMs, eventEndMs, durationHours: Math.max(MIN_TTL_HOURS, Math.min(MAX_TTL_HOURS, (eventEndMs - tMs) / 3600000)), detail: `${first.count} visible ${cat === "any" ? "objects/events" : cat} match criteria`, weatherUncertain: first.env.weatherUncertain, cloudPct: first.env.slot ? first.env.cloudPct : null, matchedTargets: first.sample, location: loc };
- }
- return null;
+
+  const rawLat = Number(rawLocation.lat);
+  const rawLon = Number(rawLocation.lon);
+  if (!Number.isFinite(rawLat) || !Number.isFinite(rawLon)) return null;
+
+  const lat = Math.max(-90, Math.min(90, rawLat));
+  const wrappedLon = (((rawLon + 180) % 360) + 360) % 360 - 180;
+  const lon = wrappedLon === -180 ? 180 : wrappedLon;
+
+  const rawBortle = optNum(rawLocation.bortle);
+  const queryBortle = optNum(reminder?.bortle);
+  const settingsBortle = optNum(settings?.bortle);
+  const bortle = rawBortle !== null
+    ? Math.max(1, Math.min(9, Math.round(rawBortle)))
+    : queryBortle !== null
+      ? Math.max(1, Math.min(9, Math.round(queryBortle)))
+      : settingsBortle !== null
+        ? Math.max(1, Math.min(9, Math.round(settingsBortle)))
+        : 5;
+
+  const equipmentMode =
+    (VALID_EQUIP_MODES.has(reminder?.equipmentMode) && reminder.equipmentMode) ||
+    (VALID_EQUIP_MODES.has(rawLocation?.equipmentMode) && rawLocation.equipmentMode) ||
+    (VALID_EQUIP_MODES.has(settings?.equipmentMode) && settings.equipmentMode) ||
+    "naked_eye";
+
+  return {
+    name: String(rawLocation.name || "Active Location"),
+    lat,
+    lon,
+    tz: rawLocation.tz || null,
+    bortle,
+    equipmentMode
+  };
 }
-function computeEventWindow(r, loc, bortle, startMs, nowMs, dynEv, wp, settings, unifiedCache = null, { scanDays = SCAN_DAYS_BY_TRIGGER.event_best_vis, selectWeatherFn = null } = {}) {
- const tw = normalizeTimeWindow(r.timeWindow), effDays = Math.max(1, Math.min(365, Number(scanDays) || 180));
- const all = unifiedCache || buildUnifiedEvents(new Date(startMs), { lat: loc.lat, lon: loc.lon, dynamicEvents: dynEv, startDate: new Date(startMs - 48 * 3600000), days: effDays + 2 });
- const q = String(r.eventQuery || "").trim(), matches = q ? searchEvents(all, q, { limit: 25 }) : all, maxH = startMs + effDays * 86400000;
- for (const ev of matches) {
-  const baseMs = ev.date ? ev.date.getTime() : startMs + 3600000;
-  if (baseMs > maxH) continue;
-  let dur = Math.min(MAX_TTL_HOURS, Math.max(MIN_TTL_HOURS, Number(ev.windowHours || 3))), actMs = baseMs;
-  if (ev.eventType === "solar_eclipse") { const ec = findLocalSolarEclipse(ev.date || new Date(baseMs), loc.lat, loc.lon); if (ec.visibleLocally) actMs = ec.localPeakDate.getTime(); dur = 2.5; }
-  else if (ev.eventType === "lunar_eclipse") { const le = findLocalLunarEclipse(ev.date || new Date(baseMs), loc.lat, loc.lon); if (le.visibleLocally) actMs = le.localPeakDate.getTime(); dur = 4; }
-  const evEndMs = actMs + dur * 3600000;
-  if (evEndMs <= startMs) continue;
-  const ongoing = actMs < startMs;
-  if (ongoing && Number(r.searchAfterMs || 0) > actMs) continue;
-  const baseEnv = getLimForDate(new Date(ongoing ? startMs : actMs), loc, bortle, r.useLightSettings, wp, nowMs, settings, selectWeatherFn);
-  const vis = evaluateEventForLocation(ev, { lat: loc.lat, lon: loc.lon, lim: baseEnv.lim, horizonOn: true, equipmentMode: loc.equipmentMode });
-  if (!vis.visible) continue;
-  let notifyAtMs = actMs, eventStartMs = actMs, remDur = dur;
-  if (r.triggerType === "event_best_vis" && ev.eventType !== "solar_eclipse" && ev.eventType !== "lunar_eclipse") {
-   const s0 = Math.max(startMs, ev.eventType === "comet" ? startMs : actMs - Math.min(72, dur) * 1800000), s1 = Math.min(maxH, ev.eventType === "comet" ? startMs + 30 * 86400000 : evEndMs);
-   let best = null;
-   for (let tMs = s0; tMs <= s1; tMs += 30 * 60000) {
-    const dt = new Date(tMs), off = locOff(dt, loc);
-    if (tw.enabled && !isMinutesInTimeWindow(getLocalMinutesOfDay(dt, off), tw)) continue;
-    const env = getLimForDate(dt, loc, bortle, r.useLightSettings, wp, nowMs, settings, selectWeatherFn);
-    if ((r.useLightSettings && env.slot && env.cloudPct >= OVERCAST_CLOUD_PCT) || (ev.eventType !== "season" && env.sunAlt > -6)) continue;
-    const pos = resolveEventPosition(ev, dt);
-    if (!pos) continue;
-    const h = equatorialToHorizontal(pos.ra, pos.dec, loc.lat, loc.lon, dt, true, { ofDate: ev.eventType === "moon_phase" || ev.eventType === "season" });
-    if (!isInSkyRegion(h.az, h.alt, r.skyRegion)) continue;
-    const score = h.alt - Math.max(0, 18 + env.sunAlt) * 0.6 - env.cloudPct * 0.2;
-    if (!best || score > best.score) best = { tMs, h, pos, env, score };
-   }
-   if (!best) continue;
-   return { windowStartMs: best.tMs, peakMs: best.tMs, eventStartMs: best.tMs, notifyAtMs: best.tMs, eventEndMs: Math.max(best.tMs + 3600000, Math.min(evEndMs, best.tMs + 4 * 3600000)), durationHours: Math.min(MAX_TTL_HOURS, Math.max(MIN_TTL_HOURS, 4)), detail: `${ev.name} peaks at ${best.h.alt.toFixed(0)}° ${best.h.compass}`, weatherUncertain: best.env.weatherUncertain, cloudPct: best.env.slot ? best.env.cloudPct : null, matchedTargets: [{ name: ev.name, kind: "event", id: ev.id || null, ra: best.pos.ra, dec: best.pos.dec, alt: best.h.alt, az: best.h.az, compass: best.h.compass }], location: loc };
+
+/**
+ * Format a descriptive "no window" status message including the scan horizon or `untilIso` bound.
+ * @param {object} reminder Reminder or planner query record
+ * @param {number} [startMs=Date.now()] Scan start epoch timestamp in milliseconds
+ * @param {number|null} [scanDaysOverride=null] Optional explicit scan horizon override in days
+ * @returns {string} User-facing status text
+ */
+function formatNoWindowStatus(reminder, startMs = Date.now(), scanDaysOverride = null) {
+  const scanDays = Number.isFinite(scanDaysOverride) && scanDaysOverride > 0
+    ? Math.round(scanDaysOverride)
+    : (SCAN_DAYS_BY_TRIGGER[reminder?.triggerType] || 180);
+
+  if (reminder?.recurrence === "until_date" && reminder.untilIso) {
+    const untilMs = parseUntilMs(reminder.untilIso);
+    if (Number.isFinite(untilMs) && untilMs < startMs + scanDays * 86400000) {
+      return `No window before ${String(reminder.untilIso).trim().slice(0, 10)}`;
+    }
   }
-  if (ongoing) { notifyAtMs = startMs; eventStartMs = startMs; remDur = Math.max(MIN_TTL_HOURS, Math.min(MAX_TTL_HOURS, (evEndMs - startMs) / 3600000)); }
-  else if (r.triggerType === "event_before") { const lm = Math.max(5, Number(r.leadMinutes) || 30) * 60000; notifyAtMs = Math.max(startMs, actMs - lm); remDur = Math.min(MAX_TTL_HOURS, Math.max(1, dur + lm / 3600000)); }
-  const cDt = new Date(eventStartMs), off = locOff(cDt, loc);
-  if (tw.enabled) {
-   if (!isMinutesInTimeWindow(getLocalMinutesOfDay(cDt, off), tw)) continue;
-   const cl = clampWakeIntoTimeWindow(notifyAtMs, eventStartMs, off, tw);
-   if (cl === null) continue;
-   notifyAtMs = Math.max(startMs, cl);
-  }
-  const pos = resolveEventPosition(ev, cDt); let h = null;
-  if (pos) { h = equatorialToHorizontal(pos.ra, pos.dec, loc.lat, loc.lon, cDt, true, { ofDate: ev.eventType === "solar_eclipse" || ev.eventType === "lunar_eclipse" || ev.eventType === "moon_phase" || ev.eventType === "season" }); if (!isInSkyRegion(h.az, h.alt, r.skyRegion)) continue; }
-  const env = getLimForDate(cDt, loc, bortle, r.useLightSettings, wp, nowMs, settings, selectWeatherFn);
-  if (r.useLightSettings && env.slot && env.cloudPct >= OVERCAST_CLOUD_PCT) continue;
-  return { windowStartMs: eventStartMs, peakMs: eventStartMs, eventStartMs, notifyAtMs, eventEndMs: evEndMs, durationHours: remDur, detail: `${ev.name} (${vis.compass || "visible"})`, weatherUncertain: env.weatherUncertain, cloudPct: env.slot ? env.cloudPct : null, matchedTargets: pos && h ? [{ name: ev.name, kind: "event", id: ev.id || null, ra: pos.ra, dec: pos.dec, alt: h.alt, az: h.az, compass: h.compass }] : [], location: loc };
- }
- return null;
+  return `No window in next ${scanDays} days`;
 }
-/** Unified single-window computation shared by backend reminders and standalone planner. */
-function computeNextWindow(query, { startMs = null, nowMs = Date.now(), settings = {}, cats = null, dynamicEvents = null, weatherPayload = null, unifiedCache = null, scanDays = null, selectWeatherFn = null, searchObjectsFn = defaultSearch } = {}) {
- const loc = resolveReminderLocation(query, settings);
- if (!loc) return null;
- const rb = optNum(query.bortle), bortle = rb !== null ? Math.max(1, Math.min(9, Math.round(rb))) : loc.bortle;
- const s0 = Number.isFinite(startMs) ? startMs : Math.max(nowMs + 60000, Number(query.searchAfterMs || 0));
- const days = Number.isFinite(scanDays) && scanDays > 0 ? Math.max(1, Math.min(365, scanDays)) : (SCAN_DAYS_BY_TRIGGER[query.triggerType] || 180);
- const res = query.triggerType === "object_best_vis" ? computeTargetWindow(query, loc, bortle, s0, nowMs, cats, weatherPayload, settings, { scanDays: days, selectWeatherFn, searchObjectsFn }) : query.triggerType === "visible_count" ? computeVisibleCountWindow(query, loc, bortle, s0, nowMs, cats, dynamicEvents, weatherPayload, settings, { scanDays: days, selectWeatherFn }) : computeEventWindow(query, loc, bortle, s0, nowMs, dynamicEvents, weatherPayload, settings, unifiedCache, { scanDays: days, selectWeatherFn });
- if (!res) return null;
- if (query.recurrence === "until_date" && query.untilIso) { const u = parseUntilMs(query.untilIso); if (Number.isFinite(u) && res.eventStartMs > u) return null; }
- return res;
+
+/**
+ * Resolve a target's equatorial coordinates (RA/Dec) and magnitude at a specific timestamp.
+ * Handles dynamic Solar System bodies, comets, unified events, and fixed catalog objects.
+ * @param {object} target Target descriptor
+ * @param {Date} date Evaluation timestamp
+ * @param {{lat:number,lon:number}|null} [location=null] Observer coordinates (used for topocentric Moon)
+ * @returns {{ra:number,dec:number,mag?:number,kind:string,eventType?:string}|null} Equatorial state or null if unresolved
+ */
+function resolveObjEqAt(target, date, location = null) {
+  if (!target) return null;
+  const lowerName = String(target.name || target.query || "").trim().toLowerCase();
+
+  if (target.kind === "sun" || lowerName === "sun") {
+    return { ...sunPosition(date), mag: -26.7, kind: "sun" };
+  }
+  if (target.kind === "moon" || lowerName === "moon") {
+    const moon = location ? topocentricMoonPosition(date, location.lat, location.lon) : moonPosition(date);
+    return { ...moon, mag: Number.isFinite(moon.mag) ? moon.mag : -12.7, kind: "moon" };
+  }
+  if (target.kind === "planet") {
+    const planet = planetPositions(date).find((entry) => entry.name.toLowerCase() === lowerName);
+    if (planet) return { ...planet, kind: "planet" };
+  }
+  if (target.eventType === "comet" && target.orbit) {
+    const comet = cometPosition(target.orbit, date);
+    if (comet) {
+      return {
+        ...comet,
+        mag: Number.isFinite(target.mag) ? target.mag : comet.mag,
+        kind: "event",
+        eventType: "comet"
+      };
+    }
+  }
+  if (target.kind === "event") {
+    const eventPos = resolveEventPosition(target, date);
+    if (eventPos) {
+      return {
+        ra: eventPos.ra,
+        dec: eventPos.dec,
+        mag: eventPos.mag ?? target.mag ?? 1.5,
+        kind: "event"
+      };
+    }
+  }
+
+  return Number.isFinite(target.ra) && Number.isFinite(target.dec)
+    ? { ra: target.ra, dec: target.dec, mag: target.mag ?? 4.0, kind: target.kind || "star" }
+    : null;
+}
+
+/**
+ * Compute effective limiting magnitude and sky/weather conditions at a given timestamp and site.
+ * @param {Date} date Evaluation timestamp
+ * @param {{lat:number,lon:number,equipmentMode?:string}} location Resolved observer location
+ * @param {number} bortle Bortle sky class (1–9)
+ * @param {boolean} useLight Whether daylight, light pollution, and weather filtering apply
+ * @param {object|null} weatherPayload Cached Open-Meteo weather payload
+ * @param {number} nowMs Current epoch time in milliseconds
+ * @param {object|null} [settings=null] Optional settings fallback
+ * @param {Function|null} [selectWeatherFn=null] Optional weather slot selector callback
+ * @returns {{lim:object,sunAlt:number,slot:object|null,cloudPct:number,weatherUncertain:boolean}} Atmospheric visibility state
+ */
+function getLimForDate(
+  date,
+  location,
+  bortle,
+  useLight,
+  weatherPayload,
+  nowMs,
+  settings = null,
+  selectWeatherFn = null
+) {
+  const sun = sunPosition(date);
+  const sunHoriz = equatorialToHorizontal(sun.ra, sun.dec, location.lat, location.lon, date, true, { ofDate: true });
+  const moon = topocentricMoonPosition(date, location.lat, location.lon);
+  const moonHoriz = equatorialToHorizontal(moon.ra, moon.dec, location.lat, location.lon, date, true, { ofDate: true });
+  const slot = useLight && weatherPayload && selectWeatherFn ? selectWeatherFn(weatherPayload, date, nowMs) : null;
+  const cloudPct = slot ? slot.cloudCoverPct : 0;
+
+  const lim = effectiveLimitingMag({
+    bortle,
+    sunAlt: sunHoriz.alt,
+    moonAlt: moonHoriz.alt,
+    moonIllum: moon.illumination,
+    cloudCoverPct: cloudPct,
+    equipmentMode: location.equipmentMode || settings?.equipmentMode || "naked_eye",
+    useLightPollution: Boolean(useLight),
+    useDaylight: Boolean(useLight),
+    useWeather: Boolean(useLight && slot)
+  });
+
+  return {
+    lim,
+    sunAlt: sunHoriz.alt,
+    slot,
+    cloudPct,
+    weatherUncertain: Boolean(useLight && !slot)
+  };
+}
+
+/**
+ * Scan forward in 30-minute steps to find the next best observing window for one or more celestial targets.
+ * Supports `all`, `any`, and `at_least` matching modes plus local time windows and sky-region constraints.
+ * @param {object} reminder Reminder or planner query record
+ * @param {object} location Resolved observer location
+ * @param {number} bortle Effective Bortle class (1–9)
+ * @param {number} startMs Scan start epoch timestamp in milliseconds
+ * @param {number} nowMs Current epoch timestamp in milliseconds
+ * @param {object|null} catalogs Loaded star, DSO, constellation, and city catalogs
+ * @param {object|null} weatherPayload Cached Open-Meteo weather payload
+ * @param {object} settings Active settings document
+ * @param {object} [opts={}] Optional scan controls (`scanDays`, `selectWeatherFn`, `searchObjectsFn`)
+ * @returns {object|null} Window metadata object or null if no window matches inside `scanDays`
+ */
+function computeTargetWindow(
+  reminder,
+  location,
+  bortle,
+  startMs,
+  nowMs,
+  catalogs,
+  weatherPayload,
+  settings,
+  {
+    scanDays = SCAN_DAYS_BY_TRIGGER.object_best_vis,
+    selectWeatherFn = null,
+    searchObjectsFn = defaultSearchObject
+  } = {}
+) {
+  const resolvedTargets = [];
+  for (const rawTarget of normalizeReminderTargets(reminder)) {
+    let target = Number.isFinite(rawTarget.ra) && Number.isFinite(rawTarget.dec)
+      ? {
+          kind: rawTarget.kind || "star",
+          name: rawTarget.name || rawTarget.query,
+          id: rawTarget.id || null,
+          ra: rawTarget.ra,
+          dec: rawTarget.dec,
+          mag: rawTarget.mag ?? 3.5,
+          eventType: rawTarget.eventType,
+          orbit: rawTarget.orbit
+        }
+      : null;
+
+    if (!target && rawTarget.query && catalogs) {
+      target = searchObjectsFn(rawTarget.query, catalogs, new Date(startMs), location) || null;
+    }
+    if (target) resolvedTargets.push(target);
+  }
+  if (!resolvedTargets.length) return null;
+
+  const timeWindow = normalizeTimeWindow(reminder.timeWindow);
+  const matchMode = reminder.matchMode || "all";
+  const requiredCount = matchMode === "any"
+    ? 1
+    : matchMode === "at_least"
+      ? Math.max(1, Math.min(resolvedTargets.length, Math.round(Number(reminder.matchMinCount) || 1)))
+      : resolvedTargets.length;
+
+  const stepMs = 30 * 60000;
+  const effectiveDays = Math.max(1, Math.min(365, Number(scanDays) || 45));
+
+  const evaluateAt = (timeMs) => {
+    const date = new Date(timeMs);
+    if (timeWindow.enabled && !isMinutesInTimeWindow(getLocalMinutesOfDay(date, resolveLocationOffsetMin(date, location)), timeWindow)) {
+      return null;
+    }
+    const env = getLimForDate(date, location, bortle, reminder.useLightSettings, weatherPayload, nowMs, settings, selectWeatherFn);
+    if (reminder.useLightSettings && env.slot && env.cloudPct >= OVERCAST_CLOUD_PCT) return null;
+
+    const matched = [];
+    for (const target of resolvedTargets) {
+      const lowerName = String(target.name || "").trim().toLowerCase();
+      const isDaytimeObject = target.kind === "sun" || target.kind === "moon" || lowerName === "venus";
+      if (!isDaytimeObject && env.sunAlt > -6) continue;
+
+      const resolvedPos = resolveObjEqAt(target, date, location);
+      if (!resolvedPos) continue;
+
+      const horiz = equatorialToHorizontal(
+        resolvedPos.ra,
+        resolvedPos.dec,
+        location.lat,
+        location.lon,
+        date,
+        true,
+        { ofDate: target.kind === "sun" || target.kind === "moon" }
+      );
+      if (!isInSkyRegion(horiz.az, horiz.alt, reminder.skyRegion)) continue;
+
+      if (
+        reminder.useLightSettings &&
+        target.kind !== "constellation" &&
+        !isDaytimeObject &&
+        Number.isFinite(resolvedPos.mag) &&
+        resolvedPos.mag + extinctionMag(horiz.alt) * 0.5 > env.lim.nelm + 0.2
+      ) {
+        continue;
+      }
+      matched.push({ target, horiz, resolvedPos, isDaytimeObject });
+    }
+
+    if (matched.length < requiredCount) return null;
+
+    const minAlt = matched.reduce((minSoFar, item) => Math.min(minSoFar, item.horiz.alt), 90);
+    const avgAlt = matched.reduce((sum, item) => sum + item.horiz.alt, 0) / matched.length;
+    const allDaytime = matched.every((item) => item.isDaytimeObject);
+    const twilightPenalty = allDaytime ? 0 : Math.max(0, 18 + env.sunAlt) * 0.6;
+    const score = matched.length * 100 + minAlt * 0.6 + avgAlt * 0.4 - twilightPenalty - env.cloudPct * 0.2;
+    return { matched, minAlt, env, score };
+  };
+
+  let best = null;
+  for (let timeMs = startMs; timeMs <= startMs + effectiveDays * 86400000; timeMs += stepMs) {
+    if (best && timeMs - best.timeMs > 10 * 3600000) break;
+    const candidate = evaluateAt(timeMs);
+    if (candidate && (!best || candidate.score > best.score)) {
+      best = { timeMs, ...candidate };
+    }
+  }
+  if (!best) return null;
+
+  let windowStartMs = best.timeMs;
+  let windowEndMs = best.timeMs;
+  let staysVisibleAllDay = true;
+
+  for (let timeMs = best.timeMs - stepMs; timeMs >= startMs && best.timeMs - timeMs <= 12 * 3600000; timeMs -= stepMs) {
+    if (!evaluateAt(timeMs)) break;
+    windowStartMs = timeMs;
+  }
+  for (let timeMs = best.timeMs + stepMs; timeMs <= best.timeMs + 24 * 3600000; timeMs += stepMs) {
+    if (!evaluateAt(timeMs)) {
+      staysVisibleAllDay = false;
+      break;
+    }
+    windowEndMs = timeMs;
+  }
+
+  const eventEndMs = staysVisibleAllDay ? best.timeMs + 23 * 3600000 : Math.max(best.timeMs + 3600000, windowEndMs);
+  const detail = resolvedTargets.length === 1
+    ? `${best.matched[0].target.name || reminder.targetQuery} peaks at ${best.matched[0].horiz.alt.toFixed(0)}° ${best.matched[0].horiz.compass}`
+    : `${best.matched.map((item) => item.target.name).slice(0, 3).join(", ")}${best.matched.length > 3 ? "…" : ""} (${best.matched.length}/${resolvedTargets.length} visible, min ${best.minAlt.toFixed(0)}°)`;
+  const durationHours = Math.max(
+    MIN_TTL_HOURS,
+    Math.min(MAX_TTL_HOURS, (staysVisibleAllDay ? 24 : (windowEndMs - windowStartMs) / 3600000) || 2)
+  );
+
+  return {
+    windowStartMs,
+    peakMs: best.timeMs,
+    eventStartMs: best.timeMs,
+    eventEndMs,
+    durationHours,
+    detail,
+    weatherUncertain: best.env.weatherUncertain,
+    cloudPct: best.env.slot ? best.env.cloudPct : null,
+    matchedTargets: best.matched.map((item) => formatMatchedTarget(item.target, item.horiz, item.resolvedPos)),
+    location
+  };
+}
+
+/**
+ * Scan forward in 1-hour steps to find when at least `minCount` planets, DSOs, or events are simultaneously visible.
+ * @param {object} reminder Reminder or planner query record
+ * @param {object} location Resolved observer location
+ * @param {number} bortle Effective Bortle class (1–9)
+ * @param {number} startMs Scan start epoch timestamp in milliseconds
+ * @param {number} nowMs Current epoch timestamp in milliseconds
+ * @param {object|null} catalogs Loaded star, DSO, constellation, and city catalogs
+ * @param {object|null} dynamicEvents Dynamic USNO/COBS events document
+ * @param {object|null} weatherPayload Cached Open-Meteo weather payload
+ * @param {object} settings Active settings document
+ * @param {object} [opts={}] Optional scan controls (`scanDays`, `selectWeatherFn`)
+ * @returns {object|null} Window metadata object or null if no window matches inside `scanDays`
+ */
+function computeVisibleCountWindow(
+  reminder,
+  location,
+  bortle,
+  startMs,
+  nowMs,
+  catalogs,
+  dynamicEvents,
+  weatherPayload,
+  settings,
+  { scanDays = SCAN_DAYS_BY_TRIGGER.visible_count, selectWeatherFn = null } = {}
+) {
+  const minCount = Math.max(1, Math.min(50, Math.round(Number(reminder.minCount) || 3)));
+  const category = reminder.category || "any";
+  const stepMs = 60 * 60000;
+  const timeWindow = normalizeTimeWindow(reminder.timeWindow);
+  const effectiveDays = Math.max(1, Math.min(365, Number(scanDays) || 14));
+  const eventPool = (category === "events" || category === "any")
+    ? buildUnifiedEvents(new Date(startMs), { lat: location.lat, lon: location.lon, dynamicEvents, days: effectiveDays + 6 })
+    : [];
+
+  const evaluateAt = (timeMs) => {
+    const date = new Date(timeMs);
+    if (timeWindow.enabled && !isMinutesInTimeWindow(getLocalMinutesOfDay(date, resolveLocationOffsetMin(date, location)), timeWindow)) {
+      return null;
+    }
+    const env = getLimForDate(date, location, bortle, reminder.useLightSettings, weatherPayload, nowMs, settings, selectWeatherFn);
+    if (reminder.useLightSettings && env.slot && env.cloudPct >= OVERCAST_CLOUD_PCT) return null;
+
+    const isDaytime = env.sunAlt > -6;
+    if (category !== "events" && category !== "any" && isDaytime) return null;
+
+    let count = 0;
+    const limitingMag = reminder.useLightSettings ? env.lim.nelm : 6.2;
+    const sample = [];
+
+    if ((!isDaytime || category === "planets") && (category === "planets" || category === "any")) {
+      for (const planet of planetPositions(date)) {
+        if (planet.mag <= limitingMag) {
+          const horiz = equatorialToHorizontal(planet.ra, planet.dec, location.lat, location.lon, date);
+          if (isInSkyRegion(horiz.az, horiz.alt, reminder.skyRegion)) {
+            count++;
+            if (sample.length < 5) sample.push(formatMatchedTarget(planet, horiz, planet));
+          }
+        }
+      }
+    }
+
+    if (!isDaytime && (category === "dsos" || category === "any")) {
+      for (const dso of catalogs?.dsos || []) {
+        if ((dso.mag ?? 9.5) <= limitingMag) {
+          const horiz = equatorialToHorizontal(dso.ra, dso.dec, location.lat, location.lon, date);
+          if (isInSkyRegion(horiz.az, horiz.alt, reminder.skyRegion)) {
+            count++;
+            if (sample.length < 5) sample.push(formatMatchedTarget(dso, horiz, dso));
+          }
+        }
+      }
+    }
+
+    if (category === "events" || category === "any") {
+      for (const event of eventPool) {
+        if ((category === "any" && event.eventType === "planet_highlight") || (isDaytime && event.eventType !== "solar_eclipse")) {
+          continue;
+        }
+        const eventVis = evaluateEventVisibility(event, date, {
+          lat: location.lat,
+          lon: location.lon,
+          lim: env.lim,
+          horizonOn: true,
+          weatherOn: Boolean(reminder.useLightSettings && env.slot),
+          cloudCoverPct: env.cloudPct
+        });
+        if (eventVis.visible && eventVis.pos && isInSkyRegion(eventVis.az, eventVis.alt, reminder.skyRegion)) {
+          count++;
+          if (sample.length < 5) {
+            sample.push({
+              name: event.name || "Event",
+              kind: "event",
+              id: event.id || null,
+              ra: eventVis.pos.ra ?? null,
+              dec: eventVis.pos.dec ?? null,
+              alt: eventVis.alt,
+              az: eventVis.az,
+              compass: eventVis.compass || ""
+            });
+          }
+        }
+      }
+    }
+
+    return { count, env, sample };
+  };
+
+  for (let timeMs = startMs; timeMs <= startMs + effectiveDays * 86400000; timeMs += stepMs) {
+    const firstMatch = evaluateAt(timeMs);
+    if (!firstMatch || firstMatch.count < minCount) continue;
+
+    let windowEndMs = timeMs;
+    let staysVisibleAllDay = true;
+    for (let nextMs = timeMs + stepMs; nextMs <= timeMs + 24 * 3600000; nextMs += stepMs) {
+      const nextMatch = evaluateAt(nextMs);
+      if (!nextMatch || nextMatch.count < minCount) {
+        staysVisibleAllDay = false;
+        break;
+      }
+      windowEndMs = nextMs;
+    }
+
+    const eventEndMs = staysVisibleAllDay ? timeMs + 23 * 3600000 : Math.max(timeMs + 3600000, windowEndMs + stepMs);
+    const durationHours = Math.max(MIN_TTL_HOURS, Math.min(MAX_TTL_HOURS, (eventEndMs - timeMs) / 3600000));
+    return {
+      windowStartMs: timeMs,
+      peakMs: timeMs,
+      eventStartMs: timeMs,
+      eventEndMs,
+      durationHours,
+      detail: `${firstMatch.count} visible ${category === "any" ? "objects/events" : category} match criteria`,
+      weatherUncertain: firstMatch.env.weatherUncertain,
+      cloudPct: firstMatch.env.slot ? firstMatch.env.cloudPct : null,
+      matchedTargets: firstMatch.sample,
+      location
+    };
+  }
+  return null;
+}
+
+/**
+ * Find the next visible window for a celestial event (`event_best_vis` or `event_before`).
+ * Accounts for local eclipse peaks, ongoing events, local time windows, sky regions, and weather.
+ * @param {object} reminder Reminder or planner query record
+ * @param {object} location Resolved observer location
+ * @param {number} bortle Effective Bortle class (1–9)
+ * @param {number} startMs Scan start epoch timestamp in milliseconds
+ * @param {number} nowMs Current epoch timestamp in milliseconds
+ * @param {object|null} dynamicEvents Dynamic USNO/COBS events document
+ * @param {object|null} weatherPayload Cached Open-Meteo weather payload
+ * @param {object} settings Active settings document
+ * @param {Array<object>|null} [unifiedCache=null] Precomputed unified events list for multi-window scans
+ * @param {object} [opts={}] Optional scan controls (`scanDays`, `selectWeatherFn`)
+ * @returns {object|null} Window metadata object or null if no matching event occurs inside `scanDays`
+ */
+function computeEventWindow(
+  reminder,
+  location,
+  bortle,
+  startMs,
+  nowMs,
+  dynamicEvents,
+  weatherPayload,
+  settings,
+  unifiedCache = null,
+  { scanDays = SCAN_DAYS_BY_TRIGGER.event_best_vis, selectWeatherFn = null } = {}
+) {
+  const timeWindow = normalizeTimeWindow(reminder.timeWindow);
+  const effectiveDays = Math.max(1, Math.min(365, Number(scanDays) || 180));
+  const allEvents = unifiedCache || buildUnifiedEvents(new Date(startMs), {
+    lat: location.lat,
+    lon: location.lon,
+    dynamicEvents,
+    startDate: new Date(startMs - 48 * 3600000),
+    days: effectiveDays + 2
+  });
+  const queryText = String(reminder.eventQuery || "").trim();
+  const candidates = queryText ? searchEvents(allEvents, queryText, { limit: 25 }) : allEvents;
+  const maxHorizonMs = startMs + effectiveDays * 86400000;
+
+  for (const event of candidates) {
+    const baseMs = event.date ? event.date.getTime() : startMs + 3600000;
+    if (baseMs > maxHorizonMs) continue;
+
+    let durationHours = Math.min(MAX_TTL_HOURS, Math.max(MIN_TTL_HOURS, Number(event.windowHours || 3)));
+    let activeMs = baseMs;
+
+    if (event.eventType === "solar_eclipse") {
+      const localEclipse = findLocalSolarEclipse(event.date || new Date(baseMs), location.lat, location.lon);
+      if (localEclipse.visibleLocally) activeMs = localEclipse.localPeakDate.getTime();
+      durationHours = 2.5;
+    } else if (event.eventType === "lunar_eclipse") {
+      const localEclipse = findLocalLunarEclipse(event.date || new Date(baseMs), location.lat, location.lon);
+      if (localEclipse.visibleLocally) activeMs = localEclipse.localPeakDate.getTime();
+      durationHours = 4;
+    }
+
+    const eventEndMs = activeMs + durationHours * 3600000;
+    if (eventEndMs <= startMs) continue;
+
+    const isOngoing = activeMs < startMs;
+    if (isOngoing && Number(reminder.searchAfterMs || 0) > activeMs) continue;
+
+    const baseEnv = getLimForDate(
+      new Date(isOngoing ? startMs : activeMs),
+      location,
+      bortle,
+      reminder.useLightSettings,
+      weatherPayload,
+      nowMs,
+      settings,
+      selectWeatherFn
+    );
+    const locVis = evaluateEventForLocation(event, {
+      lat: location.lat,
+      lon: location.lon,
+      lim: baseEnv.lim,
+      horizonOn: true,
+      equipmentMode: location.equipmentMode
+    });
+    if (!locVis.visible) continue;
+
+    let notifyAtMs = activeMs;
+    let eventStartMs = activeMs;
+    let remainingDurationHours = durationHours;
+
+    if (
+      reminder.triggerType === "event_best_vis" &&
+      event.eventType !== "solar_eclipse" &&
+      event.eventType !== "lunar_eclipse"
+    ) {
+      const scanStartMs = Math.max(startMs, event.eventType === "comet" ? startMs : activeMs - Math.min(72, durationHours) * 1800000);
+      const scanEndMs = Math.min(maxHorizonMs, event.eventType === "comet" ? startMs + 30 * 86400000 : eventEndMs);
+      let bestSample = null;
+
+      for (let timeMs = scanStartMs; timeMs <= scanEndMs; timeMs += 30 * 60000) {
+        const sampleDate = new Date(timeMs);
+        const offsetMin = resolveLocationOffsetMin(sampleDate, location);
+        if (timeWindow.enabled && !isMinutesInTimeWindow(getLocalMinutesOfDay(sampleDate, offsetMin), timeWindow)) continue;
+
+        const env = getLimForDate(sampleDate, location, bortle, reminder.useLightSettings, weatherPayload, nowMs, settings, selectWeatherFn);
+        if ((reminder.useLightSettings && env.slot && env.cloudPct >= OVERCAST_CLOUD_PCT) || (event.eventType !== "season" && env.sunAlt > -6)) {
+          continue;
+        }
+        const eventPos = resolveEventPosition(event, sampleDate);
+        if (!eventPos) continue;
+
+        const horiz = equatorialToHorizontal(
+          eventPos.ra,
+          eventPos.dec,
+          location.lat,
+          location.lon,
+          sampleDate,
+          true,
+          { ofDate: event.eventType === "moon_phase" || event.eventType === "season" }
+        );
+        if (!isInSkyRegion(horiz.az, horiz.alt, reminder.skyRegion)) continue;
+
+        const score = horiz.alt - Math.max(0, 18 + env.sunAlt) * 0.6 - env.cloudPct * 0.2;
+        if (!bestSample || score > bestSample.score) {
+          bestSample = { timeMs, horiz, eventPos, env, score };
+        }
+      }
+
+      if (!bestSample) continue;
+      return {
+        windowStartMs: bestSample.timeMs,
+        peakMs: bestSample.timeMs,
+        eventStartMs: bestSample.timeMs,
+        notifyAtMs: bestSample.timeMs,
+        eventEndMs: Math.max(bestSample.timeMs + 3600000, Math.min(eventEndMs, bestSample.timeMs + 4 * 3600000)),
+        durationHours: Math.min(MAX_TTL_HOURS, Math.max(MIN_TTL_HOURS, 4)),
+        detail: `${event.name} peaks at ${bestSample.horiz.alt.toFixed(0)}° ${bestSample.horiz.compass}`,
+        weatherUncertain: bestSample.env.weatherUncertain,
+        cloudPct: bestSample.env.slot ? bestSample.env.cloudPct : null,
+        matchedTargets: [{
+          name: event.name,
+          kind: "event",
+          id: event.id || null,
+          ra: bestSample.eventPos.ra,
+          dec: bestSample.eventPos.dec,
+          alt: bestSample.horiz.alt,
+          az: bestSample.horiz.az,
+          compass: bestSample.horiz.compass
+        }],
+        location
+      };
+    }
+
+    if (isOngoing) {
+      notifyAtMs = startMs;
+      eventStartMs = startMs;
+      remainingDurationHours = Math.max(MIN_TTL_HOURS, Math.min(MAX_TTL_HOURS, (eventEndMs - startMs) / 3600000));
+    } else if (reminder.triggerType === "event_before") {
+      const leadMs = Math.max(5, Number(reminder.leadMinutes) || 30) * 60000;
+      notifyAtMs = Math.max(startMs, activeMs - leadMs);
+      remainingDurationHours = Math.min(MAX_TTL_HOURS, Math.max(1, durationHours + leadMs / 3600000));
+    }
+
+    const checkDate = new Date(eventStartMs);
+    const offsetMin = resolveLocationOffsetMin(checkDate, location);
+    if (timeWindow.enabled) {
+      if (!isMinutesInTimeWindow(getLocalMinutesOfDay(checkDate, offsetMin), timeWindow)) continue;
+      const clampedMs = clampWakeIntoTimeWindow(notifyAtMs, eventStartMs, offsetMin, timeWindow);
+      if (clampedMs === null) continue;
+      notifyAtMs = Math.max(startMs, clampedMs);
+    }
+
+    const eventPos = resolveEventPosition(event, checkDate);
+    let horiz = null;
+    if (eventPos) {
+      horiz = equatorialToHorizontal(
+        eventPos.ra,
+        eventPos.dec,
+        location.lat,
+        location.lon,
+        checkDate,
+        true,
+        {
+          ofDate: event.eventType === "solar_eclipse" ||
+            event.eventType === "lunar_eclipse" ||
+            event.eventType === "moon_phase" ||
+            event.eventType === "season"
+        }
+      );
+      if (!isInSkyRegion(horiz.az, horiz.alt, reminder.skyRegion)) continue;
+    }
+
+    const env = getLimForDate(checkDate, location, bortle, reminder.useLightSettings, weatherPayload, nowMs, settings, selectWeatherFn);
+    if (reminder.useLightSettings && env.slot && env.cloudPct >= OVERCAST_CLOUD_PCT) continue;
+
+    return {
+      windowStartMs: eventStartMs,
+      peakMs: eventStartMs,
+      eventStartMs,
+      notifyAtMs,
+      eventEndMs,
+      durationHours: remainingDurationHours,
+      detail: `${event.name} (${locVis.compass || "visible"})`,
+      weatherUncertain: env.weatherUncertain,
+      cloudPct: env.slot ? env.cloudPct : null,
+      matchedTargets: eventPos && horiz
+        ? [{
+            name: event.name,
+            kind: "event",
+            id: event.id || null,
+            ra: eventPos.ra,
+            dec: eventPos.dec,
+            alt: horiz.alt,
+            az: horiz.az,
+            compass: horiz.compass
+          }]
+        : [],
+      location
+    };
+  }
+  return null;
+}
+
+/**
+ * Unified single-window visibility computation shared by Kindroid backend reminders and the standalone Visibility Planner.
+ * Dispatches to target, visible-count, or event window evaluators based on `query.triggerType`.
+ * @param {object} query Reminder or planner query record
+ * @param {object} [opts={}] Evaluation context (`startMs`, `nowMs`, `settings`, `cats`, `dynamicEvents`, `weatherPayload`, `unifiedCache`, `scanDays`, `selectWeatherFn`, `searchObjectsFn`)
+ * @returns {object|null} Next matching visibility window or null
+ */
+function computeNextWindow(
+  query,
+  {
+    startMs = null,
+    nowMs = Date.now(),
+    settings = {},
+    cats = null,
+    dynamicEvents = null,
+    weatherPayload = null,
+    unifiedCache = null,
+    scanDays = null,
+    selectWeatherFn = null,
+    searchObjectsFn = defaultSearchObject
+  } = {}
+) {
+  const location = resolveReminderLocation(query, settings);
+  if (!location) return null;
+
+  const explicitBortle = optNum(query.bortle);
+  const bortle = explicitBortle !== null ? Math.max(1, Math.min(9, Math.round(explicitBortle))) : location.bortle;
+  const effectiveStartMs = Number.isFinite(startMs) ? startMs : Math.max(nowMs + 60000, Number(query.searchAfterMs || 0));
+  const effectiveDays = Number.isFinite(scanDays) && scanDays > 0
+    ? Math.max(1, Math.min(365, scanDays))
+    : (SCAN_DAYS_BY_TRIGGER[query.triggerType] || 180);
+
+  let result;
+  if (query.triggerType === "object_best_vis") {
+    result = computeTargetWindow(query, location, bortle, effectiveStartMs, nowMs, cats, weatherPayload, settings, {
+      scanDays: effectiveDays,
+      selectWeatherFn,
+      searchObjectsFn
+    });
+  } else if (query.triggerType === "visible_count") {
+    result = computeVisibleCountWindow(query, location, bortle, effectiveStartMs, nowMs, cats, dynamicEvents, weatherPayload, settings, {
+      scanDays: effectiveDays,
+      selectWeatherFn
+    });
+  } else {
+    result = computeEventWindow(query, location, bortle, effectiveStartMs, nowMs, dynamicEvents, weatherPayload, settings, unifiedCache, {
+      scanDays: effectiveDays,
+      selectWeatherFn
+    });
+  }
+
+  if (!result) return null;
+  if (query.recurrence === "until_date" && query.untilIso) {
+    const untilMs = parseUntilMs(query.untilIso);
+    if (Number.isFinite(untilMs) && result.eventStartMs > untilMs) return null;
+  }
+  return result;
 }
 
 Object.defineProperty(__exports, "MAX_TTL_HOURS", { enumerable: true, get: () => MAX_TTL_HOURS });
@@ -13334,22 +14097,26 @@ function buildHelpDiagram(id) {
 	sT(364,126, "Opposition", "hsvg-lbl-strong", "middle"), sT(364,140, "Closest & Up", "hsvg-lbl-muted", "middle"), sT(364,153, "All Night", "hsvg-lbl-muted", "middle")
  );
  }
- const custom = HELP_CUSTOM_DIAGRAMS?.[id];
- if (custom && Array.isArray(custom.cols)) {
- const rxList = [16, 153, 290];
- return sWrap(custom.ariaLabel || custom.title || "",
-  sT(210, 20, custom.title || "", "hsvg-lbl-strong", "middle"),
-  ...custom.cols.flatMap((c, ci) => {
-   const rx = rxList[ci] ?? 16, cx = rx + 57;
-   return [
-    sR(rx, 42, 114, 106, c.accent ? "hsvg-box-accent" : "hsvg-box", 10),
-    sT(cx, 66, c.title || "", c.accent ? "hsvg-lbl-gold" : "hsvg-lbl-strong", "middle"),
-    ...(c.items || []).map((t, i) => sT(cx, 86 + i * 16, t, i === c.accentItem ? "hsvg-lbl-accent" : "hsvg-lbl-muted", "middle"))
-   ];
-  }),
-  sL(130, 95, 153, 95, "hsvg-stroke-accent", 2), sL(267, 95, 290, 95, "hsvg-stroke-gold", 2),
-  sT(210, 173, custom.footer || "", "hsvg-lbl-muted", "middle")
- );
+ const customDiagram = HELP_CUSTOM_DIAGRAMS?.[id];
+ if (customDiagram && Array.isArray(customDiagram.cols)) {
+  const columnLeftPositions = [16, 153, 290];
+  return sWrap(customDiagram.ariaLabel || customDiagram.title || "",
+   sT(210, 20, customDiagram.title || "", "hsvg-lbl-strong", "middle"),
+   ...customDiagram.cols.flatMap((column, columnIndex) => {
+    const columnLeftX = columnLeftPositions[columnIndex] ?? 16;
+    const columnCenterX = columnLeftX + 57;
+    return [
+     sR(columnLeftX, 42, 114, 106, column.accent ? "hsvg-box-accent" : "hsvg-box", 10),
+     sT(columnCenterX, 66, column.title || "", column.accent ? "hsvg-lbl-gold" : "hsvg-lbl-strong", "middle"),
+     ...(column.items || []).map((itemText, itemIndex) =>
+      sT(columnCenterX, 86 + itemIndex * 16, itemText, itemIndex === column.accentItem ? "hsvg-lbl-accent" : "hsvg-lbl-muted", "middle")
+     )
+    ];
+   }),
+   sL(130, 95, 153, 95, "hsvg-stroke-accent", 2),
+   sL(267, 95, 290, 95, "hsvg-stroke-gold", 2),
+   sT(210, 173, customDiagram.footer || "", "hsvg-lbl-muted", "middle")
+  );
  }
  const cols = [
  [16,73, "hsvg-box", "3D Sky Dome", "hsvg-lbl-strong", ["• Live view & FoV", "• Info Sheets", "• Observing Log", "↩ Undo Chips"],3],
@@ -14286,12 +15053,10 @@ const HELP_PAGES = [
  ]
  }
 ];
-const HELP_CUSTOM_DIAGRAMS = {};
 
 Object.defineProperty(__exports, "HELP_GLOSSARY", { enumerable: true, get: () => HELP_GLOSSARY });
 Object.defineProperty(__exports, "HELP_CREDITS", { enumerable: true, get: () => HELP_CREDITS });
 Object.defineProperty(__exports, "HELP_PAGES", { enumerable: true, get: () => HELP_PAGES });
-Object.defineProperty(__exports, "HELP_CUSTOM_DIAGRAMS", { enumerable: true, get: () => HELP_CUSTOM_DIAGRAMS });
 
 });
 __def(22, {}, function(__require, __exports) { // standalone/debug_stub.js
