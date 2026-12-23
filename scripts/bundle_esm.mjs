@@ -393,10 +393,10 @@ function transformModule(src, filePath) {
 
 /**
  * Bundle an ES module dependency graph into a single classic-script IIFE.
- * @param {{ entryPath: string, aliases?: Record<string,string>, rootDir?: string }} opts
+ * @param {{ entryPath: string, aliases?: Record<string,string>, rootDir?: string, transformSource?: ((absFile: string, src: string) => string) | null }} opts
  * @returns {{ code: string, modules: string[] }}
  */
-export function bundleEsm({ entryPath, aliases = {}, rootDir = process.cwd() }) {
+export function bundleEsm({ entryPath, aliases = {}, rootDir = process.cwd(), transformSource = null }) {
   const absEntry = path.resolve(entryPath);
   const absAliases = new Map();
   for (const [k, v] of Object.entries(aliases)) {
@@ -420,7 +420,8 @@ export function bundleEsm({ entryPath, aliases = {}, rootDir = process.cwd() }) 
     const id = nextId++;
     const rec = { id, file: canonical, code: "", depMap: {} };
     visited.set(canonical, rec);
-    const src = fs.readFileSync(canonical, "utf8");
+    let src = fs.readFileSync(canonical, "utf8");
+    if (typeof transformSource === "function") src = transformSource(canonical, src);
     const { code, deps } = transformModule(src, path.relative(rootDir, canonical));
     for (const spec of deps) {
       const target = resolveDep(canonical, spec);

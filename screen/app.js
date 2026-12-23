@@ -51,12 +51,6 @@ import {
 } from "./vis_chart.js";
 import {
  isEmbeddedInKindroid,
- getRuntimeMode,
- hasPersistentStorage,
- loadStandalonePacks,
- refreshStandaloneEvents,
- bindStandaloneControls,
- syncStandaloneUi,
  canOpenExternalLinks,
  readKinFile,
  readKinJson,
@@ -67,7 +61,6 @@ import {
  submitMailboxJob,
  formatStorageReadHint
 } from "./kin_bridge.js";
-const isStandalone = getRuntimeMode() !== "kindroid";
 import {
  parseCitiesTsv,
  parseStarsTsv,
@@ -101,7 +94,6 @@ const DEFAULT_SETTINGS = {
  alwaysOpenDefaultLocation: false,
  recentLocations: [],
  eventsMaxAgeDays: 7,
- eventsAutoRefresh: true,
  timezoneMode: "user",
  customTzOffsetMin: 0,
  maxPinnedObjects: 10,
@@ -144,7 +136,6 @@ const state = {
  alwaysOpenDefaultLocation: false,
  recentLocations: [],
  eventsMaxAgeDays: 7,
- eventsAutoRefresh: true,
  timezoneMode: "user",
  customTzOffsetMin: 0,
  maxPinnedObjects: 10,
@@ -680,7 +671,7 @@ function lookupTriviaForObject(obj) {
 	if (state.selectedObject && isPanelOpen($("info-sheet"))) updateInfoSheet();
  }
  async function ensureCitiesLoaded() {
-	if (isStandalone || !isEmbeddedInKindroid() || citiesPackLoaded) return catalogs.cities;
+	if (!isEmbeddedInKindroid() || citiesPackLoaded) return catalogs.cities;
 	if (citiesLoadPromise) return citiesLoadPromise;
 	citiesLoadPromise = (async () => {
 	 try {
@@ -799,17 +790,6 @@ async function readAndVerifyAllSequentially(manifest, { keys = null, skipSha = f
  return { validTexts, invalidKeys, readErrors };
 }
 async function verifyAndSyncPackFiles({ autoDownload = false, refreshRemoteManifest = false, silent = false } = {}) {
- if (isStandalone) {
-	if (packSyncInFlight) return;
-	packSyncInFlight = true;
-	try {
-	 setStatusStrip("Loading catalogs...");
-	 const r = await loadStandalonePacks((m) => setStatusStrip(m));
-	 if (r?.validTexts) { applyVerifiedPackTexts(r.validTexts); state.packStatus = { installed: true, version: r.version || PACK_CONFIG.version, manifestSource: r.modeLabel || getRuntimeMode() }; syncUiControls(); renderCityResults($("city-search-input")?.value || ""); }
-	} catch (err) { if ($("pack-status-text")) $("pack-status-text").textContent = `Catalog load issue: ${err.message}`; if (!silent) showToast(`Catalog load issue: ${err.message}`); }
-	finally { setStatusStrip(""); packSyncInFlight = false; }
-	return;
- }
  if (!isEmbeddedInKindroid() || packSyncInFlight) return;
  packSyncInFlight = true;
  try {
@@ -912,7 +892,6 @@ function applyLoadedSettingsDoc(savedSettings) {
  if (["naked_eye", "amateur", "long_exposure"].includes(savedSettings.equipmentMode)) state.equipmentMode = savedSettings.equipmentMode;
  if (typeof savedSettings.alwaysOpenDefaultLocation === "boolean") state.alwaysOpenDefaultLocation = savedSettings.alwaysOpenDefaultLocation;
  if (Number.isFinite(savedSettings.eventsMaxAgeDays)) state.eventsMaxAgeDays = Math.max(1, Math.min(90, Math.round(savedSettings.eventsMaxAgeDays)));
- if (typeof savedSettings.eventsAutoRefresh === "boolean") state.eventsAutoRefresh = savedSettings.eventsAutoRefresh;
  if (Number.isFinite(savedSettings.customTzOffsetMin)) state.customTzOffsetMin = Math.max(-720, Math.min(840, Math.round(savedSettings.customTzOffsetMin)));
  if (Number.isFinite(savedSettings.bortle)) state.bortle = Math.max(1, Math.min(9, Math.round(savedSettings.bortle)));
  if (Number.isFinite(savedSettings.fovReticleDeg)) state.fovReticleDeg = Math.max(0, Math.min(20, savedSettings.fovReticleDeg));
@@ -1027,10 +1006,10 @@ async function loadSavedOrSampleState() {
 	readKinFile("cache/weather_history.json"),
 	readKinFile("cache/events.json")
  ]);
- if (hasPersistentStorage()) {
-	if (!settingsRes.ok) { if (isEmbeddedInKindroid()) { storageGuard.settingsReadFailed = true; storageGuard.lastReadHint = formatStorageReadHint(settingsRes); } }
+ if (isEmbeddedInKindroid()) {
+	if (!settingsRes.ok) { storageGuard.settingsReadFailed = true; storageGuard.lastReadHint = formatStorageReadHint(settingsRes); }
 	else if (!settingsRes.missing && settingsRes.data) applyLoadedSettingsDoc(settingsRes.data);
-	if (!logRes.ok) { if (isEmbeddedInKindroid()) { storageGuard.logReadFailed = true; storageGuard.lastReadHint = formatStorageReadHint(logRes); } }
+	if (!logRes.ok) { storageGuard.logReadFailed = true; storageGuard.lastReadHint = formatStorageReadHint(logRes); }
 	else if (!logRes.missing && logRes.data) applyLoadedLogDoc(logRes.data);
 	if (storageGuard.settingsReadFailed || storageGuard.logReadFailed) updateStorageGuardBanner();
  }
@@ -1068,7 +1047,6 @@ function scheduleSaveSettings() {
 	 defaultLocation: state.defaultLocation,
 	 alwaysOpenDefaultLocation: state.alwaysOpenDefaultLocation,
 	 eventsMaxAgeDays: state.eventsMaxAgeDays,
-	 eventsAutoRefresh: Boolean(state.eventsAutoRefresh),
 	 timezoneMode: state.timezoneMode,
 	 customTzOffsetMin: state.customTzOffsetMin,
 	 maxPinnedObjects: state.maxPinnedObjects,
@@ -1782,7 +1760,7 @@ async function loadOrRenderVisibilityChart() {
 		readKinFile,
 		readKinJson,
 		writeKinFile,
-		isEmbedded: hasPersistentStorage(),
+		isEmbedded: isEmbeddedInKindroid(),
 		onStatus: (_stage, msg) => {
 		 if (msg) statusText.textContent = msg;
 		}
@@ -2456,44 +2434,33 @@ function syncUiControls() {
  syncZoomSlider();
  syncTimeMachineSpeedUi();
  $("events-age-input").value = String(state.eventsMaxAgeDays ?? 7);
- if ($("tog-events-auto-refresh")) $("tog-events-auto-refresh").checked = Boolean(state.eventsAutoRefresh);
  if (state.dynamicEvents?.updatedAtIso) {
 	$("events-status-text").textContent =
 	 `Updated ${state.dynamicEvents.updatedAtIso.slice(0, 10)} (${(state.dynamicEvents.eclipses || []).length} eclipses, ${(state.dynamicEvents.comets || []).length} comets).`;
  } else {
-	$("events-status-text").textContent = isStandalone
-	 ? "Offline moon/meteor/planet events active. Tap Update Events Now for USNO & COBS."
-	 : "Offline moon/meteor/planet events active. Daily cron checks USNO & COBS.";
+	$("events-status-text").textContent = "Offline moon/meteor/planet events active. Daily cron checks USNO & COBS.";
  }
- if (isStandalone) {
-	syncStandaloneUi({ $, state, catalogs });
+ const useCustomSource = Boolean(state.packSource?.useCustomBaseUrl && state.packSource?.customBaseUrl);
+ $("pack-manifest-mode").textContent = useCustomSource
+	? `Validation Mode: Remote Manifest (${state.packSource.customBaseUrl})`
+	: "Validation Mode: Local Bundled Manifest (tamper-hardened default)";
+ const packCountTxt = state.packStatus?.installed
+	? `Installed (${catalogs.stars.length.toLocaleString()} stars, ${catalogs.dsos.length.toLocaleString()} DSOs, ${catalogs.cities.length.toLocaleString()} cities) — 4-point SHA-256 verified`
+	: `Core offline bundle active (${catalogs.stars.length.toLocaleString()} naked-eye stars, ${catalogs.dsos.length} DSOs, ${catalogs.cities.length} cities).`;
+ $("pack-status-text").textContent = packCountTxt;
+ $("btn-remove-pack").classList.toggle("hidden", !state.packStatus?.installed);
+ $("tog-custom-pack-url").checked = Boolean(state.packSource?.useCustomBaseUrl);
+ $("pack-url-input").value = state.packSource?.customBaseUrl || "";
+ $("pack-url-input").disabled = !state.packSource?.useCustomBaseUrl;
+ if (state.kinHighlight) {
+	$("kin-highlight-bar").classList.remove("hidden");
+	const hlMeta = [
+	 state.kinHighlight.location?.name || "",
+	 state.kinHighlight.datetimeIso ? state.kinHighlight.datetimeIso.slice(0, 16).replace("T", " ") + " UTC" : ""
+	].filter(Boolean).join(" • ");
+	$("kin-highlight-label").textContent = `Kin Highlight: ${state.kinHighlight.name}${hlMeta ? ` (${hlMeta})` : ""}`;
  } else {
-	const useCustomSource = Boolean(state.packSource?.useCustomBaseUrl && state.packSource?.customBaseUrl);
-	if ($("pack-manifest-mode")) $("pack-manifest-mode").textContent = useCustomSource
-	 ? `Validation Mode: Remote Manifest (${state.packSource.customBaseUrl})`
-	 : "Validation Mode: Local Bundled Manifest (tamper-hardened default)";
-	const packCountTxt = state.packStatus?.installed
-	 ? `Installed (${catalogs.stars.length.toLocaleString()} stars, ${catalogs.dsos.length.toLocaleString()} DSOs, ${catalogs.cities.length.toLocaleString()} cities) — 4-point SHA-256 verified`
-	 : `Core offline bundle active (${catalogs.stars.length.toLocaleString()} naked-eye stars, ${catalogs.dsos.length} DSOs, ${catalogs.cities.length} cities).`;
-	if ($("pack-status-text")) $("pack-status-text").textContent = packCountTxt;
-	if ($("btn-remove-pack")) $("btn-remove-pack").classList.toggle("hidden", !state.packStatus?.installed);
-	if ($("tog-custom-pack-url")) $("tog-custom-pack-url").checked = Boolean(state.packSource?.useCustomBaseUrl);
-	if ($("pack-url-input")) {
-	 $("pack-url-input").value = state.packSource?.customBaseUrl || "";
-	 $("pack-url-input").disabled = !state.packSource?.useCustomBaseUrl;
-	}
- }
- if ($("kin-highlight-bar")) {
-	if (state.kinHighlight) {
-	 $("kin-highlight-bar").classList.remove("hidden");
-	 const hlMeta = [
-		state.kinHighlight.location?.name || "",
-		state.kinHighlight.datetimeIso ? state.kinHighlight.datetimeIso.slice(0, 16).replace("T", " ") + " UTC" : ""
-	 ].filter(Boolean).join(" • ");
-	 $("kin-highlight-label").textContent = `Kin Highlight: ${state.kinHighlight.name}${hlMeta ? ` (${hlMeta})` : ""}`;
-	} else {
-	 $("kin-highlight-bar").classList.add("hidden");
-	}
+	$("kin-highlight-bar").classList.add("hidden");
  }
  $("manual-lat").value = state.location.lat.toFixed(2);
  $("manual-lon").value = state.location.lon.toFixed(2);
@@ -2529,38 +2496,19 @@ function attachDragAndResize(sheet, handle, resizer) {
  const endResize = () => { resizing = false; };
  resizer.addEventListener("pointerup", endResize); resizer.addEventListener("pointercancel", endResize);
 }
-function refreshSkySnapshotAt(dt) {
- snapshot.sun = sunPosition(dt); snapshot.sunHoriz = equatorialToHorizontal(snapshot.sun.ra, snapshot.sun.dec, state.location.lat, state.location.lon, dt, true, { ofDate: true });
- snapshot.moon = topocentricMoonPosition(dt, state.location.lat, state.location.lon); snapshot.moonHoriz = equatorialToHorizontal(snapshot.moon.ra, snapshot.moon.dec, state.location.lat, state.location.lon, dt, true, { ofDate: true });
- snapshot.planets = planetPositions(dt); snapshot.solarEclipse = solarEclipseState(dt, state.location.lat, state.location.lon); snapshot.lunarEclipse = lunarEclipseState(dt, state.location.lat, state.location.lon);
- unifiedEventsKey = "";
-}
 function jumpToEventState(ev, targetDate, bestLoc = null) {
  if (bestLoc) { state.location = { name: bestLoc.label, lat: bestLoc.lat, lon: bestLoc.lon, tz: bestLoc.tz || null }; onLocationChanged(); }
  if (targetDate) { state.timeLive = false; state.playbackSpeed = 0; state.fixedTimeMs = targetDate.getTime(); state.sliderBaseMs = targetDate.getTime(); lastEphemerisMs = 0; snapshot.date = targetDate; $("tm-slider").value = "0"; syncTimeMachineSpeedUi(); selectWeatherForScreenDate(targetDate); }
- const dt = snapshot.date; refreshSkySnapshotAt(dt);
- const freshEv = getUnifiedEvents(dt).find((x) => x.id === ev.id) || ev; state.selectedObject = freshEv;
+ const dt = snapshot.date;
+ snapshot.sun = sunPosition(dt); snapshot.sunHoriz = equatorialToHorizontal(snapshot.sun.ra, snapshot.sun.dec, state.location.lat, state.location.lon, dt, true, { ofDate: true });
+ snapshot.moon = topocentricMoonPosition(dt, state.location.lat, state.location.lon); snapshot.moonHoriz = equatorialToHorizontal(snapshot.moon.ra, snapshot.moon.dec, state.location.lat, state.location.lon, dt, true, { ofDate: true });
+ snapshot.solarEclipse = solarEclipseState(dt, state.location.lat, state.location.lon); snapshot.lunarEclipse = lunarEclipseState(dt, state.location.lat, state.location.lon);
+ unifiedEventsKey = "";
+ const freshEv = getUnifiedEvents(dt).find((x) => x.id === ev.id) || ev;
+ state.selectedObject = freshEv;
  const pos = resolveEventPosition(freshEv, dt);
  if (pos) { const h = equatorialToHorizontal(pos.ra, pos.dec, state.location.lat, state.location.lon, dt); renderer.slewTo(h.az, Math.max(-80, h.alt)); }
  syncUiControls(); updateInfoSheet();
-}
-function jumpToSkyWindow({ date, location = null, targets = [] } = {}) {
- if (location && Number.isFinite(location.lat) && Number.isFinite(location.lon) && !nearLoc(state.location, location.lat, location.lon, 0.02)) {
-	state.location = { name: String(location.name || "Observing Site"), lat: location.lat, lon: location.lon, tz: location.tz || null };
-	if (Number.isFinite(location.bortle)) state.bortle = Math.max(1, Math.min(9, Math.round(location.bortle)));
-	if (["naked_eye", "amateur", "long_exposure"].includes(location.equipmentMode)) state.equipmentMode = location.equipmentMode;
-	onLocationChanged();
- }
- if (date instanceof Date && !Number.isNaN(date.getTime())) { state.timeLive = false; state.playbackSpeed = 0; state.fixedTimeMs = date.getTime(); state.sliderBaseMs = date.getTime(); lastEphemerisMs = 0; lastMapEventsMs = 0; snapshot.date = date; $("tm-slider").value = "0"; syncTimeMachineSpeedUi(); selectWeatherForScreenDate(date); }
- const dt = snapshot.date; refreshSkySnapshotAt(dt);
- const f = targets?.[0];
- if (f) {
-	const h = Number.isFinite(f.az) && Number.isFinite(f.alt) ? f : (Number.isFinite(f.ra) && Number.isFinite(f.dec) ? equatorialToHorizontal(f.ra, f.dec, state.location.lat, state.location.lon, dt) : null);
-	if (h) renderer.slewTo(h.az, Math.max(-80, h.alt));
-	const hit = f.kind === "event" ? getUnifiedEvents(dt).find((e) => (f.id && e.id === f.id) || e.name === f.name) : searchObjectsWithFuzzy(f.name, catalogs, dt, { lat: state.location.lat, lon: state.location.lon, showHidden: true, limit: 1 })[0]?.obj;
-	if (hit) { state.selectedObject = hit; updateInfoSheet(); }
- }
- syncUiControls();
 }
 /** Build a condensed sky/session context snapshot for the in-screen Kin Companion prompt @returns {obj} Compact context payload including view, optics, toggles, log summary and active reminders */
 function buildCondensedSkyContext() {
@@ -2984,7 +2932,7 @@ function bindEvents() {
 	}
 	renderSearchPanel();
  });
- const on = (id, ev, fn) => $(id)?.addEventListener(ev, fn);
+ const on = (id, ev, fn) => $(id).addEventListener(ev, fn);
  on("btn-location", "click", () => {
 	const pop = $("location-popover"), open = !isPanelOpen(pop);
 	closePopovers("location-popover"); closeAllDrawers();
@@ -3370,8 +3318,6 @@ function bindEvents() {
 	});
  }
  on("events-age-input", "change", (e) => { state.eventsMaxAgeDays = Math.max(1, Math.min(90, parseInt(e.target.value, 10) || 7)); scheduleSaveSettings(); syncUiControls(); });
- on("tog-events-auto-refresh", "change", (e) => { state.eventsAutoRefresh = e.target.checked; scheduleSaveSettings(); syncUiControls(); });
- bindStandaloneControls({ $, applyLoadedSettingsDoc, applyLoadedLogDoc, backfillLocationTimezones, syncUiControls, showConfirmDialog, showExportFallbackModal, showToast, getCompanion: () => kinCompanion });
  let eventsRefreshInFlight = false;
  on("btn-refresh-events", "click", async () => {
 	if (eventsRefreshInFlight) return;
@@ -3380,9 +3326,7 @@ function bindEvents() {
 	if (btn) btn.disabled = true;
 	try {
 	 $("events-status-text").textContent = "Updating events from USNO & COBS...";
-	 state.dynamicEvents = isStandalone
-		? await refreshStandaloneEvents({ force: true, maxAgeDays: state.eventsMaxAgeDays, allowAuto: true, current: state.dynamicEvents })
-		: await submitMailboxJob("refresh_events", { force: true, maxAgeDays: state.eventsMaxAgeDays }, (p) => { $("events-status-text").textContent = p.detail; });
+	 state.dynamicEvents = await submitMailboxJob("refresh_events", { force: true, maxAgeDays: state.eventsMaxAgeDays }, (p) => { $("events-status-text").textContent = p.detail; });
 	 unifiedEventsKey = ""; lastMapEventsMs = 0; syncUiControls(); showToast("Celestial events database updated!");
 	} catch (err) { $("events-status-text").textContent = `Events update failed: ${err.message}`; showToast(err.message); }
 	finally { eventsRefreshInFlight = false; if (btn) btn.disabled = false; }
@@ -3499,13 +3443,6 @@ function tick(nowMs) {
  requestAnimationFrame(tick);
 }
 async function ensureEventsUpToDateOnBoot() {
- if (isStandalone) {
-	try {
-	 const res = await refreshStandaloneEvents({ force: false, maxAgeDays: state.eventsMaxAgeDays, allowAuto: state.eventsAutoRefresh, current: state.dynamicEvents });
-	 if (res && typeof res === "object") { state.dynamicEvents = res; unifiedEventsKey = ""; syncUiControls(); }
-	} catch {}
-	return;
- }
  if (!isEmbeddedInKindroid()) return;
  const ver = Number(state.dynamicEvents?.version || 0);
  const ageMs = Date.now() - Number(state.dynamicEvents?.updatedAtMs || 0);
@@ -3537,10 +3474,6 @@ async function boot() {
 	executeUiAction: executeKinUiAction,
 	captureViewSnapshot,
 	restoreViewSnapshot,
-	jumpToSkyWindow,
-	getWeatherPayload: () => state.weatherPayload,
-	pickHourlyWeather,
-	getDisplayTzInfo,
 	makeDraggableResizable: attachDragAndResize,
 	windowManager,
 	showConfirmDialog,

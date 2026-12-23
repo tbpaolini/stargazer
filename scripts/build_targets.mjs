@@ -13,6 +13,7 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { PACK_CONFIG } from "../screen/pack_config.js";
 import { bundleEsm, escapeScriptForHtml } from "./bundle_esm.mjs";
+import { transformScreenModuleForStandalone } from "./standalone_transforms.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -297,7 +298,7 @@ function buildKindroid() {
   }
   const chars = dirTextCharCount(outDir);
   console.log(`[build:kindroid] ${outDir} (${chars.toLocaleString()} chars)`);
-  if (chars > 1285000) throw new Error(`Kindroid build exceeds soft budget (1,285,000): ${chars}`);
+  if (chars > 1275000) throw new Error(`Kindroid build exceeds soft budget (1,275,000): ${chars}`);
 }
 
 function buildWeb(packs, eventsText) {
@@ -309,18 +310,12 @@ function buildWeb(packs, eventsText) {
 
   fs.writeFileSync(path.join(outDir, ".nojekyll"), "");
 
-  // Copy pure screen JS modules with clean rewrites (zero kin_* filenames)
+  // Copy pure screen JS modules with build-time standalone transforms (zero kin_* filenames)
   for (const f of fs.readdirSync(SCREEN_DIR)) {
     if (EXCLUDED_WEB_SCREEN_FILES.has(f)) continue;
     if (!f.endsWith(".js")) continue;
-    let src = fs.readFileSync(path.join(SCREEN_DIR, f), "utf8");
-    if (f === "app.js") {
-      src = src
-        .replace(/from "\.\/kin_bridge\.js"/g, 'from "./platform_bridge.js"')
-        .replace(/from "\.\/kin_companion\.js"/g, 'from "./visibility_planner_ui.js"');
-    } else if (f === "help_ui.js") {
-      src = src.replace(/from "\.\/debug_ui\.js"/g, 'from "./debug_stub.js"');
-    }
+    const rawSrc = fs.readFileSync(path.join(SCREEN_DIR, f), "utf8");
+    const src = transformScreenModuleForStandalone(f, rawSrc, { mode: "web" });
     fs.writeFileSync(path.join(outDir, f), src);
   }
 
@@ -330,6 +325,9 @@ function buildWeb(packs, eventsText) {
   // Copy standalone runtime modules (rewriting ../screen/ -> ./)
   const bridgeSrc = fs.readFileSync(path.join(STANDALONE_DIR, "platform_bridge.js"), "utf8").replace(/\.\.\/screen\//g, "./");
   fs.writeFileSync(path.join(outDir, "platform_bridge.js"), bridgeSrc);
+
+  const visEngineSrc = fs.readFileSync(path.join(STANDALONE_DIR, "visibility_engine.js"), "utf8").replace(/\.\.\/screen\//g, "./");
+  fs.writeFileSync(path.join(outDir, "visibility_engine.js"), visEngineSrc);
 
   const engineSrc = fs.readFileSync(path.join(STANDALONE_DIR, "planner_engine.js"), "utf8").replace(/\.\.\/screen\//g, "./");
   fs.writeFileSync(path.join(outDir, "planner_engine.js"), engineSrc);
@@ -391,6 +389,11 @@ function buildOffline(packs, eventsText) {
   const { code: bundledJs, modules } = bundleEsm({
     entryPath: path.join(SCREEN_DIR, "app.js"),
     rootDir: ROOT,
+    transformSource: (absFile, src) => (
+      absFile.startsWith(SCREEN_DIR + path.sep)
+        ? transformScreenModuleForStandalone(absFile, src, { mode: "offline" })
+        : src
+    ),
     aliases: {
       [path.join(SCREEN_DIR, "kin_bridge.js")]: path.join(STANDALONE_DIR, "platform_bridge.js"),
       [path.join(SCREEN_DIR, "kin_companion.js")]: path.join(STANDALONE_DIR, "visibility_planner_ui.js"),
@@ -412,8 +415,11 @@ function buildOffline(packs, eventsText) {
     `<script>${escapeScriptForHtml(bundledJs)}</script>`
   ].join("\n");
 
+  const iconSvg = fs.readFileSync(path.join(STANDALONE_DIR, "pwa", "icon.svg"), "utf8");
+  const extraHead = `<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,${encodeURIComponent(iconSvg)}" />`;
   const html = transformHtmlForStandalone(baseHtml, {
     mode: "offline",
+    extraHead,
     inlineCss: combinedCss,
     extraBodyEnd: inlineBoot
   });

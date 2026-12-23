@@ -18,5 +18,16 @@
 .catalog-stat-val{font-size:15px;font-weight:700;color:var(--accent)}
 .catalog-stat-lbl{font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
 .backup-actions-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+/* Moonlight Silver theme for standalone Planner & Find Windows (leaves Kindroid's orange theme untouched) */
+:root{--kin-bg:rgba(203,213,225,.16);--kin-border:rgba(226,232,240,.58);--kin-text:#e2e8f0}
+.kin-btn{border:1px solid rgba(241,245,249,.78);color:#0f172a;background:linear-gradient(125deg,#94a3b8,#e2e8f0,#f8fafc,#cbd5e1);background-size:220% 220%;animation:kinGradShift 6s ease infinite;text-shadow:0 1px 0 rgba(255,255,255,.55);box-shadow:0 2px 12px rgba(203,213,225,.32),inset 0 1px 0 rgba(255,255,255,.7)}
+.kin-btn:hover:not(:disabled){box-shadow:0 3px 16px rgba(226,232,240,.46),inset 0 1px 0 rgba(255,255,255,.85)}
+.mini-btn.kin-mini{background:linear-gradient(135deg,rgba(203,213,225,.2),rgba(241,245,249,.12));border-color:var(--kin-border);color:var(--kin-text)}
+.mini-btn.kin-mini:hover:not(:disabled){border-color:#f8fafc;background:linear-gradient(135deg,rgba(226,232,240,.28),rgba(248,250,252,.18))}
+.night-vision{--kin-bg:rgba(127,29,29,.38);--kin-border:rgba(255,80,65,.62);--kin-text:#f98}
+.night-vision .kin-btn{background:linear-gradient(125deg,#7f1d1d,#b91c1c);border-color:rgba(255,90,70,.5);color:#ffaaa0;text-shadow:0 1px 2px rgba(0,0,0,.45);box-shadow:none}
+.night-vision .mini-btn.kin-mini{background:var(--kin-bg);border-color:var(--kin-border);color:var(--kin-text)}
 .night-vision .planner-head-icon,.night-vision .catalog-stat-val,.night-vision .planner-res-head{color:var(--accent)}
 .night-vision .planner-win-card,.night-vision .planner-wl-card,.night-vision .catalog-stat{background:var(--surface);border-color:var(--border)}
+@media (hover:hover) and (min-width:600px){.time-bar{right:52px}}
+

@@ -30,14 +30,17 @@ An offline-first **3D WebGL star map, astronomy guide, and Visibility Planner** 
 Requires **Node.js 22+** (zero `npm install` needed):
 
 ```sh
-# Run automated test suite (uses ./dist_pack or sibling ../stargazer_dist_pack)
+# Run automated Kindroid test suite (uses ./dist_pack or sibling ../stargazer_dist_pack)
 npm test
 
+# Run standalone PWA/offline build & regression test suite
+node tests/run_standalone_tests.mjs
+
 # Build distribution targets into ./dist/
-npm run build:kindroid
-npm run build:web
-npm run build:offline
-npm run build:all
+node scripts/build_targets.mjs --target kindroid
+node scripts/build_targets.mjs --target web
+node scripts/build_targets.mjs --target offline
+node scripts/build_targets.mjs --target all
 
 # Fetch fresh USNO eclipses/seasons/moon phases + COBS bright comets JSON
 node scripts/update_events.mjs --existing sample/cache/events.json --out tmp/events_latest.json

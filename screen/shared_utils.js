@@ -1,7 +1,6 @@
 /** @file Shared pure-JS utilities consolidated across `screen/` and `backend/`: chat/settings schemas, TSV parsers, reminder expiry, URL validation and DOM micro-helpers */
 import { PACK_CONFIG } from "./pack_config.js";
-export const DEFAULT_AI_PERSONALITY =
- "A helpful, approachable astronomy AI assistant who explains the night sky clearly and concisely, with a touch of dry wit and gentle humor when the situation calls for it.";
+import { DEFAULT_AI_PERSONALITY } from "./ai_assistants.js";
 /* Chat & Settings Constants & Normalizers                                    */
 export const CHAT_INDEX_PATH = "kin_chat/index.json";
 export const KIN_SETTINGS_PATH = "state/kin_settings.json";

@@ -134,6 +134,7 @@ export function createVisibilityPlanner(host) {
   let draftCustomLoc = null;
   let lastScan = null;
   let lastQuery = null;
+  let titleUserEdited = false;
 
   const appRoot = document.getElementById("app") || document.body;
 
@@ -543,7 +544,9 @@ export function createVisibilityPlanner(host) {
     if (tw.enabled) { twStartInp.value = tw.start; twEndInp.value = tw.end; }
     horizonSel.value = ["30", "90", "180", "365"].includes(String(q.scanDays)) ? String(q.scanDays) : "90";
     maxWinInp.value = String(Math.max(1, Math.min(10, q.maxWindows || 5)));
-    wlTitleInp.value = q.title || "";
+    const autoTitle = buildAutoTitle(q);
+    wlTitleInp.value = q.title && (editingId || q.title !== autoTitle) ? q.title : "";
+    titleUserEdited = Boolean(wlTitleInp.value.trim());
     renderObjectRows();
     syncFormUi();
   }
@@ -555,15 +558,23 @@ export function createVisibilityPlanner(host) {
       resultsBox.appendChild(el("div", { class: "card muted-small", text: `No matching windows found in the next ${scan?.scanDays ?? q.scanDays} days. Try widening the sky direction, time window, horizon, or disabling light/weather filters.` }));
       return;
     }
-    resultsHeader.textContent = `Found ${scan.windows.length} window${scan.windows.length === 1 ? "" : "s"} in next ${scan.scanDays} days for ${q.title} at ${scan.location.name}`;
+    const displayTitle = titleUserEdited || editingId ? q.title : buildAutoTitle(q);
+    resultsHeader.textContent = `Found ${scan.windows.length} window${scan.windows.length === 1 ? "" : "s"} in next ${scan.scanDays} days for ${displayTitle} at ${scan.location.name}`;
     resultsHeader.classList.remove("hidden");
+    const weatherOn = Boolean(host.getState().toggles?.weather);
+    const nowMs = Date.now();
     scan.windows.forEach((w, idx) => {
       const tFmt = formatWinRange(w, scan.location, host);
+      const beyond16d = (w.startMs - nowMs) > 16 * 86400000;
       const weatherTxt = !q.useLightSettings
         ? "Filters off"
         : w.cloudPct !== null && w.cloudPct !== undefined
         ? `${w.cloudPct}% clouds (forecast)`
-        : "Clear-sky model (beyond 16d forecast)";
+        : beyond16d
+        ? "Clear-sky model (beyond 16d forecast)"
+        : !weatherOn
+        ? "Clear-sky model (weather off)"
+        : "Clear-sky model (forecast unavailable)";
       const jumpBtn = el("button", { type: "button", class: "mini-btn accent" });
       appendTextWithNvEmojis(jumpBtn, "🔭 Jump to Window");
       jumpBtn.addEventListener("click", () => {
@@ -572,18 +583,18 @@ export function createVisibilityPlanner(host) {
           location: scan.location,
           targets: w.matchedTargets
         });
-        host.showToast?.(`Jumped to Window #${idx + 1} (${q.title})`);
+        host.showToast?.(`Jumped to Window #${idx + 1} (${displayTitle})`);
       });
       const icsBtn = el("button", { type: "button", class: "mini-btn" });
       appendTextWithNvEmojis(icsBtn, "📅 .ics");
       icsBtn.addEventListener("click", async () => {
         const ics = buildWindowIcs({
-          title: `Stargazer: ${q.title}`,
+          title: `Stargazer: ${displayTitle}`,
           window: w,
           location: scan.location,
           summaryNote: `Optics: ${OPTICS_LABELS[scan.location.equipmentMode] || scan.location.equipmentMode} | Bortle ${scan.location.bortle}`
         });
-        const fname = `stargazer_${sanitizeFileSlug(q.title)}_${new Date(w.startMs).toISOString().slice(0, 10)}.ics`;
+        const fname = `stargazer_${sanitizeFileSlug(displayTitle)}_${new Date(w.startMs).toISOString().slice(0, 10)}.ics`;
         const res = await saveKinFile(fname, ics);
         if (res.ok) host.showToast?.("Calendar .ics exported!");
         else host.showExportFallbackModal?.({ filename: fname, content: ics });
@@ -595,6 +606,7 @@ export function createVisibilityPlanner(host) {
         ),
         el("div", { class: "planner-win-detail", text: w.detail }),
         el("div", { class: "planner-badge-row" },
+          q.triggerType === "event_before" ? el("span", { class: "badge muted", text: `${q.leadMinutes || 30}m before start` }) : null,
           tFmt.peak ? el("span", { class: "badge muted", text: tFmt.peak }) : null,
           el("span", { class: "badge muted", text: `~${Number(w.durationHours || 1).toFixed(1)}h window` }),
           el("span", { class: "badge muted", text: weatherTxt })
@@ -692,6 +704,11 @@ export function createVisibilityPlanner(host) {
       const delBtn = el("button", { type: "button", class: "mini-btn danger", text: "Delete" });
       delBtn.addEventListener("click", async () => {
         watchlists = watchlists.filter((w) => w.id !== item.id);
+        if (editingId === item.id) {
+          editingId = null;
+          titleUserEdited = false;
+          syncFormUi();
+        }
         await saveWatchlists();
         renderWatchlists();
         host.showToast?.("Removed watchlist item.");
@@ -724,9 +741,22 @@ export function createVisibilityPlanner(host) {
   closeBtn.addEventListener("click", () => close());
   tabFinderBtn.addEventListener("click", () => switchTab("finder"));
   tabWatchBtn.addEventListener("click", () => switchTab("watch"));
-  triggerSel.addEventListener("change", () => { clearFeasBox(); syncFormUi(); });
+  triggerSel.addEventListener("change", () => {
+    clearFeasBox();
+    resultsHeader.classList.add("hidden");
+    resultsBox.replaceChildren();
+    lastScan = null;
+    if (!editingId && !titleUserEdited) wlTitleInp.value = "";
+    syncFormUi();
+  });
+  wlTitleInp.addEventListener("input", () => {
+    titleUserEdited = Boolean(wlTitleInp.value.trim());
+  });
   matchModeSel.addEventListener("change", () => syncFormUi());
-  locModeSel.addEventListener("change", () => syncFormUi());
+  locModeSel.addEventListener("change", () => {
+    if (locModeSel.value === "custom") host.ensureCitiesLoaded?.();
+    syncFormUi();
+  });
   locPresetSel.addEventListener("change", () => syncFormUi());
   opticsSel.addEventListener("change", () => syncFormUi());
   regionModeSel.addEventListener("change", () => syncFormUi());
@@ -761,12 +791,24 @@ export function createVisibilityPlanner(host) {
     locCustomInp, locCustomAc,
     (term) => {
       const coords = parseCoordQuery(term);
-      if (coords) return [{ label: `${coords.lat.toFixed(2)}, ${coords.lon.toFixed(2)}`, sub: "Coordinates", item: { name: `Custom (${coords.lat.toFixed(2)}, ${coords.lon.toFixed(2)})`, lat: coords.lat, lon: coords.lon, tz: null, bortle: host.getState().bortle } }];
-      return searchCitiesWithFuzzy(term, host.getCatalogs()?.cities || [], 8).map((c) => ({
-        label: c.name,
-        sub: [c.admin1, c.country].filter(Boolean).join(", ") + (Number.isFinite(c.bortle) ? ` • B${c.bortle}` : ""),
-        item: { name: c.name, lat: c.lat, lon: c.lon, tz: c.tz || null, bortle: c.bortle ?? host.getState().bortle }
-      }));
+      if (coords) {
+        return [{
+          label: `${coords.lat.toFixed(2)}, ${coords.lon.toFixed(2)}`,
+          sub: "Coordinates",
+          item: { name: `Custom (${coords.lat.toFixed(2)}, ${coords.lon.toFixed(2)})`, lat: coords.lat, lon: coords.lon, tz: null, bortle: host.getState().bortle }
+        }];
+      }
+      host.ensureCitiesLoaded?.();
+      const { results } = searchCitiesWithFuzzy(host.getCatalogs()?.cities || [], term, { limit: 8 });
+      return results.map((city) => {
+        const displayName = [city.n, city.s && city.s !== city.n ? city.s : "", city.c].filter(Boolean).join(", ");
+        const regionLabel = [city.s && city.s !== city.n ? city.s : "", city.cn || city.c].filter(Boolean).join(", ");
+        return {
+          label: displayName,
+          sub: `${regionLabel}${Number.isFinite(city.b) ? ` • B${city.b}` : ""}`,
+          item: { name: displayName, lat: city.lat, lon: city.lon, tz: city.tz || null, bortle: city.b ?? host.getState().bortle }
+        };
+      });
     },
     (sel) => { draftCustomLoc = sel.item; locCustomInp.value = sel.label; syncFormUi(); }
   );
@@ -776,6 +818,7 @@ export function createVisibilityPlanner(host) {
   });
   cancelEditBtn.addEventListener("click", () => {
     editingId = null;
+    titleUserEdited = false;
     syncFormUi();
   });
   saveWlBtn.addEventListener("click", async () => {
@@ -826,6 +869,9 @@ export function createVisibilityPlanner(host) {
     const ok = await host.showConfirmDialog({ title: "Clear Watchlists", message: `Delete all ${watchlists.length} saved watchlist queries?`, confirmLabel: "Clear All", danger: true });
     if (!ok) return;
     watchlists = [];
+    editingId = null;
+    titleUserEdited = false;
+    syncFormUi();
     await saveWatchlists();
     renderWatchlists();
   });
@@ -866,6 +912,7 @@ export function createVisibilityPlanner(host) {
 
   function openReminderForSubject(obj) {
     editingId = null;
+    titleUserEdited = false;
     if (!obj) { open("finder"); return; }
     opticsSel.value = host.getState().equipmentMode || "naked_eye";
     locModeSel.value = "current";

@@ -1,7 +1,7 @@
 /** @file Standalone Visibility Planner helpers: iterative multi-window scan, browser weather slot adapter, and RFC 5545 .ics calendar export */
 import { buildUnifiedEvents } from "../screen/events_engine.js";
 import { parseUntilMs } from "../screen/shared_utils.js";
-import { resolveReminderLocation, computeNextWindow, SCAN_DAYS_BY_TRIGGER } from "../screen/visibility_engine.js";
+import { resolveReminderLocation, computeNextWindow, SCAN_DAYS_BY_TRIGGER } from "./visibility_engine.js";
 
 const NEAR_NOW_MS = 90 * 60 * 1000;
 const RECENT_PAST_DAYS = 7;
@@ -71,9 +71,10 @@ export function findUpcomingWindows(
     );
     if (!win || win.eventStartMs > horizonEndMs) break;
     if (Number.isFinite(untilMs) && win.eventStartMs > untilMs) break;
+    const isEventBefore = query?.triggerType === "event_before";
     windows.push({
-      startMs: win.windowStartMs ?? win.eventStartMs,
-      peakMs: win.peakMs ?? win.eventStartMs,
+      startMs: isEventBefore ? (win.notifyAtMs ?? win.windowStartMs ?? win.eventStartMs) : (win.windowStartMs ?? win.eventStartMs),
+      peakMs: isEventBefore ? win.eventStartMs : (win.peakMs ?? win.eventStartMs),
       endMs: win.eventEndMs ?? (win.eventStartMs + 3600000),
       durationHours: win.durationHours,
       detail: win.detail,

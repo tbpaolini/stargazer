@@ -199,8 +199,8 @@ await test("3. Static ES Core Catalogs, Manifest Sync, SIMBAD Mirror, UI Feature
     }
   }
   walk(ROOT);
-  console.log(`      Deployed master repo text size: ${totalChars.toLocaleString()} chars (soft target <= 1,285,000)`);
-  assert.ok(totalChars <= 1285000, `Repo text ${totalChars} exceeds 1,285,000 char soft budget`);
+  console.log(`      Deployed master repo text size: ${totalChars.toLocaleString()} chars (soft target <= 1,275,000)`);
+  assert.ok(totalChars <= 1275000, `Repo text ${totalChars} exceeds 1,275,000 char budget`);
 });
 
 await test("4. 4-Point .tsv.gz & .tar.gz Bundle Verification (Valid + Tamper/Bomb Rejection)", () => {
@@ -655,7 +655,7 @@ await test("16. Deployed Master Character Budget Discipline", () => {
   };
   for (const r of roots) walk(r);
   console.log(`       Deployed master-equivalent text size: ${totalChars.toLocaleString()} chars`);
-  assert.ok(totalChars <= 1285000, `Expected deployed text size <= 1,285,000 chars, got ${totalChars}`);
+  assert.ok(totalChars <= 1275000, `Expected deployed text size <= 1,275,000 chars, got ${totalChars}`);
 });
 
 await test("17. Long Exposure Optics (+5.2 mag), Strict Manual Mag Cap & Kin Action", async () => {
@@ -3240,142 +3240,6 @@ await test("48. v1.9.0: Custom Speeds, Reminder Time Window, Debug Token Preserv
   assert.ok(appSrc.includes('document.documentElement.classList.toggle("night-vision"'), "app.js must toggle night-vision on <html>");
   const remUi = fs.readFileSync(path.join(ROOT, "screen", "kin_reminders_ui.js"), "utf8");
   assert.ok(remUi.includes("kin-list-busy-overlay") && remUi.includes("rem-tw-mode"), "kin_reminders_ui.js must include Time Window controls and scoped busy overlay");
-});
-
-await test("49. Standalone Visibility Planner Engine: Multi-Window Scanning & RFC 5545 .ics Export", async () => {
-  const { findUpcomingWindows, buildWindowIcs } = await import("../standalone/planner_engine.js");
-  const nowMs = Date.UTC(2026, 11, 22, 0, 0, 0);
-  const settings = {
-    location: { name: "Flagstaff, US", lat: 35.2, lon: -111.65, tz: "America/Phoenix" },
-    bortle: 3,
-    equipmentMode: "naked_eye"
-  };
-  const cats = {
-    stars: [{ name: "Sirius", kind: "star", ra: 6.752, dec: -16.72, mag: -1.44 }],
-    dsos: [{ name: "Orion Nebula", messier: "M42", kind: "dso", ra: 5.588, dec: -5.39, mag: 4.0 }],
-    constellations: [],
-    comets: []
-  };
-
-  // Single target multi-window
-  const single = findUpcomingWindows({
-    triggerType: "object_best_vis",
-    targets: [{ query: "Sirius", name: "Sirius", kind: "star", ra: 6.752, dec: -16.72, mag: -1.44 }],
-    useLightSettings: true,
-    skyRegion: { enabled: true, mode: "cardinal", cardinal: "S", minAlt: 15 },
-    timeWindow: { enabled: true, start: "20:00", end: "03:00" }
-  }, { maxWindows: 3, scanDays: 30, nowMs, settings, cats });
-  assert.equal(single.windows.length, 3, "Expected 3 distinct nightly windows for Sirius");
-  assert.ok(single.windows[1].startMs > single.windows[0].endMs, "Windows must be strictly ordered and non-overlapping");
-  assert.ok(single.windows[0].matchedTargets.length === 1 && single.windows[0].matchedTargets[0].name === "Sirius");
-
-  // Multi-target any / all
-  const multiAny = findUpcomingWindows({
-    triggerType: "object_best_vis",
-    matchMode: "any",
-    targets: [
-      { query: "Sirius", name: "Sirius", kind: "star", ra: 6.752, dec: -16.72, mag: -1.44 },
-      { query: "M42", name: "Orion Nebula", kind: "dso", ra: 5.588, dec: -5.39, mag: 4.0 }
-    ],
-    useLightSettings: true
-  }, { maxWindows: 2, scanDays: 14, nowMs, settings, cats });
-  assert.equal(multiAny.windows.length, 2, "Multi-target any scan must return 2 windows");
-
-  // Visible count
-  const vc = findUpcomingWindows({
-    triggerType: "visible_count",
-    category: "planets",
-    minCount: 1,
-    useLightSettings: false
-  }, { maxWindows: 2, scanDays: 14, nowMs, settings, cats });
-  assert.ok(vc.windows.length >= 1, "Visible count planets scan should find window");
-
-  // Event best visibility
-  const evRes = findUpcomingWindows({
-    triggerType: "event_best_vis",
-    eventQuery: "Full Moon",
-    useLightSettings: false
-  }, { maxWindows: 2, scanDays: 90, nowMs, settings, cats });
-  assert.ok(evRes.windows.length >= 1, "Event scan should find at least one Full Moon");
-
-  // RFC 5545 .ics export
-  const ics = buildWindowIcs({ title: "Sirius; Peak, Night", window: single.windows[0], location: settings.location, summaryNote: "Binoculars" });
-  assert.ok(ics.includes("\r\n") && ics.includes("BEGIN:VCALENDAR") && ics.includes("END:VCALENDAR"));
-  assert.ok(ics.includes("BEGIN:VEVENT") && ics.includes("BEGIN:VALARM") && ics.includes("TRIGGER:-PT30M"));
-  assert.ok(ics.includes("SUMMARY:Sirius\\; Peak\\, Night"), "ICS summary must escape semicolons and commas");
-  assert.ok(/DTSTART:\d{8}T\d{6}Z/.test(ics) && /DTEND:\d{8}T\d{6}Z/.test(ics));
-});
-
-await test("50. Pure-Node ESM Bundler & Multi-Target Builds (kindroid, web, offline)", () => {
-  const res = spawnSync(process.execPath, [path.join(ROOT, "scripts", "build_targets.mjs"), "--target", "all", "--packs-dir", DIST_PACK_DIR], {
-    cwd: ROOT,
-    encoding: "utf8"
-  });
-  assert.equal(res.status, 0, `build_targets.mjs failed: ${res.stderr || res.stdout}`);
-
-  // kindroid target
-  const kinDir = path.join(ROOT, "dist", "kindroid");
-  assert.ok(fs.existsSync(path.join(kinDir, "kin.json")) && fs.existsSync(path.join(kinDir, "backend", "main.js")));
-  assert.equal(fs.existsSync(path.join(kinDir, "standalone")), false, "kindroid target must not include standalone/");
-  assert.equal(fs.existsSync(path.join(kinDir, "scripts")), false, "kindroid target must not include scripts/");
-
-  // web (GH Pages PWA) target
-  const webDir = path.join(ROOT, "dist", "web");
-  for (const rel of [".nojekyll", "index.html", "styles.css", "standalone.css", "manifest.webmanifest", "sw.js", "platform_bridge.js", "visibility_planner_ui.js", "planner_engine.js", "debug_stub.js", "data/events.json", "icons/icon.svg", "icons/icon-192.png", "icons/icon-512.png", "packs/amateur_stars.tsv.gz", "packs/amateur_dso.tsv.gz", "packs/cities.tsv.gz", "packs/trivia.tsv.gz"]) {
-    assert.ok(fs.existsSync(path.join(webDir, rel)), `dist/web missing ${rel}`);
-  }
-  const webFiles = fs.readdirSync(webDir);
-  assert.equal(webFiles.some((f) => f.startsWith("kin_")), false, `dist/web must contain zero kin_* filenames, found: ${webFiles.filter((f) => f.startsWith("kin_"))}`);
-  const webHtml = fs.readFileSync(path.join(webDir, "index.html"), "utf8");
-  for (const bad of ["Ask Kin", "Kin Companion", "kin-highlight-bar", "cfg-kin-card", "pack-delete-confirm"]) {
-    assert.equal(webHtml.includes(bad), false, `dist/web/index.html must not contain "${bad}"`);
-  }
-  assert.ok(webHtml.includes("✦") && webHtml.includes("Planner") && webHtml.includes("Find Windows") && webHtml.includes("Included Astronomy Catalogs") && webHtml.includes("Backup &amp; Restore Data"));
-
-  // offline single-file target
-  const offDir = path.join(ROOT, "dist", "offline");
-  const offFiles = fs.readdirSync(offDir).sort();
-  assert.deepEqual(offFiles, ["LICENSE", "README.md", "stargazer.html"], "dist/offline must contain only stargazer.html, README.md, LICENSE");
-  const offHtml = fs.readFileSync(path.join(offDir, "stargazer.html"), "utf8");
-  const offBytes = Buffer.byteLength(offHtml);
-  assert.ok(offBytes > 3 * 1024 * 1024 && offBytes < 6 * 1024 * 1024, `Expected stargazer.html between 3-6 MB, got ${(offBytes / 1024 / 1024).toFixed(2)} MB`);
-  assert.equal(/<script[^>]+src=/.test(offHtml), false, "stargazer.html must have zero external script src attributes");
-  assert.equal(/<link[^>]+rel="stylesheet"/.test(offHtml), false, "stargazer.html must inline all stylesheets");
-  assert.ok(offHtml.includes("__SG_EMBEDDED_PACKS__") && offHtml.includes("__SG_EMBEDDED_EVENTS__") && offHtml.includes('"mode":"offline"'));
-  const offMarkup = offHtml.replace(/<script[\s\S]*?<\/script>/g, "");
-  for (const bad of ["Ask Kin", "Kin Companion", "kin-highlight-bar", "cfg-kin-card", "pack-delete-confirm"]) {
-    assert.equal(offMarkup.includes(bad), false, `stargazer.html markup must not contain "${bad}"`);
-  }
-});
-
-await test("51. Standalone Help Content & Backup/Restore Payload Validation", async () => {
-  const sh = await import("../standalone/help_standalone.js");
-  assert.equal(sh.HELP_PAGES.length, 8, "Standalone help must have 8 chapters");
-  assert.equal(sh.HELP_PAGES[5].id, "visibility_planner", "Chapter 6 must be visibility_planner");
-  assert.ok(sh.HELP_CUSTOM_DIAGRAMS?.planner_flow?.cols?.length === 3, "planner_flow diagram spec must have 3 columns");
-  const allStandaloneHelpText = JSON.stringify({ pages: sh.HELP_PAGES, credits: sh.HELP_CREDITS, diagrams: sh.HELP_CUSTOM_DIAGRAMS });
-  assert.equal(/\bKindroid\b/i.test(allStandaloneHelpText), false, "Standalone help must contain zero Kindroid references");
-  assert.equal(/\bKin Companion\b|\bAsk Kin\b|\bKins\b/i.test(allStandaloneHelpText), false, "Standalone help must contain zero Kin Companion/Kins references");
-
-  const pb = await import("../standalone/platform_bridge.js");
-  pb.__clearStandaloneStorage();
-  const bad = await pb.importBackupPayload({ app: "other_app" });
-  assert.equal(bad.ok, false, "Backup import must reject foreign app payload");
-  const ok = await pb.importBackupPayload({
-    app: "stargazer",
-    schema: 1,
-    settings: { bortle: 2, eventsAutoRefresh: false },
-    observingLog: { favorites: [{ name: "Sirius" }], observed: [], pinned: [] },
-    watchlists: { version: 1, items: [{ id: "wl_1", title: "Orion Night" }] }
-  });
-  assert.equal(ok.ok, true);
-  assert.equal(ok.settings.bortle, 2);
-  assert.equal(ok.log.favorites.length, 1);
-  const exported = await pb.exportBackupPayload();
-  assert.equal(exported.app, "stargazer");
-  assert.equal(exported.settings.eventsAutoRefresh, false);
-  assert.equal(exported.watchlists.items[0].title, "Orion Night");
-  pb.__clearStandaloneStorage();
 });
 
 if (!process.exitCode) {
