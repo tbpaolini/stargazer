@@ -71,9 +71,10 @@ export function findUpcomingWindows(
     );
     if (!win || win.eventStartMs > horizonEndMs) break;
     if (Number.isFinite(untilMs) && win.eventStartMs > untilMs) break;
+    const isEventBefore = query?.triggerType === "event_before";
     windows.push({
-      startMs: win.windowStartMs ?? win.eventStartMs,
-      peakMs: win.peakMs ?? win.eventStartMs,
+      startMs: isEventBefore ? (win.notifyAtMs ?? win.windowStartMs ?? win.eventStartMs) : (win.windowStartMs ?? win.eventStartMs),
+      peakMs: isEventBefore ? win.eventStartMs : (win.peakMs ?? win.eventStartMs),
       endMs: win.eventEndMs ?? (win.eventStartMs + 3600000),
       durationHours: win.durationHours,
       detail: win.detail,

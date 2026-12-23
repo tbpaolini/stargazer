@@ -395,4 +395,3 @@ export const HELP_PAGES = [
  ]
  }
 ];
-export const HELP_CUSTOM_DIAGRAMS = {};

@@ -153,22 +153,26 @@ export function buildHelpDiagram(id) {
 	sT(364,126, "Opposition", "hsvg-lbl-strong", "middle"), sT(364,140, "Closest & Up", "hsvg-lbl-muted", "middle"), sT(364,153, "All Night", "hsvg-lbl-muted", "middle")
  );
  }
- const custom = HELP_CUSTOM_DIAGRAMS?.[id];
- if (custom && Array.isArray(custom.cols)) {
- const rxList = [16, 153, 290];
- return sWrap(custom.ariaLabel || custom.title || "",
-  sT(210, 20, custom.title || "", "hsvg-lbl-strong", "middle"),
-  ...custom.cols.flatMap((c, ci) => {
-   const rx = rxList[ci] ?? 16, cx = rx + 57;
-   return [
-    sR(rx, 42, 114, 106, c.accent ? "hsvg-box-accent" : "hsvg-box", 10),
-    sT(cx, 66, c.title || "", c.accent ? "hsvg-lbl-gold" : "hsvg-lbl-strong", "middle"),
-    ...(c.items || []).map((t, i) => sT(cx, 86 + i * 16, t, i === c.accentItem ? "hsvg-lbl-accent" : "hsvg-lbl-muted", "middle"))
-   ];
-  }),
-  sL(130, 95, 153, 95, "hsvg-stroke-accent", 2), sL(267, 95, 290, 95, "hsvg-stroke-gold", 2),
-  sT(210, 173, custom.footer || "", "hsvg-lbl-muted", "middle")
- );
+ const customDiagram = HELP_CUSTOM_DIAGRAMS?.[id];
+ if (customDiagram && Array.isArray(customDiagram.cols)) {
+  const columnLeftPositions = [16, 153, 290];
+  return sWrap(customDiagram.ariaLabel || customDiagram.title || "",
+   sT(210, 20, customDiagram.title || "", "hsvg-lbl-strong", "middle"),
+   ...customDiagram.cols.flatMap((column, columnIndex) => {
+    const columnLeftX = columnLeftPositions[columnIndex] ?? 16;
+    const columnCenterX = columnLeftX + 57;
+    return [
+     sR(columnLeftX, 42, 114, 106, column.accent ? "hsvg-box-accent" : "hsvg-box", 10),
+     sT(columnCenterX, 66, column.title || "", column.accent ? "hsvg-lbl-gold" : "hsvg-lbl-strong", "middle"),
+     ...(column.items || []).map((itemText, itemIndex) =>
+      sT(columnCenterX, 86 + itemIndex * 16, itemText, itemIndex === column.accentItem ? "hsvg-lbl-accent" : "hsvg-lbl-muted", "middle")
+     )
+    ];
+   }),
+   sL(130, 95, 153, 95, "hsvg-stroke-accent", 2),
+   sL(267, 95, 290, 95, "hsvg-stroke-gold", 2),
+   sT(210, 173, customDiagram.footer || "", "hsvg-lbl-muted", "middle")
+  );
  }
  const cols = [
  [16,73, "hsvg-box", "3D Sky Dome", "hsvg-lbl-strong", ["• Live view & FoV", "• Info Sheets", "• Observing Log", "↩ Undo Chips"],3],

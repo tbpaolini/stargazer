@@ -804,10 +804,24 @@ async function verifyAndSyncPackFiles({ autoDownload = false, refreshRemoteManif
 	packSyncInFlight = true;
 	try {
 	 setStatusStrip("Loading catalogs...");
-	 const r = await loadStandalonePacks((m) => setStatusStrip(m));
-	 if (r?.validTexts) { applyVerifiedPackTexts(r.validTexts); state.packStatus = { installed: true, version: r.version || PACK_CONFIG.version, manifestSource: r.modeLabel || getRuntimeMode() }; syncUiControls(); renderCityResults($("city-search-input")?.value || ""); }
-	} catch (err) { if ($("pack-status-text")) $("pack-status-text").textContent = `Catalog load issue: ${err.message}`; if (!silent) showToast(`Catalog load issue: ${err.message}`); }
-	finally { setStatusStrip(""); packSyncInFlight = false; }
+	 const packResult = await loadStandalonePacks((statusMessage) => setStatusStrip(statusMessage));
+	 if (packResult?.validTexts) {
+		applyVerifiedPackTexts(packResult.validTexts);
+		state.packStatus = {
+		 installed: true,
+		 version: packResult.version || PACK_CONFIG.version,
+		 manifestSource: packResult.modeLabel || getRuntimeMode()
+		};
+		syncUiControls();
+		renderCityResults($("city-search-input")?.value || "");
+	 }
+	} catch (err) {
+	 if ($("pack-status-text")) $("pack-status-text").textContent = `Catalog load issue: ${err.message}`;
+	 if (!silent) showToast(`Catalog load issue: ${err.message}`);
+	} finally {
+	 setStatusStrip("");
+	 packSyncInFlight = false;
+	}
 	return;
  }
  if (!isEmbeddedInKindroid() || packSyncInFlight) return;
@@ -2109,7 +2123,7 @@ function renderCityResults(query = "") {
 	item.append(mk("span", null, formatCityLabel(c)), mk("span", "muted-small", `Bortle ${c.b}`));
 	makeKeyboardActivatable(item);
 	item.addEventListener("click", () => {
-	 state.location = { name: [c.n, c.s, c.c].filter(Boolean).join(", "), lat: c.lat, lon: c.lon, tz: c.tz || null };
+	 state.location = { name: [c.n, c.s && c.s !== c.n ? c.s : "", c.c].filter(Boolean).join(", "), lat: c.lat, lon: c.lon, tz: c.tz || null };
 	 state.bortle = c.b; onLocationChanged(); showToast(`Location: ${state.location.name}`);
 	});
 	list.appendChild(item);
@@ -2140,7 +2154,7 @@ function renderLocationPopover() {
 	 empty.style.padding = "6px 8px"; resBox.appendChild(empty); return;
 	}
 	for (const c of results) {
-	 resBox.appendChild(mkItem(formatCityLabel(c), `${c.lat.toFixed(2)}°, ${c.lon.toFixed(2)}° • ${BORTLE_LABELS[c.b] || "Sky"}`, () => applyLocationEntry({ name: [c.n, c.s, c.c].filter(Boolean).join(", "), lat: c.lat, lon: c.lon, tz: c.tz || null, bortle: c.b }), `B${c.b}`));
+	 resBox.appendChild(mkItem(formatCityLabel(c), `${c.lat.toFixed(2)}°, ${c.lon.toFixed(2)}° • ${BORTLE_LABELS[c.b] || "Sky"}`, () => applyLocationEntry({ name: [c.n, c.s && c.s !== c.n ? c.s : "", c.c].filter(Boolean).join(", "), lat: c.lat, lon: c.lon, tz: c.tz || null, bortle: c.b }), `B${c.b}`));
 	}
 	return;
  }
@@ -2467,21 +2481,6 @@ function syncUiControls() {
  }
  if (isStandalone) {
 	syncStandaloneUi({ $, state, catalogs });
- } else {
-	const useCustomSource = Boolean(state.packSource?.useCustomBaseUrl && state.packSource?.customBaseUrl);
-	if ($("pack-manifest-mode")) $("pack-manifest-mode").textContent = useCustomSource
-	 ? `Validation Mode: Remote Manifest (${state.packSource.customBaseUrl})`
-	 : "Validation Mode: Local Bundled Manifest (tamper-hardened default)";
-	const packCountTxt = state.packStatus?.installed
-	 ? `Installed (${catalogs.stars.length.toLocaleString()} stars, ${catalogs.dsos.length.toLocaleString()} DSOs, ${catalogs.cities.length.toLocaleString()} cities) — 4-point SHA-256 verified`
-	 : `Core offline bundle active (${catalogs.stars.length.toLocaleString()} naked-eye stars, ${catalogs.dsos.length} DSOs, ${catalogs.cities.length} cities).`;
-	if ($("pack-status-text")) $("pack-status-text").textContent = packCountTxt;
-	if ($("btn-remove-pack")) $("btn-remove-pack").classList.toggle("hidden", !state.packStatus?.installed);
-	if ($("tog-custom-pack-url")) $("tog-custom-pack-url").checked = Boolean(state.packSource?.useCustomBaseUrl);
-	if ($("pack-url-input")) {
-	 $("pack-url-input").value = state.packSource?.customBaseUrl || "";
-	 $("pack-url-input").disabled = !state.packSource?.useCustomBaseUrl;
-	}
  }
  if ($("kin-highlight-bar")) {
 	if (state.kinHighlight) {
@@ -2529,36 +2528,88 @@ function attachDragAndResize(sheet, handle, resizer) {
  const endResize = () => { resizing = false; };
  resizer.addEventListener("pointerup", endResize); resizer.addEventListener("pointercancel", endResize);
 }
-function refreshSkySnapshotAt(dt) {
- snapshot.sun = sunPosition(dt); snapshot.sunHoriz = equatorialToHorizontal(snapshot.sun.ra, snapshot.sun.dec, state.location.lat, state.location.lon, dt, true, { ofDate: true });
- snapshot.moon = topocentricMoonPosition(dt, state.location.lat, state.location.lon); snapshot.moonHoriz = equatorialToHorizontal(snapshot.moon.ra, snapshot.moon.dec, state.location.lat, state.location.lon, dt, true, { ofDate: true });
- snapshot.planets = planetPositions(dt); snapshot.solarEclipse = solarEclipseState(dt, state.location.lat, state.location.lon); snapshot.lunarEclipse = lunarEclipseState(dt, state.location.lat, state.location.lon);
+/**
+ * Refresh solar, lunar, planetary, and eclipse ephemeris fields inside `snapshot` for `targetDate`.
+ * @param {Date} targetDate Timestamp to compute ephemeris at
+ */
+function refreshSkySnapshotAt(targetDate) {
+ snapshot.sun = sunPosition(targetDate);
+ snapshot.sunHoriz = equatorialToHorizontal(snapshot.sun.ra, snapshot.sun.dec, state.location.lat, state.location.lon, targetDate, true, { ofDate: true });
+ snapshot.moon = topocentricMoonPosition(targetDate, state.location.lat, state.location.lon);
+ snapshot.moonHoriz = equatorialToHorizontal(snapshot.moon.ra, snapshot.moon.dec, state.location.lat, state.location.lon, targetDate, true, { ofDate: true });
+ snapshot.planets = planetPositions(targetDate);
+ snapshot.solarEclipse = solarEclipseState(targetDate, state.location.lat, state.location.lon);
+ snapshot.lunarEclipse = lunarEclipseState(targetDate, state.location.lat, state.location.lon);
  unifiedEventsKey = "";
 }
 function jumpToEventState(ev, targetDate, bestLoc = null) {
  if (bestLoc) { state.location = { name: bestLoc.label, lat: bestLoc.lat, lon: bestLoc.lon, tz: bestLoc.tz || null }; onLocationChanged(); }
  if (targetDate) { state.timeLive = false; state.playbackSpeed = 0; state.fixedTimeMs = targetDate.getTime(); state.sliderBaseMs = targetDate.getTime(); lastEphemerisMs = 0; snapshot.date = targetDate; $("tm-slider").value = "0"; syncTimeMachineSpeedUi(); selectWeatherForScreenDate(targetDate); }
- const dt = snapshot.date; refreshSkySnapshotAt(dt);
- const freshEv = getUnifiedEvents(dt).find((x) => x.id === ev.id) || ev; state.selectedObject = freshEv;
+ const dt = snapshot.date;
+ refreshSkySnapshotAt(dt);
+ const freshEv = getUnifiedEvents(dt).find((x) => x.id === ev.id) || ev;
+ state.selectedObject = freshEv;
  const pos = resolveEventPosition(freshEv, dt);
  if (pos) { const h = equatorialToHorizontal(pos.ra, pos.dec, state.location.lat, state.location.lon, dt); renderer.slewTo(h.az, Math.max(-80, h.alt)); }
  syncUiControls(); updateInfoSheet();
 }
+/**
+ * Jump the sky dome, Time Machine, active location, and selection to a predicted Visibility Planner window.
+ * @param {{date?:Date,location?:object|null,targets?:Array<object>}} [options={}] Window target parameters
+ */
 function jumpToSkyWindow({ date, location = null, targets = [] } = {}) {
  if (location && Number.isFinite(location.lat) && Number.isFinite(location.lon) && !nearLoc(state.location, location.lat, location.lon, 0.02)) {
-	state.location = { name: String(location.name || "Observing Site"), lat: location.lat, lon: location.lon, tz: location.tz || null };
+	state.location = {
+	 name: String(location.name || "Observing Site"),
+	 lat: location.lat,
+	 lon: location.lon,
+	 tz: location.tz || null
+	};
 	if (Number.isFinite(location.bortle)) state.bortle = Math.max(1, Math.min(9, Math.round(location.bortle)));
 	if (["naked_eye", "amateur", "long_exposure"].includes(location.equipmentMode)) state.equipmentMode = location.equipmentMode;
 	onLocationChanged();
  }
- if (date instanceof Date && !Number.isNaN(date.getTime())) { state.timeLive = false; state.playbackSpeed = 0; state.fixedTimeMs = date.getTime(); state.sliderBaseMs = date.getTime(); lastEphemerisMs = 0; lastMapEventsMs = 0; snapshot.date = date; $("tm-slider").value = "0"; syncTimeMachineSpeedUi(); selectWeatherForScreenDate(date); }
- const dt = snapshot.date; refreshSkySnapshotAt(dt);
- const f = targets?.[0];
- if (f) {
-	const h = Number.isFinite(f.az) && Number.isFinite(f.alt) ? f : (Number.isFinite(f.ra) && Number.isFinite(f.dec) ? equatorialToHorizontal(f.ra, f.dec, state.location.lat, state.location.lon, dt) : null);
-	if (h) renderer.slewTo(h.az, Math.max(-80, h.alt));
-	const hit = f.kind === "event" ? getUnifiedEvents(dt).find((e) => (f.id && e.id === f.id) || e.name === f.name) : searchObjectsWithFuzzy(f.name, catalogs, dt, { lat: state.location.lat, lon: state.location.lon, showHidden: true, limit: 1 })[0]?.obj;
-	if (hit) { state.selectedObject = hit; updateInfoSheet(); }
+ if (date instanceof Date && !Number.isNaN(date.getTime())) {
+	state.timeLive = false;
+	state.playbackSpeed = 0;
+	state.fixedTimeMs = date.getTime();
+	state.sliderBaseMs = date.getTime();
+	lastEphemerisMs = 0;
+	lastMapEventsMs = 0;
+	lastHudTimeText = "";
+	snapshot.date = date;
+	$("tm-slider").value = "0";
+	syncTimeMachineSpeedUi();
+	selectWeatherForScreenDate(date);
+	// Update top HUD clock immediately so "LIVE" disappears synchronously without waiting for next tick()
+	const tzInfo = getDisplayTzInfo(date);
+	const tzLabel = formatTzLabel(tzInfo.offsetMin, tzInfo.fallbackToUtc ? "utc" : state.timezoneMode);
+	const jumpedTimeText = `${formatDateTimeInTz(date, tzInfo.offsetMin)}${state.timezoneMode === "user" ? "" : ` ${tzLabel}`}`;
+	if ($("hud-time-text")) $("hud-time-text").textContent = jumpedTimeText;
+	lastHudTimeText = jumpedTimeText;
+ }
+ const activeDate = snapshot.date;
+ refreshSkySnapshotAt(activeDate);
+ const firstTarget = targets?.[0];
+ if (firstTarget) {
+	const horiz = Number.isFinite(firstTarget.az) && Number.isFinite(firstTarget.alt)
+	 ? firstTarget
+	 : (Number.isFinite(firstTarget.ra) && Number.isFinite(firstTarget.dec)
+		? equatorialToHorizontal(firstTarget.ra, firstTarget.dec, state.location.lat, state.location.lon, activeDate)
+		: null);
+	if (horiz) renderer.slewTo(horiz.az, Math.max(-80, horiz.alt));
+	const resolvedObj = firstTarget.kind === "event"
+	 ? getUnifiedEvents(activeDate).find((ev) => (firstTarget.id && ev.id === firstTarget.id) || ev.name === firstTarget.name)
+	 : searchObjectsWithFuzzy(firstTarget.name, catalogs, activeDate, {
+		lat: state.location.lat,
+		lon: state.location.lon,
+		showHidden: true,
+		limit: 1
+	 })[0]?.obj;
+	if (resolvedObj) {
+	 state.selectedObject = resolvedObj;
+	 updateInfoSheet();
+	}
  }
  syncUiControls();
 }
@@ -2688,7 +2739,7 @@ async function executeKinUiAction(act) {
 	} else if (act.query || act.name) {
 	 await ensureCitiesLoaded();
 	 const c = searchCitiesWithFuzzy(catalogs.cities, String(act.query || act.name).slice(0, 120), { limit: 1 }).results[0];
-	 if (c) { state.location = { name: [c.n, c.s, c.c].filter(Boolean).join(", "), lat: c.lat, lon: c.lon, tz: c.tz || null }; state.bortle = c.b; onLocationChanged(); }
+	 if (c) { state.location = { name: [c.n, c.s && c.s !== c.n ? c.s : "", c.c].filter(Boolean).join(", "), lat: c.lat, lon: c.lon, tz: c.tz || null }; state.bortle = c.b; onLocationChanged(); }
 	}
  } else if (t === "set_time") {
 	if (act.live) { state.timeLive = true; state.fixedTimeMs = null; state.playbackSpeed = 0; }
@@ -2809,11 +2860,11 @@ function bindEvents() {
 	 if (downPos && Math.hypot(ev.clientX - downPos.x, ev.clientY - downPos.y) > 6) {
 		dragMoved = true;
 		state.followObject = null;
-		showNavTelemetry();
 	 }
 	 const degPerPx = state.camera.fov / Math.max(1, Math.min(renderer.width, renderer.height));
 	 state.camera.az = (state.camera.az - dx * degPerPx + 360) % 360;
 	 state.camera.alt = Math.max(-88, Math.min(88, state.camera.alt + dy * degPerPx));
+	 if (dragMoved) showNavTelemetry();
 	} else if (pointers.size === 2) {
 	 dragMoved = true;
 	 const pts = [...pointers.values()];
@@ -3415,6 +3466,7 @@ function tick(nowMs) {
 	requestAnimationFrame(tick);
 	return;
  }
+ try {
  const dtSec = Math.min(0.1, (nowMs - lastFrameMs) / 1000);
  lastFrameMs = nowMs;
  let simDate;
@@ -3496,13 +3548,20 @@ function tick(nowMs) {
 	}
  }
  renderer.renderFrame(nowMs, snapshot);
- requestAnimationFrame(tick);
+ } catch (err) {
+	if (!tick._errLogged) {
+	 tick._errLogged = true;
+	 console.error("Stargazer render frame error:", err);
+	}
+ } finally {
+	requestAnimationFrame(tick);
+ }
 }
 async function ensureEventsUpToDateOnBoot() {
  if (isStandalone) {
 	try {
-	 const res = await refreshStandaloneEvents({ force: false, maxAgeDays: state.eventsMaxAgeDays, allowAuto: state.eventsAutoRefresh, current: state.dynamicEvents });
-	 if (res && typeof res === "object") { state.dynamicEvents = res; unifiedEventsKey = ""; syncUiControls(); }
+	 const refreshedEvents = await refreshStandaloneEvents({ force: false, maxAgeDays: state.eventsMaxAgeDays, allowAuto: state.eventsAutoRefresh, current: state.dynamicEvents });
+	 if (refreshedEvents && typeof refreshedEvents === "object") { state.dynamicEvents = refreshedEvents; unifiedEventsKey = ""; syncUiControls(); }
 	} catch {}
 	return;
  }

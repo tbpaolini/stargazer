@@ -1271,6 +1271,7 @@ export class SkyRenderer {
  }
  _drawMapEvents(ctx, snapshot, eqToEnu, camBasis, scale, lim, daylightNorm, bortleNorm, cloudNorm, nowMs, redTint, labelQueue = null) {
  const events = snapshot.mapEvents || [], animate = Boolean(this.state.toggles.eventAnimations);
+ const isNightVision = Boolean(this.state.toggles.nightVision);
  const selectedId = this.state.selectedObject?.kind === "event" ? this.state.selectedObject.id : null;
  ctx.save();
  for (const ev of events) {
@@ -1289,7 +1290,7 @@ export class SkyRenderer {
 	 const ang = (a * Math.PI) / 4, r2 = a % 2 === 0 ? 11 : 7;
 	 ctx.beginPath(); ctx.moveTo(pt.x + Math.cos(ang) * 4, pt.y + Math.sin(ang) * 4); ctx.lineTo(pt.x + Math.cos(ang) * r2, pt.y + Math.sin(ang) * r2); ctx.stroke();
 	}
-	const evCol = redTint(253, 224, 71, 0.92 * fade), evTxt = `${nv ? "✦" : "☄"} ${ev.shortName || ev.name} (ZHR ${ev.zhr || "?"})`;
+	const evCol = redTint(253, 224, 71, 0.92 * fade), evTxt = `${isNightVision ? "✦" : "☄"} ${ev.shortName || ev.name} (ZHR ${ev.zhr || "?"})`;
 	if (labelQueue) this._pushLabel(ctx, labelQueue, { text: evTxt, ax: pt.x, ay: pt.y, x: pt.x + 14, y: pt.y + 3, color: evCol, font: "600 10px system-ui, sans-serif", priority: 91, foreground: true, target: ev });
 	else { ctx.font = "600 10px system-ui, sans-serif"; ctx.fillStyle = evCol; ctx.textAlign = "left"; ctx.fillText(evTxt, pt.x + 14, pt.y + 3); }
 	if (animate && daylightNorm < 0.55 && cloudNorm < 0.96) {
@@ -1306,7 +1307,7 @@ export class SkyRenderer {
 	if (ev.visibleLocally) {
 	 const sunR = Math.max(14, Math.min(34, 0.27 * DEG * scale * 1.6));
 	 ctx.strokeStyle = redTint(251, 146, 60, animate ? 0.5 + 0.25 * Math.sin(nowMs * 0.004) : 0.65); ctx.lineWidth = 1.6; strokeArc(ctx, pt.x, pt.y, sunR * 1.35);
-	 const seCol = redTint(253, 186, 116, 0.95), seTxt = `${nv ? "●" : "🌑"} ${ev.name}`;
+	 const seCol = redTint(253, 186, 116, 0.95), seTxt = `${isNightVision ? "●" : "🌑"} ${ev.name}`;
 	 if (labelQueue) this._pushLabel(ctx, labelQueue, { text: seTxt, ax: pt.x, ay: pt.y, x: pt.x + sunR + 10, y: pt.y - 10, color: seCol, font: "600 10px system-ui, sans-serif", priority: 95, foreground: true, target: ev });
 	 else { ctx.font = "600 10px system-ui, sans-serif"; ctx.fillStyle = seCol; ctx.textAlign = "left"; ctx.fillText(seTxt, pt.x + sunR + 10, pt.y - 10); }
 	}
@@ -1315,7 +1316,7 @@ export class SkyRenderer {
 	 const moonR = Math.max(12, Math.min(30, ((snapshot.moon?.angDiamArcsec || 1860) / 3600) * 0.5 * DEG * scale * 1.4)), isPen = ev.lunarPhase === "penumbral";
 	 ctx.strokeStyle = isPen ? redTint(203, 213, 225, animate ? 0.45 + 0.2 * Math.sin(nowMs * 0.004) : 0.55) : redTint(239, 68, 68, animate ? 0.55 + 0.25 * Math.sin(nowMs * 0.004) : 0.72);
 	 ctx.lineWidth = 1.6; strokeArc(ctx, pt.x, pt.y, moonR * 1.4);
-	 const leCol = isPen ? redTint(226, 232, 240, 0.92) : redTint(252, 165, 165, 0.95), leTxt = `${nv ? (isPen ? "○" : "◉") : (isPen ? "🌕" : "🩸")} ${ev.name}`;
+	 const leCol = isPen ? redTint(226, 232, 240, 0.92) : redTint(252, 165, 165, 0.95), leTxt = `${isNightVision ? (isPen ? "○" : "◉") : (isPen ? "🌕" : "🩸")} ${ev.name}`;
 	 if (labelQueue) this._pushLabel(ctx, labelQueue, { text: leTxt, ax: pt.x, ay: pt.y, x: pt.x + moonR * 1.4 + 6, y: pt.y - 10, color: leCol, font: "600 10px system-ui, sans-serif", priority: 95, foreground: true, target: ev });
 	 else { ctx.font = "600 10px system-ui, sans-serif"; ctx.fillStyle = leCol; ctx.textAlign = "left"; ctx.fillText(leTxt, pt.x + moonR * 1.4 + 6, pt.y - 10); }
 	}
@@ -1351,7 +1352,7 @@ export class SkyRenderer {
 	const comaR = Math.max(5, 7.5 * eqScale);
 	ctx.fillStyle = radGrad(ctx, pt.x, pt.y, 1, pt.x, pt.y, comaR, [[0, redTint(235, 255, 250, Math.min(1, 0.95 * fade))], [0.45, redTint(95, 240, 200, Math.min(0.75, 0.52 * fade))], [1, redTint(70, 210, 190, 0)]]);
 	fillArc(ctx, pt.x, pt.y, comaR);
-	const cCol = redTint(165, 243, 252, Math.max(0.45, Math.min(0.95, 0.75 * fade))), cTxt = `${nv ? "✦" : "☄"} ${ev.designation || ev.name}`;
+	const cCol = redTint(165, 243, 252, Math.max(0.45, Math.min(0.95, 0.75 * fade))), cTxt = `${isNightVision ? "✦" : "☄"} ${ev.designation || ev.name}`;
 	if (labelQueue) this._pushLabel(ctx, labelQueue, { text: cTxt, ax: pt.x, ay: pt.y, x: pt.x + markR + 4, y: pt.y - 6, color: cCol, font: "600 10px system-ui, sans-serif", priority: 93, foreground: true, target: ev });
 	else { ctx.font = "600 10px system-ui, sans-serif"; ctx.fillStyle = cCol; ctx.textAlign = "left"; ctx.fillText(cTxt, pt.x + markR + 4, pt.y - 6); }
 	} else {
@@ -1381,7 +1382,7 @@ export class SkyRenderer {
  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
  }
  hitTest(px, py, snapshot) {
- const st = this.state, jd = julianDate(snapshot.date), eqToEnu = buildEqToEnuMatrix(lmst(jd, st.location.lon), st.location.lat);
+ const st = this.state, jd = julianDate(snapshot.date), eqToEnu = buildEqToEnuMatrix(lastHours(jd, st.location.lon), st.location.lat, undefined, snapshot.date);
  const camBasis = buildEnuToCamMatrix(st.camera.az, st.camera.alt), scale = this._stereographicScale();
  const lim = snapshot.limiting || {};
  const nelm = lim.nelm ?? 6.2;
