@@ -252,7 +252,9 @@ export const HELP_PAGES = [
 	"Eyepiece Reticle: In Settings, turn on a circular ring matching Binoculars (6.5°), Wide Telescope (1.5°), or High-Power Telescope (0.5°) to preview how an object fits in your eyepiece."
 	] },
 	{ type: "heading", text: "Offline Data Packs" },
-	{ type: "p", text: "Stargazer starts ready to use offline with bright naked-eye stars and showcase DSOs. In Settings → Offline Data Packs, you can verify or download the free Amateur Pack—unlocking 116,760 stars, 3,952 deep-sky objects, and 12,496 global cities cached right inside your app." }
+	{ type: "p", text: "Stargazer starts ready to use offline with bright naked-eye stars and showcase DSOs. In Settings → Offline Data Packs, you can verify or download the free Amateur Pack—unlocking 116,760 stars, 3,952 deep-sky objects, and 12,496 global cities cached right inside your app." },
+	{ type: "heading", text: "Backup & Restore Data" },
+	{ type: "p", text: "Transfer or back up your setup anytime via Settings → Backup & Restore Data. Choose which categories to export as JSON (Settings, Observing Log, Watchlists, Kin Options, Sky Reminders, and optional Kin Chat Logs—off by default) and restore via file picker or pasted JSON; unsupported categories are skipped automatically across Stargazer editions." }
  ]
  },
  {

@@ -9,7 +9,8 @@ import {
  normalizeKinSettings,
  safeStorageSegment as safeSeg,
  chatStoragePath,
- chatIndexKey
+ chatIndexKey,
+ buildChatMetaRow
 } from "./shared_utils.js";
 export {
  CHAT_INDEX_PATH,
@@ -223,20 +224,15 @@ export function createChatStore({ submitMailboxJob = null, onSummaryEvent = null
 	if (!createIfMissing) return null;
 	const blank = makeChatDoc(kinId, chatId, filePath);
 	setCachedChat(key, blank);
-	index.chats[key] = buildMetaRow(blank);
+	index.chats[key] = buildChatMetaRow(blank);
 	return blank;
-	}
-	function buildMetaRow(doc) {
-		const msgs = Array.isArray(doc.messages) ? doc.messages : [], isMain = doc.chatId === "main";
-		const lastTs = msgs.length ? Number(msgs[msgs.length - 1].ts || doc.lastMessageAtMs || Date.now()) : Number(doc.lastMessageAtMs || doc.createdAtMs || Date.now());
-		return { kinId: doc.kinId, chatId: doc.chatId, filePath: doc.filePath || chatStoragePath(doc.kinId, doc.chatId), kind: doc.kind || (isMain ? "main" : "subject"), subjectKind: doc.subjectKind || doc.subject?.kind || (isMain ? "main" : "object"), title: String(doc.title || (isMain ? "Main Chat" : doc.chatId)), createdAtMs: Number(doc.createdAtMs || lastTs), lastMessageAtMs: lastTs, messageCount: msgs.length, unsummarizedCount: Number(doc.unsummarizedCount || 0), unsummarizedChars: Number(doc.unsummarizedChars || 0), summarizedAtMs: Number(doc.summarizedAtMs || 0) };
 	}
 	async function saveChatDoc(doc, { skipIndexWrite = false } = {}) {
 		await ensureIndexLoaded();
 		const key = chatIndexKey(doc.kinId, doc.chatId), msgs = Array.isArray(doc.messages) ? doc.messages : [];
 		doc.lastMessageAtMs = msgs.length ? Number(msgs[msgs.length - 1].ts || Date.now()) : Number(doc.lastMessageAtMs || Date.now());
 		doc.filePath = doc.filePath || chatStoragePath(doc.kinId, doc.chatId);
-		chatCache.set(key, doc); index.chats[key] = buildMetaRow(doc);
+		chatCache.set(key, doc); index.chats[key] = buildChatMetaRow(doc);
 		if (isEmbeddedInKindroid()) { await enqueuePathWrite(doc.filePath, () => writeKinFile(doc.filePath, doc)); if (!skipIndexWrite) await persistIndex(); }
 	}
 	function listChatsForKin(kinId, { search = "", offset = 0, limit = 15 } = {}) {
@@ -336,5 +332,5 @@ export function createChatStore({ submitMailboxJob = null, onSummaryEvent = null
 		const filename = scope === "single" ? `stargazer_${slug(kinNameById.get(activeKinId))}_${slug(entries[0]?.chat?.title || activeChatId)}.${ext}` : scope === "kin" ? `stargazer_${slug(kinNameById.get(activeKinId))}_all_chats.${ext}` : `stargazer_all_kins_chats.${ext}`;
 		return { filename, body: format === "json" ? formatChatsAsJson({ scope, kinId: scope === "all" ? null : activeKinId }, entries) : formatChatsAsTxt(entries), count: entries.length };
 	}
-	return { ensureIndexLoaded, loadChatDoc, saveChatDoc, listChatsForKin, ensureSubjectChat, notifyChatActivity, deleteChats, clearKinChats, clearAllChats, buildChatExport, getIndexMeta: (kinId, chatId) => index?.chats?.[chatIndexKey(kinId, chatId)] || null };
+	return { resetCache: () => { index = null; chatCache.clear(); for (const t of idleTimers.values()) clearTimeout(t); idleTimers.clear(); }, ensureIndexLoaded, loadChatDoc, saveChatDoc, listChatsForKin, ensureSubjectChat, notifyChatActivity, deleteChats, clearKinChats, clearAllChats, buildChatExport, getIndexMeta: (kinId, chatId) => index?.chats?.[chatIndexKey(kinId, chatId)] || null };
 }

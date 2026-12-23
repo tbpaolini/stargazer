@@ -11,7 +11,7 @@ import { normalizeSearchText, searchCitiesWithFuzzy, searchObjectsWithFuzzy } fr
 import { parseCitiesTsv, parseStarsTsv, parseDsoTsv, lonDeltaDeg } from "../screen/shared_utils.js";
 import { cometPosition } from "../screen/astro.js";
 export { parseCitiesTsv, parseStarsTsv, parseDsoTsv };
-/** Load static core catalogs and optionally merge verified runtime Amateur Pack / global cities TSVs @param {obj} [opts] Loader opts (`includeAmateur`, `includeAmateurStars`, `includeAmateurDso`, `includeCities`, `autoDownload`, `settings`, `fetchFn`) @returns {Promise<{stars:Array<obj>,dsos:Array<obj>,constellations:Array<obj>,cities:Array<obj>,trivia:obj,amateurLoaded:bool,citiesPackLoaded:bool}>} Merged catalogs bundle */
+/** Load core catalogs and optionally merge runtime TSV packs @param {obj} [opts] Loader opts @returns {Promise<obj>} Merged catalogs */
 export async function loadAllCatalogs({ includeAmateur = true, includeAmateurStars = includeAmateur, includeAmateurDso = includeAmateur, includeCities = true, autoDownload = true, settings = null, fetchFn = fetch } = {}) {
  let stars = parseStarsTsv(STARS_CORE_TSV, "core"), dsos = parseDsoTsv(DSO_CORE_TSV, "core"), cities = CITIES_CORE, amateurLoaded = false, citiesPackLoaded = false;
  const constellations = CONSTELLATIONS.map((c) => ({ ...c, lore: c.lore || `${c.en || c.name} (${c.name}) — one of the 88 official IAU constellations.`, kind: "constellation", type: "IAU Constellation", credit: PACK_CONFIG.credits.constellations }));
@@ -44,7 +44,7 @@ const clampCoordLat = (v) => Math.max(-90, Math.min(90, Number(v)));
 const clampCoordLon = (v) => { const n = (((Number(v) + 180) % 360) + 360) % 360 - 180; return n === -180 ? 180 : n; };
 /** Clamp a numeric Bortle class into `[1, 9]` @param {any} val Raw Bortle input @param {num} [fallback] def Bortle class @returns {num} Clamped integer Bortle class */
 const clampBortle = (val, fallback = 5) => { const n = Number(val); return Number.isFinite(n) ? Math.max(1, Math.min(9, Math.round(n))) : fallback; };
-/** Resolve observer location from explicit coords, city/preset/`"def"` name or saved settings; Clamps all latitudes to `[-90, 90]` and normalizes longitudes to `(-180, 180]` @param {obj} [input] Action input (`lat`, `lon`, `location`, `bortle`) @param {obj|null} [settings] Saved Stargazer settings @param {Array<obj>} [cities] Cities catalog for lookup and timezone backfill @returns {{name:str,lat:num,lon:num,tz:str|null,bortle:num,lightSettings?:obj|null}} Resolved location */
+/** Resolve observer location from coords, city, preset, `"default"`, or settings @param {obj} [input] Input @param {obj|null} [settings] Settings @param {Array<obj>} [cities] Cities @returns {obj} */
 export function resolveLocation(input = {}, settings = null, cities = []) {
  const buildLoc = (name, rawLat, rawLon, rawTz, rawBortle, fbBortle = 5, lightSettings) => {
 	const lat = clampCoordLat(rawLat), lon = clampCoordLon(rawLon);
@@ -71,7 +71,7 @@ export function resolveLocation(input = {}, settings = null, cities = []) {
  }
  return { name: "Flagstaff Dark Sky (Default Fallback)", lat: 35.2, lon: -111.65, tz: "America/Phoenix", bortle: clampBortle(Number.isFinite(input.bortle) ? input.bortle : 3, 3) };
 }
-/** Search stars, planets, Sun/Moon, DSOs, constellations and cached comets using multi-name & fuzzy matching @param {str} query Object name, alias, Bayer/Flamsteed designation or catalog code @param {obj} catalogs Loaded catalogs bundle @param {Date} [date] Time for Solar System & comet positions @param {num} [limit] Maximum results to return @param {obj} [visOpts] observer `{ lat,lon,lim }` for visibility scoring @returns {Array<obj>} Matched celestial obj records */
+/** Fuzzy/multi-name search across loaded catalogs & comets @param {str} query Query @param {obj} catalogs Catalogs @param {Date} [date] Time @param {num} [limit] Max @param {obj} [visOpts] Vis ctx @returns {Array<obj>} */
 export function searchCelestialObjects(query, catalogs, date = new Date(), limit = 5, visOpts = {}) {
  return searchObjectsWithFuzzy(query, catalogs, date, { ...visOpts, showHidden: true, limit }).map((x) => x.obj);
 }

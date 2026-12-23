@@ -27,7 +27,7 @@ const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 export async function callSummaryModel({ messagesPayload, model = PRIMARY_SUMMARY_MODEL, maxTokens = model === FALLBACK_SUMMARY_MODEL ? DEFAULT_MID_SUMMARY_TOKENS : DEFAULT_FLASH_SUMMARY_TOKENS, noReasoning = model === PRIMARY_SUMMARY_MODEL, returnMeta = false, mode = "auto", kinId = null, fetchFn = fetch } = {}) {
  return kinAiChatCompletion({ model, messages: messagesPayload, temperature: 0.25, maxTokens, noReasoning: model === PRIMARY_SUMMARY_MODEL && noReasoning === true, returnMeta, mode, scope: "chat_summary", kinId, timeoutMs: 30000, fetchFn });
 }
-/** Execute a summary completion with `finish_reason === "length"` same-model 1.5x `max_tokens` retry (up to `MAX_LENGTH_RETRIES` retries, clamped to `MAX_AI_MAX_TOKENS`); Non-length empty outputs fail immediately so callers can fall back once to `kin/mid` @param {obj} opts Completion and retry opts @returns {Promise<{text:str,finishReason:str|null,retries:num}>} Cleaned summary text and metadata */
+/** Run summary completion with 1.5x `max_tokens` retry on `finish_reason:"length"` @param {obj} opts Opts @returns {Promise<obj>} */
 async function callSummaryWithLengthRetry({ messagesPayload, model, baseMaxTokens, noReasoning, minLen = 15, mode = "auto", kinId = null, fetchFn = fetch }) {
  let curMax = Math.max(500, Math.min(MAX_AI_MAX_TOKENS, Math.round(Number(baseMaxTokens) || (model === FALLBACK_SUMMARY_MODEL ? DEFAULT_MID_SUMMARY_TOKENS : DEFAULT_FLASH_SUMMARY_TOKENS))));
  for (let attempt = 0; attempt <= MAX_LENGTH_RETRIES; attempt++) {
@@ -60,7 +60,7 @@ function isNonFallbackError(err) {
  if (err instanceof AiGuardError) return true;
  return ["credits_exhausted", "rate_limited", "server_error", "timeout", "auth"].includes(err.errorKind || "");
 }
-/** Partition unsummarized chat messages into bounded text batches while tracking each batch's last message metadata @param {Array<obj>} messages Unsummarized message slice @param {str} [kinName] Display name of the Kin @param {num} [maxChars] Maximum characters per formatted batch @returns {str[]} Formatted transcript batches */
+/** Split unsummarized messages into bounded text batches @param {Array<obj>} messages Msgs @param {str} [kinName] Kin @param {num} [maxChars] Limit @returns {str[]} */
 export function splitUnsummarizedBatches(messages, kinName = "Kin", maxChars = MAX_BATCH_INPUT_CHARS) {
  return splitUnsummarizedBatchesWithMeta(messages, kinName, maxChars).map((b) => b.text);
 }
@@ -96,7 +96,7 @@ function computeTrailingCounts(messages, upToId, upToTs, minCount = 0) {
  const trailing = upIdx >= 0 ? messages.slice(upIdx + 1) : (upToTs > 0 ? messages.filter((m) => Number(m?.ts || 0) > upToTs) : []);
  return { count: Math.max(minCount, trailing.length), chars: trailing.reduce((s, m) => s + String(m?.text || "").length, 0) };
 }
-/** Shorten an oversized summary via AI cascade (`1x kin/flash` -> up to `2x kin/mid` or `2x kin/mid` when sticky/selected) before clean hard truncation @param {str} text Candidate summary text @param {obj} [opts] Execution opts @returns {Promise<{text:str,attempts:num,truncated:bool}>} Bounded summary under `MAX_TELL_CHARS` */
+/** Shorten oversized summary (`flash` -> `mid` cascade) before hard truncation @param {str} text Summary @param {obj} [opts] Opts @returns {Promise<obj>} */
 export async function shortenSummaryCascade(text, { mode = "auto", kinId = null, fetchFn = fetch, stickyModel = PRIMARY_SUMMARY_MODEL, flashMaxTokens = DEFAULT_FLASH_SUMMARY_TOKENS, midMaxTokens = DEFAULT_MID_SUMMARY_TOKENS, flashNoReasoning = true } = {}) {
  let cur = cleanSummaryText(text);
  if (cur.length <= MAX_TELL_CHARS) return { text: cur, attempts: 0, truncated: false };

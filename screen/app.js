@@ -84,6 +84,7 @@ import { interpolateHourlySlot } from "./planner_engine.js";
 import { SkyRenderer } from "./renderer.js";
 import { createKinCompanion } from "./kin_companion.js";
 import { createVisibilityPlanner } from "./visibility_planner_ui.js";
+import { bindBackupControls } from "./backup_manager.js";
 import { createHelpWindow } from "./help_ui.js";
 const FAVORITES_PAGE_SIZE = 15;
 const HISTORY_MIN_MS = Date.UTC(1940, 0, 1, 0, 0, 0);
@@ -1947,6 +1948,7 @@ function bindEvents() {
 	if (ev.key === "Escape") {
 	 if (!$("app-confirm-modal")?.classList.contains("hidden")) { $("btn-confirm-cancel")?.click(); return; }
 	 if (!$("app-export-modal")?.classList.contains("hidden")) { $("btn-export-close")?.click(); return; }
+	 if (!$("app-import-modal")?.classList.contains("hidden")) { $("btn-import-cancel")?.click(); return; }
 	 if (!$("vis-chart-popover").classList.contains("hidden")) { hideVisPopover(); return; }
 	 if (isPanelOpen($("location-popover"))) { setPanelOpen($("location-popover"), false); return; }
 	 if (isPanelOpen($("time-machine"))) { setPanelOpen($("time-machine"), false); return; }
@@ -2234,6 +2236,7 @@ function bindEvents() {
 	});
  }
  on("events-age-input", "change", (e) => { state.eventsMaxAgeDays = Math.max(1, Math.min(90, parseInt(e.target.value, 10) || 7)); scheduleSaveSettings(); syncUiControls(); });
+ bindBackupControls({ $, applyLoadedSettingsDoc, applyLoadedLogDoc, backfillLocationTimezones, syncUiControls, showConfirmDialog, showExportFallbackModal, showToast, getPlanner: () => visibilityPlanner, getCompanion: () => kinCompanion });
  let eventsRefreshInFlight = false;
  on("btn-refresh-events", "click", async () => {
 	if (eventsRefreshInFlight) return;

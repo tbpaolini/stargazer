@@ -7,7 +7,7 @@ export const BAYER_GREEK_MAP = { alp: ["Alpha", "α"], bet: ["Beta", "β"], gam:
 export const CON_GENITIVE_MAP = {
  And: "Andromedae", Ant: "Antliae", Aps: "Apodis", Aqr: "Aquarii", Aql: "Aquilae", Ara: "Arae", Ari: "Arietis", Aur: "Aurigae", Boo: "Bootis", Cae: "Caeli", Cam: "Camelopardalis", Cnc: "Cancri", CVn: "Canum Venaticorum", CMa: "Canis Majoris", CMi: "Canis Minoris", Cap: "Capricorni", Car: "Carinae", Cas: "Cassiopeiae", Cen: "Centauri", Cep: "Cephei", Cet: "Ceti", Cha: "Chamaeleontis", Cir: "Circini", Col: "Columbae", Com: "Comae Berenices", CrA: "Coronae Australis", CrB: "Coronae Borealis", Crv: "Corvi", Crt: "Crateris", Cru: "Crucis", Cyg: "Cygni", Del: "Delphini", Dor: "Doradus", Dra: "Draconis", Equ: "Equulei", Eri: "Eridani", For: "Fornacis", Gem: "Geminorum", Gru: "Gruis", Her: "Herculis", Hor: "Horologii", Hya: "Hydrae", Hyi: "Hydri", Ind: "Indi", Lac: "Lacertae", Leo: "Leonis", LMi: "Leonis Minoris", Lep: "Leporis", Lib: "Librae", Lup: "Lupi", Lyn: "Lyncis", Lyr: "Lyrae", Men: "Mensae", Mic: "Microscopii", Mon: "Monocerotis", Mus: "Muscae", Nor: "Normae", Oct: "Octantis", Oph: "Ophiuchi", Ori: "Orionis", Pav: "Pavonis", Peg: "Pegasi", Per: "Persei", Phe: "Phoenicis", Pic: "Pictoris", Psc: "Piscium", PsA: "Piscis Austrini", Pup: "Puppis", Pyx: "Pyxidis", Ret: "Reticuli", Sge: "Sagittae", Sgr: "Sagittarii", Sco: "Scorpii", Scl: "Sculptoris", Sct: "Scuti", Ser: "Serpentis", Sex: "Sextantis", Tau: "Tauri", Tel: "Telescopii", Tri: "Trianguli", TrA: "Trianguli Australis", Tuc: "Tucanae", UMa: "Ursae Majoris", UMi: "Ursae Minoris", Vel: "Velorum", Vir: "Virginis", Vol: "Volantis", Vul: "Vulpeculae"
 };
-/** Expand a Bayer/Flamsteed designation (e.g., "Alp Ori") into full Greek name, Greek symbol and constellation genitive variants ("Alpha Orionis", "α Ori", etc.) @param {str} bf Bayer/Flamsteed code @param {str} con 3-letter IAU constellation abbreviation @returns {str[]} Expanded searchable alias strings */
+/** Expand Bayer/Flamsteed code into Greek name, symbol, and genitive aliases @param {str} bf Code @param {str} con IAU abbr @returns {str[]} */
 export function expandBayerFlamsteed(bf, con) {
  const raw = String(bf || "").trim();
  if (!raw) return [];
@@ -20,7 +20,7 @@ export function expandBayerFlamsteed(bf, con) {
  }
  return out;
 }
-/** Collect all searchable aliases (proper names, catalog codes, Bayer/Flamsteed expansions and curated `OBJECT_ALIASES`) for a celestial obj @param {obj} obj Star, DSO, planet, comet or constellation record @param {{includeCodes?:bool}} [opts] Whether to include HIP/HD/NGC/IC/Messier codes @returns {str[]} Deduplicated alias list */
+/** Collect deduplicated aliases for a celestial object @param {obj} obj Record @param {{includeCodes?:bool}} [opts] Opts @returns {str[]} */
 export function getObjectAliases(obj, { includeCodes = true } = {}) {
  if (!obj) return [];
  const primary = obj.name || obj.messier || obj.id || "", primaryNorm = normalizeSearchText(primary), candidates = [];
@@ -57,7 +57,7 @@ function getObjNorm(obj) {
  objNormCache.set(obj, (cached = { primary, primaryNorm, aliases, aliasNorms, exactCodeTerms, fuzzyTerms }));
  return cached;
 }
-/** Compute bounded Damerau-Levenshtein edit distance (supporting adjacent transpositions) with early exit when distance exceeds `maxDist` @param {str} a First str @param {str} b Second str @param {num} [maxDist=2] Maximum allowed edit distance @returns {num} Edit distance or `maxDist + 1` if exceeded */
+/** Bounded Damerau-Levenshtein distance with early exit @param {str} a Str 1 @param {str} b Str 2 @param {num} [maxDist=2] Max @returns {num} */
 export function damerauLevenshtein(a, b, maxDist = 2) {
  const s1 = String(a || ""), s2 = String(b || ""), len1 = s1.length, len2 = s2.length;
  if (Math.abs(len1 - len2) > maxDist) return maxDist + 1;
@@ -98,7 +98,7 @@ function appendFuzzy(list, fuzzyList, limit) {
  if (list.length < limit) return list.concat(fuzzyList.slice(0, limit - list.length));
  return limit > 1 ? list.slice(0, limit - 1).concat([fuzzyList[0]]) : list.slice(0, limit);
 }
-/** Search global city catalogs across name, ASCII name, state/province, country name and 2-letter ISO code with exact, prefix, substring and fuzzy typo fallback @param {Array<obj>} cities City records @param {str} [query=""] User search query @param {{limit?:num}} [opts] Maximum results to return @returns {Array<obj>} Ranked matching city records */
+/** Search global cities across name, ASCII, region, country, and ISO with fuzzy fallback @param {Array<obj>} cities Cities @param {str} [query=""] Query @param {{limit?:num}} [opts] Opts @returns {obj} */
 export function searchCitiesWithFuzzy(cities, query = "", { limit = 15 } = {}) {
  const q = normalizeSearchText(query).slice(0, 120);
  if (!q) return { results: [], hint: "Type at least 3 characters (city, state/province, country) or an exact 2-letter ISO/city code." };
@@ -127,7 +127,7 @@ export function searchCitiesWithFuzzy(cities, query = "", { limit = 15 } = {}) {
  const out = appendFuzzy(precise.slice(0, limit).map((x) => ({ ...x.city, fuzzy: false })), fuzzy.map((f) => ({ ...f.city, fuzzy: true, fuzzyDist: f.dist })), limit);
  return { results: out, hint: out.length ? "" : `No matching cities found for "${query.trim()}". Try another city, state/province, country, or ISO code.` };
 }
-/** Evaluate if a celestial obj is currently above the horizon and brighter than the active effective limiting mag (NELM) @param {obj} obj Celestial obj record @param {obj} ctx Observer context (`lat`, `lon`, `date`, `lim`, `horizonOn`, `toggles`) @returns {{visible:bool,alt:num,az:num,reason:str}} cur visibility assessment */
+/** Check if object is above horizon and brighter than active NELM @param {obj} obj Object @param {obj} ctx Observer ctx @returns {{visible:bool,alt:num,az:num,reason:str}} */
 export function evaluateObjectVisibility(obj, date, { lat = 0, lon = 0, nelm = 6.2, horizonOn = true, weatherOn = false, cloudCoverPct = 0, daylightFactor = 0 } = {}) {
  const h = equatorialToHorizontal(obj.ra, obj.dec, lat, lon, date), kind = obj.kind || "star";
  const mag = Number.isFinite(obj.mag) ? obj.mag : kind === "constellation" ? 3 : 9;
@@ -142,7 +142,7 @@ export function evaluateObjectVisibility(obj, date, { lat = 0, lon = 0, nelm = 6
  const intense = visible && (kind === "sun" || kind === "moon" || (kind === "planet" && mag <= 0.5) || (obj.eventType === "comet" && mag <= 3.5) || (kind === "star" && mag <= 1.5));
  return { ...h, visible, reason, intense };
 }
-/** Search stars, DSOs, Solar System bodies, comets and constellations with exact, alias, prefix, substring and Damerau-Levenshtein fuzzy ranking, plus optional live visibility annotations @param {obj} catalogs Object pools (`stars`, `dsos`, `planets`, `constellations`, `sun`, `moon`, `comets`) @param {str} [query=""] User search query @param {obj} [opts] Result `limit` and optional visibility context @returns {Array<obj>} Ranked matching celestial objects */
+/** Multi-name & fuzzy search across stars, DSOs, Solar System, comets, and constellations @param {obj} catalogs Pools @param {str} [query=""] Query @param {obj} [opts] Limit/vis ctx @returns {Array<obj>} */
 export function searchObjectsWithFuzzy(query, catalogs, date = new Date(), { lat = 0, lon = 0, lim = null, horizonOn = true, weatherOn = false, cloudCoverPct = 0, showHidden = false, limit = 30 } = {}) {
  const q = normalizeSearchText(query).slice(0, 120);
  if (!q) return [];

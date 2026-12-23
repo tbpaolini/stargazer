@@ -1,7 +1,7 @@
 /** @file Sharded chat storage, Integration opts persistence, summary slot tracking and retention pruning */
 import crypto from "node:crypto";
 import { filesGetJson, filesGetJsonSafe, filesPut, filesRm, filesLsWithSizes, enqueueWrite, kinTell, debugLog } from "./kin_cli.js";
-import { CHAT_INDEX_PATH, KIN_SETTINGS_PATH, DEFAULT_KIN_SETTINGS, normalizeKinSettings, safeStorageSegment, chatStoragePath, chatIndexKey } from "../screen/shared_utils.js";
+import { CHAT_INDEX_PATH, KIN_SETTINGS_PATH, DEFAULT_KIN_SETTINGS, normalizeKinSettings, safeStorageSegment, chatStoragePath, chatIndexKey, buildChatMetaRow } from "../screen/shared_utils.js";
 export { CHAT_INDEX_PATH, KIN_SETTINGS_PATH, DEFAULT_KIN_SETTINGS, normalizeKinSettings, safeStorageSegment, chatStoragePath, chatIndexKey };
 export const SUMMARY_SLOTS_PATH = "kin_chat/summary_slots.json";
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
@@ -41,18 +41,8 @@ export async function saveChatDoc(doc) {
  await enqueueWrite(CHAT_INDEX_PATH, (prev) => {
 	const idx = prev && typeof prev === "object" && prev.chats ? prev : emptyIdx();
 	const key = chatIndexKey(kinId, chatId), oldMeta = Object.hasOwn(idx.chats, key) ? idx.chats[key] : null;
-	const grew = Number(nextDoc.unsummarizedCount || 0) > Number(oldMeta?.unsummarizedCount || 0);
 	idx.updatedAtMs = Date.now();
-	idx.chats[key] = {
-		kinId, chatId, filePath, kind: nextDoc.kind || (chatId === "main" ? "main" : "subject"),
-		subjectKind: nextDoc.subjectKind || nextDoc.subject?.kind || (chatId === "main" ? "main" : "object"),
-		title: String(nextDoc.title || (chatId === "main" ? "Main Chat" : chatId)),
-		createdAtMs: Number(nextDoc.createdAtMs || lastMsgTs), lastMessageAtMs: lastMsgTs, messageCount: msgs.length,
-		unsummarizedCount: Number(nextDoc.unsummarizedCount || 0), unsummarizedChars: Number(nextDoc.unsummarizedChars || 0), summarizedAtMs: Number(nextDoc.summarizedAtMs || 0),
-		summaryFailCount: grew ? 0 : Number(nextDoc.summaryFailCount ?? oldMeta?.summaryFailCount ?? 0),
-		summaryNextRetryAtMs: grew ? null : (nextDoc.summaryNextRetryAtMs ?? oldMeta?.summaryNextRetryAtMs ?? null),
-		summaryPaused: grew ? false : Boolean(nextDoc.summaryPaused ?? oldMeta?.summaryPaused ?? false)
-	};
+	idx.chats[key] = buildChatMetaRow(nextDoc, oldMeta);
 	return idx;
  });
  return filePath;

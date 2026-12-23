@@ -961,6 +961,13 @@ export function createKinCompanion(host) {
 		syncVisibility(); refreshRemindersCache();
 	},
 	isEnabled, syncVisibility, getActiveRemindersSummary, applyReminderAction, undoReminderActions,
+	async reloadFromStorage() {
+		chatStore.resetCache();
+		try { kinSettings = await loadKinSettingsSafe(); } catch {}
+		await refreshRemindersCache();
+		if (mountedEl && host.isPanelOpen?.(mountedEl)) await hydrateAndRenderPanel();
+		await remindersUi?.refreshIfMounted?.();
+	},
 	onViewportResize() { for (const d of detachedChats.values()) if (!d.minimized) clampFloatingBox(d.boxEl); repositionBubbles(); },
 	async open(tab = "messages") {
 		if (!isEnabled()) return;

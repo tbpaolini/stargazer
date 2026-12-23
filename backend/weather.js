@@ -25,7 +25,7 @@ function weatherFetchOpts(ua = "Stargazer-Kindroid/1.4") {
 const CACHE_PATH = "cache/weather.json", HISTORY_CACHE_PATH = "cache/weather_history.json";
 const TTL_MS = 20 * 60 * 1000, NEAR_NOW_MS = 90 * 60 * 1000, RECENT_PAST_DAYS = 7;
 const FORECAST_MAX_MS = 16 * 86400 * 1000, HISTORY_MIN_MS = Date.UTC(1940, 0, 1, 0, 0, 0), MAX_HISTORY_ENTRIES = 8;
-/** Rate stargazing observing conditions from cloud cover, visibility and precipitation @param {num} cloudPct Cloud cover percentage (0-100) @param {num} visibilityMeters Meteorological visibility in meters @param {num} [precipMm] Precipitation in mm @returns {str} Human-readable observing rating */
+/** Rate stargazing conditions from clouds, visibility & precip @param {num} cloudPct % @param {num} visibilityMeters m @param {num} [precipMm] mm @returns {str} */
 export function rateObservingConditions(cloudPct, visibilityMeters, precipMm = 0) {
  const c = finiteNum(cloudPct, 0), v = finiteNum(visibilityMeters, 24000), p = finiteNum(precipMm, 0);
  if (p > 0.2) return "Poor (Precipitation)";
@@ -35,7 +35,7 @@ export function rateObservingConditions(cloudPct, visibilityMeters, precipMm = 0
  if (c <= 85) return "Poor (Mostly Cloudy)";
  return "Overcast";
 }
-/** Select cur or interpolated hourly weather conditions for `targetDate` from a cached Open-Meteo payload @param {obj|null} payload Cached `cache/weather.json` payload @param {Date} [targetDate] Target Time @param {num} [nowMs] Ref epoch ms @returns {obj|null} Weather snapshot or null if out of range / invalid date */
+/** Pick current or interpolated hourly weather for `targetDate` @param {obj|null} payload Cache @param {Date} [targetDate] Date @param {num} [nowMs] Now @returns {obj|null} */
 export function selectWeatherFromPayload(payload, targetDate = new Date(), nowMs = Date.now()) {
  if (!payload || !(targetDate instanceof Date) || Number.isNaN(targetDate.getTime())) return null;
  const targetMs = targetDate.getTime();
@@ -196,7 +196,7 @@ function selectHourlyFromArchive(archivePayload, targetDate, lat, lon) {
 	source: "Open-Meteo ERA5 Historical Archive (open-meteo.com)"
  };
 }
-/** Fetch and cache historical ERA5 weather (1940+) around `targetDate` via Open-Meteo Archive API @param {num} lat Latitude deg @param {num} lon Longitude deg @param {Date} targetDate Historical UTC Date @param {obj} [opts] `{ fetchFn }` @returns {Promise<obj|null>} Historical hourly weather snapshot or null if out of range */
+/** Fetch & cache ERA5 weather (1940+) for `targetDate` @param {num} lat Lat @param {num} lon Lon @param {Date} targetDate Date @param {obj} [opts] `{fetchFn}` @returns {Promise<obj|null>} */
 export async function fetchHistoricalWeather(lat, lon, targetDate, { fetchFn = fetch } = {}) {
  const nLat = Number(lat), nLon = Number(lon);
  const targetMs = targetDate?.getTime?.();
@@ -252,7 +252,7 @@ export async function fetchHistoricalWeather(lat, lon, targetDate, { fetchFn = f
  const selected = selectHourlyFromArchive(newEntry, targetDate, nLat, nLon);
  return selected ? { ...selected, fromCache: false } : null;
 }
-/** Fetch weather for any date (16-day forecast, 7-day recent past or 1940+ ERA5 historical archive) @param {num} lat Latitude deg @param {num} lon Longitude deg @param {Date} [targetDate] Target Time @param {obj} [opts] opts (`forceRefresh`, `fetchFn`) @returns {Promise<obj|null>} Weather snapshot or null if invalid/out of range */
+/** Fetch weather for any date (16d forecast, 7d past, or 1940+ ERA5) @param {num} lat Lat @param {num} lon Lon @param {Date} [targetDate] Date @param {obj} [opts] Opts @returns {Promise<obj|null>} */
 export async function getWeatherForDate(lat, lon, targetDate = new Date(), opts = {}) {
  if (!(targetDate instanceof Date) || Number.isNaN(targetDate.getTime())) return null;
  const targetMs = targetDate.getTime();
