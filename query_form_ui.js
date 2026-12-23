@@ -1,0 +1,289 @@
+/** @file Shared query-form builder, layout helpers & autocomplete used by Kin Sky Reminders and Visibility Planner */
+import { searchObjectsWithFuzzy, searchCitiesWithFuzzy } from "./search_utils.js";
+import { searchEvents } from "./events_engine.js";
+import { normalizeReminderTargets } from "./reminder_feasibility.js";
+import { parseTimeMinutes, formatTimeMinutes, normalizeTimeWindow, appendTextWithNvEmojis, parseCoordQuery, mk, mkOpt, el, mkBtn, mkField } from "./shared_utils.js";
+export { el };
+/** User-facing optics mode labels shared across forms, cards, and feasibility warnings. */
+export const OPTICS_LABELS = { naked_eye: "Naked Eye", amateur: "Binoculars / Scope", long_exposure: "Long Exposure" };
+const mkSelect = (id, opts, cls = "input-dark input-compact") => el("select", { id, class: cls }, opts.map(([v, t]) => mkOpt(v, t)));
+/** Format a feasibility message with human-readable optics names. */
+export function formatFeasibilityMessage(msg) {
+ return String(msg || "").replace(/\(naked_eye\)/g, `(${OPTICS_LABELS.naked_eye})`).replace(/\(amateur\)/g, `(${OPTICS_LABELS.amateur})`).replace(/\(long_exposure\)/g, `(${OPTICS_LABELS.long_exposure})`);
+}
+/** Derive a short display title for a reminder or planner query. */
+export function buildAutoQueryTitle(q) {
+ if (q.triggerType === "object_best_vis") {
+	const names = (q.targets || []).map((t) => t.name || t.query).filter(Boolean);
+	if (!names.length) return "Sky Target Window";
+	if (names.length === 1) return names[0];
+	const tag = q.matchMode === "any" ? "any of " : q.matchMode === "at_least" ? `${q.matchMinCount}+ of ` : "";
+	return `${tag}${names.slice(0, 3).join(", ")}${names.length > 3 ? "…" : ""}`;
+ }
+ return q.triggerType === "visible_count" ? `${q.minCount}+ visible ${q.category === "any" ? "objects/events" : q.category}` : (q.eventQuery || "Celestial Event");
+}
+/** Format a GeoNames city entry as an autocomplete option with location snapshot. */
+export function formatCityEntry(city, fallbackBortle = 4) {
+ const displayName = [city.n, city.s && city.s !== city.n ? city.s : "", city.c].filter(Boolean).join(", ");
+ const regionLabel = [city.s && city.s !== city.n ? city.s : "", city.cn || city.c].filter(Boolean).join(", ");
+ return { label: displayName, sub: `${regionLabel}${Number.isFinite(city.b) ? ` • B${city.b}` : ""}`, item: { name: displayName, lat: city.lat, lon: city.lon, tz: city.tz || null, bortle: city.b ?? fallbackBortle } };
+}
+/** Attach keyboard + click typeahead autocomplete to an input/dropdown pair. */
+export function attachAutocomplete(inputEl, listEl, getSuggestions, onSelect) {
+ let activeIdx = -1, items = [];
+ const close = () => { listEl.classList.add("hidden"); listEl.replaceChildren(); activeIdx = -1; items = []; };
+ const highlight = () => listEl.querySelectorAll(".kin-ac-item").forEach((btn, idx) => btn.classList.toggle("active", idx === activeIdx));
+ const render = () => {
+	const query = inputEl.value.trim();
+	if (query.length < 2) { close(); return; }
+	items = getSuggestions(query) || [];
+	activeIdx = -1; listEl.replaceChildren();
+	if (!items.length) { close(); return; }
+	items.forEach((entry, idx) => {
+		const btn = el("button", { type: "button", class: "kin-ac-item", "data-idx": idx }, mk("strong", null, entry.label), mk("span", "muted-small", entry.sub || ""));
+		btn.addEventListener("pointerdown", (ev) => { ev.preventDefault(); onSelect(entry); close(); });
+		listEl.appendChild(btn);
+	});
+	listEl.classList.remove("hidden");
+ };
+ inputEl.addEventListener("input", render);
+ inputEl.addEventListener("focus", render);
+ inputEl.addEventListener("blur", () => setTimeout(close, 160));
+ inputEl.addEventListener("keydown", (ev) => {
+	if (listEl.classList.contains("hidden") || !items.length) return;
+	if (ev.key === "ArrowDown") { ev.preventDefault(); activeIdx = (activeIdx + 1) % items.length; highlight(); }
+	else if (ev.key === "ArrowUp") { ev.preventDefault(); activeIdx = (activeIdx - 1 + items.length) % items.length; highlight(); }
+	else if (ev.key === "Enter" && activeIdx >= 0 && items[activeIdx]) { ev.preventDefault(); ev.stopPropagation(); onSelect(items[activeIdx]); close(); }
+	else if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation(); close(); }
+ });
+}
+/** Append the shared target, location, optics, sky-region, and time-window rows to a form card. */
+export function appendQueryFormRows(card, qf, { triggerExtra = null, opticsExtras = [], lightLabel = "Use Light & Weather Filters", afterLocRow = null } = {}) {
+ const f = qf.els;
+ card.append(
+	el("div", { class: "coord-row" }, f.triggerSel, triggerExtra),
+	f.objectsBox, f.eventWrap, f.countRow, f.leadRow,
+	el("div", { class: "coord-row row-center" }, f.locModeSel, f.locPresetSel),
+	f.locCustomWrap, f.locSummary, afterLocRow,
+	el("div", { class: "coord-row row-center" }, mkField("Optics / Exposure", f.opticsSel), ...opticsExtras),
+	el("div", { class: "coord-row row-between row-wrap" }, el("label", { class: "toggle" }, f.useLightChk, el("span", { text: lightLabel })), f.regionModeSel),
+	f.regionBox,
+	el("div", { class: "coord-row row-end row-between row-wrap row-tight" }, mkField("Local Time Window", f.twModeSel, { class: "kin-rem-field planner-tw-field" }), f.twBox),
+	f.twHint
+ );
+}
+/** Build a reusable query form controller for Reminders (`prefix="rem"`) or Planner (`prefix="pl"`). */
+export function createQueryForm({ prefix, host, onFormChange, onClearError, useViewMode = "camera" }) {
+ let draftTargets = [{ query: "", resolved: null }], draftCustomLoc = null;
+ const id = (s) => `${prefix}-${s}`;
+ const triggerSel = mkSelect(id("trigger-type"), [["object_best_vis", "Object(s) Best Visibility"], ["visible_count", "Visible Objects / Events Count"], ["event_best_vis", "Event Peak Visibility"], ["event_before", "Before Event Starts"]]);
+ const objectsRows = el("div", { id: id("objects-rows"), class: "list-stack" });
+ const addObjBtn = mkBtn("mini-btn", "＋ Add object", () => {
+	if (draftTargets.length >= 10) { host.showToast?.("Maximum 10 objects allowed."); return; }
+	draftTargets.push({ query: "", resolved: null }); renderObjectRows(); sync();
+ }, { id: `btn-${prefix}-add-obj` });
+ const matchModeSel = mkSelect(id("match-mode"), [["all", "All objects"], ["any", "Any object"], ["at_least", "At least K"]]);
+ const matchKInp = el("input", { id: id("match-k"), type: "number", min: "1", max: "10", value: "2", class: "input-dark input-compact hidden w-xs" });
+ const matchWrap = el("div", { id: id("match-wrap"), class: "coord-row hidden row-center" }, matchModeSel, matchKInp);
+ const objectsBox = el("div", { id: id("objects-box"), class: "kin-rem-objects-box" }, objectsRows, el("div", { class: "coord-row row-between mt-6" }, addObjBtn, matchWrap));
+ const eventInp = el("input", { id: id("event-query"), type: "text", class: "input-dark input-compact", autocomplete: "off", placeholder: "Event (e.g. Perseids, Eclipse, Full Moon)..." });
+ const eventAc = el("div", { id: id("event-ac"), class: "kin-ac-list hidden" });
+ const eventWrap = el("div", { id: id("event-wrap"), class: "kin-ac-wrap hidden" }, eventInp, eventAc);
+ const minCountInp = el("input", { id: id("min-count"), type: "number", min: "1", max: "50", value: "3", class: "input-dark input-compact w-xs" });
+ const countCatSel = mkSelect(id("count-cat"), [["any", "Objects or Events"], ["planets", "Planets"], ["dsos", "Deep-Sky Objects"], ["events", "Celestial Events"]]);
+ const countRow = el("div", { id: id("row-count"), class: "coord-row hidden" }, minCountInp, countCatSel);
+ const leadInp = el("input", { id: id("lead-min"), type: "number", min: "5", max: "720", value: "30", class: "input-dark input-compact w-sm" });
+ const leadRow = el("div", { id: id("row-lead"), class: "coord-row hidden row-center" }, el("label", { for: id("lead-min"), class: "muted-small", text: "Lead (min):" }), leadInp);
+ const locModeSel = mkSelect(id("loc-mode"), [["current", "Location: Current"], ["default", "Location: Default (Home)"], ["preset", "Location: Saved preset"], ["custom", "Location: Custom city / coords"]]);
+ const locPresetSel = mkSelect(id("loc-preset"), [], "input-dark input-compact hidden");
+ const locCustomInp = el("input", { id: id("loc-custom-input"), type: "text", class: "input-dark input-compact", autocomplete: "off", placeholder: "Type city/country or lat, lon..." });
+ const locCustomAc = el("div", { id: id("loc-ac"), class: "kin-ac-list hidden" });
+ const locCustomWrap = el("div", { id: id("loc-custom-wrap"), class: "kin-ac-wrap hidden" }, locCustomInp, locCustomAc);
+ const locSummary = el("div", { id: id("loc-summary"), class: "muted-small" });
+ const opticsSel = mkSelect(id("optics-mode"), Object.entries(OPTICS_LABELS));
+ const useLightChk = el("input", { id: id("use-light"), type: "checkbox", checked: true });
+ const regionModeSel = mkSelect(id("region-mode"), [["none", "Any Sky Direction"], ["cardinal", "Cardinal Sector"], ["custom", "Custom Az/Alt"]], "input-dark input-compact w-md");
+ const cardSel = mkSelect(id("region-cardinal"), ["N", "NE", "E", "SE", "S", "SW", "W", "NW"].map((d) => [d, d]));
+ const cardWrap = mkField("Direction", cardSel, { id: id("region-cardinal-wrap"), class: "kin-rem-field hidden" });
+ const azMinInp = el("input", { id: id("az-min"), type: "number", min: "0", max: "360", placeholder: "0", class: "input-dark input-compact" });
+ const azMinWrap = mkField("Az min (°)", azMinInp, { id: id("az-min-wrap"), class: "kin-rem-field hidden" });
+ const azMaxInp = el("input", { id: id("az-max"), type: "number", min: "0", max: "360", placeholder: "360", class: "input-dark input-compact" });
+ const azMaxWrap = mkField("Az max (°)", azMaxInp, { id: id("az-max-wrap"), class: "kin-rem-field hidden" });
+ const altMinInp = el("input", { id: id("alt-min"), type: "number", min: "0", max: "90", value: "10", placeholder: "10", class: "input-dark input-compact" });
+ const altMinWrap = mkField("Min Alt (°)", altMinInp, { id: id("alt-min-wrap") });
+ const curViewBtn = mkBtn("mini-btn", "", () => {
+	const cam = host.getState().camera || { az: 180, alt: 30, fov: 60 };
+	const half = useViewMode === "camera" ? Math.min(85, Math.max(8, cam.fov * 0.5)) : 30;
+	regionModeSel.value = "custom";
+	azMinInp.value = String(Math.round((cam.az - half + 360) % 360));
+	azMaxInp.value = String(Math.round((cam.az + half) % 360));
+	altMinInp.value = String(Math.max(0, Math.round(cam.alt - (useViewMode === "camera" ? half * 0.7 : 15))));
+	sync(); host.showToast?.("Captured current sky view bounds.");
+ }, { id: `btn-${prefix}-use-view`, title: "Capture current map view" });
+ curViewBtn.style.alignSelf = "flex-end";
+ appendTextWithNvEmojis(curViewBtn, "🎯 Current View");
+ const regionBox = el("div", { id: id("region-box"), class: "kin-rem-region-grid hidden" }, cardWrap, azMinWrap, azMaxWrap, altMinWrap, curViewBtn);
+ const twModeSel = mkSelect(id("tw-mode"), [["any", "Any time"], ["custom", "Custom hours"]]);
+ const twStartInp = el("input", { id: id("tw-start"), type: "time", value: "19:00", class: "input-dark input-compact" });
+ const twEndInp = el("input", { id: id("tw-end"), type: "time", value: "23:30", class: "input-dark input-compact" });
+ const twBox = el("div", { id: id("tw-box"), class: "coord-row hidden row-tight row-end" }, mkField("Start", twStartInp), mkField("End", twEndInp));
+ const twHint = el("div", { id: id("tw-hint"), class: "muted-small hidden" });
+ const tryResolveCustom = () => {
+	const term = locCustomInp.value.trim();
+	if (!term) return null;
+	const coords = parseCoordQuery(term);
+	if (coords) return { name: `Custom (${coords.lat.toFixed(2)}, ${coords.lon.toFixed(2)})`, lat: coords.lat, lon: coords.lon, tz: null, bortle: host.getState().bortle };
+	host.ensureCitiesLoaded?.();
+	const first = searchCitiesWithFuzzy(host.getCatalogs()?.cities || [], term, { limit: 1 }).results[0];
+	return first ? formatCityEntry(first, host.getState().bortle).item : null;
+ };
+ const syncLocPresets = () => {
+	const st = host.getState(), prev = locPresetSel.value;
+	locPresetSel.replaceChildren(...(st.presets || []).map((p, i) => mkOpt(String(i), `${p.name} (B${p.lightSettings?.bortle ?? p.bortle ?? 4})`)));
+	if (prev && [...locPresetSel.options].some((o) => o.value === prev)) locPresetSel.value = prev;
+ };
+ const getLocationSpec = ({ strict = false } = {}) => {
+	const st = host.getState(), mode = locModeSel.value, eqMode = opticsSel.value || st.equipmentMode || "naked_eye";
+	const snap = { name: st.location.name, lat: st.location.lat, lon: st.location.lon, tz: st.location.tz || null, bortle: st.bortle, equipmentMode: eqMode };
+	if (mode === "default") {
+		if (st.defaultLocation) { const d = st.defaultLocation; return { mode, snapshot: { name: d.name, lat: d.lat, lon: d.lon, tz: d.tz || null, bortle: d.lightSettings?.bortle ?? d.bortle ?? st.bortle, equipmentMode: eqMode } }; }
+		return strict ? { mode, error: "No Default (Home) location is set yet. Set one in Settings → Location." } : { mode, missingNotice: "No Default (Home) location configured — set one in Settings → Location", snapshot: snap };
+	}
+	if (mode === "preset") {
+		const p = st.presets?.[Number(locPresetSel.value)];
+		if (p) return { mode, presetName: p.name, snapshot: { name: p.name, lat: p.lat, lon: p.lon, tz: p.tz || null, bortle: p.lightSettings?.bortle ?? p.bortle ?? st.bortle, equipmentMode: eqMode } };
+		if (strict) return { mode, error: "No saved location presets are available. Save one in Settings → Location." };
+	}
+	if (mode === "custom") {
+		if (draftCustomLoc) return { mode, snapshot: { ...draftCustomLoc, bortle: draftCustomLoc.bortle ?? st.bortle, equipmentMode: eqMode } };
+		if (strict) {
+		const resolved = tryResolveCustom();
+		if (resolved) { draftCustomLoc = resolved; locCustomInp.value = resolved.name; sync(); return { mode, snapshot: { ...resolved, equipmentMode: eqMode } }; }
+		return { mode, error: "Enter a valid city name or coordinates (lat, lon) for Custom location." };
+		}
+		const typed = locCustomInp.value.trim();
+		return { mode, missingNotice: typed ? `Will resolve "${typed}" on scan (or pick a suggestion)` : "Enter a city name or coordinates (lat, lon)", snapshot: snap };
+	}
+	return { mode: "current", snapshot: snap };
+ };
+ const renderObjectRows = () => {
+	objectsRows.replaceChildren();
+	const cats = host.getCatalogs(), loc = getLocationSpec().snapshot, refDate = host.getSnapshotDate();
+	draftTargets.forEach((entry, idx) => {
+		const inp = el("input", { type: "text", class: "input-dark input-compact", autocomplete: "off", placeholder: idx === 0 ? "Object (e.g. Saturn, M31, Sirius)" : `Object #${idx + 1}...` });
+		inp.value = entry.query || "";
+		inp.addEventListener("input", () => { entry.query = inp.value.trim(); entry.resolved = null; onClearError?.(); });
+		const ac = mk("div", "kin-ac-list hidden");
+		attachAutocomplete(inp, ac,
+		(term) => searchObjectsWithFuzzy(term, cats, refDate, { lat: loc.lat, lon: loc.lon, showHidden: true, limit: 8 }).map(({ obj: o, visible, reason }) => ({ label: o.name || o.messier || o.id || o.bf || `HIP ${o.hip}`, sub: `${o.type || o.kind}${Number.isFinite(o.mag) ? ` • mag ${o.mag.toFixed(1)}` : ""}${visible ? "" : ` • ${reason}`}`, item: o })),
+		(sel) => { inp.value = sel.label; entry.query = sel.label; entry.resolved = sel.item; onClearError?.(); }
+		);
+		const rm = draftTargets.length > 1 ? mkBtn("mini-btn danger", "✕", () => { draftTargets.splice(idx, 1); renderObjectRows(); sync(); }, { title: "Remove object" }) : null;
+		objectsRows.appendChild(el("div", { class: "kin-rem-obj-row" }, el("div", { class: "kin-ac-wrap flex-1" }, inp, ac), rm));
+	});
+	matchWrap.classList.toggle("hidden", triggerSel.value !== "object_best_vis" || draftTargets.length < 2);
+	matchKInp.classList.toggle("hidden", matchModeSel.value !== "at_least");
+	matchKInp.max = String(Math.max(1, draftTargets.length));
+ };
+ const sync = () => {
+	const t = triggerSel.value, reg = regionModeSel.value, twOn = twModeSel.value === "custom", st = host.getState();
+	objectsBox.classList.toggle("hidden", t !== "object_best_vis");
+	matchWrap.classList.toggle("hidden", t !== "object_best_vis" || draftTargets.length < 2);
+	matchKInp.classList.toggle("hidden", matchModeSel.value !== "at_least");
+	eventWrap.classList.toggle("hidden", t !== "event_before" && t !== "event_best_vis");
+	countRow.classList.toggle("hidden", t !== "visible_count");
+	leadRow.classList.toggle("hidden", t !== "event_before");
+	const defOpt = locModeSel.querySelector('option[value="default"]');
+	if (defOpt) { defOpt.disabled = !st.defaultLocation && useViewMode === "camera"; defOpt.textContent = st.defaultLocation ? `Location: Default (${st.defaultLocation.name})` : "Location: Default (Home)"; }
+	syncLocPresets();
+	locPresetSel.classList.toggle("hidden", locModeSel.value !== "preset");
+	locCustomWrap.classList.toggle("hidden", locModeSel.value !== "custom");
+	const spec = getLocationSpec();
+	locSummary.textContent = spec.missingNotice || `${spec.snapshot.name} (${spec.snapshot.lat.toFixed(2)}°, ${spec.snapshot.lon.toFixed(2)}°, B${spec.snapshot.bortle} • ${OPTICS_LABELS[spec.snapshot.equipmentMode] || spec.snapshot.equipmentMode})`;
+	regionBox.classList.toggle("hidden", reg === "none");
+	cardWrap.classList.toggle("hidden", reg !== "cardinal");
+	azMinWrap.classList.toggle("hidden", reg !== "custom");
+	azMaxWrap.classList.toggle("hidden", reg !== "custom");
+	twBox.classList.toggle("hidden", !twOn);
+	if (twOn) {
+		const sMin = parseTimeMinutes(twStartInp.value), eMin = parseTimeMinutes(twEndInp.value);
+		twHint.textContent = sMin !== null && eMin !== null && sMin > eMin ? "Overnight window (crosses local midnight)." : `Local hours (${spec.snapshot.tz || "UTC fallback"}).`;
+		twHint.classList.remove("hidden");
+	} else twHint.classList.add("hidden");
+ };
+ const readFields = ({ strictLocation = false } = {}) => {
+	const locSpec = getLocationSpec({ strict: strictLocation });
+	if (locSpec.error) return { error: locSpec.error };
+	const triggerType = triggerSel.value, rm = regionModeSel.value;
+	const targets = triggerType === "object_best_vis" ? draftTargets.filter((t) => t.query?.trim()).map((t) => {
+		const o = t.resolved;
+		return { query: t.query.trim(), name: o?.name || o?.messier || o?.id || t.query.trim(), kind: o?.kind || null, id: o?.id || o?.messier || (o?.hip ? `HIP ${o.hip}` : null), ra: Number.isFinite(o?.ra) ? o.ra : null, dec: Number.isFinite(o?.dec) ? o.dec : null, mag: Number.isFinite(o?.mag) ? o.mag : null, eventType: o?.eventType || null, orbit: o?.orbit || null };
+	}) : [];
+	const tw = twModeSel.value === "custom" ? normalizeTimeWindow({ enabled: true, startMin: parseTimeMinutes(twStartInp.value) ?? 1140, endMin: parseTimeMinutes(twEndInp.value) ?? 1410 }) : { enabled: false, startMin: 1140, endMin: 1410 };
+	return {
+		triggerType, targets, targetQuery: targets[0]?.query || "", matchMode: matchModeSel.value || "all",
+		matchMinCount: Math.max(1, Math.min(Math.max(1, targets.length || 1), Math.round(Number(matchKInp.value) || 2))),
+		eventQuery: eventInp.value.trim(), minCount: Math.max(1, Math.min(50, Math.round(Number(minCountInp.value) || 3))),
+		category: countCatSel.value || "any", leadMinutes: Math.max(5, Math.min(720, Math.round(Number(leadInp.value) || 30))),
+		useLightSettings: Boolean(useLightChk.checked), equipmentMode: locSpec.snapshot.equipmentMode, locationSpec: locSpec,
+		location: { ...locSpec.snapshot }, bortle: locSpec.snapshot.bortle, timeWindow: tw,
+		skyRegion: { enabled: rm !== "none", mode: rm === "none" ? "custom" : rm, cardinal: cardSel.value, minAz: rm === "custom" ? (azMinInp.value === "" ? 0 : Number(azMinInp.value)) : undefined, maxAz: rm === "custom" ? (azMaxInp.value === "" ? 360 : Number(azMaxInp.value)) : undefined, minAlt: altMinInp.value === "" ? 0 : Number(altMinInp.value), maxAlt: 90 }
+	};
+ };
+ const loadFields = (q) => {
+	triggerSel.value = q.triggerType || "object_best_vis";
+	const normT = normalizeReminderTargets(q);
+	draftTargets = normT.length ? normT.map((t) => ({ query: t.query || t.name || "", resolved: Number.isFinite(t.ra) ? t : null })) : [{ query: "", resolved: null }];
+	matchModeSel.value = q.matchMode || "all"; matchKInp.value = String(q.matchMinCount || 2);
+	eventInp.value = q.eventQuery || q.targetQuery || ""; minCountInp.value = String(q.minCount || 3); countCatSel.value = q.category || "any"; leadInp.value = String(q.leadMinutes || 30);
+	useLightChk.checked = q.useLightSettings !== false;
+	const tw = normalizeTimeWindow(q.timeWindow);
+	twModeSel.value = tw.enabled ? "custom" : "any"; twStartInp.value = formatTimeMinutes(tw.startMin); twEndInp.value = formatTimeMinutes(tw.endMin);
+	opticsSel.value = q.equipmentMode || q.locationSpec?.snapshot?.equipmentMode || host.getState().equipmentMode || "naked_eye";
+	const reg = q.skyRegion;
+	regionModeSel.value = reg?.enabled ? (reg.mode === "custom" ? "custom" : "cardinal") : "none";
+	if (reg?.cardinal) cardSel.value = reg.cardinal;
+	azMinInp.value = Number.isFinite(reg?.minAz) ? String(Math.round(reg.minAz)) : ""; azMaxInp.value = Number.isFinite(reg?.maxAz) ? String(Math.round(reg.maxAz)) : ""; altMinInp.value = Number.isFinite(reg?.minAlt) ? String(Math.round(reg.minAlt)) : "10";
+	const spec = q.locationSpec;
+	if (spec?.mode === "custom" && spec.snapshot) { locModeSel.value = "custom"; draftCustomLoc = { ...spec.snapshot }; locCustomInp.value = spec.snapshot.name || ""; }
+	else if (spec?.mode === "preset") { locModeSel.value = "preset"; syncLocPresets(); const idx = (host.getState().presets || []).findIndex((p) => p.name === spec.presetName); if (idx >= 0) locPresetSel.value = String(idx); }
+	else locModeSel.value = spec?.mode === "default" ? "default" : "current";
+	renderObjectRows(); sync();
+ };
+ const resetFields = ({ useLight = true } = {}) => {
+	triggerSel.value = "object_best_vis"; eventInp.value = ""; minCountInp.value = "3"; countCatSel.value = "any"; leadInp.value = "30";
+	matchModeSel.value = "all"; matchKInp.value = "2"; regionModeSel.value = "none"; azMinInp.value = ""; azMaxInp.value = ""; altMinInp.value = "10";
+	locCustomInp.value = ""; twModeSel.value = "any"; twStartInp.value = "19:00"; twEndInp.value = "23:30";
+	useLightChk.checked = useLight; opticsSel.value = host.getState().equipmentMode || "naked_eye";
+	draftTargets = [{ query: "", resolved: null }]; draftCustomLoc = null; locModeSel.value = "current";
+	renderObjectRows(); sync();
+ };
+ attachAutocomplete(eventInp, eventAc,
+	(term) => searchEvents(host.getUnifiedEvents?.(host.getSnapshotDate()) || [], term, { limit: 8 }).map((ev) => ({ label: ev.name, sub: ev.dateIso ? ev.dateIso.slice(0, 10) : (ev.eventType || "Event"), item: ev })),
+	(sel) => { eventInp.value = sel.label; onClearError?.(); }
+ );
+ attachAutocomplete(locCustomInp, locCustomAc,
+	(term) => {
+		const coords = parseCoordQuery(term);
+		if (coords) { const name = `Custom (${coords.lat.toFixed(2)}, ${coords.lon.toFixed(2)})`; return [{ label: name, sub: "Manual coordinates", item: { name, lat: coords.lat, lon: coords.lon, tz: null, bortle: host.getState().bortle } }]; }
+		host.ensureCitiesLoaded?.();
+		return searchCitiesWithFuzzy(host.getCatalogs()?.cities || [], term, { limit: 8 }).results.map((c) => formatCityEntry(c, host.getState().bortle));
+	},
+	(sel) => { draftCustomLoc = sel.item; locCustomInp.value = sel.label; onClearError?.(); sync(); }
+ );
+ locCustomInp.addEventListener("input", () => { draftCustomLoc = null; onClearError?.(); sync(); });
+ for (const node of [triggerSel, matchModeSel, locModeSel, locPresetSel, opticsSel, regionModeSel, twModeSel]) {
+	node.addEventListener("change", () => {
+		if (node === locModeSel && locModeSel.value === "custom") host.ensureCitiesLoaded?.();
+		if (node === locModeSel || node === locPresetSel || node === regionModeSel) onClearError?.();
+		sync(); onFormChange?.(node);
+	});
+ }
+ for (const inp of [twStartInp, twEndInp]) inp.addEventListener("input", () => { onClearError?.(); sync(); });
+ return {
+	els: { triggerSel, objectsBox, eventWrap, eventInp, countRow, leadRow, locModeSel, locPresetSel, locCustomWrap, locCustomInp, locSummary, opticsSel, useLightChk, regionModeSel, regionBox, twModeSel, twBox, twHint },
+	getLocationSpec, renderObjectRows, sync, readFields, loadFields, resetFields,
+	setTargets(list) { draftTargets = list?.length ? list : [{ query: "", resolved: null }]; renderObjectRows(); },
+	setCustomLocation(loc) { draftCustomLoc = loc; }
+ };
+}

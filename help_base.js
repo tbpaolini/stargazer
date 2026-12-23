@@ -322,7 +322,8 @@ export const HELP_PAGES = [
 	{ type: "list", items: [
 	"Tonight's Best: A live curated shortlist of the brightest planets, showcase stars, deep-sky objects, and active events visible in your current sky.",
 	"Pinned: Quick access to every object you pinned on the dome, plus your Max Pinned setting and a Clear All button.",
-	"My Log: Your personal sky journal split into Favorites (☆) and Observed (✓) objects, synced automatically."
+	"My Log: Your personal sky journal split into Favorites (☆) and Observed (✓) objects, synced automatically.",
+	"Visibility Planner: Tap '✦ Planner' in the bottom bar (or '🔭 Find Windows' on any Info Sheet) to scan upcoming observing windows, check feasibility, export .ics calendar files, or save reusable Watchlists."
 	] }
  ]
  },
