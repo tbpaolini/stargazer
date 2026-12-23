@@ -61,15 +61,17 @@ export function attachAutocomplete(inputEl, listEl, getSuggestions, onSelect) {
 export function appendQueryFormRows(card, qf, { triggerExtra = null, opticsExtras = [], lightLabel = "Use Light & Weather Filters", afterLocRow = null } = {}) {
  const f = qf.els;
  card.append(
-	el("div", { class: "coord-row" }, f.triggerSel, triggerExtra),
-	f.objectsBox, f.eventWrap, f.countRow, f.leadRow,
-	el("div", { class: "coord-row row-center" }, f.locModeSel, f.locPresetSel),
-	f.locCustomWrap, f.locSummary, afterLocRow,
-	el("div", { class: "coord-row row-center" }, mkField("Optics / Exposure", f.opticsSel), ...opticsExtras),
-	el("div", { class: "coord-row row-between row-wrap" }, el("label", { class: "toggle" }, f.useLightChk, el("span", { text: lightLabel })), f.regionModeSel),
-	f.regionBox,
-	el("div", { class: "coord-row row-end row-between row-wrap row-tight" }, mkField("Local Time Window", f.twModeSel, { class: "kin-rem-field planner-tw-field" }), f.twBox),
-	f.twHint
+	...[
+	 el("div", { class: "coord-row" }, f.triggerSel, triggerExtra),
+	 f.objectsBox, f.eventWrap, f.countRow, f.leadRow,
+	 el("div", { class: "coord-row row-center" }, f.locModeSel, f.locPresetSel),
+	 f.locCustomWrap, f.locSummary, afterLocRow,
+	 el("div", { class: "coord-row row-center" }, mkField("Optics / Exposure", f.opticsSel), ...opticsExtras),
+	 el("div", { class: "coord-row row-between row-wrap" }, el("label", { class: "toggle" }, f.useLightChk, el("span", { text: lightLabel })), f.regionModeSel),
+	 f.regionBox,
+	 el("div", { class: "coord-row row-end row-between row-wrap row-tight" }, mkField("Local Time Window", f.twModeSel, { class: "kin-rem-field planner-tw-field" }), f.twBox),
+	 f.twHint
+	].filter(Boolean)
  );
 }
 /** Build a reusable query form controller for Reminders (`prefix="rem"`) or Planner (`prefix="pl"`). */

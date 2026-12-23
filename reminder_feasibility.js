@@ -3,52 +3,12 @@ import { equatorialToHorizontal, sunPosition, effectiveLimitingMag } from "./ast
 import { buildUnifiedEvents, evaluateEventForLocation, resolveEventPosition, searchEvents } from "./events_engine.js";
 import { searchObjectsWithFuzzy } from "./search_utils.js";
 import { optNum as strictOptNum, parseUntilMs, normalizeTimeWindow, formatTimeWindowLabel } from "./shared_utils.js";
-import { resolveObjEqAt, isDaytimeObj, isDateInTimeWindow, resolveEclipsePeakMs, countVisibleInSkyRegion } from "./visibility_engine.js";
+import {
+ SKY_CARDINAL_BOUNDS, isInSkyRegion, normalizeReminderTargets,
+ resolveObjEqAt, isDaytimeObj, isDateInTimeWindow, resolveEclipsePeakMs, countVisibleInSkyRegion
+} from "./visibility_engine.js";
+export { SKY_CARDINAL_BOUNDS, isInSkyRegion, normalizeReminderTargets };
 const optNum = (val) => { const n = strictOptNum(val); return n === null ? NaN : n; };
-/* Sky Region & Target Normalization Helpers */
-export const SKY_CARDINAL_BOUNDS = {
- N: [337.5, 22.5], NE: [22.5, 67.5], E: [67.5, 112.5], SE: [112.5, 157.5],
- S: [157.5, 202.5], SW: [202.5, 247.5], W: [247.5, 292.5], NW: [292.5, 337.5]
-};
-/** Test if horizontal coords fall inside an enabled reminder sky region (handling 0/360 wrap). */
-export function isInSkyRegion(azDeg, altDeg, skyRegion) {
- if (!Number.isFinite(azDeg) || !Number.isFinite(altDeg)) return false;
- if (!skyRegion || !skyRegion.enabled) return altDeg > 0;
- const minAltVal = optNum(skyRegion.minAlt), maxAltVal = optNum(skyRegion.maxAlt);
- const minAlt = Number.isFinite(minAltVal) ? minAltVal : 0, maxAlt = Number.isFinite(maxAltVal) ? maxAltVal : 90;
- if (altDeg < minAlt || altDeg > maxAlt) return false;
- let minAz = optNum(skyRegion.minAz), maxAz = optNum(skyRegion.maxAz);
- if (skyRegion.mode === "cardinal" && SKY_CARDINAL_BOUNDS[skyRegion.cardinal]) [minAz, maxAz] = SKY_CARDINAL_BOUNDS[skyRegion.cardinal];
- if (!Number.isFinite(minAz) || !Number.isFinite(maxAz)) return true;
- const az = ((azDeg % 360) + 360) % 360, a0 = ((minAz % 360) + 360) % 360, a1 = ((maxAz % 360) + 360) % 360;
- return a0 === a1 ? true : a0 <= a1 ? az >= a0 && az <= a1 : az >= a0 || az <= a1;
-}
-/** Normalize single-target (v1) and multi-target (v2) reminder entries into a uniform array. */
-export function normalizeReminderTargets(reminder = {}) {
- const list = [];
- if (Array.isArray(reminder.targets) && reminder.targets.length > 0) {
-	for (const t of reminder.targets) {
-		if (!t || typeof t !== "object") continue;
-		const query = String(t.query || t.name || t.id || "").trim();
-		if (!query && !Number.isFinite(t.ra)) continue;
-		list.push({
-		query: query || t.name || "Target", name: String(t.name || query || "Target").trim(),
-		kind: t.kind || null, id: t.id || null, ra: strictOptNum(t.ra), dec: strictOptNum(t.dec),
-		mag: strictOptNum(t.mag), eventType: t.eventType || null, orbit: t.orbit || null
-		});
-	}
- }
- if (!list.length) {
-	const q = String(reminder.targetQuery || "").trim();
-	if (q || strictOptNum(reminder.ra) !== null) {
-		list.push({
-		query: q || "Target", name: q || "Target", kind: reminder.objectKind || null, id: reminder.objectId || null,
-		ra: strictOptNum(reminder.ra), dec: strictOptNum(reminder.dec), mag: strictOptNum(reminder.mag), eventType: null, orbit: null
-		});
-	}
- }
- return list;
-}
 function estimateObjectMaxAlt(obj, latDeg, nowMs) {
  const isMoving = obj.kind === "sun" || obj.kind === "moon" || obj.kind === "planet" || obj.eventType === "comet";
  if (!isMoving && Number.isFinite(obj.dec)) return 90 - Math.abs(latDeg - obj.dec);
