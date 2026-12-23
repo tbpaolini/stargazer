@@ -11062,7 +11062,7 @@ Object.defineProperty(__exports, "bindBackupControls", { enumerable: true, get: 
 
 });
 __def(22, {"./help_content.js":23,"./debug_ui.js":25,"./shared_utils.js":13}, function(__require, __exports) { // screen/help_ui.js
-/** @file Floating draggable/resizable Help & Astronomy Guide window (8 chapters, 6 NV-safe SVG diagrams, search, A–Z glossary, Credits) */
+/** @file Floating draggable/resizable Help & Astronomy Guide window (9 chapters, 7 NV-safe SVG diagrams, search, A–Z glossary, Credits) */
 const __m1 = __require("./help_content.js"); const { HELP_PAGES, HELP_GLOSSARY, HELP_CREDITS, HELP_CUSTOM_DIAGRAMS } = __m1;
 const __m2 = __require("./debug_ui.js"); const { createDebugPane } = __m2;
 const __m3 = __require("./shared_utils.js"); const { appendTextWithNvEmojis, el } = __m3;
@@ -11076,7 +11076,7 @@ function recordDebugTriggerClick(timestamps, nowMs = Date.now()) {
  return false;
 }
 /** List of supported inline SVG diagram identifiers referenced by HELP_PAGES @type {str[]} */
-const HELP_DIAGRAM_IDS = ["sky_dome", "coords_mag", "bortle_reticles", "vis_chart_guide", "eclipse_opposition", "kin_flow"];
+const HELP_DIAGRAM_IDS = ["sky_dome", "coords_mag", "bortle_reticles", "vis_chart_guide", "eclipse_opposition", "planner_flow", "kin_flow"];
 /** Create an SVG element in the SVG namespace with optional attributes and children @param {str} tag SVG tag name @param {Record<str,str|num|null|undef>} [attrs] SVG attributes @param {...(Node|str|null|undef)} children Child SVG nodes or text @returns {SVGElement} Created SVG element */
 function svgEl(tag, attrs = {}, ...children) {
  const node = document.createElementNS(SVG_NS, tag);
@@ -11090,7 +11090,7 @@ const sL = (x1, y1, x2, y2, cls, sw = 1, ex) => svgEl("line", { x1, y1, x2, y2, 
 const sP = (d, cls, ex) => svgEl("path", { d, class: cls, ...ex });
 const sT = (x, y, text, cls = "hsvg-lbl-muted", anchor) => svgEl("text", { x, y, class: cls, ...(anchor ? { "text-anchor": anchor } : {}), text });
 const sWrap = (label, ...kids) => svgEl("svg", { viewBox: "0 0 420 190", class: "help-svg", role: "img", "aria-label": label }, sR(0,0,420,190, "hsvg-bg",10), ...kids);
-/** Build one of Stargazer's 6 vector SVG illustrations for the Help pages; Uses CSS classes and variables so colors adapt automatically in Night Vision Red Mode @param {str} id Diagram ID from HELP_DIAGRAM_IDS @returns {SVGSVGElement} Responsive SVG diagram element */
+/** Build one of Stargazer's 7 vector SVG illustrations for the Help pages; Uses CSS classes and variables so colors adapt automatically in Night Vision Red Mode @param {str} id Diagram ID from HELP_DIAGRAM_IDS @returns {SVGSVGElement} Responsive SVG diagram element */
 function buildHelpDiagram(id) {
  if (id === "sky_dome") {
  const stars = [[118,76,2.2,"hsvg-fill-star"],[152,52,1.8,"hsvg-fill-star"],[256,66,2.5,"hsvg-fill-gold"],[306,74,2.1,"hsvg-fill-star"],[132,102,1.5,"hsvg-fill-star"]];
@@ -11140,6 +11140,17 @@ function buildHelpDiagram(id) {
 	sC(166,96,6.5, "hsvg-fill-star"), sT(152,52, "Solar Eclipse", "hsvg-lbl-accent", "middle"), sT(152,64, "(New Moon)", "hsvg-lbl-muted", "middle"), sL(156,69,164,88, "hsvg-stroke-accent",1),
 	sC(210,96,12, "hsvg-fill-accent"), sT(210,156, "Earth", "hsvg-lbl-strong", "middle"), sC(254,96,6.5, "hsvg-fill-copper"), sT(274,52, "Lunar Eclipse", "hsvg-lbl-gold", "middle"), sT(274,64, "(Full Moon)", "hsvg-lbl-muted", "middle"),
 	sL(266,69,256,88, "hsvg-stroke-gold",1), sC(364,96,11, "hsvg-fill-gold", { opacity: 0.9 }), sT(364,126, "Opposition", "hsvg-lbl-strong", "middle"), sT(364,140, "Closest & Up", "hsvg-lbl-muted", "middle"), sT(364,153, "All Night", "hsvg-lbl-muted", "middle"));
+ }
+ if (id === "planner_flow") {
+  const pCols = [
+  [16,73, "hsvg-box", "1. Conditions", "hsvg-lbl-strong", ["• 1–10 Targets", "• Events or Count", "• Location & Optics", "• Region & Time Win"],-1],
+  [153,210, "hsvg-box-accent", "2. Scan Engine", "hsvg-lbl-gold", ["• Feasibility Check", "• Bortle & Twilight", "• Weather Forecast", "• 30d–365d Horizon"],-1],
+  [290,347, "hsvg-box", "3. Observe", "hsvg-lbl-strong", ["• Up to 10 Windows", "→ Jump to Sky", "• Export .ics Alert", "• Saved Watchlists"],1]
+  ];
+  return sWrap("How Visibility Planner evaluates targets and conditions to find observing windows, jump the sky dome, or export calendar files",
+  sT(210,20, "Visibility Planner Workflow", "hsvg-lbl-strong", "middle"),
+  ...pCols.flatMap(([rx, cx, bCls, ttl, tCls, items, accIdx]) => [sR(rx,42,114,106, bCls,10), sT(cx,66, ttl, tCls, "middle"), ...items.map((t, i) => sT(cx,86 + i * 16, t, i === accIdx ? "hsvg-lbl-accent" : "hsvg-lbl-muted", "middle"))]),
+  sL(130,95,153,95, "hsvg-stroke-accent",2), sL(267,95,290,95, "hsvg-stroke-gold",2), sT(210,173, "Open anytime via ✦ Planner or Find Windows on any Info Sheet", "hsvg-lbl-muted", "middle"));
  }
  const customDiagram = HELP_CUSTOM_DIAGRAMS?.[id];
  if (customDiagram && Array.isArray(customDiagram.cols)) {
@@ -11419,7 +11430,7 @@ const STANDALONE_CHAPTER_6 = {
 };
 
 /** Eight progressive standalone Help chapters (zero Kindroid references). */
-const HELP_PAGES = BASE_PAGES.map((page) => {
+const HELP_PAGES = BASE_PAGES.filter((page) => page.id !== "kin_companion").map((page) => {
   if (page.id === "welcome") {
     return {
       ...page,
@@ -11455,8 +11466,14 @@ const HELP_PAGES = BASE_PAGES.map((page) => {
       })
     };
   }
-  if (page.id === "kin_companion") {
+  if (page.id === "visibility_planner") {
     return STANDALONE_CHAPTER_6;
+  }
+  if (page.id === "glossary") {
+    return { ...page, num: 7, shortTitle: "7. Glossary (A–Z)" };
+  }
+  if (page.id === "credits") {
+    return { ...page, num: 8, shortTitle: "8. Credits" };
   }
   return page;
 });
@@ -11614,7 +11631,7 @@ const HELP_CREDITS = {
  }
  ]
 };
-/** Eight progressive Help chapters written for casual users; Every astronomy concept is introduced before it is used in later chapters @type {HelpPage[]} */
+/** Nine progressive Help chapters written for casual users; Every astronomy concept is introduced before it is used in later chapters @type {HelpPage[]} */
 const HELP_PAGES = [
  {
  id: "welcome",
@@ -11800,10 +11817,37 @@ const HELP_PAGES = [
  ]
  },
  {
- id: "kin_companion",
+ id: "visibility_planner",
  num: 6,
+ title: "Visibility Planner & Watchlists",
+ shortTitle: "6. Visibility Planner",
+ icon: "✦",
+ summary: "Multi-object visibility window scanning, feasibility checks, .ics calendar alerts, and saved watchlists.",
+ blocks: [
+	{ type: "p", text: "Stargazer includes a built-in Visibility Planner to calculate exactly when single objects, combinations of targets, or celestial events will next be visible from your chosen site—completely independently of Kin Companion." },
+	{ type: "diagram", id: "planner_flow", caption: "Configure targets and observing constraints, check astronomical feasibility, jump straight to predicted windows, export .ics calendar reminders, or save reusable Watchlists." },
+	{ type: "heading", text: "Finding Upcoming Observing Windows" },
+	{ type: "list", items: [
+	"Opening the Planner: Tap '✦ Planner' in the bottom bar—or tap '🔭 Find Windows' inside any star, planet, DSO, or event Info Sheet to scan that target immediately.",
+	"Four Query Modes: Search for Object(s) Best Visibility (1–10 objects using All, Any, or At least K), Visible Objects / Events Count, Event Peak Visibility, or Before Event Starts.",
+	"Custom Conditions: Pick Current, Default, a saved Preset, or any custom city/coordinates, choose Optics (Naked Eye, Binoculars / Scope, or Long Exposure), optionally constrain a Sky Region (or capture your Current View), and set a local Time Window (overnight ranges like 21:00–02:00 work too).",
+	"Feasibility Check: Before scanning, Stargazer flags impossible setups (for example, an object that never rises above your horizon or a window outside twilight limits) and shows clear warnings.",
+	"Horizon & Results: Scan 30, 90, 180, or 365 days ahead for up to 10 upcoming windows. Each card displays local Start–Peak–End times, duration, peak altitude/compass, and weather status (forecast within 16 days or clear-sky model beyond)."
+	] },
+	{ type: "heading", text: "Jump to Window, .ics Alerts & Watchlists" },
+	{ type: "list", items: [
+	"Jump to Window (🔭): Moves the Time Machine, active location (if different), and camera view straight to that predicted observing window.",
+	"Calendar Export (📅 .ics): Downloads a standard .ics calendar event with a 30-minute alert so your device calendar notifies you even when Stargazer is closed (supported on desktop web and iOS web).",
+	"Saved Watchlists: Store up to 50 favorite queries in app storage. Use 'Scan All' in the Watchlists tab to refresh next-window previews for all saved targets at once."
+	] },
+	{ type: "tip", text: "Want proactive notifications from your Kin instead? Switch to Kin Companion → Reminders (Chapter 7) to have your Kin message you when the sky lines up." }
+ ]
+ },
+ {
+ id: "kin_companion",
+ num: 7,
  title: "Kin Companion & Sky Reminders",
- shortTitle: "6. Kin Companion",
+ shortTitle: "7. Kin Companion",
  icon: "✦",
  summary: "Optional Kin chat, detached bubbles, live map control & Undo, main-chat actions, memory summaries, and smart Sky Reminders.",
  blocks: [
@@ -11845,9 +11889,9 @@ const HELP_PAGES = [
  },
  {
  id: "glossary",
- num: 7,
+ num: 8,
  title: "Glossary (A–Z)",
- shortTitle: "7. Glossary (A–Z)",
+ shortTitle: "8. Glossary (A–Z)",
  icon: "📖",
  summary: "Plain-English definitions of every astronomy and Stargazer term from Altitude to ZHR.",
  blocks: [
@@ -11857,9 +11901,9 @@ const HELP_PAGES = [
  },
  {
  id: "credits",
- num: 8,
+ num: 9,
  title: "Credits & Data Sources",
- shortTitle: "8. Credits",
+ shortTitle: "9. Credits",
  icon: "🌟",
  summary: "App Designer, Code Builder, and every astronomical database, API, and scientific reference used in Stargazer.",
  blocks: [
