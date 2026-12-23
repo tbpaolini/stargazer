@@ -485,6 +485,10 @@ button:disabled{opacity:.55;cursor:not-allowed}
 .planner-win-detail{font-size:12px;color:var(--text);line-height:1.38}
 .planner-badge-row{display:flex;flex-wrap:wrap;gap:5px}
 .planner-win-actions{margin-top:2px}
+.planner-scanning-card{display:flex;align-items:center;gap:10px;padding:14px 12px;border:1px solid var(--border);border-radius:11px;background:var(--surface);color:var(--text);font-size:12.5px}
+.planner-scanning-card .vis-spinner{width:16px;height:16px;flex-shrink:0}
+.planner-scanning-sub{font-size:11px;color:var(--muted);margin-top:2px}
+.planner-weather-note{font-size:11.5px;color:var(--muted);padding:6px 9px;border:1px solid var(--border);border-radius:9px;background:var(--surface)}
 .catalog-summary-grid{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:6px}
 .catalog-stat{border:1px solid var(--border);border-radius:9px;padding:7px 9px;background:var(--surface);display:flex;flex-direction:column;gap:2px}
 .catalog-stat-val{font-size:15px;font-weight:700;color:var(--accent)}
@@ -500,7 +504,10 @@ button:disabled{opacity:.55;cursor:not-allowed}
 .night-vision .kin-btn{background:linear-gradient(125deg,#7f1d1d,#b91c1c);border-color:rgba(255,90,70,.5);color:#ffaaa0;text-shadow:0 1px 2px rgba(0,0,0,.45);box-shadow:none}
 .night-vision .mini-btn.kin-mini{background:var(--kin-bg);border-color:var(--kin-border);color:var(--kin-text)}
 .night-vision .planner-head-icon,.night-vision .catalog-stat-val,.night-vision .planner-res-head{color:var(--accent)}
-.night-vision .planner-win-card,.night-vision .planner-wl-card,.night-vision .catalog-stat{background:var(--surface);border-color:var(--border)}
+.night-vision .planner-win-card,.night-vision .planner-wl-card,.night-vision .catalog-stat,.night-vision .planner-scanning-card,.night-vision .planner-weather-note{background:var(--surface);border-color:var(--border)}
+html,body,#app{overflow:clip!important}
+.app-modal{position:fixed;inset:0}
+.planner-sheet .kin-ac-list{max-height:176px;overflow-y:auto;z-index:35}
 @media (hover:hover) and (min-width:600px){.time-bar{right:52px}}
 
 </style><link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20512%20512%22%20role%3D%22img%22%20aria-label%3D%22Stargazer%22%3E%0A%20%20%3Cdefs%3E%0A%20%20%20%20%3CradialGradient%20id%3D%22sky%22%20cx%3D%2250%25%22%20cy%3D%2238%25%22%20r%3D%2272%25%22%3E%0A%20%20%20%20%20%20%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%23172a52%22%2F%3E%0A%20%20%20%20%20%20%3Cstop%20offset%3D%2265%25%22%20stop-color%3D%22%23091229%22%2F%3E%0A%20%20%20%20%20%20%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%23040814%22%2F%3E%0A%20%20%20%20%3C%2FradialGradient%3E%0A%20%20%3C%2Fdefs%3E%0A%20%20%3Crect%20width%3D%22512%22%20height%3D%22512%22%20rx%3D%22108%22%20fill%3D%22url(%23sky)%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%22256%22%20cy%3D%22256%22%20r%3D%22186%22%20fill%3D%22none%22%20stroke%3D%22%2338bdf8%22%20stroke-opacity%3D%220.32%22%20stroke-width%3D%226%22%2F%3E%0A%20%20%3Cellipse%20cx%3D%22256%22%20cy%3D%22316%22%20rx%3D%22164%22%20ry%3D%2242%22%20fill%3D%22none%22%20stroke%3D%22%2338bdf8%22%20stroke-opacity%3D%220.45%22%20stroke-width%3D%225%22%20stroke-dasharray%3D%2212%2010%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M92%20316%20A164%20164%200%200%201%20420%20316%22%20fill%3D%22rgba(56%2C189%2C248%2C0.08)%22%20stroke%3D%22%2338bdf8%22%20stroke-width%3D%227%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M256%20128%20L278%20202%20L352%20224%20L278%20246%20L256%20320%20L234%20246%20L160%20224%20L234%20202%20Z%22%20fill%3D%22%23facc15%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%22256%22%20cy%3D%22224%22%20r%3D%2218%22%20fill%3D%22%23fef08a%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%22148%22%20cy%3D%22148%22%20r%3D%229%22%20fill%3D%22%23f1f5f9%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%22372%22%20cy%3D%22142%22%20r%3D%227%22%20fill%3D%22%23bae6fd%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%22384%22%20cy%3D%22248%22%20r%3D%226%22%20fill%3D%22%23e2e8f0%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%22128%22%20cy%3D%22246%22%20r%3D%225%22%20fill%3D%22%23e2e8f0%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%22196%22%20cy%3D%22356%22%20r%3D%225%22%20fill%3D%22%2394a3b8%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%22332%22%20cy%3D%22364%22%20r%3D%226%22%20fill%3D%22%2394a3b8%22%2F%3E%0A%3C%2Fsvg%3E%0A" /></head><body><div id="app" class="app"><svg aria-hidden="true" width="0" height="0" style="position:absolute;pointer-events:none;"><defs><filter id="nv-red-filter" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="0.32 0.56 0.12 0 0  0.03 0.05 0.01 0 0  0.01 0.02 0.01 0 0  0 0 0 1 0"/></filter></defs></svg><!-- Dual-layer Sky Viewport --><canvas id="gl-canvas" class="sky-canvas"></canvas><canvas id="hud-canvas" class="sky-canvas"></canvas><!-- Top Floating HUD --><header class="hud-top"><div class="hud-row"><button id="btn-search" class="pill-btn" title="Search &amp; Go-To" aria-label="Search sky objects" aria-expanded="false"><span class="icon">⌕</span><span class="search-btn-label">Search</span></button><button id="btn-location" class="pill-btn pill-grow" title="Quick Location &amp; Presets" aria-expanded="false"><span class="marquee-wrap"><span id="hud-loc-text" class="marquee-inner">Loading...</span></span></button><button id="btn-home" class="icon-btn" title="Snap to Default Location" aria-label="Snap to Default Location">🏠</button><button id="btn-time" class="pill-btn pill-time" title="Time Machine" aria-expanded="false"><span class="marquee-wrap"><span id="hud-time-text" class="marquee-inner">LIVE</span></span></button><button id="btn-night-vision" class="icon-btn" title="Night Vision Red Mode" aria-label="Toggle Night Vision Red Mode" aria-pressed="false">☾</button><button id="btn-settings" class="icon-btn" title="Sky Settings &amp; Layers" aria-label="Sky Settings &amp; Layers" aria-expanded="false">⚙</button></div><div id="hud-status-strip" class="status-strip hidden"></div></header><!-- Collapsible Time Machine Popover (anchored under top-right time pill) --><section id="time-machine" class="time-bar anim-panel" aria-hidden="true" inert><div class="time-bar-head"><span>Time Machine</span><button id="tm-close" class="mini-btn" title="Close Time Machine" aria-label="Close Time Machine">✕</button></div><div class="time-row"><input id="tm-datetime" type="datetime-local" class="input-dark" /><button id="tm-now" class="mini-btn accent">Now</button></div><div class="time-row"><label for="tm-tz-select" class="muted-small">TZ:</label><select id="tm-tz-select" class="input-dark input-compact"><option value="user">User Local</option><option value="utc">UTC</option><option value="location">Active Location's Time</option><option value="custom">Custom</option></select><span id="tm-tz-badge" class="muted-small"></span></div><div class="time-row"><input id="tm-slider" type="range" min="-720" max="720" value="0" step="5" class="slider" /></div><div class="time-row time-controls"><button id="tm-rev" class="mini-btn" title="Reverse Playback" aria-label="Step Backward">◀◀</button><button id="tm-play" class="mini-btn accent">Play</button><button id="tm-fwd" class="mini-btn" title="Fast Forward" aria-label="Step Forward">▶▶</button><span id="tm-speed-label" class="muted-small">Live</span></div></section><!-- Quick Location Switcher Popover (anchored under top location pill) --><section id="location-popover" class="loc-popover anim-panel" aria-hidden="true" inert><div class="time-bar-head"><span>Quick Location</span><button id="loc-pop-close" class="mini-btn" title="Close Quick Location" aria-label="Close Quick Location">✕</button></div><div class="input-group"><input id="loc-pop-input" type="text" class="input-dark" placeholder="City, state, country, ISO, or lat, lon..." /><button id="loc-pop-clear" class="mini-btn">Clear</button></div><div class="loc-pop-body"><div id="loc-pop-results" class="mini-list hidden"></div><div id="loc-pop-quick"><div id="loc-pop-recents-wrap" class="hidden"><div class="loc-pop-section-title">Recent Locations</div><div id="loc-pop-recents" class="mini-list"></div></div><div><div class="loc-pop-section-title">Saved Presets</div><div id="loc-pop-presets" class="mini-list"></div></div></div></div><button id="btn-loc-pop-manage" class="mini-btn accent loc-pop-manage">⚙ Manage Locations, Home &amp; Presets…</button></section><!-- Desktop / Non-Touch Vertical Zoom Rail --><div id="zoom-rail" class="zoom-rail" aria-label="Zoom controls"><button id="btn-zoom-in" class="zoom-btn" title="Zoom In (PageUp)">+</button><input id="zoom-slider" type="range" min="0" max="100" value="25" step="1" class="zoom-slider-vert" aria-label="Field of View Zoom" /><button id="btn-zoom-out" class="zoom-btn" title="Zoom Out (PageDown)">−</button><button id="btn-zoom-reset" class="zoom-btn zoom-reset" title="Reset Zoom (Home)">1×</button></div><!-- Transient Heading & FoV Telemetry Pill --><div id="nav-telemetry" class="nav-telemetry anim-panel" aria-hidden="true" aria-live="polite"></div><!-- Bottom Quick Controls --><footer class="hud-bottom"><div class="hud-bottom-stack"><button id="btn-kin-companion" class="kin-btn" title="Open Visibility Planner &amp; Watchlists" aria-expanded="false"><span class="kin-btn-icon">✦</span><span>Planner</span></button><div class="quick-bar"><button id="btn-tier" class="pill-btn" title="Cycle Optics: Naked Eye → Binoculars / Scope → Long Exposure"><span id="tier-label">Naked Eye</span></button><button id="btn-const" class="pill-btn active" title="Toggle Constellation Lines">Lines</button><button id="btn-horizon" class="pill-btn active" title="Toggle Horizon">Horizon</button><button id="btn-env-toggle" class="pill-btn" title="Toggle Weather, Daylight &amp; Light Pollution Filters Together"><span id="env-toggle-label">Filters Off</span></button><span class="quick-divider" aria-hidden="true"></span><button id="btn-tonight" class="guide-btn" title="Open Observing Guide (Tonight's Best, Pinned &amp; Log)" aria-expanded="false"><span>📖</span><span><span class="guide-long">Observing </span>Guide</span></button></div></div></footer><!-- Toast Notification --><div id="toast" class="toast anim-panel" aria-hidden="true"></div><!-- Left Search Modal (Objects | Favorites | Events) --><aside id="search-panel" class="drawer drawer-left anim-panel" aria-hidden="true" inert><div class="drawer-header"><h2>Search &amp; Go-To</h2><button id="close-search" class="icon-btn" title="Close Search" aria-label="Close Search">✕</button></div><div class="tab-bar"><button id="tab-search-objects" class="tab-btn active">Objects</button><button id="tab-search-favorites" class="tab-btn">Favorites</button><button id="tab-search-events" class="tab-btn">Events</button></div><div class="drawer-body"><div class="input-group"><input id="search-input" type="text" class="input-dark" placeholder="Sirius, Dog Star, M31, Orion..." /><button id="search-clear" class="mini-btn">Clear</button></div><label id="search-hidden-wrap" class="toggle"><input id="tog-search-hidden" type="checkbox" /><span id="search-hidden-label">Show objects not currently visible</span></label><div id="events-time-filter" class="events-filter-box hidden"><div class="coord-row"><select id="events-filter-span" class="input-dark input-compact"><option value="1d">1 day</option><option value="30d" selected>±30 days</option><option value="90d">±90 days</option><option value="365d">1 year</option><option value="custom">Custom range</option></select><input id="events-filter-date" type="date" class="input-dark input-compact" title="Anchor / From date" /><input id="events-filter-end" type="date" class="input-dark input-compact hidden" title="To date" /><button id="btn-events-reset-date" class="mini-btn" title="Reset date to displayed sky time">↺</button></div><div id="events-range-summary" class="muted-small"></div></div><div id="search-results" class="list-stack"></div><div id="favorites-pagination" class="pagination-bar hidden"></div></div></aside><!-- Draggable & Resizable Object / Event Info Sheet --><aside id="info-sheet" class="sheet anim-panel" aria-hidden="true" inert><div id="info-drag-handle" class="sheet-header" title="Drag to move"><div class="obj-title-wrap"><span class="drag-grip" aria-hidden="true">⋮⋮</span><span id="info-swatch" class="obj-swatch"></span><div class="obj-title-text"><div class="marquee-wrap"><h2 id="info-name" class="obj-name marquee-inner"></h2></div><div class="marquee-wrap"><div id="info-codes" class="muted-small marquee-inner"></div></div></div></div><button id="close-info" class="icon-btn" title="Close">✕</button></div><div class="sheet-body"><div class="badge-row"><span id="info-vis-badge" class="badge"></span><span id="info-type-badge" class="badge muted"></span></div><div id="info-alts" class="muted-small hidden"></div><div id="info-grid" class="spec-grid"></div><p id="info-trivia" class="trivia-box"></p><details id="vis-chart-details" class="vis-details"><summary>Annual Visibility Window (Daylight + Light Settings)</summary><div id="vis-chart-lp-note" class="muted-small hidden mt-6"></div><div id="vis-chart-status" class="vis-status hidden"><span class="vis-spinner"></span><span id="vis-chart-status-text">Calculating...</span></div><div class="vis-chart-wrap"><canvas id="vis-chart-canvas" class="vis-chart-canvas hidden" width="330" height="175"></canvas><div id="vis-chart-popover" class="vis-popover hidden"><button id="vis-pop-close" class="mini-btn vis-pop-close" title="Close">✕</button><div id="vis-pop-body" class="vis-pop-body"></div></div></div><div class="vis-legend"><span><span class="vis-dot vis-dot-lp"></span><span id="vis-legend-lp-label">Visible (Current LP)</span></span><span><span class="vis-dot vis-dot-dark"></span>Visible Only Without LP (Dark Sky)</span><span><span class="vis-dot vis-dot-off"></span>Above Horizon, Not Visible (Daylight / Too Faint)</span></div><div id="vis-chart-export-row" class="btn-row mt-6 hidden"><button id="btn-vis-csv" class="mini-btn">⬇ Export CSV</button><button id="btn-vis-json" class="mini-btn">⬇ Export JSON</button><button id="btn-vis-png" class="mini-btn">⬇ Export PNG</button></div><div id="vis-chart-footnote" class="muted-small mt-6">Centered on local midnight (12h–00h–12h). Models continuous daylight/twilight intensity, solar glare, and your active location's light settings; weather may affect actual visibility. Hover or tap the chart to inspect windows, right-click/long-tap to save, or use the Export buttons.</div></details><div id="info-credit" class="credit-line"></div><div class="action-row"><button id="btn-info-jump-event" class="mini-btn accent hidden"><span class="nv-emoji">⏱</span> Jump to Event Time</button><button id="btn-info-jump-event-loc" class="mini-btn accent hidden"><span class="nv-emoji">📍</span> Jump to Time &amp; Location</button><button id="btn-info-pin" class="mini-btn accent"><span class="nv-emoji">📌</span> <span id="btn-info-pin-lbl">Pin Object</span></button><button id="btn-info-follow" class="mini-btn">Follow</button><button id="btn-info-fav" class="mini-btn">☆ Favorite</button><button id="btn-info-obs" class="mini-btn">✓ Observed</button><button id="btn-info-remind-kin" class="mini-btn kin-mini" title="Find upcoming observing windows"><span class="nv-emoji">🔭</span> Find Windows</button><button id="btn-info-wiki" class="mini-btn hidden">Wikipedia ↗</button><button id="btn-info-simbad" class="mini-btn hidden">SIMBAD ↗</button></div></div><div id="info-resize-handle" class="resize-grip" title="Drag corner to resize" aria-label="Resize info box"></div></aside><!-- Merged Tabbed Settings & Location Drawer --><aside id="config-panel" class="drawer anim-panel" aria-hidden="true" inert><div class="drawer-header"><h2 id="config-panel-title">Settings &amp; Location</h2><div class="drawer-header-actions"><button id="btn-open-help" class="icon-btn" title="Help &amp; Astronomy Guide" aria-label="Open Help &amp; Astronomy Guide">?</button><button id="close-config" class="icon-btn" title="Close" aria-label="Close Settings">✕</button></div></div><div class="tab-bar"><button id="tab-cfg-settings" class="tab-btn active">Settings</button><button id="tab-cfg-location" class="tab-btn">Location</button></div><!-- Settings Tab Body --><div id="cfg-settings-body" class="drawer-body"><section class="card"><h3>Light Pollution, Weather &amp; Optics</h3><div class="control-row"><label for="bortle-slider">Bortle Scale: <strong id="bortle-val">3 — Rural Sky</strong></label><input id="bortle-slider" type="range" min="1" max="9" step="1" value="3" class="slider" /></div><div class="control-row"><label for="mag-slider">Magnitude Filter: <strong id="mag-val">Auto</strong></label><input id="mag-slider" type="range" min="1" max="14" step="0.5" value="14" class="slider" /></div><div class="control-row"><label for="optics-mode-select">Optics / Exposure Mode</label><select id="optics-mode-select" class="input-dark"><option value="naked_eye">Naked Eye (+0.0 mag)</option><option value="amateur">Binoculars / Scope (+3.2 mag)</option><option value="long_exposure">Long Exposure (+5.2 mag, Astro)</option></select></div><div class="control-row"><label for="reticle-select">Eyepiece Reticle</label><select id="reticle-select" class="input-dark"><option value="0">Off</option><option value="6.5">Binoculars (6.5°)</option><option value="1.5">Telescope Wide (1.5°)</option><option value="0.5">Telescope High (0.5°)</option></select></div><div class="toggle-grid"><label class="toggle"><input id="tog-lp" type="checkbox" /> Light Pollution</label><label class="toggle"><input id="tog-daylight" type="checkbox" /> Daylight &amp; Twilight</label><label class="toggle"><input id="tog-weather" type="checkbox" /> Weather (1940–+16d)</label></div><div id="weather-summary" class="muted-small mt-6"></div></section><section class="card"><h3>Display Timezone</h3><div class="control-row"><label for="tz-mode-select">Interface Timezone</label><select id="tz-mode-select" class="input-dark"><option value="user">User Local (Default)</option><option value="utc">UTC</option><option value="location">Active Location's Time</option><option value="custom">Custom (UTC±HH:MM)</option></select></div><div id="tz-custom-row" class="input-group mb-8 hidden"><input id="tz-custom-input" type="text" class="input-dark" placeholder="e.g. UTC-03:00 or +05:30" /><button id="tz-custom-apply" class="mini-btn accent">Apply</button></div><div id="tz-active-summary" class="muted-small"></div></section><section class="card"><h3>Sky Layers, Events &amp; Pins</h3><div class="toggle-grid mb-8"><label class="toggle"><input id="tog-const" type="checkbox" checked /> Constellation Lines</label><label class="toggle"><input id="tog-const-lbl" type="checkbox" checked /> Constellation Labels</label><label class="toggle"><input id="tog-star-lbl" type="checkbox" checked /> Star Labels</label><label class="toggle"><input id="tog-dsos" type="checkbox" checked /> Deep-Sky Objects</label><label class="toggle"><input id="tog-mw" type="checkbox" checked /> Milky Way Band</label><label class="toggle"><input id="tog-horizon" type="checkbox" checked /> Ground Horizon</label><label class="toggle"><input id="tog-sun" type="checkbox" checked /> Show Sun</label><label class="toggle"><input id="tog-moon" type="checkbox" checked /> Show Moon</label><label class="toggle"><input id="tog-planets" type="checkbox" checked /> Show Planets</label><label class="toggle"><input id="tog-events" type="checkbox" checked /> Show Events on Map</label><label class="toggle"><input id="tog-event-anim" type="checkbox" checked /> Event Animations</label><label class="toggle"><input id="tog-ui-anim" type="checkbox" checked /> Interface Animations</label><label class="toggle"><input id="tog-pinned" type="checkbox" checked /> Pinned Markers</label><label class="toggle"><input id="tog-altaz" type="checkbox" /> Alt / Az Grid</label><label class="toggle"><input id="tog-eq" type="checkbox" /> Equatorial RA / Dec Grid</label><label class="toggle"><input id="tog-ecliptic" type="checkbox" /> Ecliptic &amp; Galactic Lines</label></div><div class="coord-row"><label for="settings-max-pinned" class="muted-small" style="align-self:center;">Max Pinned Objects:</label><input id="settings-max-pinned" type="number" min="1" max="50" value="10" class="input-dark" style="max-width:76px;" /></div></section><section class="card"><h3>Dynamic Celestial Events</h3><div id="events-status-text" class="muted-small mb-8">Hybrid offline + USNO eclipses &amp; COBS comets.</div><div class="coord-row mb-8"><label for="events-age-input" class="muted-small" style="align-self:center;">Auto-refresh (days):</label><input id="events-age-input" type="number" min="1" max="90" value="7" class="input-dark" style="max-width:80px;" /><button id="btn-refresh-events" class="mini-btn accent">Update Events Now</button></div><label class="toggle"><input id="tog-events-auto-refresh" type="checkbox" checked /> Auto-refresh events when online</label></section><section class="card"><h3>Included Astronomy Catalogs</h3><div id="pack-status-text" class="muted-small mb-8">Loading full offline catalogs...</div><div class="catalog-summary-grid"><div class="catalog-stat"><span id="cat-sum-stars" class="catalog-stat-val">—</span><span class="catalog-stat-lbl">Stars (HYG v4.1)</span></div><div class="catalog-stat"><span id="cat-sum-dsos" class="catalog-stat-val">—</span><span class="catalog-stat-lbl">Deep-Sky Objects</span></div><div class="catalog-stat"><span id="cat-sum-cities" class="catalog-stat-val">—</span><span class="catalog-stat-lbl">Global Cities</span></div><div class="catalog-stat"><span id="cat-sum-trivia" class="catalog-stat-val">—</span><span class="catalog-stat-lbl">Trivia Notes</span></div></div></section><section class="card"><h3>Backup &amp; Restore Data</h3><div class="muted-small">Export or restore your settings, presets, favorites, observing log, pins, and watchlists as a single JSON file.</div><div class="backup-actions-row"><button id="btn-backup-export" type="button" class="mini-btn accent">⬇ Export Backup JSON</button><button id="btn-backup-import" type="button" class="mini-btn">⬆ Import Backup JSON</button><input id="backup-import-file" type="file" accept="application/json,.json" class="hidden" /></div></section></div><!-- Location Tab Body --><div id="cfg-location-body" class="drawer-body hidden"><section class="card"><h3>Default Location (Home)</h3><div id="default-loc-summary" class="muted-small mb-8">No default location set yet.</div><label class="toggle mb-8"><input id="tog-always-default" type="checkbox" />
@@ -9452,6 +9459,109 @@ async function refreshStandaloneEvents({ force = false, maxAgeDays = 7, allowAut
   }
 }
 
+const PLANNER_WEATHER_TTL_MS = 45 * 60 * 1000;
+const plannerWeatherCache = new Map();
+
+/**
+ * Check whether a cached Open-Meteo weather payload matches the requested coordinates within `maxDeg`.
+ * Handles longitude wrap-around across the antimeridian (±180°).
+ * @param {object|null} payload Weather payload containing numeric `lat`, `lon`, and `hourly` arrays
+ * @param {number} lat Target latitude in degrees
+ * @param {number} lon Target longitude in degrees
+ * @param {number} [maxDeg=0.2] Maximum allowed coordinate delta in degrees
+ * @returns {boolean} True when payload has usable hourly data near `(lat, lon)`
+ */
+function isWeatherPayloadNearLocation(payload, lat, lon, maxDeg = 0.2) {
+  if (!payload || typeof payload !== "object") return false;
+  if (!Array.isArray(payload.hourly?.time) || !Array.isArray(payload.hourly?.cloud_cover)) return false;
+  const payloadLat = Number(payload.lat);
+  const payloadLon = Number(payload.lon);
+  if (!Number.isFinite(payloadLat) || !Number.isFinite(payloadLon)) return false;
+  const latDelta = Math.abs(payloadLat - lat);
+  const rawLonDelta = Math.abs(payloadLon - lon);
+  const lonDelta = Math.min(rawLonDelta, 360 - rawLonDelta);
+  return latDelta <= maxDeg && lonDelta <= maxDeg;
+}
+
+/**
+ * Fetch and cache a 16-day hourly Open-Meteo cloud-cover forecast for one Planner target location.
+ * Independent of the sky dome's Weather toggle; never throws, returning `payload: null` on offline/timeout.
+ * @param {number} lat Target latitude in degrees
+ * @param {number} lon Target longitude in degrees
+ * @param {{existingPayload?:object|null,timeoutMs?:number,forceRefresh?:boolean,nowMs?:number,fetchFn?:Function|null}} [options={}] Fetch & cache options
+ * @returns {Promise<{payload:object|null,source:"cache"|"live"|"unavailable",error?:string}>} Forecast result
+ */
+async function fetchPlannerWeather(
+  lat,
+  lon,
+  { existingPayload = null, timeoutMs = 6000, forceRefresh = false, nowMs = Date.now(), fetchFn = null } = {}
+) {
+  const numericLat = Number(lat);
+  const numericLon = Number(lon);
+  if (!Number.isFinite(numericLat) || !Number.isFinite(numericLon)) {
+    return { payload: null, source: "unavailable", error: "Invalid coordinates" };
+  }
+  const clampedLat = Math.max(-90, Math.min(90, numericLat));
+  const wrappedLon = (numericLon >= -180 && numericLon <= 180)
+    ? numericLon
+    : ((((numericLon + 180) % 360) + 360) % 360 - 180);
+  const normalizedLon = wrappedLon === -180 ? 180 : wrappedLon;
+  const cacheKey = `${clampedLat.toFixed(2)},${normalizedLon.toFixed(2)}`;
+
+  if (!forceRefresh) {
+    const cachedEntry = plannerWeatherCache.get(cacheKey);
+    if (cachedEntry && (nowMs - Number(cachedEntry.fetchedAtMs || 0)) < PLANNER_WEATHER_TTL_MS) {
+      return { payload: cachedEntry, source: "cache" };
+    }
+    if (
+      isWeatherPayloadNearLocation(existingPayload, clampedLat, normalizedLon, 0.2) &&
+      (nowMs - Number(existingPayload.fetchedAtMs || 0)) < PLANNER_WEATHER_TTL_MS
+    ) {
+      plannerWeatherCache.set(cacheKey, existingPayload);
+      return { payload: existingPayload, source: "cache" };
+    }
+  }
+
+  const url =
+    `https://api.open-meteo.com/v1/forecast?latitude=${clampedLat.toFixed(3)}&longitude=${normalizedLon.toFixed(3)}` +
+    `&current=cloud_cover&hourly=cloud_cover&forecast_days=16&past_days=1&timezone=auto&timeformat=unixtime`;
+  try {
+    const response = typeof fetchFn === "function"
+      ? await fetchFn(url, { timeoutMs })
+      : await fetchWithTimeout(url, timeoutMs);
+    if (!response || !response.ok) {
+      throw new Error(`HTTP ${response?.status ?? "error"}`);
+    }
+    const json = await response.json();
+    if (!Array.isArray(json?.hourly?.time) || !Array.isArray(json?.hourly?.cloud_cover)) {
+      throw new Error("Invalid forecast payload");
+    }
+    const payload = {
+      lat: clampedLat,
+      lon: normalizedLon,
+      timezone: typeof json.timezone === "string" ? json.timezone.trim() : null,
+      utcOffsetSeconds: json.utc_offset_seconds ?? null,
+      cloudCoverPct: Number(json.current?.cloud_cover ?? json.hourly.cloud_cover[0] ?? 0),
+      hourly: json.hourly,
+      fetchedAtMs: nowMs
+    };
+    plannerWeatherCache.set(cacheKey, payload);
+    return { payload, source: "live" };
+  } catch (err) {
+    // Fall back to a slightly stale cached payload for this location if still within 24h
+    const staleEntry = plannerWeatherCache.get(cacheKey);
+    if (staleEntry && (nowMs - Number(staleEntry.fetchedAtMs || 0)) < 24 * 3600000) {
+      return { payload: staleEntry, source: "cache" };
+    }
+    return { payload: null, source: "unavailable", error: err?.message || "Forecast unavailable" };
+  }
+}
+
+/** Clear the in-memory Visibility Planner weather cache (utility used by tests). */
+function __clearPlannerWeatherCache() {
+  plannerWeatherCache.clear();
+}
+
 /** Export user settings, observing log, favorites, pins, and watchlists as a backup JSON object. */
 async function exportBackupPayload() {
   const [settings, log, watchlists] = await Promise.all([
@@ -9590,6 +9700,8 @@ Object.defineProperty(__exports, "saveKinFile", { enumerable: true, get: () => s
 Object.defineProperty(__exports, "decompressGzipBytes", { enumerable: true, get: () => decompressGzipBytes });
 Object.defineProperty(__exports, "loadStandalonePacks", { enumerable: true, get: () => loadStandalonePacks });
 Object.defineProperty(__exports, "refreshStandaloneEvents", { enumerable: true, get: () => refreshStandaloneEvents });
+Object.defineProperty(__exports, "fetchPlannerWeather", { enumerable: true, get: () => fetchPlannerWeather });
+Object.defineProperty(__exports, "__clearPlannerWeatherCache", { enumerable: true, get: () => __clearPlannerWeatherCache });
 Object.defineProperty(__exports, "exportBackupPayload", { enumerable: true, get: () => exportBackupPayload });
 Object.defineProperty(__exports, "importBackupPayload", { enumerable: true, get: () => importBackupPayload });
 Object.defineProperty(__exports, "syncStandaloneUi", { enumerable: true, get: () => syncStandaloneUi });
@@ -11589,14 +11701,15 @@ Object.defineProperty(__exports, "layoutSkyLabels", { enumerable: true, get: () 
 Object.defineProperty(__exports, "SkyRenderer", { enumerable: true, get: () => SkyRenderer });
 
 });
-__def(15, {"./platform_bridge.js":12,"./planner_engine.js":16,"../screen/reminder_feasibility.js":18,"../screen/search_utils.js":8,"../screen/events_engine.js":10,"../screen/shared_utils.js":13}, function(__require, __exports) { // standalone/visibility_planner_ui.js
+__def(15, {"./platform_bridge.js":12,"./planner_engine.js":16,"./visibility_engine.js":17,"../screen/reminder_feasibility.js":18,"../screen/search_utils.js":8,"../screen/events_engine.js":10,"../screen/shared_utils.js":13}, function(__require, __exports) { // standalone/visibility_planner_ui.js
 /** @file Standalone Visibility Planner floating window: multi-object/event/count window scanner, feasibility checks, Jump to Window, .ics export, and saved Watchlists */
-const __m1 = __require("./platform_bridge.js"); const { readKinJson, writeKinFile, saveKinFile } = __m1;
+const __m1 = __require("./platform_bridge.js"); const { readKinJson, writeKinFile, saveKinFile, fetchPlannerWeather } = __m1;
 const __m2 = __require("./planner_engine.js"); const { findUpcomingWindows, buildWindowIcs } = __m2;
-const __m3 = __require("../screen/reminder_feasibility.js"); const { checkReminderFeasibility, normalizeReminderTargets } = __m3;
-const __m4 = __require("../screen/search_utils.js"); const { searchObjectsWithFuzzy, searchCitiesWithFuzzy } = __m4;
-const __m5 = __require("../screen/events_engine.js"); const { searchEvents, formatDateTimeInTz, formatUtcOffset, resolveIanaOffsetMinutes } = __m5;
-const __m6 = __require("../screen/shared_utils.js"); const { mk, mkOpt, uid, normalizeTimeWindow, formatTimeWindowLabel, parseTimeMinutes, parseCoordQuery, appendTextWithNvEmojis } = __m6;
+const __m3 = __require("./visibility_engine.js"); const { resolveReminderLocation } = __m3;
+const __m4 = __require("../screen/reminder_feasibility.js"); const { checkReminderFeasibility, normalizeReminderTargets } = __m4;
+const __m5 = __require("../screen/search_utils.js"); const { searchObjectsWithFuzzy, searchCitiesWithFuzzy } = __m5;
+const __m6 = __require("../screen/events_engine.js"); const { searchEvents, formatDateTimeInTz, formatUtcOffset, resolveIanaOffsetMinutes } = __m6;
+const __m7 = __require("../screen/shared_utils.js"); const { mk, mkOpt, uid, normalizeTimeWindow, formatTimeWindowLabel, parseTimeMinutes, parseCoordQuery, appendTextWithNvEmojis } = __m7;
 
 const WATCHLISTS_PATH = "state/planner_watchlists.json";
 const MAX_WATCHLISTS = 50;
@@ -11668,7 +11781,7 @@ function attachAutocomplete(inputEl, listEl, getSuggestions, onSelect) {
     if (ev.key === "ArrowDown") { ev.preventDefault(); activeIdx = (activeIdx + 1) % items.length; highlight(); }
     else if (ev.key === "ArrowUp") { ev.preventDefault(); activeIdx = (activeIdx - 1 + items.length) % items.length; highlight(); }
     else if (ev.key === "Enter" && activeIdx >= 0 && items[activeIdx]) { ev.preventDefault(); ev.stopPropagation(); onSelect(items[activeIdx]); close(); }
-    else if (ev.key === "Escape") { ev.stopPropagation(); close(); }
+    else if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation(); close(); }
   });
 }
 
@@ -11718,6 +11831,8 @@ function createVisibilityPlanner(host) {
   let lastScan = null;
   let lastQuery = null;
   let titleUserEdited = false;
+  let scanRequestId = 0;
+  let watchScanInFlight = false;
 
   const appRoot = document.getElementById("app") || document.body;
 
@@ -11897,6 +12012,78 @@ function createVisibilityPlanner(host) {
   host?.makeDraggableResizable?.(win, head, resizeHandle);
   host?.windowManager?.registerWindow?.(win);
 
+  function waitNextFrame() {
+    return new Promise((resolve) => {
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => setTimeout(resolve, 0));
+      } else {
+        setTimeout(resolve, 16);
+      }
+    });
+  }
+
+  function scrollPlannerTo(targetEl) {
+    if (!targetEl || !finderPane) return;
+    const reduceMotion = document.documentElement.classList.contains("no-animations") ||
+      (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+    const behavior = reduceMotion ? "auto" : "smooth";
+    const paneRect = finderPane.getBoundingClientRect();
+    const targetRect = targetEl.getBoundingClientRect();
+    const desiredTop = Math.max(0, finderPane.scrollTop + (targetRect.top - paneRect.top) - 8);
+    if (typeof finderPane.scrollTo === "function") {
+      finderPane.scrollTo({ top: desiredTop, behavior });
+    } else {
+      finderPane.scrollTop = desiredTop;
+    }
+  }
+
+  function buildScanningCard(primaryText, subtitleText = "") {
+    return el("div", { class: "card planner-scanning-card", role: "status", "aria-live": "polite" },
+      el("span", { class: "vis-spinner", "aria-hidden": "true" }),
+      el("div", {},
+        el("div", { class: "planner-scanning-title", text: primaryText }),
+        subtitleText ? el("div", { class: "planner-scanning-sub", text: subtitleText }) : null
+      )
+    );
+  }
+
+  function formatCityEntry(city) {
+    const displayName = [city.n, city.s && city.s !== city.n ? city.s : "", city.c].filter(Boolean).join(", ");
+    const regionLabel = [city.s && city.s !== city.n ? city.s : "", city.cn || city.c].filter(Boolean).join(", ");
+    return {
+      label: displayName,
+      sub: `${regionLabel}${Number.isFinite(city.b) ? ` • B${city.b}` : ""}`,
+      item: {
+        name: displayName,
+        lat: city.lat,
+        lon: city.lon,
+        tz: city.tz || null,
+        bortle: city.b ?? host.getState().bortle
+      }
+    };
+  }
+
+  function tryResolveCustomLocationFromInput() {
+    const term = locCustomInp.value.trim();
+    if (!term) return null;
+    const coords = parseCoordQuery(term);
+    if (coords) {
+      return {
+        name: `Custom (${coords.lat.toFixed(2)}, ${coords.lon.toFixed(2)})`,
+        lat: coords.lat,
+        lon: coords.lon,
+        tz: null,
+        bortle: host.getState().bortle
+      };
+    }
+    host.ensureCitiesLoaded?.();
+    const { results } = searchCitiesWithFuzzy(host.getCatalogs()?.cities || [], term, { limit: 1 });
+    if (results.length) {
+      return formatCityEntry(results[0]).item;
+    }
+    return null;
+  }
+
   function syncLocPresets() {
     const st = host.getState();
     const prev = locPresetSel.value;
@@ -11905,15 +12092,28 @@ function createVisibilityPlanner(host) {
     if (prev && [...locPresetSel.options].some((o) => o.value === prev)) locPresetSel.value = prev;
   }
 
-  function getResolvedLocationSpec() {
+  function getResolvedLocationSpec({ strict = false } = {}) {
     const st = host.getState();
     const mode = locModeSel.value;
     const eqMode = opticsSel.value || st.equipmentMode || "naked_eye";
-    if (mode === "default" && st.defaultLocation) {
-      const def = st.defaultLocation;
+    if (mode === "default") {
+      if (st.defaultLocation) {
+        const def = st.defaultLocation;
+        return {
+          mode: "default",
+          snapshot: { name: def.name, lat: def.lat, lon: def.lon, tz: def.tz || null, bortle: def.lightSettings?.bortle ?? def.bortle ?? st.bortle, equipmentMode: eqMode }
+        };
+      }
+      if (strict) {
+        return {
+          mode: "default",
+          error: "No Default (Home) location is set yet. Set one in Settings → Location, or choose another location mode."
+        };
+      }
       return {
         mode: "default",
-        snapshot: { name: def.name, lat: def.lat, lon: def.lon, tz: def.tz || null, bortle: def.lightSettings?.bortle ?? def.bortle ?? st.bortle, equipmentMode: eqMode }
+        missingNotice: "No Default (Home) location configured — set one in Settings → Location",
+        snapshot: { name: st.location.name, lat: st.location.lat, lon: st.location.lon, tz: st.location.tz || null, bortle: st.bortle, equipmentMode: eqMode }
       };
     }
     if (mode === "preset") {
@@ -11926,11 +12126,43 @@ function createVisibilityPlanner(host) {
           snapshot: { name: p.name, lat: p.lat, lon: p.lon, tz: p.tz || null, bortle: p.lightSettings?.bortle ?? p.bortle ?? st.bortle, equipmentMode: eqMode }
         };
       }
+      if (strict) {
+        return {
+          mode: "preset",
+          error: "No saved location presets are available. Save a preset in Settings → Location, or choose another location mode."
+        };
+      }
     }
-    if (mode === "custom" && draftCustomLoc) {
+    if (mode === "custom") {
+      if (draftCustomLoc) {
+        return {
+          mode: "custom",
+          snapshot: { name: draftCustomLoc.name, lat: draftCustomLoc.lat, lon: draftCustomLoc.lon, tz: draftCustomLoc.tz || null, bortle: draftCustomLoc.bortle ?? st.bortle, equipmentMode: eqMode }
+        };
+      }
+      if (strict) {
+        const resolved = tryResolveCustomLocationFromInput();
+        if (resolved) {
+          draftCustomLoc = resolved;
+          locCustomInp.value = resolved.name;
+          syncFormUi();
+          return {
+            mode: "custom",
+            snapshot: { name: resolved.name, lat: resolved.lat, lon: resolved.lon, tz: resolved.tz || null, bortle: resolved.bortle ?? st.bortle, equipmentMode: eqMode }
+          };
+        }
+        return {
+          mode: "custom",
+          error: "Enter a valid city name or coordinates (lat, lon) for Custom location."
+        };
+      }
+      const typed = locCustomInp.value.trim();
       return {
         mode: "custom",
-        snapshot: { name: draftCustomLoc.name, lat: draftCustomLoc.lat, lon: draftCustomLoc.lon, tz: draftCustomLoc.tz || null, bortle: draftCustomLoc.bortle ?? st.bortle, equipmentMode: eqMode }
+        missingNotice: typed
+          ? `Will resolve "${typed}" on scan (or pick a suggestion)`
+          : "Enter a city name or coordinates (lat, lon)",
+        snapshot: { name: st.location.name, lat: st.location.lat, lon: st.location.lon, tz: st.location.tz || null, bortle: st.bortle, equipmentMode: eqMode }
       };
     }
     return {
@@ -11983,6 +12215,13 @@ function createVisibilityPlanner(host) {
     feasBox.classList.add("hidden");
   }
 
+  function formatFeasibilityMessage(msg) {
+    return String(msg || "")
+      .replace(/\(naked_eye\)/g, `(${OPTICS_LABELS.naked_eye})`)
+      .replace(/\(amateur\)/g, `(${OPTICS_LABELS.amateur})`)
+      .replace(/\(long_exposure\)/g, `(${OPTICS_LABELS.long_exposure})`);
+  }
+
   function showFeasReport(hardErrors = [], softWarnings = []) {
     feasBox.replaceChildren();
     if (!hardErrors.length && !softWarnings.length) {
@@ -11991,12 +12230,12 @@ function createVisibilityPlanner(host) {
     }
     if (hardErrors.length) {
       const errDiv = el("div", { class: "planner-feas-err" });
-      for (const msg of hardErrors) errDiv.appendChild(el("div", { text: `✕ ${msg}` }));
+      for (const msg of hardErrors) errDiv.appendChild(el("div", { text: `✕ ${formatFeasibilityMessage(msg)}` }));
       feasBox.appendChild(errDiv);
     }
     if (softWarnings.length) {
       const warnDiv = el("div", { class: "kin-warn" });
-      for (const msg of softWarnings) warnDiv.appendChild(el("div", { text: `⚠ ${msg}` }));
+      for (const msg of softWarnings) warnDiv.appendChild(el("div", { text: `⚠ ${formatFeasibilityMessage(msg)}` }));
       feasBox.appendChild(warnDiv);
     }
     feasBox.classList.remove("hidden");
@@ -12014,8 +12253,12 @@ function createVisibilityPlanner(host) {
     locPresetSel.classList.toggle("hidden", locModeSel.value !== "preset");
     locCustomWrap.classList.toggle("hidden", locModeSel.value !== "custom");
     const spec = getResolvedLocationSpec();
-    const s = spec.snapshot;
-    locSummary.textContent = `${s.name} • B${s.bortle} • ${OPTICS_LABELS[s.equipmentMode] || s.equipmentMode}${s.tz ? ` • ${s.tz}` : ""}`;
+    if (spec.missingNotice) {
+      locSummary.textContent = spec.missingNotice;
+    } else {
+      const s = spec.snapshot;
+      locSummary.textContent = `${s.name} • B${s.bortle} • ${OPTICS_LABELS[s.equipmentMode] || s.equipmentMode}${s.tz ? ` • ${s.tz}` : ""}`;
+    }
     const rm = regionModeSel.value;
     regionBox.classList.toggle("hidden", rm === "none");
     cardWrap.classList.toggle("hidden", rm !== "cardinal");
@@ -12032,9 +12275,10 @@ function createVisibilityPlanner(host) {
     cancelEditBtn.classList.toggle("hidden", !editingId);
   }
 
-  function readQueryFromForm() {
+  function readQueryFromForm({ strict = false } = {}) {
     const triggerType = triggerSel.value;
-    const locSpec = getResolvedLocationSpec();
+    const locSpec = getResolvedLocationSpec({ strict });
+    if (locSpec.error) return { error: locSpec.error };
     const targets = triggerType === "object_best_vis"
       ? draftTargets.filter((t) => t.query && t.query.trim()).map((t) => {
         const o = t.resolved;
@@ -12134,7 +12378,7 @@ function createVisibilityPlanner(host) {
     syncFormUi();
   }
 
-  function renderScanResults(q, scan) {
+  function renderScanResults(q, scan, weatherMeta = null) {
     resultsBox.replaceChildren();
     if (!scan || !scan.windows.length) {
       resultsHeader.classList.add("hidden");
@@ -12144,7 +12388,12 @@ function createVisibilityPlanner(host) {
     const displayTitle = titleUserEdited || editingId ? q.title : buildAutoTitle(q);
     resultsHeader.textContent = `Found ${scan.windows.length} window${scan.windows.length === 1 ? "" : "s"} in next ${scan.scanDays} days for ${displayTitle} at ${scan.location.name}`;
     resultsHeader.classList.remove("hidden");
-    const weatherOn = Boolean(host.getState().toggles?.weather);
+    if (q.useLightSettings && weatherMeta?.source === "unavailable") {
+      resultsBox.appendChild(el("div", {
+        class: "planner-weather-note",
+        text: "Weather forecast unavailable (offline or unreachable) — clear-sky model used; Bortle & twilight filters still applied."
+      }));
+    }
     const nowMs = Date.now();
     scan.windows.forEach((w, idx) => {
       const tFmt = formatWinRange(w, scan.location, host);
@@ -12155,9 +12404,9 @@ function createVisibilityPlanner(host) {
         ? `${w.cloudPct}% clouds (forecast)`
         : beyond16d
         ? "Clear-sky model (beyond 16d forecast)"
-        : !weatherOn
-        ? "Clear-sky model (weather off)"
-        : "Clear-sky model (forecast unavailable)";
+        : weatherMeta?.source === "unavailable"
+        ? "Clear-sky model (forecast unavailable)"
+        : "Clear-sky model (beyond 16d forecast)";
       const jumpBtn = el("button", { type: "button", class: "mini-btn accent" });
       appendTextWithNvEmojis(jumpBtn, "🔭 Jump to Window");
       jumpBtn.addEventListener("click", () => {
@@ -12200,38 +12449,105 @@ function createVisibilityPlanner(host) {
     });
   }
 
-  function runScan(q) {
-    const st = host.getState();
-    const cats = host.getCatalogs();
-    const nowMs = Date.now();
-    const feas = checkReminderFeasibility(q, {
-      loc: q.locationSpec.snapshot,
-      bortle: q.bortle,
-      equipmentMode: q.equipmentMode,
-      cats,
-      dynamicEvents: st.dynamicEvents,
-      nowMs
-    });
-    showFeasReport(feas.hardErrors, feas.softWarnings);
-    if (feas.hardErrors.length) {
+  async function runScan(providedQuery = null, { scroll = true } = {}) {
+    const reqId = ++scanRequestId;
+    const q = providedQuery || readQueryFromForm({ strict: true });
+    if (q?.error) {
+      showFeasReport([q.error], []);
       resultsHeader.classList.add("hidden");
       resultsBox.replaceChildren();
       lastScan = null;
+      if (scroll) scrollPlannerTo(feasBox);
       return null;
     }
-    const scan = findUpcomingWindows(q, {
-      maxWindows: q.maxWindows,
-      scanDays: q.scanDays,
-      nowMs,
-      settings: st,
-      cats,
-      dynamicEvents: st.dynamicEvents,
-      weatherPayload: host.getWeatherPayload?.() || null
-    });
-    lastQuery = q;
-    lastScan = scan;
-    renderScanResults(q, scan);
-    return scan;
+
+    const st = host.getState();
+    const cats = host.getCatalogs();
+    const locSnapshot = q.locationSpec.snapshot;
+
+    clearFeasBox();
+    resultsHeader.classList.add("hidden");
+    resultsBox.replaceChildren(
+      buildScanningCard(
+        q.useLightSettings ? "Checking feasibility & 16-day weather..." : "Scanning upcoming observing windows...",
+        `${locSnapshot.name} • Next ${q.scanDays} days`
+      )
+    );
+    scanBtn.disabled = true;
+
+    if (scroll) scrollPlannerTo(resultsBox);
+    await waitNextFrame();
+    if (reqId !== scanRequestId) return null;
+
+    try {
+      const nowMs = Date.now();
+      const feas = checkReminderFeasibility(q, {
+        loc: locSnapshot,
+        bortle: q.bortle,
+        equipmentMode: q.equipmentMode,
+        cats,
+        dynamicEvents: st.dynamicEvents,
+        nowMs
+      });
+      if (reqId !== scanRequestId) return null;
+      showFeasReport(feas.hardErrors, feas.softWarnings);
+      if (feas.hardErrors.length) {
+        resultsHeader.classList.add("hidden");
+        resultsBox.replaceChildren();
+        lastScan = null;
+        if (scroll) scrollPlannerTo(feasBox);
+        return null;
+      }
+
+      let weatherMeta = { payload: null, source: "disabled" };
+      if (q.useLightSettings) {
+        resultsBox.replaceChildren(
+          buildScanningCard(
+            "Fetching 16-day weather forecast...",
+            `${locSnapshot.name} • Open-Meteo cloud cover`
+          )
+        );
+        weatherMeta = await fetchPlannerWeather(locSnapshot.lat, locSnapshot.lon, {
+          existingPayload: host.getWeatherPayload?.() || null
+        });
+        if (reqId !== scanRequestId) return null;
+        if (!locSnapshot.tz && weatherMeta.payload?.timezone && resolveIanaOffsetMinutes(weatherMeta.payload.timezone, new Date()) !== null) {
+          locSnapshot.tz = weatherMeta.payload.timezone;
+          if (q.locationSpec.mode === "custom" && draftCustomLoc) {
+            draftCustomLoc.tz = weatherMeta.payload.timezone;
+            syncFormUi();
+          }
+        }
+        resultsBox.replaceChildren(
+          buildScanningCard(
+            `Scanning next ${q.scanDays} days...`,
+            `${locSnapshot.name} • ${weatherMeta.payload ? "16-day forecast active" : "Clear-sky model fallback"}`
+          )
+        );
+        await waitNextFrame();
+        if (reqId !== scanRequestId) return null;
+      }
+
+      const scan = findUpcomingWindows(q, {
+        maxWindows: q.maxWindows,
+        scanDays: q.scanDays,
+        nowMs: Date.now(),
+        settings: st,
+        cats,
+        dynamicEvents: st.dynamicEvents,
+        weatherPayload: weatherMeta.payload
+      });
+      if (reqId !== scanRequestId) return null;
+      lastQuery = q;
+      lastScan = scan;
+      renderScanResults(q, scan, weatherMeta);
+      if (scroll) {
+        scrollPlannerTo(feas.softWarnings.length ? feasBox : (resultsHeader.classList.contains("hidden") ? resultsBox : resultsHeader));
+      }
+      return scan;
+    } finally {
+      if (reqId === scanRequestId) scanBtn.disabled = false;
+    }
   }
 
   async function saveWatchlists() {
@@ -12260,11 +12576,12 @@ function createVisibilityPlanner(host) {
         ? `No window in next ${item.scanDays || 90}d`
         : "Not scanned yet";
       const scanNowBtn = el("button", { type: "button", class: "mini-btn accent", text: "Scan Now" });
-      scanNowBtn.addEventListener("click", () => {
+      scanNowBtn.addEventListener("click", async () => {
         editingId = null;
         loadQueryIntoForm(item);
         switchTab("finder");
-        runScan(readQueryFromForm());
+        await waitNextFrame();
+        runScan(null, { scroll: true });
       });
       const jumpBtn = item.lastWindow ? el("button", { type: "button", class: "mini-btn" }) : null;
       if (jumpBtn) {
@@ -12325,6 +12642,8 @@ function createVisibilityPlanner(host) {
   tabFinderBtn.addEventListener("click", () => switchTab("finder"));
   tabWatchBtn.addEventListener("click", () => switchTab("watch"));
   triggerSel.addEventListener("change", () => {
+    scanRequestId++;
+    scanBtn.disabled = false;
     clearFeasBox();
     resultsHeader.classList.add("hidden");
     resultsBox.replaceChildren();
@@ -12337,15 +12656,21 @@ function createVisibilityPlanner(host) {
   });
   matchModeSel.addEventListener("change", () => syncFormUi());
   locModeSel.addEventListener("change", () => {
+    clearFeasBox();
     if (locModeSel.value === "custom") host.ensureCitiesLoaded?.();
     syncFormUi();
   });
-  locPresetSel.addEventListener("change", () => syncFormUi());
+  locCustomInp.addEventListener("input", () => {
+    draftCustomLoc = null;
+    clearFeasBox();
+    syncFormUi();
+  });
+  locPresetSel.addEventListener("change", () => { clearFeasBox(); syncFormUi(); });
   opticsSel.addEventListener("change", () => syncFormUi());
-  regionModeSel.addEventListener("change", () => syncFormUi());
-  twModeSel.addEventListener("change", () => syncFormUi());
-  twStartInp.addEventListener("input", () => syncFormUi());
-  twEndInp.addEventListener("input", () => syncFormUi());
+  regionModeSel.addEventListener("change", () => { clearFeasBox(); syncFormUi(); });
+  twModeSel.addEventListener("change", () => { clearFeasBox(); syncFormUi(); });
+  twStartInp.addEventListener("input", () => { clearFeasBox(); syncFormUi(); });
+  twEndInp.addEventListener("input", () => { clearFeasBox(); syncFormUi(); });
   addObjBtn.addEventListener("click", () => {
     if (draftTargets.length >= 10) return;
     draftTargets.push({ query: "", resolved: null });
@@ -12383,36 +12708,51 @@ function createVisibilityPlanner(host) {
       }
       host.ensureCitiesLoaded?.();
       const { results } = searchCitiesWithFuzzy(host.getCatalogs()?.cities || [], term, { limit: 8 });
-      return results.map((city) => {
-        const displayName = [city.n, city.s && city.s !== city.n ? city.s : "", city.c].filter(Boolean).join(", ");
-        const regionLabel = [city.s && city.s !== city.n ? city.s : "", city.cn || city.c].filter(Boolean).join(", ");
-        return {
-          label: displayName,
-          sub: `${regionLabel}${Number.isFinite(city.b) ? ` • B${city.b}` : ""}`,
-          item: { name: displayName, lat: city.lat, lon: city.lon, tz: city.tz || null, bortle: city.b ?? host.getState().bortle }
-        };
-      });
+      return results.map((city) => formatCityEntry(city));
     },
-    (sel) => { draftCustomLoc = sel.item; locCustomInp.value = sel.label; syncFormUi(); }
+    (sel) => { draftCustomLoc = sel.item; locCustomInp.value = sel.label; clearFeasBox(); syncFormUi(); }
   );
   scanBtn.addEventListener("click", () => {
-    const q = readQueryFromForm();
-    runScan(q);
+    runScan(null, { scroll: true });
   });
   cancelEditBtn.addEventListener("click", () => {
     editingId = null;
     titleUserEdited = false;
+    clearFeasBox();
+    resultsHeader.classList.add("hidden");
+    resultsBox.replaceChildren();
+    lastScan = null;
     syncFormUi();
   });
+  window.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape" || !isOpen()) return;
+    const openAcLists = win.querySelectorAll(".kin-ac-list:not(.hidden)");
+    if (openAcLists.length) {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      openAcLists.forEach((listEl) => {
+        listEl.replaceChildren();
+        listEl.classList.add("hidden");
+      });
+    }
+  }, true);
   saveWlBtn.addEventListener("click", async () => {
-    const q = readQueryFromForm();
+    const q = readQueryFromForm({ strict: true });
+    if (q?.error) {
+      showFeasReport([q.error], []);
+      scrollPlannerTo(feasBox);
+      return;
+    }
     const st = host.getState();
     const feas = checkReminderFeasibility(q, {
       loc: q.locationSpec.snapshot, bortle: q.bortle, equipmentMode: q.equipmentMode,
       cats: host.getCatalogs(), dynamicEvents: st.dynamicEvents, nowMs: Date.now()
     });
     showFeasReport(feas.hardErrors, feas.softWarnings);
-    if (feas.hardErrors.length) return;
+    if (feas.hardErrors.length) {
+      scrollPlannerTo(feasBox);
+      return;
+    }
     if (editingId) {
       const idx = watchlists.findIndex((w) => w.id === editingId);
       if (idx >= 0) watchlists[idx] = { ...watchlists[idx], ...q, id: editingId, updatedAtMs: Date.now() };
@@ -12433,19 +12773,60 @@ function createVisibilityPlanner(host) {
     host.showToast?.(`Saved "${q.title}" to Watchlists.`);
   });
   scanAllBtn.addEventListener("click", async () => {
-    const st = host.getState();
-    const cats = host.getCatalogs();
-    const wp = host.getWeatherPayload?.() || null;
-    const nowMs = Date.now();
-    for (const item of watchlists) {
-      const res = findUpcomingWindows(item, { maxWindows: 1, scanDays: item.scanDays || 90, nowMs, settings: st, cats, dynamicEvents: st.dynamicEvents, weatherPayload: wp });
-      item.lastWindow = res.windows[0] || null;
-      item.lastLocation = res.location;
-      item.lastScanEmpty = res.windows.length === 0;
+    if (watchScanInFlight || !watchlists.length) return;
+    watchScanInFlight = true;
+    scanAllBtn.disabled = true;
+    try {
+      const st = host.getState();
+      const cats = host.getCatalogs();
+      const existingWeather = host.getWeatherPayload?.() || null;
+      const weatherByLocationKey = new Map();
+
+      wlListBox.prepend(
+        buildScanningCard(
+          `Scanning ${watchlists.length} saved watchlist${watchlists.length === 1 ? "" : "s"}...`,
+          "Fetching 16-day forecasts per location"
+        )
+      );
+      await waitNextFrame();
+
+      for (let i = 0; i < watchlists.length; i++) {
+        const item = watchlists[i];
+        const statusCard = wlListBox.querySelector(".planner-scanning-sub");
+        if (statusCard) {
+          statusCard.textContent = `Checking ${i + 1}/${watchlists.length}: ${item.title || buildAutoTitle(item)}`;
+        }
+        const resolvedLoc = resolveReminderLocation(item, st);
+        let weatherPayload = null;
+        if (item.useLightSettings !== false && resolvedLoc) {
+          const locKey = `${resolvedLoc.lat.toFixed(2)},${resolvedLoc.lon.toFixed(2)}`;
+          if (!weatherByLocationKey.has(locKey)) {
+            const fetched = await fetchPlannerWeather(resolvedLoc.lat, resolvedLoc.lon, { existingPayload: existingWeather });
+            weatherByLocationKey.set(locKey, fetched.payload);
+          }
+          weatherPayload = weatherByLocationKey.get(locKey) || null;
+        }
+        await waitNextFrame();
+        const res = findUpcomingWindows(item, {
+          maxWindows: 1,
+          scanDays: item.scanDays || 90,
+          nowMs: Date.now(),
+          settings: st,
+          cats,
+          dynamicEvents: st.dynamicEvents,
+          weatherPayload
+        });
+        item.lastWindow = res.windows[0] || null;
+        item.lastLocation = res.location;
+        item.lastScanEmpty = res.windows.length === 0;
+      }
+      await saveWatchlists();
+      renderWatchlists();
+      host.showToast?.("Watchlists scanned.");
+    } finally {
+      watchScanInFlight = false;
+      scanAllBtn.disabled = false;
     }
-    await saveWatchlists();
-    renderWatchlists();
-    host.showToast?.("Watchlists scanned.");
   });
   clearAllBtn.addEventListener("click", async () => {
     if (!watchlists.length) return;
@@ -12477,7 +12858,6 @@ function createVisibilityPlanner(host) {
 
   function open(tab = "finder") {
     syncVisibility();
-    opticsSel.value = host.getState().equipmentMode || "naked_eye";
     renderObjectRows();
     syncFormUi();
     switchTab(tab === "watch" ? "watch" : "finder");
@@ -12486,6 +12866,8 @@ function createVisibilityPlanner(host) {
   }
 
   function close() {
+    scanRequestId++;
+    scanBtn.disabled = false;
     host.setPanelOpen(win, false);
   }
 
@@ -12493,17 +12875,24 @@ function createVisibilityPlanner(host) {
     return Boolean(host.isPanelOpen?.(win));
   }
 
-  function openReminderForSubject(obj) {
+  async function openReminderForSubject(obj) {
     editingId = null;
     titleUserEdited = false;
     if (!obj) { open("finder"); return; }
     opticsSel.value = host.getState().equipmentMode || "naked_eye";
     locModeSel.value = "current";
+    regionModeSel.value = "none";
+    twModeSel.value = "any";
+    useLightChk.checked = true;
     wlTitleInp.value = "";
+    clearFeasBox();
     if (obj.kind === "event") {
       triggerSel.value = "event_best_vis";
       eventInp.value = obj.name || "";
       draftTargets = [{ query: "", resolved: null }];
+      if (["meteor_shower", "solar_eclipse", "lunar_eclipse", "season"].includes(obj.eventType)) {
+        horizonSel.value = "365";
+      }
     } else {
       triggerSel.value = "object_best_vis";
       const label = obj.name || obj.messier || obj.id || obj.bf || (obj.hip ? `HIP ${obj.hip}` : "Target");
@@ -12511,11 +12900,13 @@ function createVisibilityPlanner(host) {
       eventInp.value = "";
     }
     open("finder");
-    runScan(readQueryFromForm());
+    await waitNextFrame();
+    runScan(null, { scroll: true });
   }
 
   async function init() {
     syncVisibility();
+    opticsSel.value = host.getState().equipmentMode || "naked_eye";
     await reloadWatchlists();
     renderObjectRows();
     syncFormUi();
@@ -12562,32 +12953,56 @@ function parseHourlyTimeMs(t) {
   return NaN;
 }
 
+/**
+ * Check whether an Open-Meteo weather payload's coordinates are close enough to a target location to be valid.
+ * @param {object|null} payload Cached or live Open-Meteo payload
+ * @param {{lat:number,lon:number}|null} location Target observer location
+ * @param {number} [maxDeg=0.35] Maximum allowed coordinate delta in degrees
+ * @returns {boolean} True when coordinates match or payload omits coordinates (legacy test fixtures)
+ */
+function isWeatherMatchingLocation(payload, location, maxDeg = 0.35) {
+  if (!payload || !location) return false;
+  if (payload.lat === undefined || payload.lon === undefined || payload.lat === null || payload.lon === null) {
+    return true;
+  }
+  const payloadLat = Number(payload.lat);
+  const payloadLon = Number(payload.lon);
+  if (!Number.isFinite(payloadLat) || !Number.isFinite(payloadLon)) return false;
+  const latDelta = Math.abs(payloadLat - location.lat);
+  const rawLonDelta = Math.abs(payloadLon - location.lon);
+  const lonDelta = Math.min(rawLonDelta, 360 - rawLonDelta);
+  return latDelta <= maxDeg && lonDelta <= maxDeg;
+}
+
 /** Pure Open-Meteo weather slot selector for browser Visibility Planner scans. */
 function selectWeatherSlot(payload, targetDate = new Date(), nowMs = Date.now()) {
   if (!payload || !(targetDate instanceof Date) || Number.isNaN(targetDate.getTime())) return null;
   const targetMs = targetDate.getTime();
   const deltaMs = targetMs - nowMs;
   if (deltaMs < -RECENT_PAST_DAYS * 86400 * 1000 || deltaMs > FORECAST_MAX_MS) return null;
-  if (Math.abs(deltaMs) <= NEAR_NOW_MS) {
-    return { cloudCoverPct: Number(payload.cloudCoverPct ?? 0) || 0, isForecast: false, isHistorical: false };
-  }
   const times = payload.hourly?.time;
-  if (!Array.isArray(times) || !times.length) return null;
-  let i0 = -1, t0 = -Infinity, i1 = -1, t1 = Infinity;
-  for (let i = 0; i < times.length; i++) {
-    const tMs = parseHourlyTimeMs(times[i]);
-    if (Number.isNaN(tMs)) continue;
-    if (tMs <= targetMs && tMs > t0) { t0 = tMs; i0 = i; }
-    if (tMs >= targetMs && tMs < t1) { t1 = tMs; i1 = i; }
+  if (Array.isArray(times) && times.length) {
+    let i0 = -1, t0 = -Infinity, i1 = -1, t1 = Infinity;
+    for (let i = 0; i < times.length; i++) {
+      const tMs = parseHourlyTimeMs(times[i]);
+      if (Number.isNaN(tMs)) continue;
+      if (tMs <= targetMs && tMs > t0) { t0 = tMs; i0 = i; }
+      if (tMs >= targetMs && tMs < t1) { t1 = tMs; i1 = i; }
+    }
+    const has0 = i0 >= 0 && targetMs - t0 <= 3 * 3600 * 1000;
+    const has1 = i1 >= 0 && t1 - targetMs <= 3 * 3600 * 1000;
+    if (has0 || has1) {
+      const clouds = payload.hourly?.cloud_cover;
+      const v0 = Number(clouds?.[has0 ? i0 : i1] ?? 0) || 0;
+      const v1 = has0 && has1 && i0 !== i1 ? (Number(clouds?.[i1] ?? v0) || 0) : v0;
+      const fraction = has0 && has1 && t1 > t0 ? (targetMs - t0) / (t1 - t0) : 0;
+      return { cloudCoverPct: Math.round(v0 + (v1 - v0) * fraction), isForecast: deltaMs > 0, isHistorical: deltaMs < 0 };
+    }
   }
-  const has0 = i0 >= 0 && targetMs - t0 <= 3 * 3600 * 1000;
-  const has1 = i1 >= 0 && t1 - targetMs <= 3 * 3600 * 1000;
-  if (!has0 && !has1) return null;
-  const clouds = payload.hourly?.cloud_cover;
-  const v0 = Number(clouds?.[has0 ? i0 : i1] ?? 0) || 0;
-  const v1 = has0 && has1 && i0 !== i1 ? (Number(clouds?.[i1] ?? v0) || 0) : v0;
-  const f = has0 && has1 && t1 > t0 ? (targetMs - t0) / (t1 - t0) : 0;
-  return { cloudCoverPct: Math.round(v0 + (v1 - v0) * f), isForecast: deltaMs > 0, isHistorical: deltaMs < 0 };
+  if (Math.abs(deltaMs) <= NEAR_NOW_MS && Number.isFinite(Number(payload.cloudCoverPct))) {
+    return { cloudCoverPct: Number(payload.cloudCoverPct) || 0, isForecast: false, isHistorical: false };
+  }
+  return null;
 }
 
 /** Iteratively find up to `maxWindows` distinct upcoming visibility windows within `scanDays`. */
@@ -12600,6 +13015,7 @@ function findUpcomingWindows(
     ? Math.max(1, Math.min(365, Math.round(scanDays)))
     : (SCAN_DAYS_BY_TRIGGER[query?.triggerType] || 90);
   if (!loc) return { location: null, windows: [], scanDays: effScanDays };
+  const effectiveWeatherPayload = isWeatherMatchingLocation(weatherPayload, loc) ? weatherPayload : null;
   const limit = Math.max(1, Math.min(10, Math.round(Number(maxWindows) || 5)));
   let cursorMs = Math.max(nowMs + 60000, Number(query?.searchAfterMs || 0));
   const horizonEndMs = cursorMs + effScanDays * 86400000;
@@ -12613,7 +13029,7 @@ function findUpcomingWindows(
     const remainingDays = Math.max(1, Math.ceil((horizonEndMs - cursorMs) / 86400000));
     const win = computeNextWindow(
       { ...query, searchAfterMs: cursorMs },
-      { startMs: cursorMs, nowMs, settings, cats, dynamicEvents, weatherPayload, unifiedCache, scanDays: remainingDays, selectWeatherFn, ...(searchObjectsFn ? { searchObjectsFn } : {}) }
+      { startMs: cursorMs, nowMs, settings, cats, dynamicEvents, weatherPayload: effectiveWeatherPayload, unifiedCache, scanDays: remainingDays, selectWeatherFn, ...(searchObjectsFn ? { searchObjectsFn } : {}) }
     );
     if (!win || win.eventStartMs > horizonEndMs) break;
     if (Number.isFinite(untilMs) && win.eventStartMs > untilMs) break;
@@ -12775,6 +13191,32 @@ function formatMatchedTarget(target, horiz, resolvedPos) {
  */
 function resolveLocationOffsetMin(date, location) {
   return location?.tz ? (resolveIanaOffsetMinutes(location.tz, date) ?? 0) : 0;
+}
+
+/**
+ * Clamp a padded window end timestamp so it never overruns an active local time window cutoff.
+ * @param {number} lastValidMs Last sample timestamp known to satisfy the time window
+ * @param {number} proposedEndMs Padded end timestamp (e.g. `lastValidMs + stepMs`)
+ * @param {{tz?:string|null}} location Observer location
+ * @param {{enabled:boolean,startMin?:number,endMin?:number}} timeWindow Normalized local time window
+ * @returns {number} End timestamp clamped to the local time-window cutoff when enabled
+ */
+function clampEndToTimeWindow(lastValidMs, proposedEndMs, location, timeWindow) {
+  if (!timeWindow?.enabled || proposedEndMs <= lastValidMs) return proposedEndMs;
+  const endDate = new Date(proposedEndMs);
+  if (isMinutesInTimeWindow(getLocalMinutesOfDay(endDate, resolveLocationOffsetMin(endDate, location)), timeWindow)) {
+    return proposedEndMs;
+  }
+  const oneMinMs = 60000;
+  let clampedMs = lastValidMs;
+  for (let ms = lastValidMs + oneMinMs; ms <= proposedEndMs; ms += oneMinMs) {
+    const dt = new Date(ms);
+    if (!isMinutesInTimeWindow(getLocalMinutesOfDay(dt, resolveLocationOffsetMin(dt, location)), timeWindow)) {
+      break;
+    }
+    clampedMs = ms;
+  }
+  return Math.max(lastValidMs + oneMinMs, clampedMs);
 }
 
 /**
@@ -13105,13 +13547,16 @@ function computeTargetWindow(
     windowEndMs = timeMs;
   }
 
-  const eventEndMs = staysVisibleAllDay ? best.timeMs + 23 * 3600000 : Math.max(best.timeMs + 3600000, windowEndMs);
+  const rawEventEndMs = staysVisibleAllDay
+    ? windowStartMs + 24 * 3600000
+    : clampEndToTimeWindow(windowEndMs, windowEndMs + stepMs, location, timeWindow);
+  const eventEndMs = Math.max(windowStartMs + stepMs, rawEventEndMs);
   const detail = resolvedTargets.length === 1
     ? `${best.matched[0].target.name || reminder.targetQuery} peaks at ${best.matched[0].horiz.alt.toFixed(0)}° ${best.matched[0].horiz.compass}`
     : `${best.matched.map((item) => item.target.name).slice(0, 3).join(", ")}${best.matched.length > 3 ? "…" : ""} (${best.matched.length}/${resolvedTargets.length} visible, min ${best.minAlt.toFixed(0)}°)`;
   const durationHours = Math.max(
     MIN_TTL_HOURS,
-    Math.min(MAX_TTL_HOURS, (staysVisibleAllDay ? 24 : (windowEndMs - windowStartMs) / 3600000) || 2)
+    Math.min(MAX_TTL_HOURS, (eventEndMs - windowStartMs) / 3600000)
   );
 
   return {
@@ -13251,7 +13696,9 @@ function computeVisibleCountWindow(
       windowEndMs = nextMs;
     }
 
-    const eventEndMs = staysVisibleAllDay ? timeMs + 23 * 3600000 : Math.max(timeMs + 3600000, windowEndMs + stepMs);
+    const eventEndMs = staysVisibleAllDay
+      ? timeMs + 24 * 3600000
+      : clampEndToTimeWindow(windowEndMs, Math.max(timeMs + stepMs, windowEndMs + stepMs), location, timeWindow);
     const durationHours = Math.max(MIN_TTL_HOURS, Math.min(MAX_TTL_HOURS, (eventEndMs - timeMs) / 3600000));
     return {
       windowStartMs: timeMs,
@@ -13360,21 +13807,20 @@ function computeEventWindow(
       event.eventType !== "solar_eclipse" &&
       event.eventType !== "lunar_eclipse"
     ) {
+      const eventStepMs = 30 * 60000;
       const scanStartMs = Math.max(startMs, event.eventType === "comet" ? startMs : activeMs - Math.min(72, durationHours) * 1800000);
       const scanEndMs = Math.min(maxHorizonMs, event.eventType === "comet" ? startMs + 30 * 86400000 : eventEndMs);
-      let bestSample = null;
-
-      for (let timeMs = scanStartMs; timeMs <= scanEndMs; timeMs += 30 * 60000) {
+      const evaluateEventSample = (timeMs) => {
         const sampleDate = new Date(timeMs);
         const offsetMin = resolveLocationOffsetMin(sampleDate, location);
-        if (timeWindow.enabled && !isMinutesInTimeWindow(getLocalMinutesOfDay(sampleDate, offsetMin), timeWindow)) continue;
+        if (timeWindow.enabled && !isMinutesInTimeWindow(getLocalMinutesOfDay(sampleDate, offsetMin), timeWindow)) return null;
 
         const env = getLimForDate(sampleDate, location, bortle, reminder.useLightSettings, weatherPayload, nowMs, settings, selectWeatherFn);
         if ((reminder.useLightSettings && env.slot && env.cloudPct >= OVERCAST_CLOUD_PCT) || (event.eventType !== "season" && env.sunAlt > -6)) {
-          continue;
+          return null;
         }
         const eventPos = resolveEventPosition(event, sampleDate);
-        if (!eventPos) continue;
+        if (!eventPos) return null;
 
         const horiz = equatorialToHorizontal(
           eventPos.ra,
@@ -13385,22 +13831,41 @@ function computeEventWindow(
           true,
           { ofDate: event.eventType === "moon_phase" || event.eventType === "season" }
         );
-        if (!isInSkyRegion(horiz.az, horiz.alt, reminder.skyRegion)) continue;
+        if (!isInSkyRegion(horiz.az, horiz.alt, reminder.skyRegion)) return null;
 
         const score = horiz.alt - Math.max(0, 18 + env.sunAlt) * 0.6 - env.cloudPct * 0.2;
-        if (!bestSample || score > bestSample.score) {
-          bestSample = { timeMs, horiz, eventPos, env, score };
+        return { timeMs, horiz, eventPos, env, score };
+      };
+
+      let bestSample = null;
+      for (let timeMs = scanStartMs; timeMs <= scanEndMs; timeMs += eventStepMs) {
+        const sample = evaluateEventSample(timeMs);
+        if (sample && (!bestSample || sample.score > bestSample.score)) {
+          bestSample = sample;
         }
       }
 
       if (!bestSample) continue;
+      let winStartMs = bestSample.timeMs;
+      let winEndMs = bestSample.timeMs;
+      for (let timeMs = bestSample.timeMs - eventStepMs; timeMs >= scanStartMs && bestSample.timeMs - timeMs <= 12 * 3600000; timeMs -= eventStepMs) {
+        if (!evaluateEventSample(timeMs)) break;
+        winStartMs = timeMs;
+      }
+      for (let timeMs = bestSample.timeMs + eventStepMs; timeMs <= scanEndMs && timeMs - bestSample.timeMs <= 12 * 3600000; timeMs += eventStepMs) {
+        if (!evaluateEventSample(timeMs)) break;
+        winEndMs = timeMs;
+      }
+      const paddedEndMs = Math.min(eventEndMs, clampEndToTimeWindow(winEndMs, winEndMs + eventStepMs, location, timeWindow));
+      const finalEndMs = Math.max(winStartMs + eventStepMs, paddedEndMs);
+      const exactDurationHours = Math.max(MIN_TTL_HOURS, Math.min(MAX_TTL_HOURS, (finalEndMs - winStartMs) / 3600000));
       return {
-        windowStartMs: bestSample.timeMs,
+        windowStartMs: winStartMs,
         peakMs: bestSample.timeMs,
         eventStartMs: bestSample.timeMs,
-        notifyAtMs: bestSample.timeMs,
-        eventEndMs: Math.max(bestSample.timeMs + 3600000, Math.min(eventEndMs, bestSample.timeMs + 4 * 3600000)),
-        durationHours: Math.min(MAX_TTL_HOURS, Math.max(MIN_TTL_HOURS, 4)),
+        notifyAtMs: winStartMs,
+        eventEndMs: finalEndMs,
+        durationHours: exactDurationHours,
         detail: `${event.name} peaks at ${bestSample.horiz.alt.toFixed(0)}° ${bestSample.horiz.compass}`,
         weatherUncertain: bestSample.env.weatherUncertain,
         cloudPct: bestSample.env.slot ? bestSample.env.cloudPct : null,
@@ -13425,7 +13890,7 @@ function computeEventWindow(
     } else if (reminder.triggerType === "event_before") {
       const leadMs = Math.max(5, Number(reminder.leadMinutes) || 30) * 60000;
       notifyAtMs = Math.max(startMs, activeMs - leadMs);
-      remainingDurationHours = Math.min(MAX_TTL_HOURS, Math.max(1, durationHours + leadMs / 3600000));
+      remainingDurationHours = Math.max(MIN_TTL_HOURS, Math.min(MAX_TTL_HOURS, (eventEndMs - notifyAtMs) / 3600000));
     }
 
     const checkDate = new Date(eventStartMs);
