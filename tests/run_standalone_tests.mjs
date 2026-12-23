@@ -326,6 +326,141 @@ await test("4. Built Standalone Renderer & Planner Regressions (hitTest, _drawMa
   assert.ok(kinCss.includes("#ea580c"), "Kindroid styles.css must keep original orange .kin-btn");
 });
 
+await test("5. Per-Location 16-Day Weather Fetching, Caching, Overcast Skipping & Clear-Sky Fallback", async () => {
+  const { fetchPlannerWeather, __clearPlannerWeatherCache } = await import("../standalone/platform_bridge.js");
+  const { findUpcomingWindows } = await import("../standalone/planner_engine.js");
+  __clearPlannerWeatherCache();
+
+  const nowMs = Date.UTC(2026, 11, 22, 0, 0, 0);
+  const startUnix = Math.floor(nowMs / 1000);
+  const hourlyTimes = [];
+  const hourlyClouds = [];
+  // 16 days of hourly forecast: days 0..2 overcast (95%), day 3..15 clear (10%)
+  for (let h = 0; h <= 16 * 24; h++) {
+    hourlyTimes.push(startUnix + h * 3600);
+    hourlyClouds.push(h < 72 ? 95 : 10);
+  }
+
+  let fetchCalls = 0;
+  const mockFetchOk = async (url) => {
+    fetchCalls++;
+    assert.ok(url.includes("api.open-meteo.com/v1/forecast") && url.includes("forecast_days=16"), `Unexpected Open-Meteo URL: ${url}`);
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        timezone: "America/Phoenix",
+        utc_offset_seconds: -25200,
+        current: { cloud_cover: 95 },
+        hourly: { time: hourlyTimes, cloud_cover: hourlyClouds }
+      })
+    };
+  };
+
+  // Live fetch + cache hit for Flagstaff
+  const first = await fetchPlannerWeather(35.2, -111.65, { nowMs, fetchFn: mockFetchOk });
+  assert.equal(first.source, "live", "First weather fetch must hit live endpoint");
+  assert.equal(fetchCalls, 1);
+  assert.ok(first.payload && first.payload.lat === 35.2 && first.payload.lon === -111.65);
+
+  const second = await fetchPlannerWeather(35.2, -111.65, { nowMs: nowMs + 10 * 60000, fetchFn: mockFetchOk });
+  assert.equal(second.source, "cache", "Second weather fetch within 45 min TTL must hit cache");
+  assert.equal(fetchCalls, 1, "Cached fetch must not make another HTTP call");
+
+  // Reuse existingPayload if coordinates match, ignore if distant (Tokyo vs Flagstaff)
+  __clearPlannerWeatherCache();
+  const reused = await fetchPlannerWeather(35.21, -111.64, { existingPayload: first.payload, nowMs: nowMs + 5 * 60000, fetchFn: mockFetchOk });
+  assert.equal(reused.source, "cache", "Nearby existingPayload (<0.2 deg) must be reused");
+  assert.equal(fetchCalls, 1);
+
+  const tokyoFetch = await fetchPlannerWeather(35.69, 139.69, { existingPayload: first.payload, nowMs: nowMs + 5 * 60000, fetchFn: mockFetchOk });
+  assert.equal(tokyoFetch.source, "live", "Distant existingPayload must NOT be reused for Tokyo");
+  assert.equal(fetchCalls, 2);
+
+  // Graceful offline/HTTP failure fallback
+  __clearPlannerWeatherCache();
+  const failed = await fetchPlannerWeather(51.5, -0.12, { nowMs, fetchFn: async () => { throw new Error("network down"); } });
+  assert.equal(failed.source, "unavailable");
+  assert.equal(failed.payload, null);
+
+  // Overcast days 0..2 skipped; day 3 clear night (10% clouds) returned with cloudPct: 10
+  const flagstaffSettings = {
+    location: { name: "Flagstaff, US", lat: 35.2, lon: -111.65, tz: "America/Phoenix" },
+    bortle: 3,
+    equipmentMode: "naked_eye"
+  };
+  const cats = { stars: [{ name: "Sirius", kind: "star", ra: 6.752, dec: -16.72, mag: -1.44 }], dsos: [], constellations: [], comets: [] };
+  const weatherScan = findUpcomingWindows({
+    triggerType: "object_best_vis",
+    targets: [{ query: "Sirius", name: "Sirius", kind: "star", ra: 6.752, dec: -16.72, mag: -1.44 }],
+    useLightSettings: true
+  }, { maxWindows: 1, scanDays: 10, nowMs, settings: flagstaffSettings, cats, weatherPayload: first.payload });
+  assert.equal(weatherScan.windows.length, 1, "Expected 1 clear window after overcast days");
+  assert.ok(weatherScan.windows[0].startMs >= nowMs + 70 * 3600000, "Overcast days 0..2 (>=80% clouds) must be skipped");
+  assert.equal(weatherScan.windows[0].cloudPct, 10, "Clear forecast window must report 10% clouds");
+
+  // Beyond 16d forecast falls back to clear-sky model (cloudPct: null, weatherUncertain: true)
+  const beyondScan = findUpcomingWindows({
+    triggerType: "object_best_vis",
+    targets: [{ query: "Sirius", name: "Sirius", kind: "star", ra: 6.752, dec: -16.72, mag: -1.44 }],
+    useLightSettings: true,
+    searchAfterMs: nowMs + 18 * 86400000
+  }, { maxWindows: 1, scanDays: 10, nowMs, settings: flagstaffSettings, cats, weatherPayload: first.payload });
+  assert.equal(beyondScan.windows.length, 1, "Beyond-16d scan must fall back to clear-sky model");
+  assert.equal(beyondScan.windows[0].cloudPct, null, "Beyond-16d window must have null cloudPct");
+  assert.equal(beyondScan.windows[0].weatherUncertain, true, "Beyond-16d window must flag weatherUncertain");
+
+  // Coordinate-mismatched weatherPayload (Flagstaff overcast payload passed to Tokyo) must be ignored
+  const tokyoMismatch = findUpcomingWindows({
+    triggerType: "object_best_vis",
+    targets: [{ query: "Sirius", name: "Sirius", kind: "star", ra: 6.752, dec: -16.72, mag: -1.44 }],
+    locationSpec: { mode: "custom", snapshot: { name: "Tokyo, JP", lat: 35.69, lon: 139.69, tz: "Asia/Tokyo", bortle: 9, equipmentMode: "naked_eye" } },
+    useLightSettings: true
+  }, { maxWindows: 1, scanDays: 5, nowMs, settings: flagstaffSettings, cats, weatherPayload: first.payload });
+  assert.equal(tokyoMismatch.windows.length, 1);
+  assert.equal(tokyoMismatch.windows[0].cloudPct, null, "Mismatched weatherPayload coordinates must be ignored");
+
+  // Window durationHours must match (endMs - startMs) and never overrun custom local timeWindow.end
+  const polarisCats = { stars: [{ name: "Polaris", kind: "star", ra: 2.53, dec: 89.26, mag: 1.97 }], dsos: [], constellations: [], comets: [] };
+  const polarisTw = findUpcomingWindows({
+    triggerType: "object_best_vis",
+    targets: [{ query: "Polaris", name: "Polaris", kind: "star", ra: 2.53, dec: 89.26, mag: 1.97 }],
+    useLightSettings: true,
+    timeWindow: { enabled: true, start: "22:00", end: "02:00" }
+  }, { maxWindows: 2, scanDays: 10, nowMs, settings: flagstaffSettings, cats: polarisCats });
+  assert.ok(polarisTw.windows.length >= 1, "Expected Polaris overnight window");
+  for (const w of polarisTw.windows) {
+    const spanHours = (w.endMs - w.startMs) / 3600000;
+    assert.ok(Math.abs(spanHours - w.durationHours) < 0.05, `durationHours (${w.durationHours}) must match header span (${spanHours})`);
+    const endLocalMin = ((new Date(w.endMs).getUTCHours() - 7 + 24) % 24) * 60 + new Date(w.endMs).getUTCMinutes();
+    assert.ok(endLocalMin <= 120 || endLocalMin >= 22 * 60, `Window end (${endLocalMin}m) must not overrun 02:00 local cutoff`);
+  }
+
+  // Mode 3 Perseids (event_best_vis) must end before daytime (sunAlt <= -6 at last sample) and match durationHours
+  const perseidsScan = findUpcomingWindows({
+    triggerType: "event_best_vis",
+    eventQuery: "Perseids",
+    useLightSettings: true
+  }, { maxWindows: 1, scanDays: 365, nowMs, settings: flagstaffSettings, cats: polarisCats });
+  assert.equal(perseidsScan.windows.length, 1, "Expected 1 Perseids window within 365 days");
+  const pWin = perseidsScan.windows[0];
+  const pSpanH = (pWin.endMs - pWin.startMs) / 3600000;
+  assert.ok(Math.abs(pSpanH - pWin.durationHours) < 0.05, `Perseids durationHours (${pWin.durationHours}) must match span (${pSpanH})`);
+  const pLastSample = new Date(pWin.endMs - 30 * 60000);
+  const pSun = astro.sunPosition(pLastSample);
+  const pSunAlt = astro.equatorialToHorizontal(pSun.ra, pSun.dec, flagstaffSettings.location.lat, flagstaffSettings.location.lon, pLastSample, true, { ofDate: true }).alt;
+  assert.ok(pSunAlt <= -5.5, `Perseids window must not extend into daytime (sunAlt=${pSunAlt.toFixed(1)}° at end-30m)`);
+
+  // Built web & offline outputs include spinner styles, fetchPlannerWeather, viewport clip & fixed modal
+  const webCss = fs.readFileSync(path.join(ROOT, "dist", "web", "standalone.css"), "utf8");
+  const webBridge = fs.readFileSync(path.join(ROOT, "dist", "web", "platform_bridge.js"), "utf8");
+  const offHtml = fs.readFileSync(path.join(ROOT, "dist", "offline", "stargazer.html"), "utf8");
+  assert.ok(webCss.includes(".planner-scanning-card") && webCss.includes("overflow:clip") && webCss.includes(".app-modal{position:fixed"), "dist/web/standalone.css must include spinner, overflow:clip, and fixed .app-modal");
+  assert.ok(webBridge.includes("fetchPlannerWeather"), "dist/web/platform_bridge.js must export fetchPlannerWeather");
+  assert.ok(offHtml.includes("planner-scanning-card") && offHtml.includes("fetchPlannerWeather") && offHtml.includes("overflow:clip"), "dist/offline/stargazer.html must include spinner, fetchPlannerWeather, and overflow:clip");
+  __clearPlannerWeatherCache();
+});
+
 if (!process.exitCode) {
   console.log(`\nALL ${passed} STANDALONE TESTS PASSED!`);
 }

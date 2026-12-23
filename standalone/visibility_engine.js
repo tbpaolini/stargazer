@@ -96,6 +96,32 @@ function resolveLocationOffsetMin(date, location) {
 }
 
 /**
+ * Clamp a padded window end timestamp so it never overruns an active local time window cutoff.
+ * @param {number} lastValidMs Last sample timestamp known to satisfy the time window
+ * @param {number} proposedEndMs Padded end timestamp (e.g. `lastValidMs + stepMs`)
+ * @param {{tz?:string|null}} location Observer location
+ * @param {{enabled:boolean,startMin?:number,endMin?:number}} timeWindow Normalized local time window
+ * @returns {number} End timestamp clamped to the local time-window cutoff when enabled
+ */
+function clampEndToTimeWindow(lastValidMs, proposedEndMs, location, timeWindow) {
+  if (!timeWindow?.enabled || proposedEndMs <= lastValidMs) return proposedEndMs;
+  const endDate = new Date(proposedEndMs);
+  if (isMinutesInTimeWindow(getLocalMinutesOfDay(endDate, resolveLocationOffsetMin(endDate, location)), timeWindow)) {
+    return proposedEndMs;
+  }
+  const oneMinMs = 60000;
+  let clampedMs = lastValidMs;
+  for (let ms = lastValidMs + oneMinMs; ms <= proposedEndMs; ms += oneMinMs) {
+    const dt = new Date(ms);
+    if (!isMinutesInTimeWindow(getLocalMinutesOfDay(dt, resolveLocationOffsetMin(dt, location)), timeWindow)) {
+      break;
+    }
+    clampedMs = ms;
+  }
+  return Math.max(lastValidMs + oneMinMs, clampedMs);
+}
+
+/**
  * Resolve the geographic location, timezone, Bortle class, and optics mode for a reminder or planner query.
  * When `locationSpec.mode === "default"`, dynamically follows `settings.defaultLocation` (with fallback snapshot).
  * @param {object} reminder Reminder or planner query object
@@ -423,13 +449,16 @@ export function computeTargetWindow(
     windowEndMs = timeMs;
   }
 
-  const eventEndMs = staysVisibleAllDay ? best.timeMs + 23 * 3600000 : Math.max(best.timeMs + 3600000, windowEndMs);
+  const rawEventEndMs = staysVisibleAllDay
+    ? windowStartMs + 24 * 3600000
+    : clampEndToTimeWindow(windowEndMs, windowEndMs + stepMs, location, timeWindow);
+  const eventEndMs = Math.max(windowStartMs + stepMs, rawEventEndMs);
   const detail = resolvedTargets.length === 1
     ? `${best.matched[0].target.name || reminder.targetQuery} peaks at ${best.matched[0].horiz.alt.toFixed(0)}° ${best.matched[0].horiz.compass}`
     : `${best.matched.map((item) => item.target.name).slice(0, 3).join(", ")}${best.matched.length > 3 ? "…" : ""} (${best.matched.length}/${resolvedTargets.length} visible, min ${best.minAlt.toFixed(0)}°)`;
   const durationHours = Math.max(
     MIN_TTL_HOURS,
-    Math.min(MAX_TTL_HOURS, (staysVisibleAllDay ? 24 : (windowEndMs - windowStartMs) / 3600000) || 2)
+    Math.min(MAX_TTL_HOURS, (eventEndMs - windowStartMs) / 3600000)
   );
 
   return {
@@ -569,7 +598,9 @@ export function computeVisibleCountWindow(
       windowEndMs = nextMs;
     }
 
-    const eventEndMs = staysVisibleAllDay ? timeMs + 23 * 3600000 : Math.max(timeMs + 3600000, windowEndMs + stepMs);
+    const eventEndMs = staysVisibleAllDay
+      ? timeMs + 24 * 3600000
+      : clampEndToTimeWindow(windowEndMs, Math.max(timeMs + stepMs, windowEndMs + stepMs), location, timeWindow);
     const durationHours = Math.max(MIN_TTL_HOURS, Math.min(MAX_TTL_HOURS, (eventEndMs - timeMs) / 3600000));
     return {
       windowStartMs: timeMs,
@@ -678,21 +709,20 @@ export function computeEventWindow(
       event.eventType !== "solar_eclipse" &&
       event.eventType !== "lunar_eclipse"
     ) {
+      const eventStepMs = 30 * 60000;
       const scanStartMs = Math.max(startMs, event.eventType === "comet" ? startMs : activeMs - Math.min(72, durationHours) * 1800000);
       const scanEndMs = Math.min(maxHorizonMs, event.eventType === "comet" ? startMs + 30 * 86400000 : eventEndMs);
-      let bestSample = null;
-
-      for (let timeMs = scanStartMs; timeMs <= scanEndMs; timeMs += 30 * 60000) {
+      const evaluateEventSample = (timeMs) => {
         const sampleDate = new Date(timeMs);
         const offsetMin = resolveLocationOffsetMin(sampleDate, location);
-        if (timeWindow.enabled && !isMinutesInTimeWindow(getLocalMinutesOfDay(sampleDate, offsetMin), timeWindow)) continue;
+        if (timeWindow.enabled && !isMinutesInTimeWindow(getLocalMinutesOfDay(sampleDate, offsetMin), timeWindow)) return null;
 
         const env = getLimForDate(sampleDate, location, bortle, reminder.useLightSettings, weatherPayload, nowMs, settings, selectWeatherFn);
         if ((reminder.useLightSettings && env.slot && env.cloudPct >= OVERCAST_CLOUD_PCT) || (event.eventType !== "season" && env.sunAlt > -6)) {
-          continue;
+          return null;
         }
         const eventPos = resolveEventPosition(event, sampleDate);
-        if (!eventPos) continue;
+        if (!eventPos) return null;
 
         const horiz = equatorialToHorizontal(
           eventPos.ra,
@@ -703,22 +733,41 @@ export function computeEventWindow(
           true,
           { ofDate: event.eventType === "moon_phase" || event.eventType === "season" }
         );
-        if (!isInSkyRegion(horiz.az, horiz.alt, reminder.skyRegion)) continue;
+        if (!isInSkyRegion(horiz.az, horiz.alt, reminder.skyRegion)) return null;
 
         const score = horiz.alt - Math.max(0, 18 + env.sunAlt) * 0.6 - env.cloudPct * 0.2;
-        if (!bestSample || score > bestSample.score) {
-          bestSample = { timeMs, horiz, eventPos, env, score };
+        return { timeMs, horiz, eventPos, env, score };
+      };
+
+      let bestSample = null;
+      for (let timeMs = scanStartMs; timeMs <= scanEndMs; timeMs += eventStepMs) {
+        const sample = evaluateEventSample(timeMs);
+        if (sample && (!bestSample || sample.score > bestSample.score)) {
+          bestSample = sample;
         }
       }
 
       if (!bestSample) continue;
+      let winStartMs = bestSample.timeMs;
+      let winEndMs = bestSample.timeMs;
+      for (let timeMs = bestSample.timeMs - eventStepMs; timeMs >= scanStartMs && bestSample.timeMs - timeMs <= 12 * 3600000; timeMs -= eventStepMs) {
+        if (!evaluateEventSample(timeMs)) break;
+        winStartMs = timeMs;
+      }
+      for (let timeMs = bestSample.timeMs + eventStepMs; timeMs <= scanEndMs && timeMs - bestSample.timeMs <= 12 * 3600000; timeMs += eventStepMs) {
+        if (!evaluateEventSample(timeMs)) break;
+        winEndMs = timeMs;
+      }
+      const paddedEndMs = Math.min(eventEndMs, clampEndToTimeWindow(winEndMs, winEndMs + eventStepMs, location, timeWindow));
+      const finalEndMs = Math.max(winStartMs + eventStepMs, paddedEndMs);
+      const exactDurationHours = Math.max(MIN_TTL_HOURS, Math.min(MAX_TTL_HOURS, (finalEndMs - winStartMs) / 3600000));
       return {
-        windowStartMs: bestSample.timeMs,
+        windowStartMs: winStartMs,
         peakMs: bestSample.timeMs,
         eventStartMs: bestSample.timeMs,
-        notifyAtMs: bestSample.timeMs,
-        eventEndMs: Math.max(bestSample.timeMs + 3600000, Math.min(eventEndMs, bestSample.timeMs + 4 * 3600000)),
-        durationHours: Math.min(MAX_TTL_HOURS, Math.max(MIN_TTL_HOURS, 4)),
+        notifyAtMs: winStartMs,
+        eventEndMs: finalEndMs,
+        durationHours: exactDurationHours,
         detail: `${event.name} peaks at ${bestSample.horiz.alt.toFixed(0)}° ${bestSample.horiz.compass}`,
         weatherUncertain: bestSample.env.weatherUncertain,
         cloudPct: bestSample.env.slot ? bestSample.env.cloudPct : null,
@@ -743,7 +792,7 @@ export function computeEventWindow(
     } else if (reminder.triggerType === "event_before") {
       const leadMs = Math.max(5, Number(reminder.leadMinutes) || 30) * 60000;
       notifyAtMs = Math.max(startMs, activeMs - leadMs);
-      remainingDurationHours = Math.min(MAX_TTL_HOURS, Math.max(1, durationHours + leadMs / 3600000));
+      remainingDurationHours = Math.max(MIN_TTL_HOURS, Math.min(MAX_TTL_HOURS, (eventEndMs - notifyAtMs) / 3600000));
     }
 
     const checkDate = new Date(eventStartMs);

@@ -330,6 +330,109 @@ export async function refreshStandaloneEvents({ force = false, maxAgeDays = 7, a
   }
 }
 
+const PLANNER_WEATHER_TTL_MS = 45 * 60 * 1000;
+const plannerWeatherCache = new Map();
+
+/**
+ * Check whether a cached Open-Meteo weather payload matches the requested coordinates within `maxDeg`.
+ * Handles longitude wrap-around across the antimeridian (±180°).
+ * @param {object|null} payload Weather payload containing numeric `lat`, `lon`, and `hourly` arrays
+ * @param {number} lat Target latitude in degrees
+ * @param {number} lon Target longitude in degrees
+ * @param {number} [maxDeg=0.2] Maximum allowed coordinate delta in degrees
+ * @returns {boolean} True when payload has usable hourly data near `(lat, lon)`
+ */
+function isWeatherPayloadNearLocation(payload, lat, lon, maxDeg = 0.2) {
+  if (!payload || typeof payload !== "object") return false;
+  if (!Array.isArray(payload.hourly?.time) || !Array.isArray(payload.hourly?.cloud_cover)) return false;
+  const payloadLat = Number(payload.lat);
+  const payloadLon = Number(payload.lon);
+  if (!Number.isFinite(payloadLat) || !Number.isFinite(payloadLon)) return false;
+  const latDelta = Math.abs(payloadLat - lat);
+  const rawLonDelta = Math.abs(payloadLon - lon);
+  const lonDelta = Math.min(rawLonDelta, 360 - rawLonDelta);
+  return latDelta <= maxDeg && lonDelta <= maxDeg;
+}
+
+/**
+ * Fetch and cache a 16-day hourly Open-Meteo cloud-cover forecast for one Planner target location.
+ * Independent of the sky dome's Weather toggle; never throws, returning `payload: null` on offline/timeout.
+ * @param {number} lat Target latitude in degrees
+ * @param {number} lon Target longitude in degrees
+ * @param {{existingPayload?:object|null,timeoutMs?:number,forceRefresh?:boolean,nowMs?:number,fetchFn?:Function|null}} [options={}] Fetch & cache options
+ * @returns {Promise<{payload:object|null,source:"cache"|"live"|"unavailable",error?:string}>} Forecast result
+ */
+export async function fetchPlannerWeather(
+  lat,
+  lon,
+  { existingPayload = null, timeoutMs = 6000, forceRefresh = false, nowMs = Date.now(), fetchFn = null } = {}
+) {
+  const numericLat = Number(lat);
+  const numericLon = Number(lon);
+  if (!Number.isFinite(numericLat) || !Number.isFinite(numericLon)) {
+    return { payload: null, source: "unavailable", error: "Invalid coordinates" };
+  }
+  const clampedLat = Math.max(-90, Math.min(90, numericLat));
+  const wrappedLon = (numericLon >= -180 && numericLon <= 180)
+    ? numericLon
+    : ((((numericLon + 180) % 360) + 360) % 360 - 180);
+  const normalizedLon = wrappedLon === -180 ? 180 : wrappedLon;
+  const cacheKey = `${clampedLat.toFixed(2)},${normalizedLon.toFixed(2)}`;
+
+  if (!forceRefresh) {
+    const cachedEntry = plannerWeatherCache.get(cacheKey);
+    if (cachedEntry && (nowMs - Number(cachedEntry.fetchedAtMs || 0)) < PLANNER_WEATHER_TTL_MS) {
+      return { payload: cachedEntry, source: "cache" };
+    }
+    if (
+      isWeatherPayloadNearLocation(existingPayload, clampedLat, normalizedLon, 0.2) &&
+      (nowMs - Number(existingPayload.fetchedAtMs || 0)) < PLANNER_WEATHER_TTL_MS
+    ) {
+      plannerWeatherCache.set(cacheKey, existingPayload);
+      return { payload: existingPayload, source: "cache" };
+    }
+  }
+
+  const url =
+    `https://api.open-meteo.com/v1/forecast?latitude=${clampedLat.toFixed(3)}&longitude=${normalizedLon.toFixed(3)}` +
+    `&current=cloud_cover&hourly=cloud_cover&forecast_days=16&past_days=1&timezone=auto&timeformat=unixtime`;
+  try {
+    const response = typeof fetchFn === "function"
+      ? await fetchFn(url, { timeoutMs })
+      : await fetchWithTimeout(url, timeoutMs);
+    if (!response || !response.ok) {
+      throw new Error(`HTTP ${response?.status ?? "error"}`);
+    }
+    const json = await response.json();
+    if (!Array.isArray(json?.hourly?.time) || !Array.isArray(json?.hourly?.cloud_cover)) {
+      throw new Error("Invalid forecast payload");
+    }
+    const payload = {
+      lat: clampedLat,
+      lon: normalizedLon,
+      timezone: typeof json.timezone === "string" ? json.timezone.trim() : null,
+      utcOffsetSeconds: json.utc_offset_seconds ?? null,
+      cloudCoverPct: Number(json.current?.cloud_cover ?? json.hourly.cloud_cover[0] ?? 0),
+      hourly: json.hourly,
+      fetchedAtMs: nowMs
+    };
+    plannerWeatherCache.set(cacheKey, payload);
+    return { payload, source: "live" };
+  } catch (err) {
+    // Fall back to a slightly stale cached payload for this location if still within 24h
+    const staleEntry = plannerWeatherCache.get(cacheKey);
+    if (staleEntry && (nowMs - Number(staleEntry.fetchedAtMs || 0)) < 24 * 3600000) {
+      return { payload: staleEntry, source: "cache" };
+    }
+    return { payload: null, source: "unavailable", error: err?.message || "Forecast unavailable" };
+  }
+}
+
+/** Clear the in-memory Visibility Planner weather cache (utility used by tests). */
+export function __clearPlannerWeatherCache() {
+  plannerWeatherCache.clear();
+}
+
 /** Export user settings, observing log, favorites, pins, and watchlists as a backup JSON object. */
 export async function exportBackupPayload() {
   const [settings, log, watchlists] = await Promise.all([
