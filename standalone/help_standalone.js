@@ -78,7 +78,7 @@ const STANDALONE_CHAPTER_6 = {
 };
 
 /** Eight progressive standalone Help chapters (zero Kindroid references). */
-export const HELP_PAGES = BASE_PAGES.map((page) => {
+export const HELP_PAGES = BASE_PAGES.filter((page) => page.id !== "kin_companion").map((page) => {
   if (page.id === "welcome") {
     return {
       ...page,
@@ -114,8 +114,14 @@ export const HELP_PAGES = BASE_PAGES.map((page) => {
       })
     };
   }
-  if (page.id === "kin_companion") {
+  if (page.id === "visibility_planner") {
     return STANDALONE_CHAPTER_6;
+  }
+  if (page.id === "glossary") {
+    return { ...page, num: 7, shortTitle: "7. Glossary (A–Z)" };
+  }
+  if (page.id === "credits") {
+    return { ...page, num: 8, shortTitle: "8. Credits" };
   }
   return page;
 });

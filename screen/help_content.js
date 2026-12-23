@@ -145,7 +145,7 @@ export const HELP_CREDITS = {
  }
  ]
 };
-/** Eight progressive Help chapters written for casual users; Every astronomy concept is introduced before it is used in later chapters @type {HelpPage[]} */
+/** Nine progressive Help chapters written for casual users; Every astronomy concept is introduced before it is used in later chapters @type {HelpPage[]} */
 export const HELP_PAGES = [
  {
  id: "welcome",
@@ -331,10 +331,37 @@ export const HELP_PAGES = [
  ]
  },
  {
- id: "kin_companion",
+ id: "visibility_planner",
  num: 6,
+ title: "Visibility Planner & Watchlists",
+ shortTitle: "6. Visibility Planner",
+ icon: "✦",
+ summary: "Multi-object visibility window scanning, feasibility checks, .ics calendar alerts, and saved watchlists.",
+ blocks: [
+	{ type: "p", text: "Stargazer includes a built-in Visibility Planner to calculate exactly when single objects, combinations of targets, or celestial events will next be visible from your chosen site—completely independently of Kin Companion." },
+	{ type: "diagram", id: "planner_flow", caption: "Configure targets and observing constraints, check astronomical feasibility, jump straight to predicted windows, export .ics calendar reminders, or save reusable Watchlists." },
+	{ type: "heading", text: "Finding Upcoming Observing Windows" },
+	{ type: "list", items: [
+	"Opening the Planner: Tap '✦ Planner' in the bottom bar—or tap '🔭 Find Windows' inside any star, planet, DSO, or event Info Sheet to scan that target immediately.",
+	"Four Query Modes: Search for Object(s) Best Visibility (1–10 objects using All, Any, or At least K), Visible Objects / Events Count, Event Peak Visibility, or Before Event Starts.",
+	"Custom Conditions: Pick Current, Default, a saved Preset, or any custom city/coordinates, choose Optics (Naked Eye, Binoculars / Scope, or Long Exposure), optionally constrain a Sky Region (or capture your Current View), and set a local Time Window (overnight ranges like 21:00–02:00 work too).",
+	"Feasibility Check: Before scanning, Stargazer flags impossible setups (for example, an object that never rises above your horizon or a window outside twilight limits) and shows clear warnings.",
+	"Horizon & Results: Scan 30, 90, 180, or 365 days ahead for up to 10 upcoming windows. Each card displays local Start–Peak–End times, duration, peak altitude/compass, and weather status (forecast within 16 days or clear-sky model beyond)."
+	] },
+	{ type: "heading", text: "Jump to Window, .ics Alerts & Watchlists" },
+	{ type: "list", items: [
+	"Jump to Window (🔭): Moves the Time Machine, active location (if different), and camera view straight to that predicted observing window.",
+	"Calendar Export (📅 .ics): Downloads a standard .ics calendar event with a 30-minute alert so your device calendar notifies you even when Stargazer is closed (supported on desktop web and iOS web).",
+	"Saved Watchlists: Store up to 50 favorite queries in app storage. Use 'Scan All' in the Watchlists tab to refresh next-window previews for all saved targets at once."
+	] },
+	{ type: "tip", text: "Want proactive notifications from your Kin instead? Switch to Kin Companion → Reminders (Chapter 7) to have your Kin message you when the sky lines up." }
+ ]
+ },
+ {
+ id: "kin_companion",
+ num: 7,
  title: "Kin Companion & Sky Reminders",
- shortTitle: "6. Kin Companion",
+ shortTitle: "7. Kin Companion",
  icon: "✦",
  summary: "Optional Kin chat, detached bubbles, live map control & Undo, main-chat actions, memory summaries, and smart Sky Reminders.",
  blocks: [
@@ -376,9 +403,9 @@ export const HELP_PAGES = [
  },
  {
  id: "glossary",
- num: 7,
+ num: 8,
  title: "Glossary (A–Z)",
- shortTitle: "7. Glossary (A–Z)",
+ shortTitle: "8. Glossary (A–Z)",
  icon: "📖",
  summary: "Plain-English definitions of every astronomy and Stargazer term from Altitude to ZHR.",
  blocks: [
@@ -388,9 +415,9 @@ export const HELP_PAGES = [
  },
  {
  id: "credits",
- num: 8,
+ num: 9,
  title: "Credits & Data Sources",
- shortTitle: "8. Credits",
+ shortTitle: "9. Credits",
  icon: "🌟",
  summary: "App Designer, Code Builder, and every astronomical database, API, and scientific reference used in Stargazer.",
  blocks: [

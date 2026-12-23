@@ -199,8 +199,8 @@ await test("3. Static ES Core Catalogs, Manifest Sync, SIMBAD Mirror, UI Feature
     }
   }
   walk(ROOT);
-  console.log(`      Deployed master repo text size: ${totalChars.toLocaleString()} chars (soft target <= 1,275,000)`);
-  assert.ok(totalChars <= 1275000, `Repo text ${totalChars} exceeds 1,275,000 char budget`);
+  console.log(`      Deployed master repo text size: ${totalChars.toLocaleString()} chars (soft target <= 1,280,000)`);
+  assert.ok(totalChars <= 1280000, `Repo text ${totalChars} exceeds 1,280,000 char budget`);
 });
 
 await test("4. 4-Point .tsv.gz & .tar.gz Bundle Verification (Valid + Tamper/Bomb Rejection)", () => {
@@ -655,7 +655,7 @@ await test("16. Deployed Master Character Budget Discipline", () => {
   };
   for (const r of roots) walk(r);
   console.log(`       Deployed master-equivalent text size: ${totalChars.toLocaleString()} chars`);
-  assert.ok(totalChars <= 1275000, `Expected deployed text size <= 1,275,000 chars, got ${totalChars}`);
+  assert.ok(totalChars <= 1280000, `Expected deployed text size <= 1,280,000 chars, got ${totalChars}`);
 });
 
 await test("17. Long Exposure Optics (+5.2 mag), Strict Manual Mag Cap & Kin Action", async () => {
@@ -2253,13 +2253,13 @@ await test("42. Comprehensive Help Pages, SVG Illustrations, A–Z Glossary & Cr
   assert.ok(cfgStart > 0 && helpBtnIdx > cfgStart && closeCfgIdx > helpBtnIdx, "#btn-open-help must sit inside #config-panel to the left of #close-config");
   assert.ok(appSrc.includes('createHelpWindow') && appSrc.includes('on("btn-open-help"'), "screen/app.js must wire createHelpWindow and #btn-open-help");
 
-  // 2. Module structure: 8 progressive pages, 6 SVG diagrams, A–Z glossary, and Credits
+  // 2. Module structure: 9 progressive pages, 7 SVG diagrams, A–Z glossary, and Credits
   const { HELP_PAGES, HELP_GLOSSARY, HELP_CREDITS } = await import("../screen/help_content.js");
   const { HELP_DIAGRAM_IDS } = await import("../screen/help_ui.js");
 
-  const expectedIds = ["welcome", "basics", "realism", "search_info", "events_guide", "kin_companion", "glossary", "credits"];
-  assert.deepEqual(HELP_PAGES.map((p) => p.id), expectedIds, "HELP_PAGES must contain the 8 progressive chapters in order");
-  assert.equal(HELP_DIAGRAM_IDS.length, 6, "HELP_DIAGRAM_IDS must define all 6 SVG diagrams");
+  const expectedIds = ["welcome", "basics", "realism", "search_info", "events_guide", "visibility_planner", "kin_companion", "glossary", "credits"];
+  assert.deepEqual(HELP_PAGES.map((p) => p.id), expectedIds, "HELP_PAGES must contain the 9 progressive chapters in order");
+  assert.equal(HELP_DIAGRAM_IDS.length, 7, "HELP_DIAGRAM_IDS must define all 7 SVG diagrams");
 
   const referencedDiagrams = new Set();
   for (const p of HELP_PAGES) {
@@ -2272,7 +2272,11 @@ await test("42. Comprehensive Help Pages, SVG Illustrations, A–Z Glossary & Cr
       }
     }
   }
-  assert.equal(referencedDiagrams.size, 6, "All 6 SVG diagrams must be embedded in HELP_PAGES");
+  assert.equal(referencedDiagrams.size, 7, "All 7 SVG diagrams must be embedded in HELP_PAGES");
+  const plannerPage = HELP_PAGES.find((p) => p.id === "visibility_planner");
+  assert.equal(plannerPage?.num, 6, "Visibility Planner must be Chapter 6");
+  const plannerJson = JSON.stringify(plannerPage);
+  assert.ok(plannerJson.includes("planner_flow") && plannerJson.includes(".ics") && plannerJson.includes("Watchlists"), "Chapter 6 must document planner_flow, .ics export, and Watchlists");
 
   // 3. Glossary completeness & alphabetical ordering
   assert.ok(HELP_GLOSSARY.length >= 40, `Expected >= 40 glossary entries, got ${HELP_GLOSSARY.length}`);

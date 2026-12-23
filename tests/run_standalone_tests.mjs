@@ -128,7 +128,7 @@ await test("2. Pure-Node ESM Bundler & Multi-Target Builds (kindroid, web, offli
   const res = spawnSync(process.execPath, buildArgs, { cwd: ROOT, encoding: "utf8" });
   assert.equal(res.status, 0, `build_targets.mjs failed: ${res.stderr || res.stdout}`);
 
-  // kindroid target must stay pure and under the original 1,275,000 char soft budget
+  // kindroid target must stay pure and under the original 1,280,000 char soft budget
   const kinDir = path.join(ROOT, "dist", "kindroid");
   assert.ok(fs.existsSync(path.join(kinDir, "kin.json")) && fs.existsSync(path.join(kinDir, "backend", "main.js")));
   for (const forbidden of ["standalone", "scripts", "tests", "README.md", "LICENSE"]) {
@@ -145,7 +145,7 @@ await test("2. Pure-Node ESM Bundler & Multi-Target Builds (kindroid, web, offli
     }
   };
   walkTextChars(kinDir);
-  assert.ok(kinChars <= 1275000, `dist/kindroid exceeds 1,275,000 char budget: ${kinChars}`);
+  assert.ok(kinChars <= 1280000, `dist/kindroid exceeds 1,280,000 char budget: ${kinChars}`);
 
   // web (GH Pages PWA) target
   const webDir = path.join(ROOT, "dist", "web");

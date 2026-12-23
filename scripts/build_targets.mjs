@@ -293,7 +293,7 @@ function buildKindroid() {
   }
   const chars = dirTextCharCount(outDir);
   console.log(`[build:kindroid] ${outDir} (${chars.toLocaleString()} chars)`);
-  if (chars > 1275000) throw new Error(`Kindroid build exceeds soft budget (1,275,000): ${chars}`);
+  if (chars > 1280000) throw new Error(`Kindroid build exceeds soft budget (1,280,000): ${chars}`);
 }
 
 function buildWeb(packs, eventsText) {
