@@ -1,4 +1,4 @@
-/** @file Floating draggable/resizable Help & Astronomy Guide window for Stargazer; Renders all 8 progressive help pages,6 Night-Vision-compatible inline SVG diagrams, live search across pages and the A–Z glossary and Credits & Data Sources using strict DOM/SVG builders (no raw HTML str injection or network fetches) */
+/** @file Floating draggable/resizable Help & Astronomy Guide window (8 chapters, 6 NV-safe SVG diagrams, search, A–Z glossary, Credits) */
 import { HELP_PAGES, HELP_GLOSSARY, HELP_CREDITS, HELP_CUSTOM_DIAGRAMS } from "./help_content.js";
 import { createDebugPane } from "./debug_stub.js";
 import { appendTextWithNvEmojis, el } from "./shared_utils.js";
@@ -108,7 +108,7 @@ export function buildHelpDiagram(id) {
  ...cols.flatMap(([rx, cx, bCls, ttl, tCls, items, accIdx]) => [sR(rx,42,114,106, bCls,10), sT(cx,66, ttl, tCls, "middle"), ...items.map((t, i) => sT(cx,86 + i * 16, t, i === accIdx ? "hsvg-lbl-accent" : "hsvg-lbl-muted", "middle"))]),
  sL(130,95,153,95, "hsvg-stroke-accent",2), sL(267,95,290,95, "hsvg-stroke-gold",2), sT(210,173, "Optional: toggle anytime in Settings → Kin Companion", "hsvg-lbl-muted", "middle"));
 }
-/** Create an element and populate its text while wrapping inline emojis in `.nv-emoji` so Night Vision red-channel filtering tints them cleanly @param {str} tag HTML tag name @param {Record<str,str|bool|null|undef>} attrs Attributes/classes @param {str} text Raw text content @returns {HTMLElement} Created element */
+/** Create element wrapping inline emojis in `.nv-emoji` for Night Vision @param {str} tag Tag @param {obj} attrs Attrs @param {str} text Text @returns {HTMLElement} */
 function elNvText(tag, attrs, text) { const node = el(tag, attrs); appendTextWithNvEmojis(node, text); return node; }
 /** Render a bullet list item, bolding an optional "Lead: " prefix safely via DOM nodes and wrapping inline emojis in `.nv-emoji` @param {str} raw Bullet str @returns {HTMLLIElement} List item node */
 function buildListItem(raw) {
@@ -117,7 +117,7 @@ function buildListItem(raw) {
  else appendTextWithNvEmojis(li, raw);
  return li;
 }
-/** Create and mount Stargazer's floating Help & Astronomy Guide window @param {Object} host Host hooks from screen/app.js @param {Function} host.makeDraggableResizable Drag/resize binder @param {Object} host.windowManager Shared z-index window manager @param {Function} host.setPanelOpen Panel open/close helper @param {Function} host.isPanelOpen Panel open-state query helper @returns {{open:(pageId?:str)=>void,close:()=>void,isOpen:()=>bool,setPage:(pageId:str)=>void}} Controller API */
+/** Create and mount floating Help & Astronomy Guide window @param {obj} host Host hooks @returns {{open:Function,close:Function,isOpen:Function,setPage:Function}} */
 export function createHelpWindow(host) {
  let activePageId = HELP_PAGES[0].id, searchQuery = "", debugMode = false;
  const appRoot = document.getElementById("app") || document.body, badgeClicks = [];

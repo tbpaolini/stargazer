@@ -62,7 +62,7 @@ export function precessMatrix(T) {
 	cZ * sT, -sZ * sT, cT
  ];
 }
-/** Precess equatorial coords between J2000.0 and mean equinox of date (IAU 1976 Lieske) @param {num} raHours Right ascension hr @param {num} decDeg Declination deg @param {Date} [date=new Date()] Target epoch Date @param {bool} [toJ2000=false] If true, convert Of-Date → J2000; else J2000 → Of-Date @returns {{ra:num,dec:num}} Precessed RA (hours) and Dec (deg) */
+/** Precess RA/Dec between J2000 and mean equinox of date (IAU 1976) @param {num} raHours RA hr @param {num} decDeg Dec deg @param {Date} [date] Epoch @param {bool} [toJ2000] Of-Date->J2000 if true @returns {{ra:num,dec:num}} */
 export function precessRaDec(raHours, decDeg, date = new Date(), toJ2000 = false) {
  const T = (julianDateTT(date) - 2451545.0) / 36525.0;
  if (Math.abs(T) < 1e-6) return { ra: normHours(raHours), dec: decDeg };
@@ -94,7 +94,7 @@ export function compassLabel(azDeg) {
  const idx = Math.round(normDeg(azDeg) / 22.5) % 16;
  return COMPASS_POINTS[idx];
 }
-/** Sæmundsson's atmospheric refraction formula (Meeus Eq. 16.4, true → apparent alt), smoothly tapered to zero between −1.0° and −2.5° so no discontinuity occurs near the horizon @param {num} trueAltDeg Geometric (unrefracted) alt deg @returns {num} Refraction lift deg (>= 0) */
+/** Sæmundsson atmospheric refraction (true->apparent alt), tapered to 0 over −1°..−2.5° @param {num} trueAltDeg Alt deg @returns {num} Lift deg */
 export function refractionDeg(trueAltDeg) {
  if (trueAltDeg <= -2.5) return 0;
  const h = Math.max(-1.0, trueAltDeg);
@@ -125,7 +125,7 @@ export function extinctionMag(altDeg, k = 0.25) {
  const X = 1 / Math.sin((h + 244 / (165 + 47 * Math.pow(h, 1.1))) * DEG);
  return Math.max(0, k * (X - 1));
 }
-/** Convert Equatorial coords (RA/Dec) to local Horizontal coords (Alt/Az); Precesses J2000 inputs to Of-Date automatically unless `opts.ofDate` is true @param {num} raHours Right ascension hr @param {num} decDeg Declination deg @param {num} latDeg Lat deg @param {num} lonDeg Lon deg @param {Date} [date=new Date()] Time @param {bool} [applyRefraction=true] Whether to add atmospheric refraction @param {{ofDate?:bool}} [opts] Frame opts (`ofDate: true` skips precession) @returns {{alt:num,trueAlt:num,az:num,compass:str,haHours:num}} Horizontal pos */
+/** Convert RA/Dec to Alt/Az (precesses J2000 unless `opts.ofDate`) @param {num} raHours RA hr @param {num} decDeg Dec deg @param {num} latDeg Lat @param {num} lonDeg Lon @param {Date} [date] Time @param {bool} [applyRefraction] Refraction @param {obj} [opts] `{ofDate}` @returns {obj} */
 export function equatorialToHorizontal(raHours, decDeg, latDeg, lonDeg, date = new Date(), applyRefraction = true, opts = {}) {
  const eq = opts && opts.ofDate ? { ra: raHours, dec: decDeg } : precessRaDec(raHours, decDeg, date, false);
  const jd = julianDate(date);
@@ -140,7 +140,7 @@ export function equatorialToHorizontal(raHours, decDeg, latDeg, lonDeg, date = n
  const alt = applyRefraction ? trueAlt + refractionDeg(trueAlt) : trueAlt;
  return { alt, trueAlt, az, compass: compassLabel(az), haHours: haDeg / 15.0 };
 }
-/** Convert local Horizontal coords (Alt/Az) back to Equatorial (RA/Dec, J2000 by def) @param {num} altDeg alt deg @param {num} azDeg az deg @param {num} latDeg Lat deg @param {num} lonDeg Lon deg @param {Date} [date=new Date()] Time @param {{applyRefraction?:bool,ofDate?:bool}} [opts] Refraction/frame opts @returns {{ra:num,dec:num}} Equatorial RA (hours) and Dec (deg) */
+/** Convert Alt/Az back to RA/Dec (J2000 default) @param {num} altDeg Alt @param {num} azDeg Az @param {num} latDeg Lat @param {num} lonDeg Lon @param {Date} [date] Time @param {obj} [opts] `{applyRefraction,ofDate}` @returns {{ra:num,dec:num}} */
 export function horizontalToEquatorial(altDeg, azDeg, latDeg, lonDeg, date = new Date(), opts = {}) {
  const useRefr = opts?.applyRefraction !== false;
  const trueAlt = useRefr ? altDeg - inverseRefractionDeg(altDeg) : altDeg;
@@ -160,7 +160,7 @@ export function obliquityRad(T) {
  const epsDeg = 23.439291 - 0.0130042 * T - 1.64e-7 * T * T;
  return epsDeg * DEG;
 }
-/** Convert ecliptic (lon, lat) to equatorial (RA, Dec) using pole-safe cosine form @param {num} lonDeg Ecliptic longitude deg @param {num} latDeg Ecliptic latitude deg @param {num} T Julian centuries since J2000.0 @param {num} [epsOverrideRad] explicit obliquity rad (e.g., true obliquity) @returns {{ra:num,dec:num}} Equatorial RA (hours) and Dec (deg) */
+/** Ecliptic (lon, lat) -> equatorial (RA, Dec) @param {num} lonDeg Lon @param {num} latDeg Lat @param {num} T Julian centuries @param {num} [epsOverrideRad] Obliquity rad @returns {{ra:num,dec:num}} */
 export function eclipticToEquatorial(lonDeg, latDeg, T, epsOverrideRad = null) {
  const lon = lonDeg * DEG, lat = latDeg * DEG;
  const eps = epsOverrideRad !== null ? epsOverrideRad : obliquityRad(T);
@@ -201,7 +201,7 @@ export function equatorialToGalactic(raHours, decDeg) {
  const gz = EQ_TO_GAL[2][0] * x + EQ_TO_GAL[2][1] * y + EQ_TO_GAL[2][2] * z;
  return { l: normDeg(Math.atan2(gy, gx) * RAD), b: Math.asin(Math.max(-1, Math.min(1, gz))) * RAD };
 }
-/** Compute apparent geocentric Sun pos (Meeus Ch. 25, evaluated in TT with shared nutation) @param {Date} [date=new Date()] Time @returns {{id:str,name:str,type:str,ra:num,dec:num,raJ2000:num,decJ2000:num,eclLon:num,distAU:num,mag:num,angDiamArcsec:num,color:str,tempK:num,credit:str}} Solar ephemeris */
+/** Apparent geocentric Sun ephemeris (Meeus Ch. 25, TT) @param {Date} [date] Time @returns {obj} */
 export function sunPosition(date = new Date()) {
  const T = (julianDateTT(date) - 2451545.0) / 36525.0;
  const L0 = normDeg(280.46646 + 36000.76983 * T + 0.0003032 * T * T);
@@ -224,7 +224,7 @@ export function sunPosition(date = new Date()) {
 const ELP_LR=[[0,0,1,0,6288774,-20905355],[2,0,-1,0,1274027,-3699111],[2,0,0,0,658314,-2955968],[0,0,2,0,213618,-569925],[0,1,0,0,-185116,48888],[0,0,0,2,-114332,-3149],[2,0,-2,0,58793,246158],[2,-1,-1,0,57066,-152138],[2,0,1,0,53322,-170733],[2,-1,0,0,45758,-204586],[0,1,-1,0,-40923,-129620],[1,0,0,0,-34720,108743],[0,1,1,0,-30383,104755],[2,0,0,-2,15327,10321],[0,0,1,2,-12528,0],[0,0,1,-2,10980,79661],[4,0,-1,0,10675,-34782],[0,0,3,0,10034,-23210],[4,0,-2,0,8548,-21636],[2,1,-1,0,-7888,24208],[2,1,0,0,-6766,30824],[1,0,-1,0,-5163,-8379],[1,1,0,0,4987,-16675],[2,-1,1,0,4036,-12831],[2,0,2,0,3994,-10445],[4,0,0,0,3861,-11650],[2,0,-3,0,3665,14403],[0,1,-2,0,-2689,-7003],[2,0,-1,2,-2602,0],[2,-1,-2,0,2390,10056],[1,0,1,0,-2348,6322],[2,-2,0,0,2236,-9884],[0,1,2,0,-2120,5751],[0,2,0,0,-2069,0],[2,-2,-1,0,2048,-4950],[2,0,1,-2,-1773,4130],[2,0,0,2,-1595,0],[4,-1,-1,0,1215,-3958],[0,0,2,2,-1110,0],[3,0,-1,0,-892,3258],[2,1,1,0,-810,2616],[4,-1,-2,0,759,-1897],[0,2,-1,0,-713,-2117],[2,2,-1,0,-700,2354],[2,1,-2,0,691,0],[2,-1,0,-2,596,0],[4,0,1,0,549,-1423],[0,0,4,0,537,-1117],[4,-1,0,0,520,-1571],[1,0,-2,0,-487,-1739],[2,1,0,-2,-399,0],[0,0,2,-2,-381,-4421],[1,1,1,0,351,0],[3,0,-2,0,-340,0],[4,0,-3,0,330,0],[2,-1,2,0,327,0],[0,2,1,0,-323,1165],[1,1,-1,0,299,0],[2,0,3,0,294,0],[2,0,-1,-2,0,8752]];
 // Meeus Table 47.B: [D, M, M', F, Σb (1e-6°)]
 const ELP_B=[[0,0,0,1,5128122],[0,0,1,1,280602],[0,0,1,-1,277693],[2,0,0,-1,173237],[2,0,-1,1,55413],[2,0,-1,-1,46271],[2,0,0,1,32573],[0,0,2,1,17198],[2,0,1,-1,9266],[0,0,2,-1,8822],[2,-1,0,-1,8216],[2,0,-2,-1,4324],[2,0,1,1,4200],[2,1,0,-1,-3359],[2,-1,-1,1,2463],[2,-1,0,1,2211],[2,-1,-1,-1,2065],[0,1,-1,-1,-1870],[4,0,-1,-1,1828],[0,1,0,1,-1794],[0,0,0,3,-1749],[0,1,-1,1,-1565],[1,0,0,1,-1491],[0,1,1,1,-1475],[0,1,1,-1,-1410],[0,1,0,-1,-1344],[1,0,0,-1,-1335],[0,0,3,1,1107],[4,0,0,-1,1021],[4,0,-1,1,833],[0,0,1,-3,777],[4,0,-2,1,671],[2,0,0,-3,607],[2,0,2,-1,596],[2,-1,1,-1,491],[2,0,-2,1,-451],[0,0,3,-1,439],[2,0,2,1,422],[2,0,-3,-1,421],[2,1,-1,1,-366],[2,1,0,1,-351],[4,0,0,1,331],[2,-1,1,1,315],[2,-2,0,-1,302],[0,0,1,3,-283],[2,1,1,-1,-229],[1,1,0,-1,223],[1,1,0,1,223],[0,1,-2,-1,-220],[2,1,-1,-1,-220],[1,0,1,1,-185],[2,-1,-2,-1,181],[0,1,2,1,-177],[4,0,-2,-1,176],[4,-1,-1,-1,166],[1,0,1,-1,-164],[4,0,1,-1,132],[1,0,-1,-1,-119],[4,-1,0,-1,115],[2,-2,0,1,107]];
-/** Compute geocentric lunar pos, distance, illumination and phase using full 60-term Meeus ELP-2000/82 series (Tables 47.A/47.B + A1–A3), evaluated in TT with shared nutation @param {Date} [date=new Date()] Time @returns {obj} Lunar ephemeris with Of-Date (`ra,dec`) and J2000 (`raJ2000,decJ2000`) coords */
+/** Geocentric Moon ephemeris (60-term ELP-2000/82, TT) @param {Date} [date] Time @returns {obj} */
 export function moonPosition(date = new Date()) {
  const T = (julianDateTT(date) - 2451545.0) / 36525.0;
  const T2 = T * T, T3 = T2 * T, T4 = T3 * T;
@@ -292,7 +292,7 @@ function observerVecKm(date, latDeg, lonDeg) {
  const rc = N * cP;
  return [rc * Math.cos(lst), rc * Math.sin(lst), N * (1 - e2) * sP];
 }
-/** Apply WGS-84 diurnal parallax to geocentric lunar coords for an observer on Earth; Returns the full `moonPosition` obj overlaid with topocentric coords and angular size @param {Date} [date=new Date()] Time @param {num} [latDeg=0] Lat deg @param {num} [lonDeg=0] Observer east longitude deg @param {obj|null} [precompMoon=null] precomputed `moonPosition(date)` result @returns {obj} Topocentric lunar ephemeris (`ra,dec,raJ2000,decJ2000,distKm,angRadiusDeg,angDiamArcsec,...`) */
+/** Topocentric Moon ephemeris (WGS-84 diurnal parallax) @param {Date} [date] Time @param {num} [latDeg] Lat @param {num} [lonDeg] Lon @param {obj|null} [precompMoon] Cached Moon @returns {obj} */
 export function topocentricMoonPosition(date = new Date(), latDeg = 0, lonDeg = 0, precompMoon = null) {
  const m = precompMoon || moonPosition(date);
  const [ox, oy, oz] = observerVecKm(date, latDeg, lonDeg);
@@ -307,7 +307,7 @@ export function topocentricMoonPosition(date = new Date(), latDeg = 0, lonDeg = 
  const angRadiusDeg = Math.asin(1737.4 / distKm) * RAD;
  return { ...m, ra, dec, raJ2000: j2.ra, decJ2000: j2.dec, distKm, distAU: distKm / 149597870.7, angRadiusDeg, angDiamArcsec: angRadiusDeg * 7200 };
 }
-/** Compute exact fractional area of a target disk (radius rT) overlapped by an occulting disk (radius rO) separated by center distance `sep` @param {num} sep Angular separation between disk centers @param {num} rT Target disk angular radius @param {num} rO Occulting disk angular radius @returns {num} Overlap fraction in [0, 1] */
+/** Fractional overlap area of target disk (`rT`) by occulting disk (`rO`) at `sep` @param {num} sep Separation @param {num} rT Target r @param {num} rO Occulter r @returns {num} [0,1] */
 function circleOverlapFraction(sep, rT, rO) {
  if (rT <= 0 || rO <= 0 || sep >= rT + rO) return 0;
  if (sep <= Math.abs(rO - rT)) return rO >= rT ? 1 : (rO * rO) / (rT * rT);
@@ -317,7 +317,7 @@ function circleOverlapFraction(sep, rT, rO) {
  const tri = 0.5 * Math.sqrt(Math.max(0, (-sep + rT + rO) * (sep + rT - rO) * (sep - rT + rO) * (sep + rT + rO)));
  return Math.max(0, Math.min(1, (rT2 * a1 + rO2 * a2 - tri) / (Math.PI * rT2)));
 }
-/** Evaluate instantaneous topocentric solar eclipse state at a given time and location @param {Date} [date=new Date()] Time @param {num} [latDeg=0] Lat deg @param {num} [lonDeg=0] Lon deg @returns {{isEclipsed:bool,obscuration:num,isTotal:bool,isAnnular:bool,sunAlt:num|null,sepDeg?:num}} Eclipse state */
+/** Instantaneous topocentric solar eclipse state @param {Date} [date] Time @param {num} [latDeg] Lat @param {num} [lonDeg] Lon @returns {obj} */
 export function solarEclipseState(date = new Date(), latDeg = 0, lonDeg = 0) {
  const gm = moonPosition(date);
  if (Math.min(gm.elongLon, 360 - gm.elongLon) > 4.5) {
@@ -359,7 +359,7 @@ export function findLocalSolarEclipse(approxDate, latDeg, lonDeg) {
  }
  return { visibleLocally: bestObs > 0.005, maxObscuration: Number(bestObs.toFixed(3)), localPeakDate: new Date(bestMs), geocentricPeakDate: t0, isTotal: bestTotal, isAnnular: bestAnn, maxSunAlt: bestAlt };
 }
-/** Find the Earth WGS-84 surface point (geodetic lat, lon) and instant of greatest solar eclipse by minimizing shadow-axis distance to Earth's center (`|M × S|`) @param {Date} approxDate Approximate global eclipse peak @returns {{lat:num,lon:num,date:Date,central:bool}} Greatest-eclipse coords & time */
+/** Find WGS-84 point & instant of greatest solar eclipse @param {Date} approxDate Approx peak @returns {{lat:num,lon:num,date:Date,central:bool}} */
 export function findGreatestSolarEclipsePoint(approxDate) {
  const t0 = findMoonPhaseDate(new Date(approxDate.getTime() - 18 * 3600000), 0, 2) || approxDate;
  const axisAt = (ms) => {
@@ -435,7 +435,7 @@ export function lunarEclipseState(date = new Date(), latDeg = 0, lonDeg = 0) {
 	centrality: Number(centrality.toFixed(3)), sepDeg: sep, rMoon: rM, rUmbra, rPenumbra, antiRa, antiDec, antiRaJ2000: uJ2.ra, antiDecJ2000: uJ2.dec, moonAlt: mh.alt
  };
 }
-/** Scan around an approximate lunar eclipse date to find maximum local visibility and phase @param {Date} approxDate Approximate global eclipse peak @param {num} latDeg Lat deg @param {num} lonDeg Lon deg @returns {{visible:bool,maxUmbralObs:num,maxPenumbralObs:num,peakDate:Date|null,isTotal:bool,isPartial:bool,isPenumbral:bool,moonAlt:num|null}} Local lunar eclipse summary */
+/** Scan around lunar eclipse peak for local visibility & phase @param {Date} approxDate Peak @param {num} latDeg Lat @param {num} lonDeg Lon @returns {obj} */
 export function findLocalLunarEclipse(approxDate, latDeg, lonDeg) {
  const t0 = findMoonPhaseDate(new Date(approxDate.getTime() - 18 * 3600000), 180, 2) || approxDate;
  const baseMs = t0.getTime();
@@ -558,7 +558,7 @@ function helioEclipticXYZ(el, T, extra = null) {
  const r = Math.hypot(x, y, z);
  return { x, y, z, r };
 }
-/** Solve two-body comet heliocentric/geocentric pos and apparent mag from MPC orbital elements; Dispatches between Barker's parabolic equation (|e-1| <= 1e-4), Newton-Raphson elliptical Kepler solver (e < 1) and hyperbolic Kepler solver (e > 1) @param {{q:num,e:num,periJd:num,omegaDeg?:num,nodeDeg?:num,inclDeg?:num,H?:num,G?:num,name?:str}} orbit Orbital elements @param {Date} [date=new Date()] Time @returns {{ra:num,dec:num,distAU:num,helioAU:num,mag:num,elongation:num}|null} Geocentric comet ephemeris or null on invalid elements */
+/** Two-body comet ephemeris from MPC elements (elliptic/parabolic/hyperbolic) @param {obj} orbit Elements @param {Date} [date] Time @returns {obj|null} */
 export function cometPosition(orbit, date = new Date()) {
  if (!orbit || !Number.isFinite(orbit.tpJd) || !Number.isFinite(orbit.q) || !Number.isFinite(orbit.e)) {
 	return null;

@@ -3,7 +3,6 @@
 .catalog-stat{border:1px solid var(--border);border-radius:9px;padding:7px 9px;background:var(--surface);display:flex;flex-direction:column;gap:2px}
 .catalog-stat-val{font-size:15px;font-weight:700;color:var(--accent)}
 .catalog-stat-lbl{font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
-.backup-actions-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
 .night-vision .catalog-stat-val{color:var(--accent)}
 .night-vision .catalog-stat{background:var(--surface);border-color:var(--border)}
 html,body,#app{overflow:clip!important}
