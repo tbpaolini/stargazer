@@ -381,308 +381,145 @@ export async function resolveActivePackSource({
 }
 /** Verify local UTF-8 pack text against its expected byte length and SHA-256 digest @param {str} text Local file text @param {{rawBytes:num,rawSha256:str}} spec Expected file integrity spec @returns {bool} True when both size and SHA-256 match */
 export function verifyLocalFile(text, spec) {
- if (typeof text !== "string" || !spec || !spec.rawBytes || !spec.rawSha256) {
-	return false;
- }
+ if (typeof text !== "string" || !spec || !spec.rawBytes || !spec.rawSha256) return false;
  const buf = Buffer.from(text, "utf8");
- if (buf.byteLength !== spec.rawBytes) return false;
- return sha256Hex(buf) === spec.rawSha256;
+ return buf.byteLength === spec.rawBytes && sha256Hex(buf) === spec.rawSha256;
+}
+function verifyGzPayload4Point(gzBuffer, spec, kindLabel, expectedBufLabel) {
+ if (!Buffer.isBuffer(gzBuffer)) throw new Error(`Expected Buffer for ${expectedBufLabel}`);
+ if (!spec || !spec.gzBytes || !spec.gzSha256 || !spec.rawBytes || !spec.rawSha256) throw new Error(`Incomplete ${kindLabel} 4-point integrity spec`);
+ if (gzBuffer.byteLength !== spec.gzBytes) throw new Error(`Compressed size mismatch (${kindLabel} ${spec.gzName}): got ${gzBuffer.byteLength}, expected ${spec.gzBytes}`);
+ const actualGzHash = sha256Hex(gzBuffer);
+ if (actualGzHash !== spec.gzSha256) throw new Error(`Compressed SHA-256 mismatch (${kindLabel} ${spec.gzName}): got ${actualGzHash}`);
+ const rawBuffer = zlib.gunzipSync(gzBuffer, { maxOutputLength: spec.rawBytes + 1 });
+ if (rawBuffer.byteLength !== spec.rawBytes) throw new Error(`Uncompressed size mismatch (${kindLabel} ${spec.gzName}): got ${rawBuffer.byteLength}, expected ${spec.rawBytes}`);
+ const actualRawHash = sha256Hex(rawBuffer);
+ if (actualRawHash !== spec.rawSha256) throw new Error(`Uncompressed SHA-256 mismatch (${kindLabel} ${spec.gzName}): got ${actualRawHash}`);
+ return rawBuffer;
 }
 /** Enforce 4-point validation (`gzBytes`, `gzSha256`, bounded `gunzipSync`, `rawBytes`, `rawSha256`) on a `.tsv.gz` payload @param {Buffer} gzBuffer Compressed gzip bytes @param {obj} spec File manifest spec @returns {str} Verified uncompressed UTF-8 TSV text */
 export function verifyAndUnpackGz(gzBuffer, spec) {
- if (!Buffer.isBuffer(gzBuffer)) {
-	throw new Error("Expected Buffer for compressed pack");
- }
- if (!spec || !spec.gzBytes || !spec.gzSha256 || !spec.rawBytes || !spec.rawSha256) {
-	throw new Error("Incomplete 4-point integrity spec");
- }
- if (gzBuffer.byteLength !== spec.gzBytes) {
-	throw new Error(`Compressed size mismatch for ${spec.gzName}: got ${gzBuffer.byteLength}, expected ${spec.gzBytes}`);
- }
- const actualGzHash = sha256Hex(gzBuffer);
- if (actualGzHash !== spec.gzSha256) {
-	throw new Error(`Compressed SHA-256 mismatch for ${spec.gzName}: got ${actualGzHash}`);
- }
- const rawBuffer = zlib.gunzipSync(gzBuffer, { maxOutputLength: spec.rawBytes + 1 });
- if (rawBuffer.byteLength !== spec.rawBytes) {
-	throw new Error(`Uncompressed size mismatch for ${spec.gzName}: got ${rawBuffer.byteLength}, expected ${spec.rawBytes}`);
- }
- const actualRawHash = sha256Hex(rawBuffer);
- if (actualRawHash !== spec.rawSha256) {
-	throw new Error(`Uncompressed SHA-256 mismatch for ${spec.gzName}: got ${actualRawHash}`);
- }
- return rawBuffer.toString("utf8");
+ return verifyGzPayload4Point(gzBuffer, spec, "Pack", "compressed pack").toString("utf8");
 }
-/** Parse a USTAR tar buffer into a filename -> UTF-8 text map while rejecting path traversal and oversized entries @param {Buffer} tarBuffer Uncompressed tar archive bytes @returns {Record<str,str>} Extracted file map */
+/** Parse a USTAR tar buffer into a filename -> UTF-8 text map while rejecting path traversal and oversized entries @param {Buffer} tarBuffer Uncompressed tar archive bytes @returns {Map<str,Buffer>} Extracted file map */
 export function extractUstarTar(tarBuffer) {
- if (!Buffer.isBuffer(tarBuffer)) {
-	throw new Error("Expected Buffer for tar archive");
- }
- const entries = new Map();
- let offset = 0;
+ if (!Buffer.isBuffer(tarBuffer)) throw new Error("Expected Buffer for tar archive");
+ const entries = new Map(); let offset = 0;
  while (offset + 512 <= tarBuffer.byteLength) {
 	const header = tarBuffer.subarray(offset, offset + 512);
 	let allZero = true;
-	for (let i = 0; i < 512; i++) {
-	 if (header[i] !== 0) {
-		allZero = false;
-		break;
-	 }
-	}
+	for (let i = 0; i < 512; i++) if (header[i] !== 0) { allZero = false; break; }
 	if (allZero) break;
-	if (entries.size >= MAX_TAR_ENTRIES) {
-	 throw new Error(`Tar archive exceeds maximum entry limit (${MAX_TAR_ENTRIES})`);
-	}
+	if (entries.size >= MAX_TAR_ENTRIES) throw new Error(`Tar archive exceeds maximum entry limit (${MAX_TAR_ENTRIES})`);
 	const chkStr = header.subarray(148, 156).toString("ascii").replace(/\0.*$/, "").trim();
 	if (!/^[0-7]+$/.test(chkStr)) throw new Error("Invalid tar header checksum field");
-	const expectedChk = parseInt(chkStr, 8);
-	let unsignedSum = 0;
-	for (let i = 0; i < 512; i++) {
-	 unsignedSum += i >= 148 && i < 156 ? 32 : header[i];
-	}
-	if (unsignedSum !== expectedChk) {
-	 throw new Error("Tar header checksum mismatch");
-	}
+	const expectedChk = parseInt(chkStr, 8); let unsignedSum = 0;
+	for (let i = 0; i < 512; i++) unsignedSum += i >= 148 && i < 156 ? 32 : header[i];
+	if (unsignedSum !== expectedChk) throw new Error("Tar header checksum mismatch");
 	const nameRaw = header.subarray(0, 100).toString("utf8").replace(/\0.*$/, "");
 	const sizeStr = header.subarray(124, 136).toString("ascii").replace(/\0.*$/, "").trim();
-	if (sizeStr && !/^[0-7]+$/.test(sizeStr)) {
-	 throw new Error(`Invalid tar entry size for "${nameRaw}"`);
-	}
+	if (sizeStr && !/^[0-7]+$/.test(sizeStr)) throw new Error(`Invalid tar entry size for "${nameRaw}"`);
 	const size = sizeStr ? parseInt(sizeStr, 8) : 0;
-	if (!Number.isSafeInteger(size) || size < 0) {
-	 throw new Error(`Invalid tar entry size for "${nameRaw}"`);
-	}
-	const dataStart = offset + 512;
-	const dataEnd = dataStart + size;
-	if (dataEnd > tarBuffer.byteLength) {
-	 throw new Error(`Truncated tar entry "${nameRaw}"`);
-	}
+	if (!Number.isSafeInteger(size) || size < 0) throw new Error(`Invalid tar entry size for "${nameRaw}"`);
+	const dataStart = offset + 512, dataEnd = dataStart + size;
+	if (dataEnd > tarBuffer.byteLength) throw new Error(`Truncated tar entry "${nameRaw}"`);
 	const typeFlag = header[156];
 	if (typeFlag === 0 || typeFlag === 48 /* '0' regular file */) {
-	 const cleanName = nameRaw.replace(/^\.?\//, "");
-	 if (!cleanName || cleanName.includes("..") || cleanName.includes("\\") || cleanName.startsWith("/")) {
-		throw new Error(`Unsafe tar entry name "${nameRaw}"`);
-	 }
-	 if (entries.has(cleanName)) {
-		throw new Error(`Duplicate tar entry "${cleanName}"`);
-	 }
-	 entries.set(cleanName, tarBuffer.subarray(dataStart, dataEnd));
+		const cleanName = nameRaw.replace(/^\.?\//, "");
+		if (!cleanName || cleanName.includes("..") || cleanName.includes("\\") || cleanName.startsWith("/")) throw new Error(`Unsafe tar entry name "${nameRaw}"`);
+		if (entries.has(cleanName)) throw new Error(`Duplicate tar entry "${cleanName}"`);
+		entries.set(cleanName, tarBuffer.subarray(dataStart, dataEnd));
 	}
-	const paddedSize = Math.ceil(size / 512) * 512;
-	offset = dataStart + paddedSize;
+	offset = dataStart + Math.ceil(size / 512) * 512;
  }
  return entries;
 }
 /** Enforce 4-point validation on the full `stargazer_pack.tar.gz` bundle and every extracted catalog TSV @param {Buffer} tarGzBuffer Compressed `.tar.gz` bundle bytes @param {obj} [bundleSpec] Bundle integrity spec @param {obj} [fileSpecs] Per-file integrity specs @returns {Record<str,str>} Verified TSV texts keyed by catalog key */
 export function verifyAndUnpackTarGz(tarGzBuffer, bundleSpec = PACK_CONFIG.bundle, fileSpecs = PACK_CONFIG.files) {
- if (!Buffer.isBuffer(tarGzBuffer)) {
-	throw new Error("Expected Buffer for .tar.gz bundle");
- }
- if (!bundleSpec || !bundleSpec.gzBytes || !bundleSpec.gzSha256 || !bundleSpec.rawBytes || !bundleSpec.rawSha256) {
-	throw new Error("Incomplete bundle 4-point integrity spec");
- }
- if (tarGzBuffer.byteLength !== bundleSpec.gzBytes) {
-	throw new Error(`Bundle compressed size mismatch: got ${tarGzBuffer.byteLength}, expected ${bundleSpec.gzBytes}`);
- }
- const actualGzHash = sha256Hex(tarGzBuffer);
- if (actualGzHash !== bundleSpec.gzSha256) {
-	throw new Error(`Bundle compressed SHA-256 mismatch: got ${actualGzHash}`);
- }
- const tarBuffer = zlib.gunzipSync(tarGzBuffer, { maxOutputLength: bundleSpec.rawBytes + 1 });
- if (tarBuffer.byteLength !== bundleSpec.rawBytes) {
-	throw new Error(`Bundle uncompressed tar size mismatch: got ${tarBuffer.byteLength}, expected ${bundleSpec.rawBytes}`);
- }
- const actualTarHash = sha256Hex(tarBuffer);
- if (actualTarHash !== bundleSpec.rawSha256) {
-	throw new Error(`Bundle uncompressed tar SHA-256 mismatch: got ${actualTarHash}`);
- }
- const extracted = extractUstarTar(tarBuffer);
- const verifiedTexts = {};
+ const tarBuffer = verifyGzPayload4Point(tarGzBuffer, bundleSpec, "Bundle", ".tar.gz bundle");
+ const extracted = extractUstarTar(tarBuffer), verifiedTexts = {};
  for (const [key, spec] of Object.entries(fileSpecs)) {
 	const entryBuf = extracted.get(spec.name);
-	if (!entryBuf) {
-	 throw new Error(`Missing expected entry "${spec.name}" inside ${bundleSpec.gzName}`);
-	}
-	if (entryBuf.byteLength !== spec.rawBytes) {
-	 throw new Error(`Tar entry size mismatch for ${spec.name}: got ${entryBuf.byteLength}, expected ${spec.rawBytes}`);
-	}
+	if (!entryBuf) throw new Error(`Missing expected entry "${spec.name}" inside ${bundleSpec.gzName}`);
+	if (entryBuf.byteLength !== spec.rawBytes) throw new Error(`Tar entry size mismatch for ${spec.name}: got ${entryBuf.byteLength}, expected ${spec.rawBytes}`);
 	const entryHash = sha256Hex(entryBuf);
-	if (entryHash !== spec.rawSha256) {
-	 throw new Error(`Tar entry SHA-256 mismatch for ${spec.name}: got ${entryHash}`);
-	}
+	if (entryHash !== spec.rawSha256) throw new Error(`Tar entry SHA-256 mismatch for ${spec.name}: got ${entryHash}`);
 	verifiedTexts[key] = entryBuf.toString("utf8");
  }
  return verifiedTexts;
 }
-/** Inspect local pack files in `kin files` and partition them into verified `valid` texts vs `missingOrCorrupt` keys @param {str[]} [keys] Catalog keys to inspect @param {obj} [manifest] Active manifest for integrity comparison @returns {Promise<{valid:Record<str,str>,missingOrCorrupt:str[]}>} Inspection result */
-export async function inspectLocalPackFiles(
- keys = Object.keys(PACK_CONFIG.files),
- manifest = LOCAL_MANIFEST
-) {
- const valid = {};
- const invalidKeys = [];
- const readErrors = [];
- const fileMap = manifest?.files || PACK_CONFIG.files;
- await Promise.all(
-	keys.map(async (key) => {
-	 if (!Object.hasOwn(fileMap, key)) return;
-	 const spec = fileMap[key];
-	 if (!spec) return;
-	 const rd = await readPackFileSafe(spec.targetPath);
-	 if (!rd.ok) {
-		readErrors.push(key);
-		return;
-	 }
-	 if (verifyLocalFile(rd.text, spec)) {
-		valid[key] = rd.text;
-	 } else {
-		invalidKeys.push(key);
-	 }
-	})
- );
+/** Inspect local pack files in `kin files` and partition them into verified `valid` texts vs `missingOrCorrupt` keys @param {str[]} [keys] Catalog keys to inspect @param {obj} [manifest] Active manifest for integrity comparison @returns {Promise<{valid:Record<str,str>,invalidKeys:str[],readErrors:str[]}>} Inspection result */
+export async function inspectLocalPackFiles(keys = Object.keys(PACK_CONFIG.files), manifest = LOCAL_MANIFEST) {
+ const valid = {}, invalidKeys = [], readErrors = [], fileMap = manifest?.files || PACK_CONFIG.files;
+ await Promise.all(keys.map(async (key) => {
+	if (!Object.hasOwn(fileMap, key)) return;
+	const spec = fileMap[key]; if (!spec) return;
+	const rd = await readPackFileSafe(spec.targetPath);
+	if (!rd.ok) { readErrors.push(key); return; }
+	if (verifyLocalFile(rd.text, spec)) valid[key] = rd.text; else invalidKeys.push(key);
+ }));
  return { valid, invalidKeys, readErrors };
 }
-/** Verify local pack files and fetch either the full `.tar.gz` bundle (when all missing) or targeted `.tsv.gz` repairs @param {obj} [opts] Sync opts (`keys`, `settings`, `useCustomBaseUrl`, `baseUrl`, `forceRedownload`, `refreshRemoteManifest`, `fetchFn`, `onProgress`) @returns {Promise<{installed:bool,downloaded:str[],mode:str,texts:Record<str,str>}>} Sync outcome */
-export async function ensurePackFiles({
- keys = null,
- settings = null,
- useCustomBaseUrl = null,
- baseUrl = null,
- fetchFn = fetch,
- onProgress = null,
- forceRedownload = false,
- refreshRemoteManifest = false,
- maxChunkBytes = MAX_SINGLE_FILE_BYTES
-} = {}) {
- const report = async (stage, detail) => {
-	if (onProgress) await onProgress(stage, detail);
- };
- const source = await resolveActivePackSource({
-	settings,
-	useCustomBaseUrl,
-	baseUrl,
-	fetchFn,
-	refreshRemoteManifest
- });
- const manifest = source.manifest;
- const resolvedBaseUrl = source.baseUrl;
- const fileMap = manifest.files;
- const allKeys = Object.keys(fileMap);
+async function downloadBoundedGz(fetchFn, baseUrl, spec, debugTag, meta) {
+ const url = `${baseUrl}/${spec.gzName}`;
+ debugLog(debugTag, { ...meta, url });
+ const res = await fetchWithTimeout(fetchFn, url, { headers: { "User-Agent": "Stargazer-Pack-Downloader/1.2" } }, 45000);
+ if (!res.ok) throw new Error(`Failed downloading ${spec.gzName}: HTTP ${res.status}`);
+ return readResponseBytesBounded(res, spec.gzBytes, spec.gzName);
+}
+/** Verify local pack files and fetch either the full `.tar.gz` bundle (when all missing) or targeted `.tsv.gz` repairs @param {obj} [opts] Sync opts (`keys`, `settings`, `useCustomBaseUrl`, `baseUrl`, `forceRedownload`, `refreshRemoteManifest`, `fetchFn`, `onProgress`) @returns {Promise<obj>} Sync outcome */
+export async function ensurePackFiles({ keys = null, settings = null, useCustomBaseUrl = null, baseUrl = null, fetchFn = fetch, onProgress = null, forceRedownload = false, refreshRemoteManifest = false, maxChunkBytes = MAX_SINGLE_FILE_BYTES } = {}) {
+ const report = async (stage, detail) => { if (onProgress) await onProgress(stage, detail); };
+ const source = await resolveActivePackSource({ settings, useCustomBaseUrl, baseUrl, fetchFn, refreshRemoteManifest });
+ const manifest = source.manifest, resolvedBaseUrl = source.baseUrl, fileMap = manifest.files, allKeys = Object.keys(fileMap);
  const targetKeys = (Array.isArray(keys) && keys.length > 0 ? keys : allKeys).filter((k) => Object.hasOwn(fileMap, k));
  const { valid, invalidKeys, readErrors } = await inspectLocalPackFiles(targetKeys, manifest);
  if (readErrors.length > 0 && invalidKeys.length === 0 && !forceRedownload) {
 	await writeDebugLog(["packs", "errors"], "pack_inspect_read_error", { readErrors });
 	throw new Error(`Temporary storage read error while verifying pack files (${readErrors.join(", ")})`);
  }
- if (invalidKeys.length === 0 && !forceRedownload) {
-	return {
-	 installed: true,
-	 version: manifest.version || PACK_CONFIG.version,
-	 manifestSource: source.mode,
-	 baseUrl: resolvedBaseUrl,
-	 downloaded: [],
-	 method: "cached",
-	 texts: valid
-	};
- }
- if (!resolvedBaseUrl || resolvedBaseUrl.includes("PLACEHOLDER_")) {
-	throw new Error("Pack baseUrl is not configured.");
- }
- const allMissingOrInvalid =
-	targetKeys.length === allKeys.length &&
-	(forceRedownload || invalidKeys.length === allKeys.length);
- const useBundle = Boolean(manifest.bundle) && allMissingOrInvalid;
- const downloaded = [];
+ if (invalidKeys.length === 0 && !forceRedownload) return { installed: true, version: manifest.version || PACK_CONFIG.version, manifestSource: source.mode, baseUrl: resolvedBaseUrl, downloaded: [], method: "cached", texts: valid };
+ if (!resolvedBaseUrl || resolvedBaseUrl.includes("PLACEHOLDER_")) throw new Error("Pack baseUrl is not configured.");
+ const useBundle = Boolean(manifest.bundle) && targetKeys.length === allKeys.length && (forceRedownload || invalidKeys.length === allKeys.length), downloaded = [];
  if (useBundle) {
 	const bSpec = manifest.bundle;
 	await report("downloading", `Downloading combined pack (${(bSpec.gzBytes / 1024 / 1024).toFixed(2)} MB)...`);
-	const url = `${resolvedBaseUrl}/${bSpec.gzName}`;
-	debugLog("pack_download_bundle", { url, manifestSource: source.mode });
-	const res = await fetchWithTimeout(fetchFn, url, { headers: { "User-Agent": "Stargazer-Pack-Downloader/1.2" } }, 45000);
-	if (!res.ok) {
-	 throw new Error(`Failed downloading ${bSpec.gzName}: HTTP ${res.status}`);
-	}
-	const tarGzBuf = await readResponseBytesBounded(res, bSpec.gzBytes, bSpec.gzName);
+	const tarGzBuf = await downloadBoundedGz(fetchFn, resolvedBaseUrl, bSpec, "pack_download_bundle", { manifestSource: source.mode });
 	await report("verifying", `Verifying 4-point integrity of ${bSpec.gzName}...`);
-	const verifiedTexts = verifyAndUnpackTarGz(tarGzBuf, bSpec, fileMap);
-	const entries = Object.entries(fileMap);
+	const verifiedTexts = verifyAndUnpackTarGz(tarGzBuf, bSpec, fileMap), entries = Object.entries(fileMap);
 	for (let i = 0; i < entries.length; i++) {
-	 const [key, spec] = entries[i];
-	 await report("saving", `Saving ${spec.name} (${i + 1}/${entries.length})...`);
-	 await writePackFile(spec.targetPath, verifiedTexts[key], { maxChunkBytes });
-	 valid[key] = verifiedTexts[key];
-	 downloaded.push(key);
+		const [key, spec] = entries[i];
+		await report("saving", `Saving ${spec.name} (${i + 1}/${entries.length})...`);
+		await writePackFile(spec.targetPath, verifiedTexts[key], { maxChunkBytes });
+		valid[key] = verifiedTexts[key]; downloaded.push(key);
 	}
  } else {
 	const keysToFetch = forceRedownload ? targetKeys : invalidKeys;
 	for (let i = 0; i < keysToFetch.length; i++) {
-	 const key = keysToFetch[i];
-	 const spec = fileMap[key];
-	 await report("downloading", `Downloading ${spec.gzName} (${i + 1}/${keysToFetch.length})...`);
-	 const url = `${resolvedBaseUrl}/${spec.gzName}`;
-	 debugLog("pack_download_file", { key, url, manifestSource: source.mode });
-	 const res = await fetchWithTimeout(fetchFn, url, { headers: { "User-Agent": "Stargazer-Pack-Downloader/1.2" } }, 45000);
-	 if (!res.ok) {
-		throw new Error(`Failed downloading ${spec.gzName}: HTTP ${res.status}`);
-	 }
-	 const gzBuf = await readResponseBytesBounded(res, spec.gzBytes, spec.gzName);
-	 await report("verifying", `Verifying 4-point SHA-256 & sizes for ${spec.gzName}...`);
-	 const text = verifyAndUnpackGz(gzBuf, spec);
-	 await report("saving", `Saving ${spec.name}...`);
-	 await writePackFile(spec.targetPath, text, { maxChunkBytes });
-	 valid[key] = text;
-	 downloaded.push(key);
+		const key = keysToFetch[i], spec = fileMap[key];
+		await report("downloading", `Downloading ${spec.gzName} (${i + 1}/${keysToFetch.length})...`);
+		const gzBuf = await downloadBoundedGz(fetchFn, resolvedBaseUrl, spec, "pack_download_file", { key, manifestSource: source.mode });
+		await report("verifying", `Verifying 4-point SHA-256 & sizes for ${spec.gzName}...`);
+		const text = verifyAndUnpackGz(gzBuf, spec);
+		await report("saving", `Saving ${spec.name}...`);
+		await writePackFile(spec.targetPath, text, { maxChunkBytes });
+		valid[key] = text; downloaded.push(key);
 	}
  }
  const statusFiles = {};
- for (const [key, spec] of Object.entries(fileMap)) {
-	if (!Object.hasOwn(valid, key)) continue;
-	statusFiles[key] = {
-	 targetPath: spec.targetPath,
-	 gzBytes: spec.gzBytes,
-	 rawBytes: spec.rawBytes,
-	 rawSha256: spec.rawSha256
-	};
- }
- const statusObj = {
-	installed: allKeys.every((k) => Object.hasOwn(valid, k)),
-	version: manifest.version || PACK_CONFIG.version,
-	manifestSource: source.mode,
-	baseUrl: resolvedBaseUrl,
-	installedAtIso: new Date().toISOString(),
-	files: statusFiles
- };
+ for (const [key, spec] of Object.entries(fileMap)) if (Object.hasOwn(valid, key)) statusFiles[key] = { targetPath: spec.targetPath, gzBytes: spec.gzBytes, rawBytes: spec.rawBytes, rawSha256: spec.rawSha256 };
+ const statusObj = { installed: allKeys.every((k) => Object.hasOwn(valid, k)), version: manifest.version || PACK_CONFIG.version, manifestSource: source.mode, baseUrl: resolvedBaseUrl, installedAtIso: new Date().toISOString(), files: statusFiles };
  await filesPut("packs/status.json", statusObj);
- await writeDebugLog("packs", "pack_synced", {
-	mode: source.mode, method: useBundle ? "bundle" : "individual", downloaded, version: statusObj.version
- });
- return {
-	...statusObj,
-	downloaded,
-	method: useBundle ? "bundle" : "individual",
-	texts: valid
- };
+ await writeDebugLog("packs", "pack_synced", { mode: source.mode, method: useBundle ? "bundle" : "individual", downloaded, version: statusObj.version });
+ return { ...statusObj, downloaded, method: useBundle ? "bundle" : "individual", texts: valid };
 }
-/** Delete all installed runtime pack TSVs, chunk parts and `packs/status.json` from `kin files` @returns {Promise<{removed:bool}>} Removal confirmation */
+/** Delete all installed runtime pack TSVs, chunk parts and `packs/status.json` from `kin files` @returns {Promise<obj>} Removal confirmation */
 export async function removeAllPackFiles() {
- const pathsToRemove = new Set(Object.values(PACK_CONFIG.files).map((s) => s.targetPath));
- const cachedCustom = await filesGetJson(CUSTOM_MANIFEST_PATH);
- if (cachedCustom?.manifest?.files) {
-	for (const spec of Object.values(cachedCustom.manifest.files)) {
-	 if (spec?.targetPath && /^packs\/[a-zA-Z0-9._-]+\.tsv$/.test(spec.targetPath) && !spec.targetPath.includes("..")) {
-		pathsToRemove.add(spec.targetPath);
-	 }
-	}
- }
- for (const targetPath of pathsToRemove) {
-	await removePackFile(targetPath);
- }
- await filesRm(CUSTOM_MANIFEST_PATH);
- await filesRm(VERIFIED_STAMP_PATH);
- const statusObj = {
-	installed: false,
-	removedAtIso: new Date().toISOString()
- };
+ const pathsToRemove = new Set(Object.values(PACK_CONFIG.files).map((s) => s.targetPath)), cachedCustom = await filesGetJson(CUSTOM_MANIFEST_PATH);
+ if (cachedCustom?.manifest?.files) for (const spec of Object.values(cachedCustom.manifest.files)) if (spec?.targetPath && /^packs\/[a-zA-Z0-9._-]+\.tsv$/.test(spec.targetPath) && !spec.targetPath.includes("..")) pathsToRemove.add(spec.targetPath);
+ for (const targetPath of pathsToRemove) await removePackFile(targetPath);
+ await filesRm(CUSTOM_MANIFEST_PATH); await filesRm(VERIFIED_STAMP_PATH);
+ const statusObj = { installed: false, removedAtIso: new Date().toISOString() };
  await filesPut("packs/status.json", statusObj);
  return statusObj;
 }

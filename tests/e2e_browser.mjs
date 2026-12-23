@@ -54,8 +54,11 @@ function seedMockStorage() {
     fs.writeFileSync(abs, typeof content === "string" ? content : JSON.stringify(content, null, 2), "utf8");
   };
 
+  const distPackDir = fs.existsSync(path.join(ROOT, "dist_pack"))
+    ? path.join(ROOT, "dist_pack")
+    : path.resolve(ROOT, "..", "stargazer_dist_pack");
   // Unpack real dist_pack/ catalogs (split amateur_stars.tsv into .part0/.part1 matching pack_manager.js)
-  const starsTsv = zlib.gunzipSync(fs.readFileSync(path.join(ROOT, "dist_pack", "amateur_stars.tsv.gz"))).toString("utf8");
+  const starsTsv = zlib.gunzipSync(fs.readFileSync(path.join(distPackDir, "amateur_stars.tsv.gz"))).toString("utf8");
   const splitAt = Math.floor(starsTsv.length / 2);
   write("packs/amateur_stars.tsv.part0", starsTsv.slice(0, splitAt));
   write("packs/amateur_stars.tsv.part1", starsTsv.slice(splitAt));
@@ -69,10 +72,10 @@ function seedMockStorage() {
     ["cities.tsv.gz", "packs/cities.tsv"],
     ["trivia.tsv.gz", "packs/trivia.tsv"]
   ]) {
-    const raw = zlib.gunzipSync(fs.readFileSync(path.join(ROOT, "dist_pack", gzName))).toString("utf8");
+    const raw = zlib.gunzipSync(fs.readFileSync(path.join(distPackDir, gzName))).toString("utf8");
     write(target, raw);
   }
-  const distManifest = JSON.parse(fs.readFileSync(path.join(ROOT, "dist_pack", "pack_manifest.json"), "utf8"));
+  const distManifest = JSON.parse(fs.readFileSync(path.join(distPackDir, "pack_manifest.json"), "utf8"));
   write("packs/status.json", {
     installed: true,
     verifiedAt: new Date().toISOString(),
@@ -280,6 +283,23 @@ async function processMockMailbox() {
         data = await deleteDebugLogs(p);
       } else if (job.type === "refresh_events") {
         data = { refreshed: true };
+      } else if (job.type === "refresh_weather") {
+        const startUnix = Math.floor(Date.now() / 1000);
+        const times = [], clouds = [];
+        for (let h = 0; h <= 16 * 24; h++) { times.push(startUnix + h * 3600); clouds.push(15); }
+        data = {
+          lat: Number(p.lat ?? -23.5505),
+          lon: Number(p.lon ?? -46.6333),
+          timezone: "America/Sao_Paulo",
+          utcOffsetSeconds: -10800,
+          cloudCoverPct: 15,
+          hourly: { time: times, cloud_cover: clouds },
+          fetchedAtMs: Date.now(),
+          plannerOnly: Boolean(p.plannerOnly)
+        };
+        if (!p.plannerOnly) {
+          fs.writeFileSync(path.join(vfsDir, "cache/weather.json"), JSON.stringify(data), "utf8");
+        }
       } else if (job.type === "kin_reminders_sync") {
         const remPath = path.join(vfsDir, "state/kin_reminders.json");
         const doc = fs.existsSync(remPath) ? JSON.parse(fs.readFileSync(remPath, "utf8")) : { version: 2, reminders: [] };
@@ -905,7 +925,7 @@ async function run() {
         const insp = Array.from(document.querySelectorAll("#help-window button")).find((b) => b.textContent.trim() === "Inspect");
         if (insp) insp.click();
       `);
-      await sleep(120);
+      await waitFor('document.getElementById("help-window").textContent.includes(\'"cache_write_tokens": 128\')', 3000, "debug log inspect load");
       const dbgText = await evalScreen(`return document.getElementById("help-window").textContent;`);
       assert.ok(dbgText.includes('"cache_write_tokens": 128'), "Debug log must preserve cache_write_tokens");
       assert.ok(dbgText.includes('"api_key": "[REDACTED]"'), "Debug log must redact api_key");
@@ -943,14 +963,11 @@ async function run() {
 
       // Detach & Minimize -> verify bubble is onscreen (x >= 0)
       await evalScreen(`document.getElementById("btn-kin-detach").click();`);
-      await sleep(120);
-      await evalScreen(`
-        const minBtn = document.querySelector(".kin-float-win button[title*='Minimize']");
-        if (minBtn) minBtn.click();
-      `);
-      await sleep(150);
+      await waitFor('Boolean(document.querySelector(".kin-detached-box button[title*=\'Minimize\']"))', 4000, "detached Kin window minimize button");
+      await evalScreen(`document.querySelector(".kin-detached-box button[title*='Minimize']").click();`);
+      await waitFor('(() => { const b = document.querySelector(".kin-bubble:not(.hidden)"); return Boolean(b && b.getBoundingClientRect().width > 0); })()', 4000, "minimized bubble onscreen");
       const bubbleRect = await evalScreen(`
-        const b = document.querySelector(".kin-bubble");
+        const b = document.querySelector(".kin-bubble:not(.hidden)");
         if (!b) return null;
         const r = b.getBoundingClientRect();
         return { x: r.x, y: r.y, w: r.width, h: r.height };
@@ -976,6 +993,77 @@ async function run() {
       await waitFor('!document.getElementById("app-confirm-modal").classList.contains("hidden")', 4000, "clear expired confirm");
       await evalScreen(`document.getElementById("btn-confirm-ok").click();`);
       await waitFor('!document.getElementById("kin-reminders-pane").textContent.includes("Past Saturn Alert")', 8000, "expired cleared");
+    });
+
+    await suite("12. Shared Visibility Planner, Observing Guide '?' Help & Non-Destructive Weather Refresh", async () => {
+      // Close Kin Companion so the HUD pill cluster is unobstructed
+      await evalScreen(`
+        const floatClose = document.querySelector(".kin-detached-box button[title*='Close']");
+        if (floatClose) floatClose.click();
+        const dockClose = document.getElementById("btn-kin-close");
+        if (dockClose) dockClose.click();
+        const panel = document.getElementById("kin-companion-panel");
+        if (panel && panel.classList.contains("is-open")) {
+          const btn = document.getElementById("btn-kin-companion");
+          if (btn) btn.click();
+        }
+      `);
+      await sleep(120);
+
+      // Verify side-by-side .hud-pill-cluster with both Planner and Kins buttons
+      const cluster = await evalScreen(`
+        const c = document.querySelector(".hud-pill-cluster");
+        const p = document.getElementById("btn-planner");
+        const k = document.getElementById("btn-kin-companion");
+        if (!c || !p || !k) return null;
+        const pr = p.getBoundingClientRect(), kr = k.getBoundingClientRect();
+        return { containsBoth: c.contains(p) && c.contains(k), pW: pr.width, kW: kr.width };
+      `);
+      assert.ok(cluster && cluster.containsBoth && cluster.pW > 30 && cluster.kW > 30, `HUD pill cluster must contain both Planner and Kins buttons, got ${JSON.stringify(cluster)}`);
+
+      // Observing Guide '?' help button opens Help & Astronomy Guide
+      await evalScreen(`document.getElementById("btn-tonight").click();`);
+      await waitFor('document.getElementById("tonight-panel")?.classList.contains("is-open")', 4000, "Observing Guide opens");
+      await evalScreen(`document.getElementById("btn-open-help-guide").click();`);
+      await waitFor('document.getElementById("help-window")?.classList.contains("is-open")', 4000, "Help window opens from Observing Guide '?'");
+      await evalScreen(`
+        const closeHelp = document.querySelector("#help-window button[aria-label*='Close'], #help-window .icon-btn");
+        if (closeHelp) closeHelp.click();
+        document.getElementById("close-tonight").click();
+      `);
+      await sleep(120);
+
+      // Info Sheet shows all three action buttons (Find Windows, Ask Kin, Remind)
+      await evalScreen(`
+        if (!document.getElementById("search-panel")?.classList.contains("is-open")) document.getElementById("btn-search").click();
+        document.getElementById("tab-search-objects").click();
+        const sInp = document.getElementById("search-input");
+        sInp.value = "Sirius";
+        sInp.dispatchEvent(new Event("input", { bubbles: true }));
+      `);
+      await waitFor('document.querySelectorAll("#search-results .list-item").length > 0', 4000, "Sirius search result");
+      await evalScreen(`document.querySelector("#search-results .list-item").click();`);
+      await waitFor('document.getElementById("info-sheet")?.classList.contains("is-open")', 4000, "Info Sheet opens");
+      const infoBtns = await evalScreen(`return {
+        findWin: Boolean(document.getElementById("btn-info-find-windows")),
+        askKin: Boolean(document.getElementById("btn-info-ask-kin")),
+        remind: Boolean(document.getElementById("btn-info-remind-kin"))
+      };`);
+      assert.ok(infoBtns.findWin && infoBtns.askKin && infoBtns.remind, `Info Sheet must expose Find Windows, Ask Kin, and Remind, got ${JSON.stringify(infoBtns)}`);
+
+      // Click Find Windows -> opens Planner and scans for Sirius windows using plannerOnly weather refresh
+      await evalScreen(`document.getElementById("btn-info-find-windows").click();`);
+      await waitFor('document.getElementById("planner-panel")?.classList.contains("is-open")', 5000, "Planner opens from Info Sheet Find Windows");
+      await waitFor('document.querySelectorAll("#pl-results .planner-win-card, #pl-results .card, #pl-results > *").length > 0 && !document.querySelector("#pl-results .planner-scanning-card")', 10000, "Planner window scan completes");
+
+      // Also verify direct Planner open from HUD button and close cleanly
+      await evalScreen(`document.getElementById("planner-close-btn").click();`);
+      await sleep(150);
+      await evalScreen(`document.getElementById("btn-planner").click();`);
+      await waitFor('document.getElementById("planner-panel")?.classList.contains("is-open")', 4000, "Planner opens from HUD pill");
+      await evalScreen(`document.getElementById("planner-close-btn").click();`);
+      await sleep(120);
+      await snapShot("05_planner_verified");
     });
 
     console.log(`\nALL ${passed} E2E SUITES PASSED (0 console/page errors)!`);

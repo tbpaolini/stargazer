@@ -71,72 +71,29 @@ function buildChronologicalTimeline(chat) {
 }
 /** Format exported chats as a clean plain-text transcript with chronological memory summaries interleaved @param {Array<{kinName:str,chat:obj}>} entries List of `{ kinName,chat }` objects @returns {str} Plain-text transcript */
 export function formatChatsAsTxt(entries) {
- const sections = [];
- for (const { kinName, chat } of entries) {
- const sumCount = Array.isArray(chat.summaries) ? chat.summaries.length : 0;
- const header = [
-	`============================================================`,
-	`Kin: ${kinName || chat.kinId} | Chat: ${chat.title || chat.chatId} (${chat.kind || "main"})`,
-	`Messages: ${(chat.messages || []).length}${sumCount ? ` | Summaries: ${sumCount}` : ""}${chat.subject?.mag != null ? ` | Mag: ${chat.subject.mag}` : ""}`,
-	`============================================================`
- ].join("\n");
- const lines = buildChronologicalTimeline(chat).map((it) => {
-	const ts = it.ts ? new Date(it.ts).toISOString().replace("T", " ").slice(0, 19) + " UTC" : "—";
-	if (it.entryType === "summary") {
-	return `[${ts}] [MEMORY SUMMARY]:\n${it.raw.text || ""}`;
-	}
-	const who = it.raw.role === "user" ? "You" : (kinName || "Kin");
-	return `[${ts}] ${who}:\n${it.raw.text || ""}`;
- });
- sections.push(`${header}\n${lines.length ? lines.join("\n\n") : "(No messages)"}`);
- }
- return sections.join("\n\n\n");
+	return entries.map(({ kinName, chat }) => {
+		const sumCount = Array.isArray(chat.summaries) ? chat.summaries.length : 0, sep = "=".repeat(60);
+		const header = [sep, `Kin: ${kinName || chat.kinId} | Chat: ${chat.title || chat.chatId} (${chat.kind || "main"})`, `Messages: ${(chat.messages || []).length}${sumCount ? ` | Summaries: ${sumCount}` : ""}${chat.subject?.mag != null ? ` | Mag: ${chat.subject.mag}` : ""}`, sep].join("\n");
+		const lines = buildChronologicalTimeline(chat).map((it) => {
+			const ts = it.ts ? new Date(it.ts).toISOString().replace("T", " ").slice(0, 19) + " UTC" : "—";
+			return it.entryType === "summary" ? `[${ts}] [MEMORY SUMMARY]:\n${it.raw.text || ""}` : `[${ts}] ${it.raw.role === "user" ? "You" : (kinName || "Kin")}:\n${it.raw.text || ""}`;
+		});
+		return `${header}\n${lines.length ? lines.join("\n\n") : "(No messages)"}`;
+	}).join("\n\n\n");
 }
 /** Format exported chats as structured JSON including `messages`, `summaries` and chronological `timeline` @param {obj} meta Export metadata `{ scope,exportedAtIso,app }` @param {Array<{kinName:str,chat:obj}>} entries Exported chat entries @returns {str} Indented JSON export str */
 export function formatChatsAsJson(meta, entries) {
- return JSON.stringify({
- app: "Stargazer",
- formatVersion: 2,
- exportedAtIso: new Date().toISOString(),
- ...meta,
- chats: entries.map(({ kinName, chat }) => {
-	const messages = (chat.messages || []).map((m) => ({
-	id: m.id,
-	role: m.role,
-	text: m.text,
-	ts: m.ts,
-	iso: m.ts ? new Date(m.ts).toISOString() : null,
-	...(m.actions?.length ? { actions: m.actions } : {}),
-	...(m.searchUsed ? { searchUsed: m.searchUsed } : {})
-	}));
-	const summaries = (Array.isArray(chat.summaries) ? chat.summaries : []).map((s) => ({
-	id: s.id || null,
-	text: s.text || "",
-	generatedAtMs: Number(s.generatedAtMs || 0),
-	generatedAtIso: s.generatedAtMs ? new Date(s.generatedAtMs).toISOString() : null,
-	upToMsgId: s.upToMsgId || null,
-	upToTs: Number(s.upToTs || 0)
-	}));
-	const timeline = buildChronologicalTimeline(chat).map((it) => it.entryType === "summary"
-	? { entryType: "summary", ts: it.ts, iso: it.ts ? new Date(it.ts).toISOString() : null, text: it.raw.text || "" }
-	: { entryType: "message", id: it.raw.id, role: it.raw.role, ts: it.ts, iso: it.ts ? new Date(it.ts).toISOString() : null, text: it.raw.text || "" }
-	);
-	return {
-	kinId: chat.kinId,
-	kinName: kinName || chat.kinId,
-	chatId: chat.chatId,
-	kind: chat.kind || "main",
-	subjectKind: chat.subjectKind || "main",
-	title: chat.title || chat.chatId,
-	subject: chat.subject || null,
-	summaryText: chat.summaryText || "",
-	lastMessageAtMs: chat.lastMessageAtMs || 0,
-	messages,
-	summaries,
-	timeline
-	};
- })
- }, null, 2);
+	const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
+	return JSON.stringify({
+		app: "Stargazer", formatVersion: 2, exportedAtIso: new Date().toISOString(), ...meta,
+		chats: entries.map(({ kinName, chat }) => ({
+			kinId: chat.kinId, kinName: kinName || chat.kinId, chatId: chat.chatId, kind: chat.kind || "main", subjectKind: chat.subjectKind || "main",
+			title: chat.title || chat.chatId, subject: chat.subject || null, summaryText: chat.summaryText || "", lastMessageAtMs: chat.lastMessageAtMs || 0,
+			messages: (chat.messages || []).map((m) => ({ id: m.id, role: m.role, text: m.text, ts: m.ts, iso: iso(m.ts), ...(m.actions?.length ? { actions: m.actions } : {}), ...(m.searchUsed ? { searchUsed: m.searchUsed } : {}) })),
+			summaries: (Array.isArray(chat.summaries) ? chat.summaries : []).map((s) => ({ id: s.id || null, text: s.text || "", generatedAtMs: Number(s.generatedAtMs || 0), generatedAtIso: iso(s.generatedAtMs), upToMsgId: s.upToMsgId || null, upToTs: Number(s.upToTs || 0) })),
+			timeline: buildChronologicalTimeline(chat).map((it) => it.entryType === "summary" ? { entryType: "summary", ts: it.ts, iso: iso(it.ts), text: it.raw.text || "" } : { entryType: "message", id: it.raw.id, role: it.raw.role, ts: it.ts, iso: iso(it.ts), text: it.raw.text || "" })
+		}))
+	}, null, 2);
 }
 /* Sharded Store Instance Factory */
 /** Create a sharded chat store instance with safe reads, per-path write serialization, legacy migration, summarization trigger timers and export support @param {obj} [opts] Store callbacks @param {Function} [opts.submitMailboxJob] Backend mailbox dispatcher @param {Function} [opts.onSummaryEvent] callback when a summary job completes or errors @returns {obj} Chat store API */
@@ -247,286 +204,137 @@ export function createChatStore({ submitMailboxJob = null, onSummaryEvent = null
  const key = chatIndexKey(kinId, chatId);
  if (!fresh && chatCache.has(key)) return chatCache.get(key);
  const meta = Object.hasOwn(index.chats, key) ? index.chats[key] : null;
- const filePath = meta?.filePath || chatStoragePath(kinId, chatId);
- if (isEmbeddedInKindroid() && (meta || chatId === "main")) {
-	const res = await readKinJson(filePath, 6000);
-	if (!res.ok) throw new StorageReadError(filePath, formatStorageReadHint(res));
-	if (!res.missing && res.data && typeof res.data === "object") {
-	const doc = {
-	 version: 2,
-	 kinId,
-	 chatId,
-	 filePath,
-	 kind: res.data.kind || (chatId === "main" ? "main" : "subject"),
-	 subjectKind: res.data.subjectKind || res.data.subject?.kind || (chatId === "main" ? "main" : "object"),
-	 title: res.data.title || (chatId === "main" ? "Main Chat" : chatId),
-	 subject: res.data.subject || null,
-	 createdAtMs: res.data.createdAtMs || Date.now(),
-	 lastMessageAtMs: res.data.lastMessageAtMs || Date.now(),
-	 summaryText: res.data.summaryText || "",
-	 summaries: Array.isArray(res.data.summaries) ? res.data.summaries : [],
-	 summarizedUpToMsgId: res.data.summarizedUpToMsgId || null,
-	 summarizedUpToTs: Number(res.data.summarizedUpToTs || 0),
-	 summarizedAtMs: res.data.summarizedAtMs || 0,
-	 unsummarizedCount: Number(res.data.unsummarizedCount || 0),
-	 unsummarizedChars: Number(res.data.unsummarizedChars || 0),
-	 messages: Array.isArray(res.data.messages) ? res.data.messages : []
+	const makeChatDoc = (kinId, chatId, filePath, raw = null) => {
+		const isMain = chatId === "main", now = Date.now(), r = raw || {};
+		return {
+			version: 2, kinId, chatId, filePath, kind: r.kind || (isMain ? "main" : "subject"), subjectKind: r.subjectKind || r.subject?.kind || (isMain ? "main" : "object"),
+			title: r.title || (isMain ? "Main Chat" : chatId), subject: r.subject || null, createdAtMs: r.createdAtMs || now, lastMessageAtMs: r.lastMessageAtMs || now,
+			summaryText: r.summaryText || "", summaries: Array.isArray(r.summaries) ? r.summaries : [], summarizedUpToMsgId: r.summarizedUpToMsgId || null,
+			summarizedUpToTs: Number(r.summarizedUpToTs || 0), summarizedAtMs: r.summarizedAtMs || 0, unsummarizedCount: Number(r.unsummarizedCount || 0),
+			unsummarizedChars: Number(r.unsummarizedChars || 0), messages: Array.isArray(r.messages) ? r.messages : []
+		};
 	};
-	setCachedChat(key, doc);
-	return doc;
+	const filePath = meta?.filePath || chatStoragePath(kinId, chatId);
+	if (isEmbeddedInKindroid() && (meta || chatId === "main")) {
+		const res = await readKinJson(filePath, 6000);
+		if (!res.ok) throw new StorageReadError(filePath, formatStorageReadHint(res));
+		if (!res.missing && res.data && typeof res.data === "object") { const doc = makeChatDoc(kinId, chatId, filePath, res.data); setCachedChat(key, doc); return doc; }
 	}
- }
- if (!createIfMissing) return null;
- const now = Date.now();
- const blank = {
-	version: 2,
-	kinId,
-	chatId,
-	filePath,
-	kind: chatId === "main" ? "main" : "subject",
-	subjectKind: chatId === "main" ? "main" : "object",
-	title: chatId === "main" ? "Main Chat" : chatId,
-	subject: null,
-	createdAtMs: now,
-	lastMessageAtMs: now,
-	summaryText: "",
-	summaries: [],
-	summarizedUpToMsgId: null,
-	summarizedUpToTs: 0,
-	summarizedAtMs: 0,
-	unsummarizedCount: 0,
-	unsummarizedChars: 0,
-	messages: []
- };
- setCachedChat(key, blank);
- index.chats[key] = buildMetaRow(blank);
- return blank;
- }
- function buildMetaRow(doc) {
- const msgs = Array.isArray(doc.messages) ? doc.messages : [];
- const lastTs = msgs.length ? Number(msgs[msgs.length - 1].ts || doc.lastMessageAtMs || Date.now()) : Number(doc.lastMessageAtMs || doc.createdAtMs || Date.now());
- return {
-	kinId: doc.kinId,
-	chatId: doc.chatId,
-	filePath: doc.filePath || chatStoragePath(doc.kinId, doc.chatId),
-	kind: doc.kind || (doc.chatId === "main" ? "main" : "subject"),
-	subjectKind: doc.subjectKind || doc.subject?.kind || (doc.chatId === "main" ? "main" : "object"),
-	title: String(doc.title || (doc.chatId === "main" ? "Main Chat" : doc.chatId)),
-	createdAtMs: Number(doc.createdAtMs || lastTs),
-	lastMessageAtMs: lastTs,
-	messageCount: msgs.length,
-	unsummarizedCount: Number(doc.unsummarizedCount || 0),
-	unsummarizedChars: Number(doc.unsummarizedChars || 0),
-	summarizedAtMs: Number(doc.summarizedAtMs || 0)
- };
- }
- async function saveChatDoc(doc, { skipIndexWrite = false } = {}) {
- await ensureIndexLoaded();
- const key = chatIndexKey(doc.kinId, doc.chatId);
- const msgs = Array.isArray(doc.messages) ? doc.messages : [];
- doc.lastMessageAtMs = msgs.length ? Number(msgs[msgs.length - 1].ts || Date.now()) : Number(doc.lastMessageAtMs || Date.now());
- doc.filePath = doc.filePath || chatStoragePath(doc.kinId, doc.chatId);
- chatCache.set(key, doc);
- index.chats[key] = buildMetaRow(doc);
- if (isEmbeddedInKindroid()) {
-	await enqueuePathWrite(doc.filePath, () => writeKinFile(doc.filePath, doc));
-	if (!skipIndexWrite) await persistIndex();
- }
- }
- function listChatsForKin(kinId, { search = "", offset = 0, limit = 15 } = {}) {
- if (!index || !kinId) return { items: [], total: 0, hasMore: false };
- const q = String(search || "").trim().toLowerCase();
- const all = Object.values(index.chats).filter((c) => c && c.kinId === kinId);
- const main = all.find((c) => c.chatId === "main") || {
-	kinId,
-	chatId: "main",
-	kind: "main",
-	subjectKind: "main",
-	title: "Main Chat",
-	lastMessageAtMs: 0,
-	messageCount: 0
- };
- const subjects = all
-	.filter((c) => c.chatId !== "main")
-	.sort((a, b) => Number(b.lastMessageAtMs || 0) - Number(a.lastMessageAtMs || 0));
- const ordered = [main, ...subjects];
- const filtered = q
-	? ordered.filter((c) => `${c.title} ${c.subjectKind || ""} ${c.kind || ""}`.toLowerCase().includes(q))
-	: ordered;
- const slice = filtered.slice(offset, offset + limit);
- return { items: slice, total: filtered.length, hasMore: offset + slice.length < filtered.length, allFilteredKeys: filtered.filter((c) => c.chatId !== "main").map((c) => chatIndexKey(c.kinId, c.chatId)) };
- }
- async function ensureSubjectChat(kinId, item) {
- const cid = subjectChatIdFor(item);
- const doc = await loadChatDoc(kinId, cid, { createIfMissing: true });
- if (!doc.subject) {
-	doc.kind = "subject";
-	doc.subjectKind = item.eventType || item.kind || "object";
-	doc.title = item.name || item.messier || item.id || item.hip || "Object";
-	doc.subject = { kind: item.kind, eventType: item.eventType || null, name: doc.title, mag: item.mag ?? null, ra: item.ra ?? null, dec: item.dec ?? null, summary: item.summary || null };
-	await saveChatDoc(doc);
- }
- return doc;
- }
- async function runSummaryJob(kinId, chatId, kinName) {
- if (isAiAssistantId(kinId)) return;
- const key = chatIndexKey(kinId, chatId);
- if (!submitMailboxJob || !isEmbeddedInKindroid() || sumInFlight.has(key)) return;
- const doc = chatCache.get(key) || (await loadChatDoc(kinId, chatId, { createIfMissing: false }));
- if (!doc || !doc.unsummarizedCount) return;
- sumInFlight.add(key);
- try {
-	const res = await submitMailboxJob("kin_summarize_chat", { kinId, chatId, kinName });
-	if (res && !res.skipped && res.ok) {
-	chatCache.delete(key);
-	index = null;
-	await ensureIndexLoaded(true);
+	if (!createIfMissing) return null;
+	const blank = makeChatDoc(kinId, chatId, filePath);
+	setCachedChat(key, blank);
+	index.chats[key] = buildMetaRow(blank);
+	return blank;
 	}
-	if (onSummaryEvent) onSummaryEvent({ ok: true, kinId, chatId, res });
- } catch (err) {
-	if (onSummaryEvent) onSummaryEvent({ ok: false, kinId, chatId, error: err?.message });
- } finally {
-	sumInFlight.delete(key);
- }
- }
- function notifyChatActivity(kinId, chatId, kinName, settings) {
- if (isAiAssistantId(kinId)) return;
- const cfg = normalizeKinSettings(settings);
- if (!cfg.summarization.enabled || !isEmbeddedInKindroid() || !submitMailboxJob) return;
- const key = chatIndexKey(kinId, chatId);
- const doc = chatCache.get(key);
- if (!doc) return;
- if (idleTimers.has(key)) {
-	clearTimeout(idleTimers.get(key));
-	idleTimers.delete(key);
- }
- if (doc.unsummarizedCount >= cfg.summarization.checkpointMessages || Number(doc.unsummarizedChars || 0) >= cfg.summarization.checkpointChars) {
-	runSummaryJob(kinId, chatId, kinName);
-	return;
- }
- const waitMs = Math.max(60000, cfg.summarization.inactivityMinutes * 60000);
- const timer = setTimeout(() => {
-	idleTimers.delete(key);
-	runSummaryJob(kinId, chatId, kinName);
- }, waitMs);
- idleTimers.set(key, timer);
- }
- async function deleteChats(chatKeys = []) {
- await ensureIndexLoaded();
- const cleanKeys = chatKeys.filter((k) => {
-	const [, cid] = String(k).split("::");
-	return cid && cid !== "main";
- });
- if (!cleanKeys.length) return { deleted: 0 };
- for (const k of cleanKeys) {
-	if (idleTimers.has(k)) { clearTimeout(idleTimers.get(k)); idleTimers.delete(k); }
-	chatCache.delete(k);
-	delete index.chats[k];
- }
- if (isEmbeddedInKindroid() && submitMailboxJob) {
-	const res = await submitMailboxJob("kin_delete_chats", { chatKeys: cleanKeys });
-	index = null;
-	await ensureIndexLoaded(true);
-	return res;
- }
- await persistIndex();
- return { deleted: cleanKeys.length };
- }
- async function clearKinChats(kinId) {
- await ensureIndexLoaded();
- const subjectKeys = Object.keys(index.chats).filter((k) => k.startsWith(`${kinId}::`) && !k.endsWith("::main"));
- if (subjectKeys.length) await deleteChats(subjectKeys);
- const mainDoc = await loadChatDoc(kinId, "main", { createIfMissing: true });
- mainDoc.messages = [];
- mainDoc.summaryText = "";
- mainDoc.summaries = [];
- mainDoc.summarizedUpToMsgId = null;
- mainDoc.summarizedUpToTs = 0;
- mainDoc.pendingSummary = null;
- mainDoc.summaryFailCount = 0;
- mainDoc.summaryNextRetryAtMs = 0;
- mainDoc.summaryPaused = false;
- mainDoc.unsummarizedCount = 0;
- mainDoc.unsummarizedChars = 0;
- await saveChatDoc(mainDoc);
- if (isEmbeddedInKindroid() && submitMailboxJob && !isAiAssistantId(kinId)) {
-	await submitMailboxJob("kin_delete_chats", { chatKeys: [], retractOnlyKeys: [chatIndexKey(kinId, "main")] });
- }
- }
- async function clearAllChats(kinList = []) {
- await ensureIndexLoaded();
- const subjectKeys = Object.keys(index.chats).filter((k) => !k.endsWith("::main"));
- if (subjectKeys.length) await deleteChats(subjectKeys);
- const allKinIds = new Set(kinList.map((k) => k.id));
- for (const k of Object.keys(index.chats)) allKinIds.add(k.split("::")[0]);
- const mainKeys = [];
- for (const kid of allKinIds) {
-	if (!kid) continue;
-	mainKeys.push(chatIndexKey(kid, "main"));
-	const mainDoc = await loadChatDoc(kid, "main", { createIfMissing: false });
-	if (mainDoc) {
-	mainDoc.messages = [];
-	mainDoc.summaryText = "";
-	mainDoc.summaries = [];
-	mainDoc.summarizedUpToMsgId = null;
-	mainDoc.summarizedUpToTs = 0;
-	mainDoc.pendingSummary = null;
-	mainDoc.summaryFailCount = 0;
-	mainDoc.summaryNextRetryAtMs = 0;
-	mainDoc.summaryPaused = false;
-	mainDoc.unsummarizedCount = 0;
-	mainDoc.unsummarizedChars = 0;
-	await saveChatDoc(mainDoc);
+	function buildMetaRow(doc) {
+		const msgs = Array.isArray(doc.messages) ? doc.messages : [], isMain = doc.chatId === "main";
+		const lastTs = msgs.length ? Number(msgs[msgs.length - 1].ts || doc.lastMessageAtMs || Date.now()) : Number(doc.lastMessageAtMs || doc.createdAtMs || Date.now());
+		return { kinId: doc.kinId, chatId: doc.chatId, filePath: doc.filePath || chatStoragePath(doc.kinId, doc.chatId), kind: doc.kind || (isMain ? "main" : "subject"), subjectKind: doc.subjectKind || doc.subject?.kind || (isMain ? "main" : "object"), title: String(doc.title || (isMain ? "Main Chat" : doc.chatId)), createdAtMs: Number(doc.createdAtMs || lastTs), lastMessageAtMs: lastTs, messageCount: msgs.length, unsummarizedCount: Number(doc.unsummarizedCount || 0), unsummarizedChars: Number(doc.unsummarizedChars || 0), summarizedAtMs: Number(doc.summarizedAtMs || 0) };
 	}
- }
- if (mainKeys.length && isEmbeddedInKindroid() && submitMailboxJob) {
-	await submitMailboxJob("kin_delete_chats", { chatKeys: [], retractOnlyKeys: mainKeys });
- }
- }
- async function buildChatExport({ scope = "single", format = "txt", activeKinId, activeChatId, kins = [] }) {
- await ensureIndexLoaded();
- const kinNameById = new Map(kins.map((k) => [k.id, k.name]));
- const entries = [];
- let targetKeys = [];
- if (scope === "single") {
-	targetKeys = [chatIndexKey(activeKinId, activeChatId)];
- } else if (scope === "kin") {
-	await migrateLegacyKinIfNeeded(activeKinId);
-	targetKeys = Object.keys(index.chats).filter((k) => k.startsWith(`${activeKinId}::`));
-	if (!targetKeys.includes(chatIndexKey(activeKinId, "main"))) targetKeys.unshift(chatIndexKey(activeKinId, "main"));
- } else {
-	for (const k of kins) await migrateLegacyKinIfNeeded(k.id);
-	targetKeys = Object.keys(index.chats);
- }
- for (const key of targetKeys) {
-	const [kid, ...rest] = key.split("::");
-	const cid = rest.join("::");
-	const doc = await loadChatDoc(kid, cid, { createIfMissing: scope === "single" });
-	if (doc) entries.push({ kinName: kinNameById.get(kid) || kid, chat: doc });
- }
- const slug = (s) => String(s || "chat").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 32) || "chat";
- const ext = format === "json" ? "json" : "txt";
- const filename = scope === "single"
-	? `stargazer_${slug(kinNameById.get(activeKinId))}_${slug(entries[0]?.chat?.title || activeChatId)}.${ext}`
-	: scope === "kin"
-	? `stargazer_${slug(kinNameById.get(activeKinId))}_all_chats.${ext}`
-	: `stargazer_all_kins_chats.${ext}`;
- const body = format === "json"
-	? formatChatsAsJson({ scope, kinId: scope === "all" ? null : activeKinId }, entries)
-	: formatChatsAsTxt(entries);
- return { filename, body, count: entries.length };
- }
- return {
- ensureIndexLoaded,
- loadChatDoc,
- saveChatDoc,
- listChatsForKin,
- ensureSubjectChat,
- notifyChatActivity,
- deleteChats,
- clearKinChats,
- clearAllChats,
- buildChatExport,
- getIndexMeta: (kinId, chatId) => index?.chats?.[chatIndexKey(kinId, chatId)] || null
- };
+	async function saveChatDoc(doc, { skipIndexWrite = false } = {}) {
+		await ensureIndexLoaded();
+		const key = chatIndexKey(doc.kinId, doc.chatId), msgs = Array.isArray(doc.messages) ? doc.messages : [];
+		doc.lastMessageAtMs = msgs.length ? Number(msgs[msgs.length - 1].ts || Date.now()) : Number(doc.lastMessageAtMs || Date.now());
+		doc.filePath = doc.filePath || chatStoragePath(doc.kinId, doc.chatId);
+		chatCache.set(key, doc); index.chats[key] = buildMetaRow(doc);
+		if (isEmbeddedInKindroid()) { await enqueuePathWrite(doc.filePath, () => writeKinFile(doc.filePath, doc)); if (!skipIndexWrite) await persistIndex(); }
+	}
+	function listChatsForKin(kinId, { search = "", offset = 0, limit = 15 } = {}) {
+		if (!index || !kinId) return { items: [], total: 0, hasMore: false };
+		const q = String(search || "").trim().toLowerCase(), all = Object.values(index.chats).filter((c) => c && c.kinId === kinId);
+		const main = all.find((c) => c.chatId === "main") || { kinId, chatId: "main", kind: "main", subjectKind: "main", title: "Main Chat", lastMessageAtMs: 0, messageCount: 0 };
+		const ordered = [main, ...all.filter((c) => c.chatId !== "main").sort((a, b) => Number(b.lastMessageAtMs || 0) - Number(a.lastMessageAtMs || 0))];
+		const filtered = q ? ordered.filter((c) => `${c.title} ${c.subjectKind || ""} ${c.kind || ""}`.toLowerCase().includes(q)) : ordered;
+		const slice = filtered.slice(offset, offset + limit);
+		return { items: slice, total: filtered.length, hasMore: offset + slice.length < filtered.length, allFilteredKeys: filtered.filter((c) => c.chatId !== "main").map((c) => chatIndexKey(c.kinId, c.chatId)) };
+	}
+	async function ensureSubjectChat(kinId, item) {
+		const doc = await loadChatDoc(kinId, subjectChatIdFor(item), { createIfMissing: true });
+		if (!doc.subject) {
+			doc.kind = "subject"; doc.subjectKind = item.eventType || item.kind || "object"; doc.title = item.name || item.messier || item.id || item.hip || "Object";
+			doc.subject = { kind: item.kind, eventType: item.eventType || null, name: doc.title, mag: item.mag ?? null, ra: item.ra ?? null, dec: item.dec ?? null, summary: item.summary || null };
+			await saveChatDoc(doc);
+		}
+		return doc;
+	}
+	async function runSummaryJob(kinId, chatId, kinName) {
+		if (isAiAssistantId(kinId)) return;
+		const key = chatIndexKey(kinId, chatId);
+		if (!submitMailboxJob || !isEmbeddedInKindroid() || sumInFlight.has(key)) return;
+		const doc = chatCache.get(key) || (await loadChatDoc(kinId, chatId, { createIfMissing: false }));
+		if (!doc || !doc.unsummarizedCount) return;
+		sumInFlight.add(key);
+		try {
+			const res = await submitMailboxJob("kin_summarize_chat", { kinId, chatId, kinName });
+			if (res && !res.skipped && res.ok) { chatCache.delete(key); index = null; await ensureIndexLoaded(true); }
+			if (onSummaryEvent) onSummaryEvent({ ok: true, kinId, chatId, res });
+		} catch (err) { if (onSummaryEvent) onSummaryEvent({ ok: false, kinId, chatId, error: err?.message }); }
+		finally { sumInFlight.delete(key); }
+	}
+	function notifyChatActivity(kinId, chatId, kinName, settings) {
+		if (isAiAssistantId(kinId)) return;
+		const cfg = normalizeKinSettings(settings);
+		if (!cfg.summarization.enabled || !isEmbeddedInKindroid() || !submitMailboxJob) return;
+		const key = chatIndexKey(kinId, chatId), doc = chatCache.get(key);
+		if (!doc) return;
+		if (idleTimers.has(key)) { clearTimeout(idleTimers.get(key)); idleTimers.delete(key); }
+		if (doc.unsummarizedCount >= cfg.summarization.checkpointMessages || Number(doc.unsummarizedChars || 0) >= cfg.summarization.checkpointChars) { runSummaryJob(kinId, chatId, kinName); return; }
+		idleTimers.set(key, setTimeout(() => { idleTimers.delete(key); runSummaryJob(kinId, chatId, kinName); }, Math.max(60000, cfg.summarization.inactivityMinutes * 60000)));
+	}
+	async function deleteChats(chatKeys = []) {
+		await ensureIndexLoaded();
+		const cleanKeys = chatKeys.filter((k) => { const [, cid] = String(k).split("::"); return cid && cid !== "main"; });
+		if (!cleanKeys.length) return { deleted: 0 };
+		for (const k of cleanKeys) { if (idleTimers.has(k)) { clearTimeout(idleTimers.get(k)); idleTimers.delete(k); } chatCache.delete(k); delete index.chats[k]; }
+		if (isEmbeddedInKindroid() && submitMailboxJob) { const res = await submitMailboxJob("kin_delete_chats", { chatKeys: cleanKeys }); index = null; await ensureIndexLoaded(true); return res; }
+		await persistIndex(); return { deleted: cleanKeys.length };
+	}
+	async function clearMainDoc(doc) {
+		Object.assign(doc, { messages: [], summaryText: "", summaries: [], summarizedUpToMsgId: null, summarizedUpToTs: 0, pendingSummary: null, summaryFailCount: 0, summaryNextRetryAtMs: 0, summaryPaused: false, unsummarizedCount: 0, unsummarizedChars: 0 });
+		await saveChatDoc(doc);
+	}
+	async function clearKinChats(kinId) {
+		await ensureIndexLoaded();
+		const subjectKeys = Object.keys(index.chats).filter((k) => k.startsWith(`${kinId}::`) && !k.endsWith("::main"));
+		if (subjectKeys.length) await deleteChats(subjectKeys);
+		await clearMainDoc(await loadChatDoc(kinId, "main", { createIfMissing: true }));
+		if (isEmbeddedInKindroid() && submitMailboxJob && !isAiAssistantId(kinId)) await submitMailboxJob("kin_delete_chats", { chatKeys: [], retractOnlyKeys: [chatIndexKey(kinId, "main")] });
+	}
+	async function clearAllChats(kinList = []) {
+		await ensureIndexLoaded();
+		const subjectKeys = Object.keys(index.chats).filter((k) => !k.endsWith("::main"));
+		if (subjectKeys.length) await deleteChats(subjectKeys);
+		const allKinIds = new Set([...kinList.map((k) => k.id), ...Object.keys(index.chats).map((k) => k.split("::")[0])]);
+		const mainKeys = [];
+		for (const kid of allKinIds) {
+			if (!kid) continue;
+			mainKeys.push(chatIndexKey(kid, "main"));
+			const mainDoc = await loadChatDoc(kid, "main", { createIfMissing: false });
+			if (mainDoc) await clearMainDoc(mainDoc);
+		}
+		if (mainKeys.length && isEmbeddedInKindroid() && submitMailboxJob) await submitMailboxJob("kin_delete_chats", { chatKeys: [], retractOnlyKeys: mainKeys });
+	}
+	async function buildChatExport({ scope = "single", format = "txt", activeKinId, activeChatId, kins = [] }) {
+		await ensureIndexLoaded();
+		const kinNameById = new Map(kins.map((k) => [k.id, k.name])), entries = [];
+		let targetKeys = [];
+		if (scope === "single") targetKeys = [chatIndexKey(activeKinId, activeChatId)];
+		else if (scope === "kin") {
+			await migrateLegacyKinIfNeeded(activeKinId);
+			targetKeys = Object.keys(index.chats).filter((k) => k.startsWith(`${activeKinId}::`));
+			if (!targetKeys.includes(chatIndexKey(activeKinId, "main"))) targetKeys.unshift(chatIndexKey(activeKinId, "main"));
+		} else {
+			for (const k of kins) await migrateLegacyKinIfNeeded(k.id);
+			targetKeys = Object.keys(index.chats);
+		}
+		for (const key of targetKeys) {
+			const [kid, ...rest] = key.split("::");
+			const doc = await loadChatDoc(kid, rest.join("::"), { createIfMissing: scope === "single" });
+			if (doc) entries.push({ kinName: kinNameById.get(kid) || kid, chat: doc });
+		}
+		const slug = (s) => String(s || "chat").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 32) || "chat", ext = format === "json" ? "json" : "txt";
+		const filename = scope === "single" ? `stargazer_${slug(kinNameById.get(activeKinId))}_${slug(entries[0]?.chat?.title || activeChatId)}.${ext}` : scope === "kin" ? `stargazer_${slug(kinNameById.get(activeKinId))}_all_chats.${ext}` : `stargazer_all_kins_chats.${ext}`;
+		return { filename, body: format === "json" ? formatChatsAsJson({ scope, kinId: scope === "all" ? null : activeKinId }, entries) : formatChatsAsTxt(entries), count: entries.length };
+	}
+	return { ensureIndexLoaded, loadChatDoc, saveChatDoc, listChatsForKin, ensureSubjectChat, notifyChatActivity, deleteChats, clearKinChats, clearAllChats, buildChatExport, getIndexMeta: (kinId, chatId) => index?.chats?.[chatIndexKey(kinId, chatId)] || null };
 }

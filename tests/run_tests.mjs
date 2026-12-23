@@ -1760,9 +1760,10 @@ await test("38. IANA Timezones in Actions, Chat Search CSS, Reminder Optics, Sca
   // 2. Chat search input single-line CSS + optics selector + pending placeholders CSS/UI
   const css = fs.readFileSync(path.join(ROOT, "screen", "styles.css"), "utf8");
   const remUiSrc = fs.readFileSync(path.join(ROOT, "screen", "kin_reminders_ui.js"), "utf8");
+  const queryFormUiSrc = fs.readFileSync(path.join(ROOT, "screen", "query_form_ui.js"), "utf8");
   assert.ok(css.includes("#kin-sidebar-search") && css.includes("flex:0 0 auto"));
   assert.ok(css.includes(".kin-rem-card.is-pending") && css.includes(".vis-spinner"));
-  assert.ok(remUiSrc.includes('id="rem-optics-mode"') && remUiSrc.includes("Binoculars / Scope") && remUiSrc.includes("Long Exposure"));
+  assert.ok(remUiSrc.includes('prefix: "rem"') && queryFormUiSrc.includes('id("optics-mode")') && queryFormUiSrc.includes("Binoculars / Scope") && queryFormUiSrc.includes("Long Exposure"));
   assert.ok(remUiSrc.includes("pendingOps") && remUiSrc.includes("Creating & scheduling reminder…") && remUiSrc.includes("Updating reminder…") && remUiSrc.includes("Deleting reminder…"));
 
   // 3. Reminder equipmentMode precedence over settings.equipmentMode when locationSpec.mode === 'default'
@@ -2433,6 +2434,7 @@ await test("43. QoL Updates: Trivia Pack, Soft Spirals, AI Assistants (Sky Assis
   const css = fs.readFileSync(path.join(ROOT, "screen", "styles.css"), "utf8");
   const kinUiSrc = fs.readFileSync(path.join(ROOT, "screen", "kin_companion.js"), "utf8");
   const remUiSrc = fs.readFileSync(path.join(ROOT, "screen", "kin_reminders_ui.js"), "utf8");
+  const queryFormUiSrc = fs.readFileSync(path.join(ROOT, "screen", "query_form_ui.js"), "utf8");
   const rendererSrc = fs.readFileSync(path.join(ROOT, "screen", "renderer.js"), "utf8");
   const helpSrc = fs.readFileSync(path.join(ROOT, "screen", "help_content.js"), "utf8");
   assert.ok(css.includes(".kin-content-shell") && css.includes(".kin-loading-overlay,.kin-list-busy-overlay{position:absolute;inset:0;"), "Loading overlay must be scoped inside .kin-content-shell with inset: 0");
@@ -2444,7 +2446,7 @@ await test("43. QoL Updates: Trivia Pack, Soft Spirals, AI Assistants (Sky Assis
   assert.ok(kinUiSrc.includes("Saving...") && kinUiSrc.includes("Saved!") && kinUiSrc.includes("Deleting...") && kinUiSrc.includes("Deleted!"), "Auto-save and delete status labels must be wired");
   assert.ok(kinUiSrc.includes("flushPendingOptionsSave") && kinUiSrc.includes("pagehide") && kinUiSrc.includes("visibilitychange"), "Pending option edits must flush on blur, close, and app hide");
   assert.ok(kinUiSrc.includes("kin-opt-head") && kinUiSrc.includes("kin-options-body") && css.includes(".kin-opt-body"), "Options header bar must be pinned above a dedicated scrollable .kin-opt-body");
-  assert.ok(remUiSrc.includes("Direction</span>") && remUiSrc.includes("Az min (°)") && remUiSrc.includes("Min Alt (°)"), "Reminders sky region inputs must have visible labels");
+  assert.ok(remUiSrc.includes('prefix: "rem"') && queryFormUiSrc.includes('"Direction"') && queryFormUiSrc.includes("Az min (°)") && queryFormUiSrc.includes("Min Alt (°)"), "Reminders sky region inputs must have visible labels");
   assert.ok(rendererSrc.includes("Pass 1: feathered radial puffs") && rendererSrc.includes("Pass 2: delicate tapered inner filament"), "renderer.js must use soft multi-pass spiral galaxy rendering");
   assert.ok(helpSrc.includes("Sky Assistant") && helpSrc.includes("Sky Expert") && helpSrc.includes("Trivia Pack"), "Help pages must document Sky Assistant, Sky Expert, and Trivia Pack");
 });
@@ -3239,7 +3241,8 @@ await test("48. v1.9.0: Custom Speeds, Reminder Time Window, Debug Token Preserv
   const appSrc = fs.readFileSync(path.join(ROOT, "screen", "app.js"), "utf8");
   assert.ok(appSrc.includes('document.documentElement.classList.toggle("night-vision"'), "app.js must toggle night-vision on <html>");
   const remUi = fs.readFileSync(path.join(ROOT, "screen", "kin_reminders_ui.js"), "utf8");
-  assert.ok(remUi.includes("kin-list-busy-overlay") && remUi.includes("rem-tw-mode"), "kin_reminders_ui.js must include Time Window controls and scoped busy overlay");
+  const queryFormUi = fs.readFileSync(path.join(ROOT, "screen", "query_form_ui.js"), "utf8");
+  assert.ok(remUi.includes("kin-list-busy-overlay") && remUi.includes('prefix: "rem"') && queryFormUi.includes('id("tw-mode")'), "kin_reminders_ui.js / query_form_ui.js must include Time Window controls and scoped busy overlay");
 });
 
 await test("49. v1.9.1 Static Undefined-Identifier Guard, Renderer hitTest/_drawMapEvents, sky_events Moon & QA Fixes", async () => {
@@ -3501,6 +3504,189 @@ await test("49. v1.9.1 Static Undefined-Identifier Guard, Renderer hitTest/_draw
   assert.ok(appSrc.includes("obj.distAU.toFixed(4)") && appSrc.includes('(obj.tempK || 5778).toLocaleString("en-US")'), "app.js must round Sun distAU and format tempK with en-US commas");
   const spSun = astro.sunTimes(new Date("2026-12-20T13:24:00Z"), -23.5505, -46.6333);
   assert.ok(spSun.sunrise instanceof Date && spSun.solarNoon instanceof Date && spSun.sunset instanceof Date, "sunTimes() must return valid sunrise, solarNoon, and sunset Dates");
+});
+
+await test("50. Solar System Fixes, Eclipses, Saturn Tilt, Renderer Polarity, Non-Destructive Weather & Shared Planner UI", async () => {
+  const { SkyRenderer } = await import("../screen/renderer.js");
+  const { resolveEventPosition } = await import("../screen/events_engine.js");
+  const { findUpcomingWindows, buildWindowIcs } = await import("../screen/planner_engine.js");
+  const { fetchAndCacheWeather } = await import("../backend/weather.js");
+
+  const angSepDeg = (ra1h, dec1d, ra2h, dec2d) => {
+    const D = Math.PI / 180;
+    const d1 = dec1d * D, d2 = dec2d * D, dra = (ra1h - ra2h) * 15 * D;
+    const c = Math.max(-1, Math.min(1, Math.sin(d1) * Math.sin(d2) + Math.cos(d1) * Math.cos(d2) * Math.cos(dra)));
+    return Math.acos(c) / D;
+  };
+
+  // 1. Solar eclipse J2000 coordinates match sepDeg within 0.005°
+  const totEc = astro.solarEclipseState(new Date("2027-08-02T10:06:52Z"), 25.48, 33.13);
+  assert.ok(totEc.isEclipsed && totEc.isTotal, "Aug 2 2027 greatest eclipse must be total");
+  const totSepJ2 = angSepDeg(totEc.sunRaJ2000, totEc.sunDecJ2000, totEc.moonRaJ2000, totEc.moonDecJ2000);
+  assert.ok(Math.abs(totSepJ2 - totEc.sepDeg) < 0.005, `Total solar eclipse J2000 sep (${totSepJ2}) must match sepDeg (${totEc.sepDeg})`);
+
+  const annEc = astro.solarEclipseState(new Date("2027-02-06T15:59:31Z"), -29.985, -50.133);
+  assert.ok(annEc.isEclipsed && annEc.obscuration > 0.8, "Feb 6 2027 Tramandai eclipse must be deeply eclipsed");
+  const annSepJ2 = angSepDeg(annEc.sunRaJ2000, annEc.sunDecJ2000, annEc.moonRaJ2000, annEc.moonDecJ2000);
+  assert.ok(Math.abs(annSepJ2 - annEc.sepDeg) < 0.005, `Annular solar eclipse J2000 sep (${annSepJ2}) must match sepDeg (${annEc.sepDeg})`);
+
+  // 2. Lunar eclipse J2000 anti-solar shadow center
+  const lunEc = astro.lunarEclipseState(new Date("2026-03-03T11:33:00Z"), 20, -155);
+  assert.ok(lunEc.isEclipsed && lunEc.phase === "total", "Mar 3 2026 lunar eclipse must be total");
+  assert.ok(Number.isFinite(lunEc.antiRaJ2000) && Number.isFinite(lunEc.antiDecJ2000), "lunarEclipseState must expose finite antiRaJ2000/antiDecJ2000");
+
+  // 3. resolveEventPosition returns topocentric J2000 when observer is provided
+  const obs = { lat: -23.55, lon: -46.63 };
+  const evDate = new Date("2026-12-21T02:00:00Z");
+  const topoMoon = astro.topocentricMoonPosition(evDate, obs.lat, obs.lon);
+  const resMoon = resolveEventPosition({ eventType: "moon_phase" }, evDate, obs);
+  assert.ok(resMoon && Math.abs(resMoon.ra - (topoMoon.raJ2000 ?? topoMoon.ra)) < 1e-4 && Math.abs(resMoon.dec - (topoMoon.decJ2000 ?? topoMoon.dec)) < 1e-4, "resolveEventPosition(moon_phase) must return topocentric J2000");
+  const sunJ2 = astro.sunPosition(evDate);
+  const resSun = resolveEventPosition({ eventType: "solar_eclipse" }, evDate, obs);
+  assert.ok(resSun && Math.abs(resSun.ra - (sunJ2.raJ2000 ?? sunJ2.ra)) < 1e-4, "resolveEventPosition(solar_eclipse) must return J2000");
+
+  // 4. Saturn ring tilt (B) & north pole PA across epochs
+  const sat25 = astro.planetPositions(new Date("2025-03-23T12:00:00Z")).find((p) => p.name === "Saturn");
+  const sat26 = astro.planetPositions(new Date("2026-12-23T12:00:00Z")).find((p) => p.name === "Saturn");
+  const sat32 = astro.planetPositions(new Date("2032-06-01T12:00:00Z")).find((p) => p.name === "Saturn");
+  assert.ok(Math.abs(sat25.ringTiltDeg) < 1.5, `Saturn Mar 2025 ring tilt expected ~0°, got ${sat25.ringTiltDeg}`);
+  assert.ok(sat26.ringTiltDeg < -4 && sat26.ringTiltDeg > -9, `Saturn Dec 2026 ring tilt expected ~-6°, got ${sat26.ringTiltDeg}`);
+  assert.ok(sat32.ringTiltDeg < -24 && sat32.ringTiltDeg > -28.5, `Saturn Jun 2032 ring tilt expected ~-27°, got ${sat32.ringTiltDeg}`);
+  for (const name of ["Saturn", "Jupiter", "Mars"]) {
+    const p = astro.planetPositions(evDate).find((x) => x.name === name);
+    assert.ok(p && Number.isFinite(p.polePaDeg), `${name} must expose finite polePaDeg`);
+  }
+
+  // 5. SkyRenderer recording mock ctx checks
+  const noop = () => {};
+  const calls = { ellipse: [], arc: [], linGrad: 0, fillText: [] };
+  const mockCtx2d = {
+    save: noop, restore: noop, beginPath: noop, closePath: noop, moveTo: noop, lineTo: noop,
+    quadraticCurveTo: noop, setLineDash: noop, translate: noop, rotate: noop, scale: noop, clip: noop,
+    rect: noop, fill: noop, stroke: noop, fillRect: noop, clearRect: noop, strokeText: noop, setTransform: noop,
+    arc: (...args) => calls.arc.push(args),
+    ellipse: (...args) => calls.ellipse.push(args),
+    fillText: (t) => calls.fillText.push(String(t)),
+    measureText: (t) => ({ width: String(t || "").length * 6 }),
+    createLinearGradient: () => { calls.linGrad++; return { addColorStop: noop }; },
+    createRadialGradient: () => ({ addColorStop: noop }),
+    fillStyle: "", strokeStyle: "", lineWidth: 1, font: "", textAlign: "left", textBaseline: "alphabetic", globalAlpha: 1
+  };
+  const mockCanvas = { width: 800, height: 600, clientWidth: 800, clientHeight: 600, getContext: (t) => (t === "2d" ? mockCtx2d : null) };
+  const st = {
+    location: { name: "Test", lat: 25.48, lon: 33.13 },
+    camera: { az: 180, alt: 45, fov: 15 },
+    bortle: 4, equipmentMode: "long_exposure", manualMagLimit: null, fovReticleDeg: 0,
+    toggles: {
+      stars: true, constellations: false, constellationLabels: false, dsos: false, planets: true,
+      moon: true, sun: true, horizon: false, milkyWay: false, weather: false, daylight: false,
+      lightPollution: false, nightVision: false, events: true, eventAnimations: false, pinnedMarkers: false,
+      eqGrid: false, azGrid: false, ecliptic: false
+    },
+    weather: { cloudCoverPct: 0 }, selectedObject: null, pinnedObjects: []
+  };
+  const prevWin = globalThis.window;
+  globalThis.window = { devicePixelRatio: 1 };
+  let r;
+  try {
+    r = new SkyRenderer(mockCanvas, mockCanvas, st);
+  } finally {
+    if (prevWin === undefined) delete globalThis.window;
+    else globalThis.window = prevWin;
+  }
+  r.width = 800; r.height = 600;
+
+  // 5a. Moon phase ellipse ccw polarity (crescent=true, gibbous=false; Full/New skip ellipse)
+  const checkMoonPhase = (illum, expectEllipse, expectCcw) => {
+    calls.ellipse.length = 0; calls.arc.length = 0;
+    r._drawMoonDisc(mockCtx2d, 400, 300, { illumination: illum, elongLon: illum < 0.5 ? 60 : 120, angDiamArcsec: 1860 }, 2000, false);
+    if (expectEllipse) {
+      assert.equal(calls.ellipse.length, 1, `illum=${illum} should draw 1 ellipse`);
+      assert.equal(Boolean(calls.ellipse[0][7]), expectCcw, `illum=${illum} ellipse ccw should be ${expectCcw}`);
+    } else {
+      assert.equal(calls.ellipse.length, 0, `illum=${illum} should skip terminator ellipse`);
+    }
+  };
+  checkMoonPhase(0.0, false, false);
+  checkMoonPhase(0.25, true, true);
+  checkMoonPhase(0.75, true, false);
+  checkMoonPhase(1.0, false, false);
+
+  // 5b. Solar eclipse skips separate _drawMoonDisc & suppresses redundant New Moon marker ring/hitTest
+  const ecDate = new Date("2027-08-02T10:06:52Z");
+  const ecSun = astro.sunPosition(ecDate);
+  const ecMoon = astro.topocentricMoonPosition(ecDate, 25.48, 33.13);
+  const ecSunH = astro.equatorialToHorizontal(ecSun.ra, ecSun.dec, 25.48, 33.13, ecDate, true, { ofDate: true });
+  st.camera.az = ecSunH.az; st.camera.alt = ecSunH.alt;
+  const ecSnap = {
+    date: ecDate, limiting: { nelm: 6.5, daylightFactor: 0 },
+    sun: ecSun, moon: ecMoon, sunHoriz: ecSunH, moonHoriz: ecSunH,
+    solarEclipse: totEc, lunarEclipse: null, planets: [], dsos: [], constellations: [],
+    mapEvents: [
+      { id: "ev_nm", kind: "event", eventType: "moon_phase", name: "New Moon", ra: ecMoon.raJ2000, dec: ecMoon.decJ2000, visible: true, activeNow: true },
+      { id: "ev_se", kind: "event", eventType: "solar_eclipse", name: "Total Solar Eclipse", ra: ecSun.raJ2000, dec: ecSun.decJ2000, visible: true, activeNow: true, visibleLocally: true }
+    ]
+  };
+  calls.fillText.length = 0;
+  let moonDiscCalls = 0;
+  const origMoonDisc = r._drawMoonDisc.bind(r);
+  r._drawMoonDisc = (...a) => { moonDiscCalls++; return origMoonDisc(...a); };
+  r.renderFrame(Date.now(), ecSnap);
+  assert.equal(moonDiscCalls, 0, "Solar eclipse must skip separate _drawMoonDisc");
+  assert.ok(!calls.fillText.some((t) => /^New Moon$/i.test(t)), "New Moon label must be suppressed during active solar eclipse");
+  st.toggles.sun = false; st.toggles.moon = false;
+  const hitEc = r.hitTest(400, 300, ecSnap);
+  assert.ok(hitEc && hitEc.id === "ev_se", `hitTest must return solar_eclipse (not New Moon), got ${JSON.stringify(hitEc?.id)}`);
+  st.toggles.sun = true; st.toggles.moon = true;
+
+  // 5c. Long Exposure bright planets emit tapered linear-gradient diffraction spikes
+  const idCamBasis = { R: [1, 0, 0], U: [0, 1, 0], F: [0, 0, 1] };
+  calls.linGrad = 0;
+  const jup = astro.planetPositions(evDate).find((p) => p.name === "Jupiter");
+  r._drawPlanet(mockCtx2d, jup, { x: 400, y: 300 }, [0, 0, 1], 1800, { nelm: 9 }, 0, 0, true, false, astro.julianDate(evDate), [1, 0, 0], null, idCamBasis, (rr, g, b, a) => `rgba(${rr},${g},${b},${a})`);
+  assert.ok(calls.linGrad >= 4, `Bright planet in Long Exposure must draw >= 4 tapered gradient spikes, got ${calls.linGrad}`);
+
+  // 5d. _dirToScreenRad handles opposing Sun direction dynamically (not hardcoded -0.5)
+  const dirAng = r._dirToScreenRad([0, 0, 1], [0.5, 0.5, 0.707], idCamBasis, 500, { x: 400, y: 300 });
+  assert.ok(Number.isFinite(dirAng) && Math.abs(dirAng - (-0.5)) > 0.05, `_dirToScreenRad must compute true 3D screen angle, got ${dirAng}`);
+
+  // 6. fetchAndCacheWeather with skipCacheWrite leaves cache/weather.json untouched
+  const { filesPut, filesGetJson } = await import("../backend/kin_cli.js");
+  const prevWeather = await filesGetJson("cache/weather.json").catch(() => null);
+  const sentinel = { fetchedAt: "2026-01-01T00:00:00.000Z", lat: 1, lon: 2, source: "sentinel" };
+  await filesPut("cache/weather.json", sentinel);
+  try {
+    const mockFetch = async (url) => ({
+      ok: true,
+      json: async () => url.includes("archive") ? {} : {
+        timezone: "UTC",
+        hourly: { time: [Math.floor(Date.now() / 1000)], cloud_cover: [12], visibility: [20000], precipitation: [0], relative_humidity_2m: [50] },
+        current: { time: Math.floor(Date.now() / 1000), cloud_cover: 12, visibility: 20000, precipitation: 0, relative_humidity_2m: 50, temperature_2m: 20, wind_speed_10m: 5 }
+      }
+    });
+    const w = await fetchAndCacheWeather(-23.55, -46.63, { forceRefresh: true, fetchFn: mockFetch, skipCacheWrite: true });
+    assert.ok(w && w.cloudCoverPct === 12, "skipCacheWrite fetch must still return parsed weather");
+    const after = await filesGetJson("cache/weather.json");
+    assert.equal(after.source, "sentinel", "skipCacheWrite must NOT overwrite cache/weather.json");
+  } finally {
+    if (prevWeather) await filesPut("cache/weather.json", prevWeather);
+  }
+
+  // 7. Visibility Planner multi-window scan & .ics generation
+  const wins = findUpcomingWindows(
+    { mode: "target", target: { kind: "star", name: "Sirius", ra: 6.7525, dec: -16.716, mag: -1.46 }, trigger: "any", minAltDeg: 20, horizonOn: true },
+    { lat: -23.55, lon: -46.63, name: "São Paulo" },
+    { startDate: new Date("2026-12-23T00:00:00Z"), horizonDays: 14, maxWindows: 3, stepMinutes: 30 }
+  );
+  assert.ok(wins && Array.isArray(wins.windows) && wins.windows.length >= 2, `Expected >=2 Sirius windows, got ${wins?.windows?.length}`);
+  const ics = buildWindowIcs({ title: "Sirius View", window: wins.windows[0], location: { name: "São Paulo", lat: -23.55, lon: -46.63 } });
+  assert.ok(ics.includes("BEGIN:VCALENDAR") && ics.includes("BEGIN:VEVENT") && ics.includes("Sirius View"), "buildWindowIcs must emit valid VCALENDAR/VEVENT");
+
+  // 8. Shared UI markup invariants
+  const html = fs.readFileSync(path.join(ROOT, "screen", "index.html"), "utf8");
+  assert.ok(html.includes("hud-pill-cluster") && html.includes('id="btn-planner"') && html.includes('id="btn-kin-companion"'), "index.html must group Planner and Kins inside .hud-pill-cluster");
+  assert.ok(html.includes('id="btn-info-find-windows"') && html.includes('id="btn-info-remind-kin"') && html.includes('id="btn-info-ask-kin"'), "Info Sheet must retain Find Windows, Ask Kin, and Remind");
+  assert.ok(html.includes('id="btn-open-help-guide"') && html.includes("drawer-header-actions"), "Observing Guide must include '?' help button inside .drawer-header-actions");
 });
 
 if (!process.exitCode) {

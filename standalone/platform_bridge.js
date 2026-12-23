@@ -503,7 +503,7 @@ export function syncStandaloneUi({ $, catalogs }) {
 }
 
 /** Wire standalone Backup Export / Import controls inside Settings. */
-export function bindStandaloneControls({ $, applyLoadedSettingsDoc, applyLoadedLogDoc, backfillLocationTimezones, syncUiControls, showConfirmDialog, showExportFallbackModal, showToast, getCompanion }) {
+export function bindStandaloneControls({ $, applyLoadedSettingsDoc, applyLoadedLogDoc, backfillLocationTimezones, syncUiControls, showConfirmDialog, showExportFallbackModal, showToast, getPlanner, getCompanion }) {
   const expBtn = $("btn-backup-export");
   const impBtn = $("btn-backup-import");
   const impFile = $("backup-import-file");
@@ -533,7 +533,7 @@ export function bindStandaloneControls({ $, applyLoadedSettingsDoc, applyLoadedL
       if (!res.ok) throw new Error(res.error || "Invalid backup file");
       if (res.settings) applyLoadedSettingsDoc(res.settings);
       if (res.log) applyLoadedLogDoc(res.log);
-      await getCompanion?.()?.reloadWatchlists?.();
+      await (getPlanner?.() || getCompanion?.())?.reloadWatchlists?.();
       backfillLocationTimezones();
       syncUiControls();
       showToast("Backup restored!");

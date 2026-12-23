@@ -3,114 +3,31 @@ import { filesGetJson, filesPut, enqueueWrite } from "./kin_cli.js";
 import { writeDebugLog } from "./debug_logger.js";
 import { readResponseBytesBounded } from "./pack_manager.js";
 import { isReliableIanaTz } from "../screen/events_engine.js";
-import { lonDeltaDeg } from "../screen/shared_utils.js";
+import { lonDeltaDeg, optNum } from "../screen/shared_utils.js";
+import { parseHourlyTimeMs, estimateVisibilityMeters, interpolateHourlySlot } from "../screen/planner_engine.js";
+export { estimateVisibilityMeters };
 const MAX_WEATHER_JSON_BYTES = 2 * 1024 * 1024;
-function finiteNum(val, fallback = 0) {
- if (val === null || val === undefined || val === "" || typeof val === "boolean") return fallback;
- const n = Number(val);
- return Number.isFinite(n) ? n : fallback;
-}
+const finiteNum = (val, fallback = 0) => optNum(val) ?? fallback;
 async function readJsonBounded(res, url) {
  if (typeof res.arrayBuffer === "function" || (res.body && typeof res.body.getReader === "function")) {
-	const buf = await readResponseBytesBounded(res, MAX_WEATHER_JSON_BYTES, url);
-	const parsed = JSON.parse(buf.toString("utf8"));
-	return parsed && typeof parsed === "object" ? parsed : null;
+  const buf = await readResponseBytesBounded(res, MAX_WEATHER_JSON_BYTES, url);
+  const parsed = JSON.parse(buf.toString("utf8"));
+  return parsed && typeof parsed === "object" ? parsed : null;
  }
  const parsed = await res.json();
  return parsed && typeof parsed === "object" ? parsed : null;
 }
-function parseHourlyTimeMs(t) {
- if (typeof t === "number" && Number.isFinite(t)) return t * 1000;
- if (typeof t === "string") {
-	if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(t)) return Date.parse(t);
-	return Date.parse(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(t) ? `${t}:00Z` : `${t}Z`);
- }
- return NaN;
-}
-function formatSlotIso(rawT) {
- return typeof rawT === "number" && Number.isFinite(rawT) ? new Date(rawT * 1000).toISOString() : (rawT ?? null);
-}
 function weatherFetchOpts(ua = "Stargazer-Kindroid/1.4") {
  const opts = { headers: { "User-Agent": ua } };
- if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
-	opts.signal = AbortSignal.timeout(15000);
- }
+ if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") opts.signal = AbortSignal.timeout(15000);
  return opts;
 }
-function interpolateHourlySlot(hourly, targetMs) {
- const times = hourly?.time;
- if (!Array.isArray(times) || !times.length) return null;
- let lo = 0, hi = times.length - 1;
- while (lo <= hi) {
-	const mid = (lo + hi) >> 1;
-	const mMs = parseHourlyTimeMs(times[mid]);
-	if (Number.isNaN(mMs)) break;
-	if (mMs < targetMs) lo = mid + 1;
-	else if (mMs > targetMs) hi = mid - 1;
-	else { lo = mid; hi = mid; break; }
- }
- let i0 = -1, t0 = -Infinity, i1 = -1, t1 = Infinity;
- const start = Math.max(0, Math.min(lo, hi) - 2);
- const end = Math.min(times.length - 1, Math.max(lo, hi) + 2);
- for (let i = start; i <= end; i++) {
-	const tMs = parseHourlyTimeMs(times[i]);
-	if (Number.isNaN(tMs)) continue;
-	if (tMs <= targetMs && tMs > t0) { t0 = tMs; i0 = i; }
-	if (tMs >= targetMs && tMs < t1) { t1 = tMs; i1 = i; }
- }
- const has0 = i0 >= 0 && targetMs - t0 <= 3 * 3600 * 1000;
- const has1 = i1 >= 0 && t1 - targetMs <= 3 * 3600 * 1000;
- if (!has0 && !has1) return null;
- const idx = has0 ? i0 : i1;
- const f = has0 && has1 && t1 > t0 ? (targetMs - t0) / (t1 - t0) : 0;
- const lerp = (arr, def = 0) => {
-	const v0 = finiteNum(arr?.[has0 ? i0 : i1], def);
-	if (!has0 || !has1 || i0 === i1) return v0;
-	const v1 = finiteNum(arr?.[i1], v0);
-	return Number((v0 + (v1 - v0) * f).toFixed(1));
- };
- const precipMm = lerp(hourly.precipitation, 0);
- const humidityPct = Math.round(lerp(hourly.relative_humidity_2m, 60));
- const v0Vis = hourly.visibility?.[has0 ? i0 : i1];
- const v1Vis = hourly.visibility?.[has1 ? i1 : i0];
- const visibilityM = Number.isFinite(v0Vis) && Number.isFinite(v1Vis)
-	? Math.round(v0Vis + (v1Vis - v0Vis) * f)
-	: Number.isFinite(hourly.visibility?.[idx])
-	? Number(hourly.visibility[idx])
-	: estimateVisibilityMeters(precipMm, humidityPct);
- return {
-	cloudCoverPct: Math.round(lerp(hourly.cloud_cover, 0)),
-	cloudLowPct: Math.round(lerp(hourly.cloud_cover_low, 0)),
-	cloudMidPct: Math.round(lerp(hourly.cloud_cover_mid, 0)),
-	cloudHighPct: Math.round(lerp(hourly.cloud_cover_high, 0)),
-	visibilityM,
-	humidityPct,
-	tempC: lerp(hourly.temperature_2m, 0),
-	precipMm,
-	forecastTimeIso: formatSlotIso(hourly.time[idx])
- };
-}
-const CACHE_PATH = "cache/weather.json";
-const HISTORY_CACHE_PATH = "cache/weather_history.json";
-const TTL_MS = 20 * 60 * 1000;
-const NEAR_NOW_MS = 90 * 60 * 1000;
-const RECENT_PAST_DAYS = 7;
-const FORECAST_MAX_MS = 16 * 86400 * 1000;
-const HISTORY_MIN_MS = Date.UTC(1940, 0, 1, 0, 0, 0);
-const MAX_HISTORY_ENTRIES = 8;
-/** Estimate horizontal meteorological visibility in meters from precipitation and humidity @param {num} [precipMm] Hourly precipitation in mm @param {num} [humidityPct] Relative humidity percentage @returns {num} Estimated visibility in meters */
-export function estimateVisibilityMeters(precipMm = 0, humidityPct = 60) {
- if (precipMm > 1.0) return 6000;
- if (precipMm > 0.2) return 10000;
- if (humidityPct >= 92) return 8000;
- if (humidityPct >= 82) return 14000;
- return 24000;
-}
+const CACHE_PATH = "cache/weather.json", HISTORY_CACHE_PATH = "cache/weather_history.json";
+const TTL_MS = 20 * 60 * 1000, NEAR_NOW_MS = 90 * 60 * 1000, RECENT_PAST_DAYS = 7;
+const FORECAST_MAX_MS = 16 * 86400 * 1000, HISTORY_MIN_MS = Date.UTC(1940, 0, 1, 0, 0, 0), MAX_HISTORY_ENTRIES = 8;
 /** Rate stargazing observing conditions from cloud cover, visibility and precipitation @param {num} cloudPct Cloud cover percentage (0-100) @param {num} visibilityMeters Meteorological visibility in meters @param {num} [precipMm] Precipitation in mm @returns {str} Human-readable observing rating */
 export function rateObservingConditions(cloudPct, visibilityMeters, precipMm = 0) {
- const c = finiteNum(cloudPct, 0);
- const v = finiteNum(visibilityMeters, 24000);
- const p = finiteNum(precipMm, 0);
+ const c = finiteNum(cloudPct, 0), v = finiteNum(visibilityMeters, 24000), p = finiteNum(precipMm, 0);
  if (p > 0.2) return "Poor (Precipitation)";
  if (c <= 12 && v >= 16000) return "Excellent";
  if (c <= 30 && v >= 10000) return "Good";
@@ -195,7 +112,7 @@ export async function lookupTimezoneForCoords(lat, lon, { fetchFn = fetch } = {}
  }
 }
 /** Fetch and cache Open-Meteo cur + 16-day forecast + 7-day recent past weather into `cache/weather.json` @param {num} lat Latitude deg @param {num} lon Longitude deg @param {obj} [opts] opts (`forceRefresh`, `fetchFn`) @returns {Promise<obj>} Weather payload with `fromCache` bool */
-export async function fetchAndCacheWeather(lat, lon, { forceRefresh = false, fetchFn = fetch } = {}) {
+export async function fetchAndCacheWeather(lat, lon, { forceRefresh = false, fetchFn = fetch, skipCacheWrite = false } = {}) {
  const nLat = Number(lat), nLon = Number(lon);
  if (!Number.isFinite(nLat) || !Number.isFinite(nLon)) {
 	throw new Error("Invalid coordinates for weather fetch");
@@ -246,7 +163,7 @@ export async function fetchAndCacheWeather(lat, lon, { forceRefresh = false, fet
 	hourly: json.hourly && typeof json.hourly === "object" ? json.hourly : null,
 	source: "Open-Meteo (open-meteo.com)"
  };
- await filesPut(CACHE_PATH, weather);
+ if (!skipCacheWrite) await filesPut(CACHE_PATH, weather);
  await writeDebugLog("weather", "weather_fetched", { lat: weather.lat, lon: weather.lon, cloudCoverPct, rating: weather.rating });
  return { ...weather, fromCache: false };
 }

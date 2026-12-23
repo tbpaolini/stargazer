@@ -226,16 +226,9 @@ function transformHtmlForStandalone(html, { mode, extraHead = "", extraBodyEnd =
   out = out.replace(/<button id="btn-info-ask-kin"[\s\S]*?<\/button>/, "");
   // Remove Kin Companion card in Settings
   out = out.replace(/<section id="cfg-kin-card"[\s\S]*?<\/section>/, "");
-  // Replace bottom Kins button with permanent Planner button
-  out = out.replace(
-    /<button id="btn-kin-companion"[^>]*>[\s\S]*?<\/button>/,
-    `<button id="btn-kin-companion" class="kin-btn" title="Open Visibility Planner &amp; Watchlists" aria-expanded="false"><span class="kin-btn-icon">✦</span><span>Planner</span></button>`
-  );
-  // Replace Info Sheet Remind button with Find Windows
-  out = out.replace(
-    /<button id="btn-info-remind-kin"[^>]*>[\s\S]*?<\/button>/,
-    `<button id="btn-info-remind-kin" class="mini-btn kin-mini" title="Find upcoming observing windows"><span class="nv-emoji">🔭</span> Find Windows</button>`
-  );
+  // Strip Kindroid-only Kins & Remind buttons while keeping Planner and Find Windows intact
+  out = out.replace(/<button id="btn-kin-companion"[^>]*>[\s\S]*?<\/button>/, "");
+  out = out.replace(/<button id="btn-info-remind-kin"[^>]*>[\s\S]*?<\/button>/, "");
   // Update Dynamic Events card to include auto-refresh toggle
   out = out.replace(
     /(<h3>Dynamic Celestial Events<\/h3>[\s\S]*?<button id="btn-refresh-events"[^>]*>Update Events Now<\/button><\/div>)(<\/section>)/,
@@ -326,14 +319,7 @@ function buildWeb(packs, eventsText) {
   const bridgeSrc = fs.readFileSync(path.join(STANDALONE_DIR, "platform_bridge.js"), "utf8").replace(/\.\.\/screen\//g, "./");
   fs.writeFileSync(path.join(outDir, "platform_bridge.js"), bridgeSrc);
 
-  const visEngineSrc = fs.readFileSync(path.join(STANDALONE_DIR, "visibility_engine.js"), "utf8").replace(/\.\.\/screen\//g, "./");
-  fs.writeFileSync(path.join(outDir, "visibility_engine.js"), visEngineSrc);
-
-  const engineSrc = fs.readFileSync(path.join(STANDALONE_DIR, "planner_engine.js"), "utf8").replace(/\.\.\/screen\//g, "./");
-  fs.writeFileSync(path.join(outDir, "planner_engine.js"), engineSrc);
-
-  const plannerSrc = fs.readFileSync(path.join(STANDALONE_DIR, "visibility_planner_ui.js"), "utf8").replace(/\.\.\/screen\//g, "./");
-  fs.writeFileSync(path.join(outDir, "visibility_planner_ui.js"), plannerSrc);
+  fs.copyFileSync(path.join(STANDALONE_DIR, "companion_stub.js"), path.join(outDir, "companion_stub.js"));
 
   const helpSrc = fs.readFileSync(path.join(STANDALONE_DIR, "help_standalone.js"), "utf8").replace(/\.\.\/screen\/help_content\.js/g, "./help_base.js");
   fs.writeFileSync(path.join(outDir, "help_content.js"), helpSrc);
@@ -396,7 +382,7 @@ function buildOffline(packs, eventsText) {
     ),
     aliases: {
       [path.join(SCREEN_DIR, "kin_bridge.js")]: path.join(STANDALONE_DIR, "platform_bridge.js"),
-      [path.join(SCREEN_DIR, "kin_companion.js")]: path.join(STANDALONE_DIR, "visibility_planner_ui.js"),
+      [path.join(SCREEN_DIR, "kin_companion.js")]: path.join(STANDALONE_DIR, "companion_stub.js"),
       [path.join(SCREEN_DIR, "help_content.js")]: path.join(STANDALONE_DIR, "help_standalone.js"),
       [path.join(SCREEN_DIR, "debug_ui.js")]: path.join(STANDALONE_DIR, "debug_stub.js")
     }

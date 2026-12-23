@@ -112,31 +112,6 @@ function transformHelpUi(source, mode) {
   return output;
 }
 
-function transformRenderer(source) {
-  let output = replaceExact(
-    source,
-    " const events = snapshot.mapEvents || [], animate = Boolean(this.state.toggles.eventAnimations);",
-    " const events = snapshot.mapEvents || [], animate = Boolean(this.state.toggles.eventAnimations);\n const isNightVision = Boolean(this.state.toggles.nightVision);",
-    "renderer: declare isNightVision in _drawMapEvents"
-  );
-  const nvReplacements = [
-    ["`${nv ? \"✦\" : \"☄\"} ${ev.shortName || ev.name}", "`${isNightVision ? \"✦\" : \"☄\"} ${ev.shortName || ev.name}", "renderer: meteor_shower nv"],
-    ["`${nv ? \"●\" : \"🌑\"} ${ev.name}`", "`${isNightVision ? \"●\" : \"🌑\"} ${ev.name}`", "renderer: solar_eclipse nv"],
-    ["`${nv ? (isPen ? \"○\" : \"◉\") : (isPen ? \"🌕\" : \"🩸\")} ${ev.name}`", "`${isNightVision ? (isPen ? \"○\" : \"◉\") : (isPen ? \"🌕\" : \"🩸\")} ${ev.name}`", "renderer: lunar_eclipse nv"],
-    ["`${nv ? \"✦\" : \"☄\"} ${ev.designation || ev.name}`", "`${isNightVision ? \"✦\" : \"☄\"} ${ev.designation || ev.name}`", "renderer: comet nv"]
-  ];
-  for (const [needle, replacement, label] of nvReplacements) {
-    output = replaceAllExact(output, needle, replacement, 1, label);
-  }
-  output = replaceExact(
-    output,
-    "eqToEnu = buildEqToEnuMatrix(lmst(jd, st.location.lon), st.location.lat);",
-    "eqToEnu = buildEqToEnuMatrix(lastHours(jd, st.location.lon), st.location.lat, undefined, snapshot.date);",
-    "renderer: fix hitTest lmst -> lastHours with precession"
-  );
-  return output;
-}
-
 function transformApp(source, mode) {
   let output = source;
 
@@ -155,7 +130,7 @@ function transformApp(source, mode) {
   );
   if (mode === "web") {
     output = replaceExact(output, 'from "./kin_bridge.js"', 'from "./platform_bridge.js"', "app: swap kin_bridge.js");
-    output = replaceExact(output, 'from "./kin_companion.js"', 'from "./visibility_planner_ui.js"', "app: swap kin_companion.js");
+    output = replaceExact(output, 'from "./kin_companion.js"', 'from "./companion_stub.js"', "app: swap kin_companion.js");
   }
 
   // eventsAutoRefresh setting default & state field
@@ -314,137 +289,6 @@ function transformApp(source, mode) {
     "app: syncUiControls standalone summary and guards"
   );
 
-  // Add refreshSkySnapshotAt and jumpToSkyWindow with synchronous HUD clock update
-  output = replaceExact(
-    output,
-    `function jumpToEventState(ev, targetDate, bestLoc = null) {
- if (bestLoc) { state.location = { name: bestLoc.label, lat: bestLoc.lat, lon: bestLoc.lon, tz: bestLoc.tz || null }; onLocationChanged(); }
- if (targetDate) { state.timeLive = false; state.playbackSpeed = 0; state.fixedTimeMs = targetDate.getTime(); state.sliderBaseMs = targetDate.getTime(); lastEphemerisMs = 0; snapshot.date = targetDate; $("tm-slider").value = "0"; syncTimeMachineSpeedUi(); selectWeatherForScreenDate(targetDate); }
- const dt = snapshot.date;
- snapshot.sun = sunPosition(dt); snapshot.sunHoriz = equatorialToHorizontal(snapshot.sun.ra, snapshot.sun.dec, state.location.lat, state.location.lon, dt, true, { ofDate: true });
- snapshot.moon = topocentricMoonPosition(dt, state.location.lat, state.location.lon); snapshot.moonHoriz = equatorialToHorizontal(snapshot.moon.ra, snapshot.moon.dec, state.location.lat, state.location.lon, dt, true, { ofDate: true });
- snapshot.solarEclipse = solarEclipseState(dt, state.location.lat, state.location.lon); snapshot.lunarEclipse = lunarEclipseState(dt, state.location.lat, state.location.lon);
- unifiedEventsKey = "";
- const freshEv = getUnifiedEvents(dt).find((x) => x.id === ev.id) || ev;
- state.selectedObject = freshEv;
- const pos = resolveEventPosition(freshEv, dt);
- if (pos) { const h = equatorialToHorizontal(pos.ra, pos.dec, state.location.lat, state.location.lon, dt); renderer.slewTo(h.az, Math.max(-80, h.alt)); }
- syncUiControls(); updateInfoSheet();
-}`,
-    `/**
- * Refresh solar, lunar, planetary, and eclipse ephemeris fields inside \`snapshot\` for \`targetDate\`.
- * @param {Date} targetDate Timestamp to compute ephemeris at
- */
-function refreshSkySnapshotAt(targetDate) {
- snapshot.sun = sunPosition(targetDate);
- snapshot.sunHoriz = equatorialToHorizontal(snapshot.sun.ra, snapshot.sun.dec, state.location.lat, state.location.lon, targetDate, true, { ofDate: true });
- snapshot.moon = topocentricMoonPosition(targetDate, state.location.lat, state.location.lon);
- snapshot.moonHoriz = equatorialToHorizontal(snapshot.moon.ra, snapshot.moon.dec, state.location.lat, state.location.lon, targetDate, true, { ofDate: true });
- snapshot.planets = planetPositions(targetDate);
- snapshot.solarEclipse = solarEclipseState(targetDate, state.location.lat, state.location.lon);
- snapshot.lunarEclipse = lunarEclipseState(targetDate, state.location.lat, state.location.lon);
- unifiedEventsKey = "";
-}
-function jumpToEventState(ev, targetDate, bestLoc = null) {
- if (bestLoc) { state.location = { name: bestLoc.label, lat: bestLoc.lat, lon: bestLoc.lon, tz: bestLoc.tz || null }; onLocationChanged(); }
- if (targetDate) { state.timeLive = false; state.playbackSpeed = 0; state.fixedTimeMs = targetDate.getTime(); state.sliderBaseMs = targetDate.getTime(); lastEphemerisMs = 0; snapshot.date = targetDate; $("tm-slider").value = "0"; syncTimeMachineSpeedUi(); selectWeatherForScreenDate(targetDate); }
- const dt = snapshot.date;
- refreshSkySnapshotAt(dt);
- const freshEv = getUnifiedEvents(dt).find((x) => x.id === ev.id) || ev;
- state.selectedObject = freshEv;
- const pos = resolveEventPosition(freshEv, dt);
- if (pos) { const h = equatorialToHorizontal(pos.ra, pos.dec, state.location.lat, state.location.lon, dt); renderer.slewTo(h.az, Math.max(-80, h.alt)); }
- syncUiControls(); updateInfoSheet();
-}
-/**
- * Jump the sky dome, Time Machine, active location, and selection to a predicted Visibility Planner window.
- * @param {{date?:Date,location?:object|null,targets?:Array<object>}} [options={}] Window target parameters
- */
-function jumpToSkyWindow({ date, location = null, targets = [] } = {}) {
- if (location && Number.isFinite(location.lat) && Number.isFinite(location.lon) && !nearLoc(state.location, location.lat, location.lon, 0.02)) {
-\tstate.location = {
-\t name: String(location.name || "Observing Site"),
-\t lat: location.lat,
-\t lon: location.lon,
-\t tz: location.tz || null
-\t};
-\tif (Number.isFinite(location.bortle)) state.bortle = Math.max(1, Math.min(9, Math.round(location.bortle)));
-\tif (["naked_eye", "amateur", "long_exposure"].includes(location.equipmentMode)) state.equipmentMode = location.equipmentMode;
-\tonLocationChanged();
- }
- if (date instanceof Date && !Number.isNaN(date.getTime())) {
-\tstate.timeLive = false;
-\tstate.playbackSpeed = 0;
-\tstate.fixedTimeMs = date.getTime();
-\tstate.sliderBaseMs = date.getTime();
-\tlastEphemerisMs = 0;
-\tlastMapEventsMs = 0;
-\tlastHudTimeText = "";
-\tsnapshot.date = date;
-\t$("tm-slider").value = "0";
-\tsyncTimeMachineSpeedUi();
-\tselectWeatherForScreenDate(date);
-\t// Update top HUD clock immediately so "LIVE" disappears synchronously without waiting for next tick()
-\tconst tzInfo = getDisplayTzInfo(date);
-\tconst tzLabel = formatTzLabel(tzInfo.offsetMin, tzInfo.fallbackToUtc ? "utc" : state.timezoneMode);
-\tconst jumpedTimeText = \`\${formatDateTimeInTz(date, tzInfo.offsetMin)}\${state.timezoneMode === "user" ? "" : \` \${tzLabel}\`}\`;
-\tif ($("hud-time-text")) $("hud-time-text").textContent = jumpedTimeText;
-\tlastHudTimeText = jumpedTimeText;
- }
- const activeDate = snapshot.date;
- refreshSkySnapshotAt(activeDate);
- const firstTarget = targets?.[0];
- if (firstTarget) {
-\tconst horiz = Number.isFinite(firstTarget.az) && Number.isFinite(firstTarget.alt)
-\t ? firstTarget
-\t : (Number.isFinite(firstTarget.ra) && Number.isFinite(firstTarget.dec)
-\t\t? equatorialToHorizontal(firstTarget.ra, firstTarget.dec, state.location.lat, state.location.lon, activeDate)
-\t\t: null);
-\tif (horiz) renderer.slewTo(horiz.az, Math.max(-80, horiz.alt));
-\tconst resolvedObj = firstTarget.kind === "event"
-\t ? getUnifiedEvents(activeDate).find((ev) => (firstTarget.id && ev.id === firstTarget.id) || ev.name === firstTarget.name)
-\t : searchObjectsWithFuzzy(firstTarget.name, catalogs, activeDate, {
-\t\tlat: state.location.lat,
-\t\tlon: state.location.lon,
-\t\tshowHidden: true,
-\t\tlimit: 1
-\t })[0]?.obj;
-\tif (resolvedObj) {
-\t state.selectedObject = resolvedObj;
-\t updateInfoSheet();
-\t}
- }
- syncUiControls();
-}`,
-    "app: add refreshSkySnapshotAt and jumpToSkyWindow"
-  );
-
-  // Update pointermove telemetry ordering so HUD reads updated az/alt
-  output = replaceExact(
-    output,
-    `\tif (pointers.size === 1) {
-\t if (downPos && Math.hypot(ev.clientX - downPos.x, ev.clientY - downPos.y) > 6) {
-\t\tdragMoved = true;
-\t\tstate.followObject = null;
-\t\tshowNavTelemetry();
-\t }
-\t const degPerPx = state.camera.fov / Math.max(1, Math.min(renderer.width, renderer.height));
-\t state.camera.az = (state.camera.az - dx * degPerPx + 360) % 360;
-\t state.camera.alt = Math.max(-88, Math.min(88, state.camera.alt + dy * degPerPx));
-\t} else if (pointers.size === 2) {`,
-    `\tif (pointers.size === 1) {
-\t if (downPos && Math.hypot(ev.clientX - downPos.x, ev.clientY - downPos.y) > 6) {
-\t\tdragMoved = true;
-\t\tstate.followObject = null;
-\t }
-\t const degPerPx = state.camera.fov / Math.max(1, Math.min(renderer.width, renderer.height));
-\t state.camera.az = (state.camera.az - dx * degPerPx + 360) % 360;
-\t state.camera.alt = Math.max(-88, Math.min(88, state.camera.alt + dy * degPerPx));
-\t if (dragMoved) showNavTelemetry();
-\t} else if (pointers.size === 2) {`,
-    "app: update pointermove telemetry after camera move"
-  );
-
   // Null-safe event binder for removed Kindroid DOM elements + standalone bindings
   output = replaceExact(
     output,
@@ -457,7 +301,7 @@ function jumpToSkyWindow({ date, location = null, targets = [] } = {}) {
     ' on("events-age-input", "change", (e) => { state.eventsMaxAgeDays = Math.max(1, Math.min(90, parseInt(e.target.value, 10) || 7)); scheduleSaveSettings(); syncUiControls(); });',
     ` on("events-age-input", "change", (e) => { state.eventsMaxAgeDays = Math.max(1, Math.min(90, parseInt(e.target.value, 10) || 7)); scheduleSaveSettings(); syncUiControls(); });
  on("tog-events-auto-refresh", "change", (e) => { state.eventsAutoRefresh = e.target.checked; scheduleSaveSettings(); syncUiControls(); });
- bindStandaloneControls({ $, applyLoadedSettingsDoc, applyLoadedLogDoc, backfillLocationTimezones, syncUiControls, showConfirmDialog, showExportFallbackModal, showToast, getCompanion: () => kinCompanion });`,
+ bindStandaloneControls({ $, applyLoadedSettingsDoc, applyLoadedLogDoc, backfillLocationTimezones, syncUiControls, showConfirmDialog, showExportFallbackModal, showToast, getPlanner: () => visibilityPlanner });`,
     "app: bind eventsAutoRefresh and standalone backup controls"
   );
   output = replaceExact(
@@ -466,23 +310,6 @@ function jumpToSkyWindow({ date, location = null, targets = [] } = {}) {
     '\t state.dynamicEvents = isStandalone\n\t\t? await refreshStandaloneEvents({ force: true, maxAgeDays: state.eventsMaxAgeDays, allowAuto: true, current: state.dynamicEvents })\n\t\t: await submitMailboxJob("refresh_events", { force: true, maxAgeDays: state.eventsMaxAgeDays }, (p) => { $("events-status-text").textContent = p.detail; });',
     "app: route manual events refresh to standalone helper"
   );
-
-  // Guard tick() animation loop with try/catch/finally so an unexpected frame error cannot permanently freeze the loop
-  const tickStartAnchor = " if (document.hidden) {\n\tlastFrameMs = nowMs;\n\trequestAnimationFrame(tick);\n\treturn;\n }\n";
-  const tickEndAnchor = " renderer.renderFrame(nowMs, snapshot);\n requestAnimationFrame(tick);\n}";
-  const tickStartIndex = output.indexOf(tickStartAnchor);
-  const tickEndIndex = output.indexOf(tickEndAnchor, tickStartIndex);
-  if (tickStartIndex === -1 || tickEndIndex === -1) {
-    throw new Error("[standalone-transform] Pattern not found (app: tick() try/catch guard)");
-  }
-  const tickBodyStart = tickStartIndex + tickStartAnchor.length;
-  const tickBody = output.slice(tickBodyStart, tickEndIndex + " renderer.renderFrame(nowMs, snapshot);".length);
-  output =
-    output.slice(0, tickBodyStart) +
-    " try {\n" +
-    tickBody +
-    '\n } catch (err) {\n\tif (!tick._errLogged) {\n\t tick._errLogged = true;\n\t console.error("Stargazer render frame error:", err);\n\t}\n } finally {\n\trequestAnimationFrame(tick);\n }\n}' +
-    output.slice(tickEndIndex + tickEndAnchor.length);
 
   // Standalone boot events refresh
   output = replaceExact(
@@ -500,13 +327,6 @@ function jumpToSkyWindow({ date, location = null, targets = [] } = {}) {
     "app: inject standalone boot events refresh"
   );
 
-  // Expose planner host callbacks in boot()
-  output = replaceExact(
-    output,
-    "\tcaptureViewSnapshot,\n\trestoreViewSnapshot,\n\tmakeDraggableResizable: attachDragAndResize,",
-    "\tcaptureViewSnapshot,\n\trestoreViewSnapshot,\n\tjumpToSkyWindow,\n\tgetWeatherPayload: () => state.weatherPayload,\n\tpickHourlyWeather,\n\tgetDisplayTzInfo,\n\tmakeDraggableResizable: attachDragAndResize,",
-    "app: expose Visibility Planner host callbacks"
-  );
 
   return output;
 }
@@ -523,7 +343,9 @@ export function transformScreenModuleForStandalone(filenameOrPath, source, { mod
   const baseName = path.basename(filenameOrPath);
   if (baseName === "shared_utils.js") return transformSharedUtils(source);
   if (baseName === "help_ui.js") return transformHelpUi(source, mode);
-  if (baseName === "renderer.js") return transformRenderer(source);
+  if (mode === "web" && (baseName === "visibility_planner_ui.js" || baseName === "query_form_ui.js")) {
+    return source.replace(/from "\.\/kin_bridge\.js"/g, 'from "./platform_bridge.js"');
+  }
   if (baseName === "app.js") return transformApp(source, mode);
   return source;
 }

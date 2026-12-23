@@ -31,7 +31,7 @@ async function test(name, fn) {
 }
 
 await test("1. Standalone Visibility Planner Engine: Multi-Window Scanning, Mode 4 Lead Time & RFC 5545 .ics Export", async () => {
-  const { findUpcomingWindows, buildWindowIcs } = await import("../standalone/planner_engine.js");
+  const { findUpcomingWindows, buildWindowIcs } = await import("../screen/planner_engine.js");
   const nowMs = Date.UTC(2026, 11, 22, 0, 0, 0);
   const settings = {
     location: { name: "Flagstaff, US", lat: 35.2, lon: -111.65, tz: "America/Phoenix" },
@@ -151,7 +151,7 @@ await test("2. Pure-Node ESM Bundler & Multi-Target Builds (kindroid, web, offli
   const webDir = path.join(ROOT, "dist", "web");
   for (const rel of [
     ".nojekyll", "index.html", "styles.css", "standalone.css", "manifest.webmanifest", "sw.js",
-    "platform_bridge.js", "visibility_engine.js", "visibility_planner_ui.js", "planner_engine.js", "debug_stub.js",
+    "platform_bridge.js", "visibility_engine.js", "visibility_planner_ui.js", "planner_engine.js", "query_form_ui.js", "companion_stub.js", "debug_stub.js",
     "data/events.json", "icons/icon.svg", "icons/icon-192.png", "icons/icon-512.png",
     "packs/amateur_stars.tsv.gz", "packs/amateur_dso.tsv.gz", "packs/cities.tsv.gz", "packs/trivia.tsv.gz"
   ]) {
@@ -160,16 +160,21 @@ await test("2. Pure-Node ESM Bundler & Multi-Target Builds (kindroid, web, offli
   const webFiles = fs.readdirSync(webDir);
   assert.equal(webFiles.some((f) => f.startsWith("kin_")), false, `dist/web must contain zero kin_* filenames, found: ${webFiles.filter((f) => f.startsWith("kin_"))}`);
   const webHtml = fs.readFileSync(path.join(webDir, "index.html"), "utf8");
-  for (const forbidden of ["Ask Kin", "Kin Companion", "kin-highlight-bar", "cfg-kin-card", "pack-delete-confirm"]) {
+  for (const forbidden of ["Ask Kin", "Kin Companion", "btn-kin-companion", "btn-info-ask-kin", "btn-info-remind-kin", "kin-highlight-bar", "cfg-kin-card", "pack-delete-confirm"]) {
     assert.equal(webHtml.includes(forbidden), false, `dist/web/index.html must not contain "${forbidden}"`);
   }
   assert.ok(webHtml.includes('<link rel="icon"'), "Web index.html must include a favicon link");
-  assert.ok(webHtml.includes("✦") && webHtml.includes("Planner") && webHtml.includes("Find Windows") && webHtml.includes("Included Astronomy Catalogs") && webHtml.includes("Backup &amp; Restore Data"));
+  assert.ok(webHtml.includes('id="btn-planner"') && webHtml.includes('id="btn-info-find-windows"') && webHtml.includes('id="btn-open-help-guide"') && webHtml.includes("Included Astronomy Catalogs") && webHtml.includes("Backup &amp; Restore Data"));
 
+  const webStyles = fs.readFileSync(path.join(webDir, "styles.css"), "utf8");
+  assert.ok(
+    webStyles.includes(".planner-btn") && webStyles.includes("#94a3b8") && webStyles.includes("#0f172a") && webStyles.includes(".mini-btn.planner-mini"),
+    "styles.css must define Moonlight Silver .planner-btn and .mini-btn.planner-mini"
+  );
   const webCss = fs.readFileSync(path.join(webDir, "standalone.css"), "utf8");
   assert.ok(
-    webCss.includes("#94a3b8") && webCss.includes("#0f172a") && webCss.includes(".mini-btn.kin-mini") && webCss.includes(".time-bar"),
-    "Standalone CSS must define Moonlight Silver .kin-btn, .mini-btn.kin-mini, and desktop .time-bar offset"
+    webCss.includes(".catalog-summary-grid") && webCss.includes("overflow:clip") && webCss.includes(".app-modal{position:fixed") && webCss.includes(".time-bar"),
+    "Standalone CSS must define catalog summary grid, overflow:clip, fixed .app-modal, and desktop .time-bar offset"
   );
 
   // offline single-file target
@@ -312,14 +317,14 @@ await test("4. Built Standalone Renderer & Planner Regressions (hitTest, _drawMa
   const webAppSrc = fs.readFileSync(path.join(ROOT, "dist", "web", "app.js"), "utf8");
   const offHtmlSrc = fs.readFileSync(path.join(ROOT, "dist", "offline", "stargazer.html"), "utf8");
   for (const [label, src] of [["dist/web/app.js", webAppSrc], ["dist/offline/stargazer.html", offHtmlSrc]]) {
-    for (const marker of ["jumpToSkyWindow", "jumpedTimeText", "Stargazer render frame error:", "c.s !== c.n"]) {
+    for (const marker of ["jumpToSkyWindow", "applyTimeJump", "Stargazer render frame error:", "c.s !== c.n"]) {
       assert.ok(src.includes(marker), `${label} must include patched marker "${marker}"`);
     }
   }
 
   // Planner custom city autocomplete must pass (cities, term, { limit }) and read .results
-  const plannerSrc = fs.readFileSync(path.join(ROOT, "standalone", "visibility_planner_ui.js"), "utf8");
-  assert.ok(plannerSrc.includes("searchCitiesWithFuzzy(host.getCatalogs()?.cities || [], term, { limit: 8 })"), "Planner custom city search must use (cities, term, opts) signature");
+  const queryFormSrc = fs.readFileSync(path.join(ROOT, "screen", "query_form_ui.js"), "utf8");
+  assert.ok(queryFormSrc.includes("searchCitiesWithFuzzy(host.getCatalogs()?.cities || [], term, { limit: 8 })"), "Shared query_form_ui.js custom city search must use (cities, term, opts) signature");
 
   // Kindroid build keeps original orange .kin-btn
   const kinCss = fs.readFileSync(path.join(ROOT, "dist", "kindroid", "screen", "styles.css"), "utf8");
@@ -328,7 +333,7 @@ await test("4. Built Standalone Renderer & Planner Regressions (hitTest, _drawMa
 
 await test("5. Per-Location 16-Day Weather Fetching, Caching, Overcast Skipping & Clear-Sky Fallback", async () => {
   const { fetchPlannerWeather, __clearPlannerWeatherCache } = await import("../standalone/platform_bridge.js");
-  const { findUpcomingWindows } = await import("../standalone/planner_engine.js");
+  const { findUpcomingWindows } = await import("../screen/planner_engine.js");
   __clearPlannerWeatherCache();
 
   const nowMs = Date.UTC(2026, 11, 22, 0, 0, 0);
@@ -452,10 +457,12 @@ await test("5. Per-Location 16-Day Weather Fetching, Caching, Overcast Skipping 
   assert.ok(pSunAlt <= -5.5, `Perseids window must not extend into daytime (sunAlt=${pSunAlt.toFixed(1)}° at end-30m)`);
 
   // Built web & offline outputs include spinner styles, fetchPlannerWeather, viewport clip & fixed modal
+  const webStyles = fs.readFileSync(path.join(ROOT, "dist", "web", "styles.css"), "utf8");
   const webCss = fs.readFileSync(path.join(ROOT, "dist", "web", "standalone.css"), "utf8");
   const webBridge = fs.readFileSync(path.join(ROOT, "dist", "web", "platform_bridge.js"), "utf8");
   const offHtml = fs.readFileSync(path.join(ROOT, "dist", "offline", "stargazer.html"), "utf8");
-  assert.ok(webCss.includes(".planner-scanning-card") && webCss.includes("overflow:clip") && webCss.includes(".app-modal{position:fixed"), "dist/web/standalone.css must include spinner, overflow:clip, and fixed .app-modal");
+  assert.ok(webStyles.includes(".planner-scanning-card"), "dist/web/styles.css must include .planner-scanning-card");
+  assert.ok(webCss.includes("overflow:clip") && webCss.includes(".app-modal{position:fixed"), "dist/web/standalone.css must include overflow:clip and fixed .app-modal");
   assert.ok(webBridge.includes("fetchPlannerWeather"), "dist/web/platform_bridge.js must export fetchPlannerWeather");
   assert.ok(offHtml.includes("planner-scanning-card") && offHtml.includes("fetchPlannerWeather") && offHtml.includes("overflow:clip"), "dist/offline/stargazer.html must include spinner, fetchPlannerWeather, and overflow:clip");
   __clearPlannerWeatherCache();

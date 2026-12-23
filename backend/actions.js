@@ -1,6 +1,6 @@
 /** @file Kin action handlers (`sky_report`, `lookup_object`, `sky_events`, `manage_reminders`, `observing_log`, `app_chat_history`) and timezone/date parsing */
 import { filesGetJson, filesGetJsonSafe, filesPut, enqueueWrite } from "./kin_cli.js";
-import { loadAllCatalogs, resolveLocation, searchCelestialObjects } from "./catalog_loader.js";
+import { loadAllCatalogs, resolveLocation, searchCelestialObjects, attachDynamicComets } from "./catalog_loader.js";
 import { getWeatherForDate, fetchAndCacheWeather, lookupTimezoneForCoords } from "./weather.js";
 import { getCachedEvents } from "./events_updater.js";
 import { REMINDERS_PATH, loadReminders, computeNextReminderWindow, getEarliestNextWakeIso, isReminderExpired, MAX_REMINDERS, formatNoWindowStatus } from "./reminders.js";
@@ -10,7 +10,8 @@ import { PACK_CONFIG } from "../screen/pack_config.js";
 import { resolveIanaOffsetMinutes, formatUtcOffset } from "../screen/events_engine.js";
 import { getObjectAliases, normalizeSearchText } from "../screen/search_utils.js";
 import { checkReminderFeasibility } from "../screen/reminder_feasibility.js";
-import { normalizeTimeWindow, formatTimeWindowLabel, parseTimeMinutes } from "../screen/shared_utils.js";
+import { resolveObjEqAt } from "../screen/visibility_engine.js";
+import { normalizeTimeWindow, formatTimeWindowLabel, parseTimeMinutes, objectKey } from "../screen/shared_utils.js";
 import {
  equatorialToHorizontal,
  sunPosition,
@@ -18,7 +19,6 @@ import {
  topocentricMoonPosition,
  moonRiseTransitSet,
  planetPositions,
- cometPosition,
  riseTransitSet,
  extinctionMag,
  bvToKelvin,
@@ -218,190 +218,57 @@ async function loadContext(input, deps = {}, opts = {}) {
 	}
  }
  const dynamicEvents = await getCachedEvents();
- if (dynamicEvents?.comets?.length) {
-	catalogs.comets = dynamicEvents.comets
-	 .map((cm) => {
-		const pos = cm.orbit ? cometPosition(cm.orbit, date) : null;
-		if (!pos) return null;
-		const perihMs = cm.perihelion ? Date.parse(cm.perihelion) : NaN;
-		 const updMs = cm.updatedAt ? Date.parse(cm.updatedAt) : (dynamicEvents.updatedAt ? Date.parse(dynamicEvents.updatedAt) : NaN);
-		 const farFromSnap = Number.isFinite(updMs) && Math.abs(date.getTime() - updMs) > 10 * 86400000;
-		 return {
-			kind: "event",
-			eventType: "comet",
-			id: `event:comet:${String(cm.name || "").toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
-			name: /^comet\s/i.test(cm.name || "") ? cm.name : `Comet ${cm.name}`,
-			designation: cm.designation || cm.name,
-			alts: cm.designation ? [cm.designation] : [],
-			orbit: cm.orbit,
-			ra: pos.ra,
-			dec: pos.dec,
-			distAU: pos.distAU,
-			helioAU: pos.helioAU,
-			elongationDeg: pos.elongationDeg,
-			phaseDeg: pos.phaseDeg,
-			tailPaDeg: pos.tailPaDeg,
-			mag: farFromSnap && Number.isFinite(pos.mag) ? pos.mag : (Number.isFinite(cm.mag) ? cm.mag : pos.mag),
-		 date: Number.isFinite(perihMs) ? new Date(perihMs) : null,
-		 credit: "COBS Comet Observation Database (cobs.si)"
-		};
-	 })
-	 .filter(Boolean);
- }
+ attachDynamicComets(catalogs, dynamicEvents, date);
  return { settings, catalogs, dynamicEvents, date, tzLabel, tzFallbackUtc, loc, equipmentMode, useLightPollution, useDaylight, useWeather, weather };
+}
+function computeSkyConditions(date, loc, equipmentMode, useLightPollution, useDaylight, weather) {
+ const sun = sunPosition(date), sunH = equatorialToHorizontal(sun.ra, sun.dec, loc.lat, loc.lon, date, true, { ofDate: true });
+ const moon = topocentricMoonPosition(date, loc.lat, loc.lon), moonH = equatorialToHorizontal(moon.ra, moon.dec, loc.lat, loc.lon, date, true, { ofDate: true });
+ const lim = effectiveLimitingMag({ bortle: loc.bortle, sunAlt: sunH.alt, moonAlt: moonH.alt, moonIllum: moon.illumination, cloudCoverPct: weather?.cloudCoverPct ?? 0, equipmentMode, useLightPollution, useDaylight, useWeather: Boolean(weather) });
+ return { sun, sunH, moon, moonH, lim };
 }
 /** Build a condensed sky report for the requested location, date/time and optics tier @param {obj} [input] Action input payload @param {obj} [deps] test/dependency overrides @param {obj} [ctx] Trigger context (`{ kinId,groupId }`) @returns {Promise<str>} Formatted sky report */
 export async function handleSkyReport(input = {}, deps = {}, ctx = {}) {
  const { catalogs, date, tzFallbackUtc, loc, equipmentMode, useLightPollution, useDaylight, useWeather, weather } =
 	await loadContext(input, deps, { includeAmateurStars: false, includeAmateurDso: true, needWeather: true });
- const sun = sunPosition(date);
- const sunH = equatorialToHorizontal(sun.ra, sun.dec, loc.lat, loc.lon, date, true, { ofDate: true });
- const sTimes = sunTimes(date, loc.lat, loc.lon);
- const moon = topocentricMoonPosition(date, loc.lat, loc.lon);
- const moonH = equatorialToHorizontal(moon.ra, moon.dec, loc.lat, loc.lon, date, true, { ofDate: true });
- const moonRts = moonRiseTransitSet(date, loc.lat, loc.lon);
- const lim = effectiveLimitingMag({
-	bortle: loc.bortle,
-	sunAlt: sunH.alt,
-	moonAlt: moonH.alt,
-	moonIllum: moon.illumination,
-	cloudCoverPct: weather?.cloudCoverPct ?? 0,
-	equipmentMode,
-	useLightPollution,
-	useDaylight,
-	useWeather: Boolean(weather)
- });
+ const { sunH, moon, moonH, lim } = computeSkyConditions(date, loc, equipmentMode, useLightPollution, useDaylight, weather);
+ const sTimes = sunTimes(date, loc.lat, loc.lon), moonRts = moonRiseTransitSet(date, loc.lat, loc.lon);
  const cloudsBlocking = Boolean(weather) && weather.cloudCoverPct > 85;
- const planets = cloudsBlocking
-	? []
-	: planetPositions(date)
-		.map((p) => {
-		 const h = equatorialToHorizontal(p.ra, p.dec, loc.lat, loc.lon, date);
-		 return { ...p, ...h };
-		})
-		.filter((p) => p.alt > 2 && p.mag + extinctionMag(p.alt) * 0.5 <= lim.nelm + 0.4)
-		.sort((a, b) => a.mag - b.mag);
- const stars = cloudsBlocking
-	? []
-	: catalogs.stars
-		.filter((s) => s.mag <= Math.min(lim.nelm, 4.0))
-		.map((s) => ({ ...s, ...equatorialToHorizontal(s.ra, s.dec, loc.lat, loc.lon, date) }))
-		.filter((s) => s.alt > 8)
-		.sort((a, b) => a.mag - b.mag)
-		.slice(0, 10);
- const dsos = cloudsBlocking
-	? []
-	: catalogs.dsos
-		.filter((d) => (d.mag ?? 9) <= lim.nelm + 0.3)
-		.map((d) => ({ ...d, ...equatorialToHorizontal(d.ra, d.dec, loc.lat, loc.lon, date) }))
-		.filter((d) => d.alt > 12)
-		.sort((a, b) => (a.mag ?? 9) - (b.mag ?? 9))
-		.slice(0, 8);
- const consts = cloudsBlocking
-	? []
-	: catalogs.constellations
-		.map((c) => ({ ...c, ...equatorialToHorizontal(c.ra, c.dec, loc.lat, loc.lon, date) }))
-		.filter((c) => c.alt > 20)
-		.sort((a, b) => b.alt - a.alt)
-		.slice(0, 8);
- const skyState =
-	sunH.alt >= 0
-	 ? `Daylight (Sun ${sunH.alt.toFixed(1)}° ${sunH.compass})`
-	 : sunH.alt >= -6
-	 ? `Civil Twilight (Sun ${sunH.alt.toFixed(1)}°)`
-	 : sunH.alt >= -12
-	 ? `Nautical Twilight (Sun ${sunH.alt.toFixed(1)}°)`
-	 : sunH.alt >= -18
-	 ? `Astronomical Twilight (Sun ${sunH.alt.toFixed(1)}°)`
-	 : "Astronomical Darkness";
- const weatherLine = weather
-	? `${weather.isForecast ? "Forecast" : "Weather"} (${weather.rating}): ${weather.cloudCoverPct}% cloud cover, ${weather.visibilityKm} km visibility, ${weather.tempC}°C${weather.forecastTimeIso ? ` @ ${weather.forecastTimeIso} UTC` : ""}`
-	: useWeather
-	? "Weather/Forecast: Outside 16-day forecast range (clear-sky model applied)"
-	: "Weather: Simulated Clear Sky (live weather off)";
- const modeLabel =
-	equipmentMode === "long_exposure"
-	 ? "Long Exposure"
-	 : equipmentMode === "amateur"
-	 ? "Amateur Optics"
-	 : "Naked Eye";
- const sunLine = sTimes.polarDay
-	? "Sun: Polar Day (Midnight Sun — stays above horizon)"
-	: sTimes.polarNight
-	? `Sun: Polar Night (stays below horizon) | Astro Dusk ${fmtUtcTime(sTimes.astroDusk)} | Astro Dawn ${fmtUtcTime(sTimes.astroDawn)}`
-	: `Sun: Rise ${fmtUtcTime(sTimes.sunrise)} | Set ${fmtUtcTime(sTimes.sunset)} | Astro Dusk ${fmtUtcTime(sTimes.astroDusk)} | Astro Dawn ${fmtUtcTime(sTimes.astroDawn)}`;
+ const planets = cloudsBlocking ? [] : planetPositions(date).map((p) => ({ ...p, ...equatorialToHorizontal(p.ra, p.dec, loc.lat, loc.lon, date) })).filter((p) => p.alt > 2 && p.mag + extinctionMag(p.alt) * 0.5 <= lim.nelm + 0.4).sort((a, b) => a.mag - b.mag);
+ const stars = cloudsBlocking ? [] : catalogs.stars.filter((s) => s.mag <= Math.min(lim.nelm, 4.0)).map((s) => ({ ...s, ...equatorialToHorizontal(s.ra, s.dec, loc.lat, loc.lon, date) })).filter((s) => s.alt > 8).sort((a, b) => a.mag - b.mag).slice(0, 10);
+ const dsos = cloudsBlocking ? [] : catalogs.dsos.filter((d) => (d.mag ?? 9) <= lim.nelm + 0.3).map((d) => ({ ...d, ...equatorialToHorizontal(d.ra, d.dec, loc.lat, loc.lon, date) })).filter((d) => d.alt > 12).sort((a, b) => (a.mag ?? 9) - (b.mag ?? 9)).slice(0, 8);
+ const consts = cloudsBlocking ? [] : catalogs.constellations.map((c) => ({ ...c, ...equatorialToHorizontal(c.ra, c.dec, loc.lat, loc.lon, date) })).filter((c) => c.alt > 20).sort((a, b) => b.alt - a.alt).slice(0, 8);
+ const skyState = sunH.alt >= 0 ? `Daylight (Sun ${sunH.alt.toFixed(1)}° ${sunH.compass})` : sunH.alt >= -6 ? `Civil Twilight (Sun ${sunH.alt.toFixed(1)}°)` : sunH.alt >= -12 ? `Nautical Twilight (Sun ${sunH.alt.toFixed(1)}°)` : sunH.alt >= -18 ? `Astronomical Twilight (Sun ${sunH.alt.toFixed(1)}°)` : "Astronomical Darkness";
+ const weatherLine = weather ? `${weather.isForecast ? "Forecast" : "Weather"} (${weather.rating}): ${weather.cloudCoverPct}% cloud cover, ${weather.visibilityKm} km visibility, ${weather.tempC}°C${weather.forecastTimeIso ? ` @ ${weather.forecastTimeIso} UTC` : ""}` : useWeather ? "Weather/Forecast: Outside 16-day forecast range (clear-sky model applied)" : "Weather: Simulated Clear Sky (live weather off)";
+ const modeLabel = equipmentMode === "long_exposure" ? "Long Exposure" : equipmentMode === "amateur" ? "Amateur Optics" : "Naked Eye";
+ const sunLine = sTimes.polarDay ? "Sun: Polar Day (Midnight Sun — stays above horizon)" : sTimes.polarNight ? `Sun: Polar Night (stays below horizon) | Astro Dusk ${fmtUtcTime(sTimes.astroDusk)} | Astro Dawn ${fmtUtcTime(sTimes.astroDawn)}` : `Sun: Rise ${fmtUtcTime(sTimes.sunrise)} | Set ${fmtUtcTime(sTimes.sunset)} | Astro Dusk ${fmtUtcTime(sTimes.astroDusk)} | Astro Dawn ${fmtUtcTime(sTimes.astroDawn)}`;
  const lines = [
 	`SKY REPORT — ${loc.name} (${loc.lat.toFixed(2)}°, ${loc.lon.toFixed(2)}°) at ${fmtDateShort(date)}`,
 	...(tzFallbackUtc ? ["Timezone Note: Location timezone unavailable — using UTC."] : []),
 	`Conditions: ${skyState} | Bortle ${loc.bortle} (LP ${useLightPollution ? "ON" : "OFF"}) | Mode: ${modeLabel} | Est. Limiting Mag: ${lim.nelm}`,
-	weatherLine,
-	sunLine,
+	weatherLine, sunLine,
 	`Moon: ${moon.phaseName} (${Math.round(moon.illumination * 100)}% lit) — ${moonH.alt > 0 ? `Up at Alt ${moonH.alt.toFixed(1)}° ${moonH.compass}` : `Below horizon (Alt ${moonH.alt.toFixed(1)}°)`} | Rise ${fmtUtcTime(moonRts.rise)} / Set ${fmtUtcTime(moonRts.set)}`
  ];
- if (cloudsBlocking) {
-	lines.push("Sky Obscured: Overcast cloud cover (>85%) prevents viewing celestial targets.");
- }
- if (planets.length) {
-	lines.push(
-	 `Visible Planets: ${planets.map((p) => `${p.name} (mag ${p.mag}, Alt ${p.alt.toFixed(0)}° ${p.compass})`).join("; ")}`
-	);
- } else {
-	lines.push("Visible Planets: None currently above horizon/visibility filter.");
- }
- if (stars.length) {
-	lines.push(
-	 `Brightest Visible Stars: ${stars.map((s) => `${s.name || s.bf || `HIP ${s.hip}`} (${s.con}, mag ${s.mag}, Alt ${s.alt.toFixed(0)}° ${s.compass})`).join("; ")}`
-	);
- }
- if (consts.length && sunH.alt < -6 && !cloudsBlocking) {
-	lines.push(`Prominent Constellations: ${consts.map((c) => `${c.name} (${c.alt.toFixed(0)}° ${c.compass})`).join(", ")}`);
- }
- if (dsos.length && sunH.alt < -6 && !cloudsBlocking) {
-	lines.push(
-	 `Top Deep-Sky Targets: ${dsos.map((d) => `${d.messier || d.id}${d.name ? " " + d.name : ""} (${d.type}, mag ${d.mag ?? "?"}, ${d.alt.toFixed(0)}° ${d.compass})`).join("; ")}`
-	);
- }
+ if (cloudsBlocking) lines.push("Sky Obscured: Overcast cloud cover (>85%) prevents viewing celestial targets.");
+ lines.push(planets.length ? `Visible Planets: ${planets.map((p) => `${p.name} (mag ${p.mag}, Alt ${p.alt.toFixed(0)}° ${p.compass})`).join("; ")}` : "Visible Planets: None currently above horizon/visibility filter.");
+ if (stars.length) lines.push(`Brightest Visible Stars: ${stars.map((s) => `${s.name || s.bf || `HIP ${s.hip}`} (${s.con}, mag ${s.mag}, Alt ${s.alt.toFixed(0)}° ${s.compass})`).join("; ")}`);
+ if (consts.length && sunH.alt < -6 && !cloudsBlocking) lines.push(`Prominent Constellations: ${consts.map((c) => `${c.name} (${c.alt.toFixed(0)}° ${c.compass})`).join(", ")}`);
+ if (dsos.length && sunH.alt < -6 && !cloudsBlocking) lines.push(`Top Deep-Sky Targets: ${dsos.map((d) => `${d.messier || d.id}${d.name ? " " + d.name : ""} (${d.type}, mag ${d.mag ?? "?"}, ${d.alt.toFixed(0)}° ${d.compass})`).join("; ")}`);
  return lines.join("\n").slice(0, 3900);
 }
 /** Look up a celestial obj by name, alias or catalog code, optionally staging a screen highlight @param {obj} [input] Action input payload @param {obj} [deps] test/dependency overrides @param {obj} [ctx] Trigger context (`{ kinId,groupId }`) @returns {Promise<str>} Formatted obj details */
 export async function handleLookupObject(input = {}, deps = {}, ctx = {}) {
  const query = String(input.query || "").trim();
- if (!query) {
-	throw new Error("Missing required 'query' parameter.");
- }
- const { catalogs, date, tzFallbackUtc, loc, equipmentMode, useLightPollution, useDaylight, weather } =
-	await loadContext(input, deps);
- const sun = sunPosition(date);
- const sunH = equatorialToHorizontal(sun.ra, sun.dec, loc.lat, loc.lon, date, true, { ofDate: true });
- const moon = topocentricMoonPosition(date, loc.lat, loc.lon);
- const moonH = equatorialToHorizontal(moon.ra, moon.dec, loc.lat, loc.lon, date, true, { ofDate: true });
- const lim = effectiveLimitingMag({
-	bortle: loc.bortle,
-	sunAlt: sunH.alt,
-	moonAlt: moonH.alt,
-	moonIllum: moon.illumination,
-	cloudCoverPct: weather?.cloudCoverPct ?? 0,
-	equipmentMode,
-	useLightPollution,
-	useDaylight,
-	useWeather: Boolean(weather)
- });
- const matches = searchCelestialObjects(query, catalogs, date, 3, {
-	lat: loc.lat,
-	lon: loc.lon,
-	lim
- });
- if (!matches.length) {
-	return `No celestial object found matching "${query}" in Stargazer's offline catalogs${catalogs.amateurLoaded ? " (including Amateur Pack)" : ""}.`;
- }
- const obj = matches[0];
- const isOfDate = obj.kind === "sun" || obj.kind === "moon";
+ if (!query) throw new Error("Missing required 'query' parameter.");
+ const { catalogs, date, tzFallbackUtc, loc, equipmentMode, useLightPollution, useDaylight, weather } = await loadContext(input, deps);
+ const { sunH, lim } = computeSkyConditions(date, loc, equipmentMode, useLightPollution, useDaylight, weather);
+ const matches = searchCelestialObjects(query, catalogs, date, 3, { lat: loc.lat, lon: loc.lon, lim });
+ if (!matches.length) return `No celestial object found matching "${query}" in Stargazer's offline catalogs${catalogs.amateurLoaded ? " (including Amateur Pack)" : ""}.`;
+ const obj = matches[0], isOfDate = obj.kind === "sun" || obj.kind === "moon";
  const horiz = equatorialToHorizontal(obj.ra, obj.dec, loc.lat, loc.lon, date, true, { ofDate: isOfDate });
  const rts = obj.kind === "sun"
 	? (() => { const st = sunTimes(date, loc.lat, loc.lon); return { rise: st.sunrise, transit: st.solarNoon, set: st.sunset, circumpolar: st.polarDay, neverRises: st.polarNight }; })()
-	: obj.kind === "moon"
-	? moonRiseTransitSet(date, loc.lat, loc.lon)
-	: riseTransitSet(obj.ra, obj.dec, loc.lat, loc.lon, date, -0.5667);
+	: obj.kind === "moon" ? moonRiseTransitSet(date, loc.lat, loc.lon) : riseTransitSet(obj.ra, obj.dec, loc.lat, loc.lon, date, -0.5667);
  const objMag = Number.isFinite(obj.mag) ? obj.mag : 4.5;
  let verdict = "Visible";
  if (obj.kind !== "sun" && weather && weather.cloudCoverPct > 85) {
@@ -505,211 +372,108 @@ export async function handleLookupObject(input = {}, deps = {}, ctx = {}) {
  }
  return lines.join("\n").slice(0, 3900);
 }
-function targetCoordsAt(obj, dt, loc = null) {
- if (obj.kind === "sun") return sunPosition(dt);
- if (obj.kind === "moon") return topocentricMoonPosition(dt, loc?.lat ?? 0, loc?.lon ?? 0);
- if (obj.kind === "planet") return planetPositions(dt).find((p) => p.name === obj.name) || obj;
- if (obj.eventType === "comet" && obj.orbit) return cometPosition(obj.orbit, dt) || obj;
- return obj;
-}
 /** Report upcoming celestial events or the best observing window for a specific target @param {obj} [input] Action input payload @param {obj} [deps] test/dependency overrides @param {obj} [ctx] Trigger context (`{ kinId,groupId }`) @returns {Promise<str>} Formatted events summary */
 export async function handleSkyEvents(input = {}, deps = {}, ctx = {}) {
  const hasTarget = Boolean(input.target && String(input.target).trim());
- const { catalogs, dynamicEvents: dynamic, date, tzFallbackUtc, loc } = await loadContext(input, deps, {
-	includeAmateurStars: hasTarget,
-	includeAmateurDso: hasTarget,
-	needWeather: false
- });
+ const { catalogs, dynamicEvents: dynamic, date, tzFallbackUtc, loc } = await loadContext(input, deps, { includeAmateurStars: hasTarget, includeAmateurDso: hasTarget, needWeather: false });
  const days = Math.max(1, Math.min(180, Number(input.days) || 30));
  if (hasTarget) {
 	const matches = searchCelestialObjects(input.target, catalogs, date, 1);
-	if (!matches.length) {
-	 return `Could not find target "${input.target}" to compute its best observing window.`;
-	}
-	const obj = matches[0];
-	const isSun = obj.kind === "sun";
+	if (!matches.length) return `Could not find target "${input.target}" to compute its best observing window.`;
+	const obj = matches[0], isSun = obj.kind === "sun";
 	let best = null;
 	for (let h = 0; h <= days * 24; h += 1) {
 	 const dt = new Date(date.getTime() + h * 3600000);
 	 if (!isSun) {
 		const sun = sunPosition(dt);
-		const sunH = equatorialToHorizontal(sun.ra, sun.dec, loc.lat, loc.lon, dt, true, { ofDate: true });
-		if (sunH.alt > -10) continue;
+		if (equatorialToHorizontal(sun.ra, sun.dec, loc.lat, loc.lon, dt, true, { ofDate: true }).alt > -10) continue;
 	 }
-	 const pos = targetCoordsAt(obj, dt, loc);
+	 const pos = resolveObjEqAt(obj, dt, loc) || obj;
 	 const tH = equatorialToHorizontal(pos.ra, pos.dec, loc.lat, loc.lon, dt, true, { ofDate: obj.kind === "sun" || obj.kind === "moon" });
-	 if (tH.alt > 15 && (!best || tH.alt > best.alt)) {
-		best = { dt, alt: tH.alt, az: tH.az, compass: tH.compass };
-	 }
+	 if (tH.alt > 15 && (!best || tH.alt > best.alt)) best = { dt, alt: tH.alt, az: tH.az, compass: tH.compass };
 	}
 	const label = obj.name || obj.messier || obj.id || input.target;
-	if (!best) {
-	 return `${label} does not rise above 15°${isSun ? "" : " in dark skies"} from ${loc.name} within the next ${days} days.`;
-	}
-	return `BEST OBSERVING WINDOW for ${label} from ${loc.name}: ${fmtDateShort(best.dt)} — Altitude ${best.alt.toFixed(1)}° ${best.compass}${isSun ? "" : " in dark sky"}.`;
+	return best
+	 ? `BEST OBSERVING WINDOW for ${label} from ${loc.name}: ${fmtDateShort(best.dt)} — Altitude ${best.alt.toFixed(1)}° ${best.compass}${isSun ? "" : " in dark sky"}.`
+	 : `${label} does not rise above 15°${isSun ? "" : " in dark skies"} from ${loc.name} within the next ${days} days.`;
  }
- const ev = upcomingEvents(date, days, loc.lat, loc.lon);
- const startMs = date.getTime();
- const endMs = startMs + days * 86400000;
- const lines = [
-	`UPCOMING SKY EVENTS — ${loc.name} (Next ${days} days from ${date.toISOString().slice(0, 10)})`,
-	...(tzFallbackUtc ? ["Timezone Note: Location timezone unavailable — using UTC."] : [])
- ];
- if (ev.moonPhases.length) {
-	lines.push(
-	 `Moon Phases: ${ev.moonPhases.map((m) => `${m.name} (${m.date.toISOString().slice(0, 16).replace("T", " ")} UTC)`).join(" | ")}`
-	);
- }
- if (ev.showers.length) {
-	lines.push(
-	 `Meteor Showers: ${ev.showers.map((s) => `${s.name} peak ${s.date.toISOString().slice(0, 10)} (ZHR ~${s.zhr}, radiant ${s.radiantAltAtPeak}°, Moon ${s.moonIllumPct}%)`).join("; ")}`
-	);
- } else {
-	lines.push("Meteor Showers: No major peaks in this window.");
- }
- const usnoEclipses = (dynamic?.eclipses || []).filter((e) => {
-	const t = Date.parse(e.dateIso);
-	return Number.isFinite(t) && t >= startMs && t <= endMs;
- });
+ const ev = upcomingEvents(date, days, loc.lat, loc.lon), startMs = date.getTime(), endMs = startMs + days * 86400000;
+ const lines = [`UPCOMING SKY EVENTS — ${loc.name} (Next ${days} days from ${date.toISOString().slice(0, 10)})`, ...(tzFallbackUtc ? ["Timezone Note: Location timezone unavailable — using UTC."] : [])];
+ if (ev.moonPhases.length) lines.push(`Moon Phases: ${ev.moonPhases.map((m) => `${m.name} (${m.date.toISOString().slice(0, 16).replace("T", " ")} UTC)`).join(" | ")}`);
+ lines.push(ev.showers.length ? `Meteor Showers: ${ev.showers.map((s) => `${s.name} peak ${s.date.toISOString().slice(0, 10)} (ZHR ~${s.zhr}, radiant ${s.radiantAltAtPeak}°, Moon ${s.moonIllumPct}%)`).join("; ")}` : "Meteor Showers: No major peaks in this window.");
+ const usnoEclipses = (dynamic?.eclipses || []).filter((e) => { const t = Date.parse(e.dateIso); return Number.isFinite(t) && t >= startMs && t <= endMs; });
  const seenEcDays = new Set(usnoEclipses.map((e) => `${e.kind || "solar_eclipse"}:${String(e.dateIso).slice(0, 10)}`));
  const mergedEclipses = usnoEclipses.map((e) => `${e.name} (${e.dateIso.slice(0, 10)})`);
  for (const ec of ev.eclipses || []) {
 	const dayKey = `${ec.kind}:${ec.date.toISOString().slice(0, 10)}`;
-	if (!seenEcDays.has(dayKey)) {
-	 seenEcDays.add(dayKey);
-	 mergedEclipses.push(`${ec.name} (${ec.date.toISOString().slice(0, 10)})`);
-	}
+	if (!seenEcDays.has(dayKey)) { seenEcDays.add(dayKey); mergedEclipses.push(`${ec.name} (${ec.date.toISOString().slice(0, 10)})`); }
  }
- if (mergedEclipses.length) {
-	lines.push(`Eclipses: ${mergedEclipses.join("; ")}`);
- }
+ if (mergedEclipses.length) lines.push(`Eclipses: ${mergedEclipses.join("; ")}`);
  const brightComets = (dynamic?.comets || []).slice(0, 5);
- if (brightComets.length) {
-	lines.push(`Active Bright Comets (COBS): ${brightComets.map((c) => `${c.name} (mag ${c.mag})`).join("; ")}`);
- }
- if (ev.seasons.length) {
-	lines.push(`Seasonal Events: ${ev.seasons.map((s) => `${s.name} (${s.date.toISOString().slice(0, 10)})`).join(", ")}`);
- }
- const topPlanets = ev.planets
-	.filter((p) => p.elongationDeg >= 15)
-	.sort((a, b) => a.mag - b.mag)
-	.slice(0, 5);
- lines.push(
-	`Planetary Highlights Now: ${topPlanets.map((p) => `${p.name} (mag ${p.mag}, ${p.note}, Alt ${p.alt}° ${p.compass})`).join("; ")}`
- );
+ if (brightComets.length) lines.push(`Active Bright Comets (COBS): ${brightComets.map((c) => `${c.name} (mag ${c.mag})`).join("; ")}`);
+ if (ev.seasons.length) lines.push(`Seasonal Events: ${ev.seasons.map((s) => `${s.name} (${s.date.toISOString().slice(0, 10)})`).join(", ")}`);
+ const topPlanets = ev.planets.filter((p) => p.elongationDeg >= 15).sort((a, b) => a.mag - b.mag).slice(0, 5);
+ lines.push(`Planetary Highlights Now: ${topPlanets.map((p) => `${p.name} (mag ${p.mag}, ${p.note}, Alt ${p.alt}° ${p.compass})`).join("; ")}`);
  return lines.join("\n").slice(0, 3900);
 }
 /* Main-Chat Reminders & Observing Log Actions */
-/** Compute canonical observing-log key matching `screen/app.js` `objectKey()` @param {obj} obj Resolved celestial obj @returns {str} Canonical obj key */
-function objectKeyForBackend(obj) {
- if (!obj) return "";
- if (obj.kind === "event") return obj.id || `event:${obj.name}`;
- return obj.kind === "star" ? `star:${obj.hip || obj.hr || obj.name}` : `${obj.kind}:${obj.id || obj.name}`;
-}
 /** Merge earliest wake across pending mailbox jobs, reminders and chat summaries @param {Array<obj>} reminders Updated reminders array @param {num} nowMs Ref epoch ms @returns {Promise<str|null>} Earliest ISO wake timestamp or null */
 async function computeMergedWakeIso(reminders, nowMs) {
- const unified = await computeUnifiedNextWakeIso(nowMs);
- return pickEarliestWakeIso([getEarliestNextWakeIso(reminders, nowMs), unified]);
+ return pickEarliestWakeIso([getEarliestNextWakeIso(reminders, nowMs), await computeUnifiedNextWakeIso(nowMs)]);
 }
 /** Check if a reminder falls within the calling Kin / group scope @param {obj} r Reminder record @param {obj} ctx Trigger context (`{ kinId,groupId }`) @param {bool} includeAll When true, bypass scope filtering @returns {bool} True if reminder is visible/actionable in scope */
 function reminderMatchesScope(r, ctx, includeAll) {
  if (includeAll) return true;
- if (ctx?.groupId) {
-	return r.destination?.type === "group" && r.destination.groupId === ctx.groupId && (!ctx.kinId || !r.kinId || r.kinId === ctx.kinId);
- }
- if (ctx?.kinId) {
-	return !r.kinId || r.kinId === ctx.kinId;
- }
- return true;
+ if (ctx?.groupId) return r.destination?.type === "group" && r.destination.groupId === ctx.groupId && (!ctx.kinId || !r.kinId || r.kinId === ctx.kinId);
+ return ctx?.kinId ? (!r.kinId || r.kinId === ctx.kinId) : true;
 }
 /** Create, list or cancel Stargazer sky reminders from main chat while preserving earliest `--next` wakes @param {obj} [input] Action input (`mode`, trigger fields, location/optics, recurrence, delivery) @param {obj} [deps] test/dependency overrides (`nowDate`, `fetchFn`, `autoDownload`) @param {obj} [ctx] Trigger context (`{ kinId,groupId }`) @returns {Promise<str|{text:str,nextIso:str|null}>} Result text or `{ text,nextIso }` when reminders changed */
 export async function handleManageReminders(input = {}, deps = {}, ctx = {}) {
- const mode = String(input.mode || "").trim().toLowerCase();
- const nowMs = deps.nowDate ? deps.nowDate.getTime() : Date.now();
- const store = await loadReminders();
- const reminders = Array.isArray(store.reminders) ? store.reminders : [];
+ const mode = String(input.mode || "").trim().toLowerCase(), nowMs = deps.nowDate ? deps.nowDate.getTime() : Date.now();
+ const store = await loadReminders(), reminders = Array.isArray(store.reminders) ? store.reminders : [];
  if (mode === "list") {
-	const showAll = input.all === true;
-	const includeExpired = input.includeExpired === true;
-	const items = reminders.filter((r) => reminderMatchesScope(r, ctx, showAll) && (includeExpired || !isReminderExpired(r, nowMs)));
+	const items = reminders.filter((r) => reminderMatchesScope(r, ctx, input.all === true) && (input.includeExpired === true || !isReminderExpired(r, nowMs)));
 	if (!items.length) return "No matching sky reminders found.";
-	const lines = [`SKY REMINDERS (${items.length}):`];
-	for (const r of items.slice(0, 25)) {
+	const lines = [`SKY REMINDERS (${items.length}):`, ...items.slice(0, 25).map((r) => {
 	 const trig = r.triggerType === "visible_count" ? `${r.minCount || 3}+ ${r.category || "any"}` : r.triggerType;
-	 const locName = r.locationSpec?.snapshot?.name || r.location?.name || "Default";
-	 const nextTxt = r.nextEventIso ? fmtDateShort(new Date(r.nextEventIso)) : "none";
-	 const status = isReminderExpired(r, nowMs) ? "expired" : (r.lastStatus || r.status || "active");
-	 lines.push(`- [${r.id}] ${r.title || r.targetQuery || r.eventQuery || trig} | ${trig} | ${locName} | next: ${nextTxt} | ${r.delivery || "soon"} | ${status}`);
-	}
+	 return `- [${r.id}] ${r.title || r.targetQuery || r.eventQuery || trig} | ${trig} | ${r.locationSpec?.snapshot?.name || r.location?.name || "Default"} | next: ${r.nextEventIso ? fmtDateShort(new Date(r.nextEventIso)) : "none"} | ${r.delivery || "soon"} | ${isReminderExpired(r, nowMs) ? "expired" : (r.lastStatus || r.status || "active")}`;
+	})];
 	return lines.join("\n").slice(0, 3900);
  }
  if (mode === "cancel") {
-	const idRaw = String(input.id || "").trim();
-	const qRaw = String(input.target || input.event || input.query || "").trim();
+	const idRaw = String(input.id || "").trim(), qRaw = String(input.target || input.event || input.query || "").trim();
 	if (!idRaw && !qRaw) return "Provide a reminder `id` or target/title substring to cancel.";
-	const showAll = input.all === true;
-	const normQ = normalizeSearchText(qRaw);
-	let removed = null;
-	let finalList = reminders;
+	const showAll = input.all === true, normQ = normalizeSearchText(qRaw);
+	let removed = null, finalList = reminders;
 	await enqueueWrite(REMINDERS_PATH, (prev) => {
 	 const list = Array.isArray(prev?.reminders) ? prev.reminders.slice() : [];
 	 let idx = idRaw ? list.findIndex((r) => r.id === idRaw && reminderMatchesScope(r, ctx, showAll)) : -1;
-	 if (idx < 0 && normQ) {
-		idx = list.findIndex((r) => {
-		 if (!reminderMatchesScope(r, ctx, showAll)) return false;
-		 const hay = [r.title, r.targetQuery, r.eventQuery, ...(r.targets || []).map((t) => t.name || t.query)].filter(Boolean).map(normalizeSearchText);
-		 return hay.some((h) => h.includes(normQ));
-		});
-	 }
+	 if (idx < 0 && normQ) idx = list.findIndex((r) => reminderMatchesScope(r, ctx, showAll) && [r.title, r.targetQuery, r.eventQuery, ...(r.targets || []).map((t) => t.name || t.query)].filter(Boolean).map(normalizeSearchText).some((h) => h.includes(normQ)));
 	 if (idx < 0) return undefined;
-	 [removed] = list.splice(idx, 1);
-	 finalList = list;
+	 [removed] = list.splice(idx, 1); finalList = list;
 	 return { version: 1, updatedAtMs: Date.now(), reminders: list };
 	});
 	if (!removed) return `No matching reminder found for "${idRaw || qRaw}".`;
-	const wakeRefMs = deps.nowDate ? deps.nowDate.getTime() : Date.now();
-	const nextIso = await computeMergedWakeIso(finalList, wakeRefMs);
-	return { text: `Cancelled reminder [${removed.id}] "${removed.title || removed.targetQuery || removed.eventQuery || removed.triggerType}".`, nextIso };
+	return { text: `Cancelled reminder [${removed.id}] "${removed.title || removed.targetQuery || removed.eventQuery || removed.triggerType}".`, nextIso: await computeMergedWakeIso(finalList, deps.nowDate ? deps.nowDate.getTime() : Date.now()) };
  }
- if (mode !== "create") {
-	throw new Error(`Invalid manage_reminders mode "${input.mode}". Use 'create', 'list', or 'cancel'.`);
- }
- if (reminders.length >= MAX_REMINDERS) {
-	return `Reminder limit (${MAX_REMINDERS}) reached. Cancel an existing reminder first.`;
- }
+ if (mode !== "create") throw new Error(`Invalid manage_reminders mode "${input.mode}". Use 'create', 'list', or 'cancel'.`);
+ if (reminders.length >= MAX_REMINDERS) return `Reminder limit (${MAX_REMINDERS}) reached. Cancel an existing reminder first.`;
  const settings = (await filesGetJson("state/settings.json")) || {};
- const needCities = Boolean(input.location && String(input.location).trim().toLowerCase() !== "default");
  const trigHint = input.triggerType || (input.event ? "event_before" : (input.category || Number.isFinite(input.minCount)) ? "visible_count" : "object_best_vis");
- const needAmStars = trigHint === "object_best_vis";
- const needAmDso = needAmStars || (trigHint === "visible_count" && (input.category === "dsos" || input.category === "any" || !input.category));
- const catalogs = await loadAllCatalogs({
-	includeAmateurStars: needAmStars,
-	includeAmateurDso: needAmDso,
-	includeCities: needCities,
-	autoDownload: deps.autoDownload !== false,
-	settings,
-	fetchFn: deps.fetchFn || fetch
- });
+ const needAmStars = trigHint === "object_best_vis", needAmDso = needAmStars || (trigHint === "visible_count" && (input.category === "dsos" || input.category === "any" || !input.category));
+ const catalogs = await loadAllCatalogs({ includeAmateurStars: needAmStars, includeAmateurDso: needAmDso, includeCities: Boolean(input.location && String(input.location).trim().toLowerCase() !== "default"), autoDownload: deps.autoDownload !== false, settings, fetchFn: deps.fetchFn || fetch });
  const dynamicEvents = await getCachedEvents();
- if (dynamicEvents?.comets?.length) {
-	catalogs.comets = dynamicEvents.comets.filter((c) => c?.orbit).map((c) => ({ kind: "event", eventType: "comet", name: c.name, designation: c.designation || c.name, orbit: c.orbit, mag: c.mag }));
- }
+ attachDynamicComets(catalogs, dynamicEvents);
  const loc = resolveLocation(input, settings, catalogs.cities);
- if (!loc.tz) {
-	try { loc.tz = await lookupTimezoneForCoords(loc.lat, loc.lon, { fetchFn: deps.fetchFn || fetch }); } catch { /* UTC fallback */ }
- }
- const equipAllowed = new Set(["naked_eye", "amateur", "long_exposure"]);
- const equipmentMode = equipAllowed.has(input.equipment) ? input.equipment : (settings.equipmentMode || "naked_eye");
+ if (!loc.tz) { try { loc.tz = await lookupTimezoneForCoords(loc.lat, loc.lon, { fetchFn: deps.fetchFn || fetch }); } catch {} }
+ const equipmentMode = ["naked_eye", "amateur", "long_exposure"].includes(input.equipment) ? input.equipment : (settings.equipmentMode || "naked_eye");
  const rawLocQ = normalizeSearchText(input.location || "");
  const presetMatch = rawLocQ && rawLocQ !== "default" ? (settings.presets || []).find((p) => p && normalizeSearchText(p.name).includes(rawLocQ)) : null;
  const locMode = rawLocQ === "default" ? "default" : presetMatch ? "preset" : (rawLocQ || (Number.isFinite(input.lat) && Number.isFinite(input.lon))) ? "custom" : "current";
  const locSnap = { name: loc.name, lat: loc.lat, lon: loc.lon, tz: loc.tz || null, bortle: loc.bortle, equipmentMode };
- const locationSpec = { mode: locMode, ...(presetMatch ? { presetName: presetMatch.name } : {}), snapshot: locSnap };
- const triggerType = input.triggerType || (input.event ? "event_before" : (input.category || Number.isFinite(input.minCount)) ? "visible_count" : "object_best_vis");
- const rawTargetParts = String(input.target || "").split(",").map((s) => s.trim()).filter(Boolean);
- const targets = [];
+ const triggerType = trigHint, targets = [];
  if (triggerType === "object_best_vis") {
-	for (const part of rawTargetParts.slice(0, 6)) {
+	for (const part of String(input.target || "").split(",").map((s) => s.trim()).filter(Boolean).slice(0, 6)) {
 	 const hit = searchCelestialObjects(part, catalogs, new Date(nowMs), 1, { lat: loc.lat, lon: loc.lon })[0];
 	 targets.push(hit ? { query: part, name: hit.name || hit.messier || hit.id || part, kind: hit.kind || null, id: hit.id || hit.messier || hit.hip || null, ra: Number.isFinite(hit.ra) ? hit.ra : null, dec: Number.isFinite(hit.dec) ? hit.dec : null, mag: Number.isFinite(hit.mag) ? hit.mag : null, eventType: hit.eventType || null, orbit: hit.orbit || null } : { query: part, name: part });
 	}
@@ -717,138 +481,76 @@ export async function handleManageReminders(input = {}, deps = {}, ctx = {}) {
  const eventQ = String(input.event || (triggerType.startsWith("event_") ? input.target || "" : "")).trim();
  const rawRec = String(input.recurrence || "once").toLowerCase();
  const recurrence = rawRec === "always" || rawRec === "forever" ? "forever" : (["once", "count", "until_date"].includes(rawRec) ? rawRec : "once");
- const isGroup = Boolean(ctx?.groupId);
- const reqDeliv = ["soon", "now", "memory"].includes(input.delivery) ? input.delivery : "soon";
- const downgraded = (isGroup || !ctx?.kinId) && reqDeliv === "now";
- const delivery = downgraded ? "soon" : reqDeliv;
- const useLightSettings = input.useLightSettings !== false;
- const category = ["any", "planets", "dsos", "events"].includes(input.category) ? input.category : "any";
- const minCount = Math.max(1, Math.min(50, Math.round(Number(input.minCount) || 3)));
- const leadMinutes = Math.max(5, Math.min(1440, Math.round(Number(input.leadMinutes) || 30)));
- const twStart = parseTimeMinutes(input.timeWindowStart);
- const twEnd = parseTimeMinutes(input.timeWindowEnd);
- const timeWindow = normalizeTimeWindow(twStart !== null && twEnd !== null ? { enabled: true, startMin: twStart, endMin: twEnd } : null);
+ const isGroup = Boolean(ctx?.groupId), reqDeliv = ["soon", "now", "memory"].includes(input.delivery) ? input.delivery : "soon";
+ const downgraded = (isGroup || !ctx?.kinId) && reqDeliv === "now", delivery = downgraded ? "soon" : reqDeliv;
+ const useLightSettings = input.useLightSettings !== false, category = ["any", "planets", "dsos", "events"].includes(input.category) ? input.category : "any";
+ const minCount = Math.max(1, Math.min(50, Math.round(Number(input.minCount) || 3))), leadMinutes = Math.max(5, Math.min(1440, Math.round(Number(input.leadMinutes) || 30)));
+ const twStart = parseTimeMinutes(input.timeWindowStart), twEnd = parseTimeMinutes(input.timeWindowEnd);
  const rem = {
-	id: `rem_${nowMs.toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-	enabled: true,
-	status: "active",
-	expiredAtMs: null,
-	createdAtMs: nowMs,
-	kinId: ctx?.kinId || null,
+	id: `rem_${nowMs.toString(36)}_${Math.random().toString(36).slice(2, 6)}`, enabled: true, status: "active", expiredAtMs: null, createdAtMs: nowMs, kinId: ctx?.kinId || null,
 	title: triggerType === "visible_count" ? `${minCount}+ ${category}` : triggerType === "object_best_vis" ? targets.map((t) => t.name).join(", ").slice(0, 80) : eventQ.slice(0, 80),
-	triggerType,
-	targets: triggerType === "object_best_vis" ? targets : [],
-	matchMode: "all",
-	matchMinCount: Math.max(1, targets.length),
-	targetQuery: targets[0]?.query || eventQ,
-	eventQuery: eventQ,
-	minCount,
-	category,
-	leadMinutes,
-	useLightSettings,
-	equipmentMode,
-	locationSpec,
-	location: { ...locSnap },
-	bortle: loc.bortle,
-	timeWindow,
+	triggerType, targets: triggerType === "object_best_vis" ? targets : [], matchMode: "all", matchMinCount: Math.max(1, targets.length),
+	targetQuery: targets[0]?.query || eventQ, eventQuery: eventQ, minCount, category, leadMinutes, useLightSettings, equipmentMode,
+	locationSpec: { mode: locMode, ...(presetMatch ? { presetName: presetMatch.name } : {}), snapshot: locSnap }, location: { ...locSnap }, bortle: loc.bortle,
+	timeWindow: normalizeTimeWindow(twStart !== null && twEnd !== null ? { enabled: true, startMin: twStart, endMin: twEnd } : null),
 	skyRegion: { enabled: false, mode: "custom", minAz: 0, maxAz: 360, minAlt: 0, maxAlt: 90 },
-	recurrence,
-	remainingCount: recurrence === "count" ? Math.max(1, Math.round(Number(input.remainingCount) || 5)) : null,
+	recurrence, remainingCount: recurrence === "count" ? Math.max(1, Math.round(Number(input.remainingCount) || 5)) : null,
 	untilIso: recurrence === "until_date" ? String(input.untilIso || "").trim() || null : null,
-	delivery,
-	destination: isGroup ? { type: "group", groupId: ctx.groupId } : { type: "main" },
-	nextWakeIso: null
+	delivery, destination: isGroup ? { type: "group", groupId: ctx.groupId } : { type: "main" }, nextWakeIso: null
  };
  const feas = checkReminderFeasibility(rem, { loc: locSnap, bortle: loc.bortle, equipmentMode, cats: catalogs, dynamicEvents, nowMs });
- if (!feas.ok) {
-	return `Cannot create reminder: ${feas.hardErrors.join(" ")}`;
- }
+ if (!feas.ok) return `Cannot create reminder: ${feas.hardErrors.join(" ")}`;
  let weatherPayload = null;
- if (useLightSettings) {
-	try { weatherPayload = await fetchAndCacheWeather(loc.lat, loc.lon, { forceRefresh: false, fetchFn: deps.fetchFn || fetch }); } catch { weatherPayload = null; }
- }
+ if (useLightSettings) { try { weatherPayload = await fetchAndCacheWeather(loc.lat, loc.lon, { forceRefresh: false, fetchFn: deps.fetchFn || fetch }); } catch {} }
  const win = computeNextReminderWindow(rem, { nowMs, settings, cats: catalogs, dynamicEvents, weatherPayload });
- if (win) Object.assign(rem, win);
- else Object.assign(rem, { nextWakeIso: null, nextEventIso: null, nextEventEndIso: null, detail: null, lastStatus: formatNoWindowStatus(rem, nowMs + 60000) });
- let capExceeded = false;
- let finalList = reminders;
+ Object.assign(rem, win || { nextWakeIso: null, nextEventIso: null, nextEventEndIso: null, detail: null, lastStatus: formatNoWindowStatus(rem, nowMs + 60000) });
+ let capExceeded = false, finalList = reminders;
  await enqueueWrite(REMINDERS_PATH, (prev) => {
 	const list = Array.isArray(prev?.reminders) ? prev.reminders.slice() : [];
-	if (list.length >= MAX_REMINDERS) {
-	 capExceeded = true;
-	 return undefined;
-	}
-	list.unshift(rem);
-	finalList = list;
+	if (list.length >= MAX_REMINDERS) { capExceeded = true; return undefined; }
+	list.unshift(rem); finalList = list;
 	return { version: 1, updatedAtMs: Date.now(), reminders: list };
  });
- if (capExceeded) {
-	return `Reminder limit (${MAX_REMINDERS}) reached. Cancel an existing reminder first.`;
- }
- const wakeRefMs = deps.nowDate ? deps.nowDate.getTime() : Date.now();
- const nextIso = await computeMergedWakeIso(finalList, wakeRefMs);
+ if (capExceeded) return `Reminder limit (${MAX_REMINDERS}) reached. Cancel an existing reminder first.`;
  const twLbl = formatTimeWindowLabel(rem.timeWindow);
- const parts = [
-	`Created reminder [${rem.id}] "${rem.title}" (${loc.name}${twLbl ? `, ${twLbl}` : ""}, ${delivery}${downgraded ? " — downgraded from 'now' for group/unscoped chat" : ""}).`,
-	rem.nextEventIso ? `Next window: ${fmtDateShort(new Date(rem.nextEventIso))}${rem.detail ? ` (${rem.detail})` : ""}.` : `Status: ${rem.lastStatus}.`
- ];
+ const parts = [`Created reminder [${rem.id}] "${rem.title}" (${loc.name}${twLbl ? `, ${twLbl}` : ""}, ${delivery}${downgraded ? " — downgraded from 'now' for group/unscoped chat" : ""}).`, rem.nextEventIso ? `Next window: ${fmtDateShort(new Date(rem.nextEventIso))}${rem.detail ? ` (${rem.detail})` : ""}.` : `Status: ${rem.lastStatus}.`];
  if (feas.softWarnings.length) parts.push(`Note: ${feas.softWarnings.join(" ")}`);
- return { text: parts.join(" ").slice(0, 3900), nextIso };
+ return { text: parts.join(" ").slice(0, 3900), nextIso: await computeMergedWakeIso(finalList, deps.nowDate ? deps.nowDate.getTime() : Date.now()) };
 }
 /** List or mutate Stargazer's persistent observing log (`observed`, `favorites`, `pinned`); Uses safe reads and atomic `enqueueWrite` mutations to prevent read-modify-write data loss @param {obj} [input] Action input (`mode`, `query`, `filter`) @param {obj} [deps] test/dependency overrides (`nowDate`, `fetchFn`, `autoDownload`) @param {obj} [ctx] Trigger context (`{ kinId,groupId }`) @returns {Promise<str>} Concise observing log response */
 export async function handleObservingLog(input = {}, deps = {}, ctx = {}) {
- const mode = String(input.mode || "").trim().toLowerCase();
- const settings = (await filesGetJson("state/settings.json")) || {};
+ const mode = String(input.mode || "").trim().toLowerCase(), settings = (await filesGetJson("state/settings.json")) || {};
  const maxPinned = Math.max(1, Math.min(50, Math.round(Number(settings.maxPinnedObjects) || 10)));
- const normalizeLogDoc = (rawDoc) => ({
-	favorites: Array.isArray(rawDoc?.favorites) ? rawDoc.favorites.slice() : [],
-	observed: Array.isArray(rawDoc?.observed) ? rawDoc.observed.slice() : [],
-	pinned: Array.isArray(rawDoc?.pinned) ? rawDoc.pinned.slice() : (Array.isArray(rawDoc?.pinnedObjects) ? rawDoc.pinnedObjects.slice() : [])
- });
+ const normalizeLogDoc = (d) => ({ favorites: Array.isArray(d?.favorites) ? d.favorites.slice() : [], observed: Array.isArray(d?.observed) ? d.observed.slice() : [], pinned: Array.isArray(d?.pinned) ? d.pinned.slice() : (Array.isArray(d?.pinnedObjects) ? d.pinnedObjects.slice() : []) });
  if (mode === "list") {
 	const rd = await filesGetJsonSafe("state/observing_log.json");
 	if (!rd.ok) throw new Error(`Failed to read state/observing_log.json: ${rd.stderr || rd.code}`);
-	const log = normalizeLogDoc(rd.data);
-	const filter = String(input.filter || "all").toLowerCase();
-	const qNorm = normalizeSearchText(input.query || "");
-	const match = (e) => !qNorm || normalizeSearchText(e.name || "").includes(qNorm) || normalizeSearchText(e.key || "").includes(qNorm);
-	const sections = [];
-	if (filter === "all" || filter === "observed") {
-	 const arr = log.observed.filter(match);
-	 sections.push(`Observed (${arr.length}): ${arr.length ? arr.slice(0, 25).map((x) => `${x.name}${x.date ? ` (${String(x.date).slice(0, 10)})` : ""}`).join(", ") : "none"}`);
-	}
-	if (filter === "all" || filter === "favorites") {
-	 const arr = log.favorites.filter(match);
-	 sections.push(`Favorites (${arr.length}): ${arr.length ? arr.slice(0, 25).map((x) => x.name).join(", ") : "none"}`);
-	}
-	if (filter === "all" || filter === "pinned") {
-	 const arr = log.pinned.filter(match);
-	 sections.push(`Pinned (${arr.length}/${maxPinned}): ${arr.length ? arr.slice(0, 25).map((x) => x.name).join(", ") : "none"}`);
-	}
+	const log = normalizeLogDoc(rd.data), filter = String(input.filter || "all").toLowerCase(), qNorm = normalizeSearchText(input.query || "");
+	const match = (e) => !qNorm || normalizeSearchText(e.name || "").includes(qNorm) || normalizeSearchText(e.key || "").includes(qNorm), sections = [];
+	if (filter === "all" || filter === "observed") { const a = log.observed.filter(match); sections.push(`Observed (${a.length}): ${a.length ? a.slice(0, 25).map((x) => `${x.name}${x.date ? ` (${String(x.date).slice(0, 10)})` : ""}`).join(", ") : "none"}`); }
+	if (filter === "all" || filter === "favorites") { const a = log.favorites.filter(match); sections.push(`Favorites (${a.length}): ${a.length ? a.slice(0, 25).map((x) => x.name).join(", ") : "none"}`); }
+	if (filter === "all" || filter === "pinned") { const a = log.pinned.filter(match); sections.push(`Pinned (${a.length}/${maxPinned}): ${a.length ? a.slice(0, 25).map((x) => x.name).join(", ") : "none"}`); }
 	return sections.join("\n").slice(0, 3900);
  }
  const query = String(input.query || "").trim();
  if (!query) throw new Error(`Missing required 'query' parameter for observing_log mode "${mode}".`);
  const qNorm = normalizeSearchText(query);
  if (mode === "remove_favorite" || mode === "unpin") {
-	// Pre-resolve catalog fallback key if needed outside enqueueWrite so no slow I/O runs inside the lock
 	let fallbackKey = "";
 	const rdPreview = await filesGetJsonSafe("state/observing_log.json");
 	if (!rdPreview.ok) throw new Error(`Failed to read state/observing_log.json: ${rdPreview.stderr || rdPreview.code}`);
-	const previewArr = mode === "remove_favorite" ? normalizeLogDoc(rdPreview.data).favorites : normalizeLogDoc(rdPreview.data).pinned;
-	const hasDirect = previewArr.some((x) => normalizeSearchText(x.name || "").includes(qNorm) || normalizeSearchText(x.key || "").includes(qNorm));
-	if (!hasDirect) {
+	const previewArr = normalizeLogDoc(rdPreview.data)[mode === "remove_favorite" ? "favorites" : "pinned"];
+	if (!previewArr.some((x) => normalizeSearchText(x.name || "").includes(qNorm) || normalizeSearchText(x.key || "").includes(qNorm))) {
 	 const catalogs = await loadAllCatalogs({ includeAmateurStars: true, includeAmateurDso: true, includeCities: false, autoDownload: deps.autoDownload !== false, settings, fetchFn: deps.fetchFn || fetch });
 	 const hit = searchCelestialObjects(query, catalogs, deps.nowDate || new Date(), 1)[0];
-	 if (hit) fallbackKey = objectKeyForBackend(hit);
+	 if (hit) fallbackKey = objectKey(hit);
 	}
 	let reply = `"${query}" is not in ${mode === "remove_favorite" ? "Favorites" : "Pinned"}.`;
 	await enqueueWrite("state/observing_log.json", (prev) => {
-	 const log = normalizeLogDoc(prev);
-	 const arr = mode === "remove_favorite" ? log.favorites : log.pinned;
+	 const log = normalizeLogDoc(prev), arr = log[mode === "remove_favorite" ? "favorites" : "pinned"];
 	 let idx = arr.findIndex((x) => normalizeSearchText(x.name || "") === qNorm || normalizeSearchText(x.key || "") === qNorm);
 	 if (idx < 0) idx = arr.findIndex((x) => normalizeSearchText(x.name || "").includes(qNorm) || normalizeSearchText(x.key || "").includes(qNorm));
-	 if (idx < 0 && fallbackKey) idx = arr.findIndex((x) => (x.key || objectKeyForBackend(x)) === fallbackKey);
+	 if (idx < 0 && fallbackKey) idx = arr.findIndex((x) => (x.key || objectKey(x)) === fallbackKey);
 	 if (idx < 0) return undefined;
 	 const [rem] = arr.splice(idx, 1);
 	 reply = `${mode === "remove_favorite" ? "Removed from Favorites" : "Unpinned"}: ${rem.name || query}.`;
@@ -856,43 +558,30 @@ export async function handleObservingLog(input = {}, deps = {}, ctx = {}) {
 	});
 	return reply;
  }
- if (!["log_observed", "add_favorite", "pin"].includes(mode)) {
-	throw new Error(`Invalid observing_log mode "${input.mode}".`);
- }
+ if (!["log_observed", "add_favorite", "pin"].includes(mode)) throw new Error(`Invalid observing_log mode "${input.mode}".`);
  const date = deps.nowDate || new Date();
  const catalogs = await loadAllCatalogs({ includeAmateurStars: true, includeAmateurDso: true, includeCities: false, autoDownload: deps.autoDownload !== false, settings, fetchFn: deps.fetchFn || fetch });
- const dynamicEvents = await getCachedEvents();
- if (dynamicEvents?.comets?.length) {
-	catalogs.comets = dynamicEvents.comets.filter((c) => c?.orbit).map((c) => ({ kind: "event", eventType: "comet", name: c.name, designation: c.designation || c.name, orbit: c.orbit, mag: c.mag }));
- }
+ attachDynamicComets(catalogs, await getCachedEvents());
  const hit = searchCelestialObjects(query, catalogs, date, 1)[0];
  if (!hit) return `No celestial object found matching "${query}".`;
- const key = objectKeyForBackend(hit);
- const name = hit.name || hit.messier || hit.id || hit.bf || (hit.hip ? `HIP ${hit.hip}` : query);
+ const key = objectKey(hit), name = hit.name || hit.messier || hit.id || hit.bf || (hit.hip ? `HIP ${hit.hip}` : query);
  let reply = "";
  await enqueueWrite("state/observing_log.json", (prev) => {
 	const log = normalizeLogDoc(prev);
 	if (mode === "log_observed") {
 	 if (log.observed.some((x) => x.key === key)) { reply = `${name} is already logged as Observed.`; return undefined; }
 	 log.observed.push({ key, name, ra: hit.ra, dec: hit.dec, date: date.toISOString() });
-	 reply = `Logged as Observed: ${name} (${date.toISOString().slice(0, 10)}). Total observed: ${log.observed.length}.`;
-	 return log;
+	 reply = `Logged as Observed: ${name} (${date.toISOString().slice(0, 10)}). Total observed: ${log.observed.length}.`; return log;
 	}
 	if (mode === "add_favorite") {
 	 if (log.favorites.some((x) => x.key === key)) { reply = `${name} is already in Favorites.`; return undefined; }
 	 log.favorites.push({ key, name, ra: hit.ra, dec: hit.dec });
-	 reply = `Added to Favorites: ${name}. Total favorites: ${log.favorites.length}.`;
-	 return log;
+	 reply = `Added to Favorites: ${name}. Total favorites: ${log.favorites.length}.`; return log;
 	}
-	if (log.pinned.some((p) => (p.key || objectKeyForBackend(p)) === key)) { reply = `${name} is already pinned.`; return undefined; }
+	if (log.pinned.some((p) => (p.key || objectKey(p)) === key)) { reply = `${name} is already pinned.`; return undefined; }
 	if (log.pinned.length >= maxPinned) { reply = `Pinned limit (${maxPinned}) reached. Unpin an object before pinning ${name}.`; return undefined; }
-	log.pinned.push({
-	 key, kind: hit.kind, id: hit.id, hip: hit.hip, hr: hit.hr, name,
-	 planetName: hit.planetName, eventType: hit.eventType, dateIso: hit.dateIso,
-	 ...(hit.orbit ? { orbit: hit.orbit } : {}), ra: hit.ra, dec: hit.dec
-	});
-	reply = `Pinned ${name} (${log.pinned.length}/${maxPinned}).`;
-	return log;
+	log.pinned.push({ key, kind: hit.kind, id: hit.id, hip: hit.hip, hr: hit.hr, name, planetName: hit.planetName, eventType: hit.eventType, dateIso: hit.dateIso, ...(hit.orbit ? { orbit: hit.orbit } : {}), ra: hit.ra, dec: hit.dec });
+	reply = `Pinned ${name} (${log.pinned.length}/${maxPinned}).`; return log;
  });
  return reply;
 }

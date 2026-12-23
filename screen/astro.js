@@ -338,7 +338,8 @@ export function solarEclipseState(date = new Date(), latDeg = 0, lonDeg = 0) {
  const obs = circleOverlapFraction(sep, rS, rM);
  const isTotal = obs >= 0.999 && rM >= rS && sep <= rM - rS + 0.005;
  const isAnnular = !isTotal && rM < rS && sep <= rS - rM + 0.005;
- return { isEclipsed: obs > 0.001 && sh.alt > -1.0, obscuration: Number(obs.toFixed(4)), isTotal, isAnnular, sepDeg: sep, rSun: rS, rMoon: rM, sunAlt: sh.alt, moonRa: tm.ra, moonDec: tm.dec };
+ const sJ2 = precessRaDec(sRa, sDec, date, true);
+ return { isEclipsed: obs > 0.001 && sh.alt > -1.0, obscuration: Number(obs.toFixed(4)), isTotal, isAnnular, sepDeg: sep, rSun: rS, rMoon: rM, sunAlt: sh.alt, sunRaJ2000: sJ2.ra, sunDecJ2000: sJ2.dec, moonRa: tm.ra, moonDec: tm.dec, moonRaJ2000: tm.raJ2000, moonDecJ2000: tm.decJ2000 };
 }
 /** Refine maximum local solar eclipse obscuration and mid-eclipse instant (minimum separation) @param {Date} approxDate Approximate global eclipse peak @param {num} latDeg Lat deg @param {num} lonDeg Lon deg @returns {obj} Local eclipse summary */
 export function findLocalSolarEclipse(approxDate, latDeg, lonDeg) {
@@ -422,11 +423,16 @@ export function lunarEclipseState(date = new Date(), latDeg = 0, lonDeg = 0) {
  const umbralMag = (rUmbra + rM - sep) / (2 * rM), penumbralMag = (rPenumbra + rM - sep) / (2 * rM);
  const phase = umbralMag >= 1.0 ? "total" : umbralObs > 0.001 ? "partial" : penumbralObs > 0.001 ? "penumbral" : "none";
  const centrality = phase === "total" ? Math.max(0, Math.min(1, 1 - sep / Math.max(1e-4, rUmbra))) : 0;
+ const [ox, oy, oz] = observerVecKm(date, latDeg, lonDeg);
+ const ar = antiRa * 15 * DEG, ad = antiDec * DEG;
+ const ux = gm.distKm * Math.cos(ad) * Math.cos(ar) - ox, uy = gm.distKm * Math.cos(ad) * Math.sin(ar) - oy, uz = gm.distKm * Math.sin(ad) - oz;
+ const uLen = Math.hypot(ux, uy, uz) || 1;
+ const uJ2 = precessRaDec(normDeg(Math.atan2(uy, ux) * RAD) / 15, Math.asin(Math.max(-1, Math.min(1, uz / uLen))) * RAD, date, true);
  return {
 	isEclipsed: phase !== "none", phase,
 	umbralObs: Number(umbralObs.toFixed(4)), penumbralObs: Number(penumbralObs.toFixed(4)),
 	umbralMag: Number(umbralMag.toFixed(3)), penumbralMag: Number(penumbralMag.toFixed(3)),
-	centrality: Number(centrality.toFixed(3)), sepDeg: sep, rMoon: rM, rUmbra, rPenumbra, antiRa, antiDec, moonAlt: mh.alt
+	centrality: Number(centrality.toFixed(3)), sepDeg: sep, rMoon: rM, rUmbra, rPenumbra, antiRa, antiDec, antiRaJ2000: uJ2.ra, antiDecJ2000: uJ2.dec, moonAlt: mh.alt
  };
 }
 /** Scan around an approximate lunar eclipse date to find maximum local visibility and phase @param {Date} approxDate Approximate global eclipse peak @param {num} latDeg Lat deg @param {num} lonDeg Lon deg @returns {{visible:bool,maxUmbralObs:num,maxPenumbralObs:num,peakDate:Date|null,isTotal:bool,isPartial:bool,isPenumbral:bool,moonAlt:num|null}} Local lunar eclipse summary */
@@ -675,6 +681,15 @@ export function cometPosition(orbit, date = new Date()) {
  };
 }
 /** Compute geocentric positions, distances, apparent magnitudes, phases and elongations for all 7 major planets (Mercury through Neptune) @param {Date} [date=new Date()] Time @returns {Array<{id:str,name:str,kind:str,ra:num,dec:num,distAU:num,helioAU:num,mag:num,phase:num,elongation:num,color:str,angularDiamArcsec:num}>} Planet ephemerides */
+const PLANET_POLES_J2000 = {
+ Saturn: [40.589, 83.537],
+ Jupiter: [268.057, 64.495],
+ Mars: [317.681, 52.887]
+};
+function northPolePaDeg(raDeg, decDeg, pRaDeg, pDecDeg) {
+ const dRa = (pRaDeg - raDeg) * DEG, dec = decDeg * DEG, pDec = pDecDeg * DEG;
+ return normDeg(Math.atan2(Math.cos(pDec) * Math.sin(dRa), Math.sin(pDec) * Math.cos(dec) - Math.cos(pDec) * Math.sin(dec) * Math.cos(dRa)) * RAD);
+}
 export function planetPositions(date = new Date()) {
  const T = (julianDateTT(date) - 2451545.0) / 36525.0;
  const earth = helioEclipticXYZ(EARTH_EL, T);
@@ -697,12 +712,21 @@ export function planetPositions(date = new Date()) {
 	// Consistent J2000 elongation against geocentric Sun vector (-earth)
 	const cosElong = Math.max(-1, Math.min(1, -(dx * earth.x + dy * earth.y + dz * earth.z) / Math.max(1e-9, d * earth.r)));
 	const elongationDeg = Number((Math.acos(cosElong) * RAD).toFixed(1));
-	results.push({
+	const pole = PLANET_POLES_J2000[name];
+	const entry = {
 	 id: name, name, type: name === "Pluto" ? "Dwarf Planet" : "Planet",
 	 ra, dec, eclLon, helioAU: Number(p.r.toFixed(4)), distAU: Number(d.toFixed(4)),
 	 mag, angDiamArcsec, elongationDeg, phaseDeg: Number(phaseDeg.toFixed(1)),
 	 color: def.color, tempK: def.tempK, credit: "JPL/Standish Table 2a/2b & Mallama-Hilton"
-	});
+	};
+	if (pole) {
+	 entry.polePaDeg = Number(northPolePaDeg(raDeg, dec, pole[0], pole[1]).toFixed(1));
+	 if (name === "Saturn") {
+	  const sinB = -(Math.sin(pole[1] * DEG) * Math.sin(dec * DEG) + Math.cos(pole[1] * DEG) * Math.cos(dec * DEG) * Math.cos((raDeg - pole[0]) * DEG));
+	  entry.ringTiltDeg = Number((Math.asin(Math.max(-1, Math.min(1, sinB))) * RAD).toFixed(2));
+	 }
+	}
+	results.push(entry);
  }
  return results;
 }
