@@ -1055,6 +1055,8 @@ async function run() {
       await evalScreen(`document.getElementById("btn-info-find-windows").click();`);
       await waitFor('document.getElementById("planner-panel")?.classList.contains("is-open")', 5000, "Planner opens from Info Sheet Find Windows");
       await waitFor('document.querySelectorAll("#pl-results .planner-win-card, #pl-results .card, #pl-results > *").length > 0 && !document.querySelector("#pl-results .planner-scanning-card")', 10000, "Planner window scan completes");
+      const plannerText = await evalScreen(`return document.getElementById("planner-panel").textContent || "";`);
+      assert.equal(/\bnull\b/.test(plannerText), false, `Planner panel must not render literal null text, got: ${plannerText}`);
 
       // Also verify direct Planner open from HUD button and close cleanly
       await evalScreen(`document.getElementById("planner-close-btn").click();`);

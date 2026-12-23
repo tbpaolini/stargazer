@@ -468,6 +468,62 @@ await test("5. Per-Location 16-Day Weather Fetching, Caching, Overcast Skipping 
   __clearPlannerWeatherCache();
 });
 
+await test("6. Acyclic Screen ESM Dependency Graph & Null-Free appendQueryFormRows", async () => {
+  const screenDir = path.join(ROOT, "screen");
+  const files = fs.readdirSync(screenDir).filter((f) => f.endsWith(".js"));
+  const depsOf = new Map();
+  for (const f of files) {
+    const src = fs.readFileSync(path.join(screenDir, f), "utf8");
+    const deps = new Set();
+    for (const m of src.matchAll(/^\s*(?:import|export)\b[^;"'\n]*\bfrom\s*["'](\.[^"']+)["']/gm)) {
+      const target = path.basename(m[1]);
+      if (files.includes(target)) deps.add(target);
+    }
+    depsOf.set(f, [...deps]);
+  }
+  const visiting = new Set(), visited = new Set(), cycles = [];
+  const walk = (node, stack) => {
+    if (visited.has(node)) return;
+    if (visiting.has(node)) { cycles.push([...stack.slice(stack.indexOf(node)), node]); return; }
+    visiting.add(node);
+    for (const next of depsOf.get(node) || []) walk(next, [...stack, next]);
+    visiting.delete(node);
+    visited.add(node);
+  };
+  for (const f of files) walk(f, [f]);
+  assert.deepEqual(cycles, [], `Expected acyclic screen/*.js ESM graph, found cycles: ${JSON.stringify(cycles)}`);
+
+  // Verify appendQueryFormRows never passes null/undefined directly to card.append()
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    createElement: (tag) => {
+      const node = { tag, children: [], style: {}, setAttribute() {}, appendChild(c) { node.children.push(c); return c; } };
+      return node;
+    },
+    createTextNode: (t) => String(t)
+  };
+  try {
+    const { appendQueryFormRows } = await import("../screen/query_form_ui.js");
+    const appended = [];
+    const mockCard = { append: (...args) => appended.push(...args) };
+    const mkN = (name) => ({ node: name });
+    const mockQf = {
+      els: {
+        triggerSel: mkN("trigger"), objectsBox: mkN("objects"), eventWrap: mkN("event"),
+        countRow: mkN("count"), leadRow: mkN("lead"), locModeSel: mkN("locMode"),
+        locPresetSel: mkN("locPreset"), locCustomWrap: mkN("locCustom"), locSummary: mkN("locSummary"),
+        opticsSel: mkN("optics"), useLightChk: mkN("useLight"), regionModeSel: mkN("regMode"),
+        regionBox: mkN("regBox"), twModeSel: mkN("twMode"), twBox: mkN("twBox"), twHint: mkN("twHint")
+      }
+    };
+    appendQueryFormRows(mockCard, mockQf, {});
+    assert.equal(appended.some((arg) => arg === null || arg === undefined || arg === false || arg === "null"), false, "appendQueryFormRows must filter nullish optional rows before card.append()");
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+  }
+});
+
 if (!process.exitCode) {
   console.log(`\nALL ${passed} STANDALONE TESTS PASSED!`);
 }
