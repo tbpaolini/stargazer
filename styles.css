@@ -288,6 +288,7 @@ button:disabled{opacity:.55;cursor:not-allowed}
 .kin-rem-card.is-pending{opacity:.78;border-style:dashed;border-color:var(--accent)}
 .kin-rem-pending-row{display:flex;align-items:center;gap:8px;padding:2px 0}
 .app-modal{position:absolute;inset:0;z-index:90;background:var(--modal-bg);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:14px}
+#app-confirm-modal{z-index:95}
 .app-modal-card{width:min(440px,100%);background:var(--panel-solid);border:1px solid var(--border);border-radius:14px;padding:14px;color:var(--text);box-shadow:0 20px 50px rgba(0,0,0,.7)}
 .drawer-header-actions{display:flex;align-items:center;gap:6px;flex-shrink:0}
 .help-sheet{width:min(680px,95vw);height:min(620px,84dvh);min-width:280px;min-height:300px}
