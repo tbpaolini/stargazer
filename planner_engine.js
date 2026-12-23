@@ -16,32 +16,56 @@ function parseHourlyTimeMs(t) {
   return NaN;
 }
 
+/**
+ * Check whether an Open-Meteo weather payload's coordinates are close enough to a target location to be valid.
+ * @param {object|null} payload Cached or live Open-Meteo payload
+ * @param {{lat:number,lon:number}|null} location Target observer location
+ * @param {number} [maxDeg=0.35] Maximum allowed coordinate delta in degrees
+ * @returns {boolean} True when coordinates match or payload omits coordinates (legacy test fixtures)
+ */
+function isWeatherMatchingLocation(payload, location, maxDeg = 0.35) {
+  if (!payload || !location) return false;
+  if (payload.lat === undefined || payload.lon === undefined || payload.lat === null || payload.lon === null) {
+    return true;
+  }
+  const payloadLat = Number(payload.lat);
+  const payloadLon = Number(payload.lon);
+  if (!Number.isFinite(payloadLat) || !Number.isFinite(payloadLon)) return false;
+  const latDelta = Math.abs(payloadLat - location.lat);
+  const rawLonDelta = Math.abs(payloadLon - location.lon);
+  const lonDelta = Math.min(rawLonDelta, 360 - rawLonDelta);
+  return latDelta <= maxDeg && lonDelta <= maxDeg;
+}
+
 /** Pure Open-Meteo weather slot selector for browser Visibility Planner scans. */
 export function selectWeatherSlot(payload, targetDate = new Date(), nowMs = Date.now()) {
   if (!payload || !(targetDate instanceof Date) || Number.isNaN(targetDate.getTime())) return null;
   const targetMs = targetDate.getTime();
   const deltaMs = targetMs - nowMs;
   if (deltaMs < -RECENT_PAST_DAYS * 86400 * 1000 || deltaMs > FORECAST_MAX_MS) return null;
-  if (Math.abs(deltaMs) <= NEAR_NOW_MS) {
-    return { cloudCoverPct: Number(payload.cloudCoverPct ?? 0) || 0, isForecast: false, isHistorical: false };
-  }
   const times = payload.hourly?.time;
-  if (!Array.isArray(times) || !times.length) return null;
-  let i0 = -1, t0 = -Infinity, i1 = -1, t1 = Infinity;
-  for (let i = 0; i < times.length; i++) {
-    const tMs = parseHourlyTimeMs(times[i]);
-    if (Number.isNaN(tMs)) continue;
-    if (tMs <= targetMs && tMs > t0) { t0 = tMs; i0 = i; }
-    if (tMs >= targetMs && tMs < t1) { t1 = tMs; i1 = i; }
+  if (Array.isArray(times) && times.length) {
+    let i0 = -1, t0 = -Infinity, i1 = -1, t1 = Infinity;
+    for (let i = 0; i < times.length; i++) {
+      const tMs = parseHourlyTimeMs(times[i]);
+      if (Number.isNaN(tMs)) continue;
+      if (tMs <= targetMs && tMs > t0) { t0 = tMs; i0 = i; }
+      if (tMs >= targetMs && tMs < t1) { t1 = tMs; i1 = i; }
+    }
+    const has0 = i0 >= 0 && targetMs - t0 <= 3 * 3600 * 1000;
+    const has1 = i1 >= 0 && t1 - targetMs <= 3 * 3600 * 1000;
+    if (has0 || has1) {
+      const clouds = payload.hourly?.cloud_cover;
+      const v0 = Number(clouds?.[has0 ? i0 : i1] ?? 0) || 0;
+      const v1 = has0 && has1 && i0 !== i1 ? (Number(clouds?.[i1] ?? v0) || 0) : v0;
+      const fraction = has0 && has1 && t1 > t0 ? (targetMs - t0) / (t1 - t0) : 0;
+      return { cloudCoverPct: Math.round(v0 + (v1 - v0) * fraction), isForecast: deltaMs > 0, isHistorical: deltaMs < 0 };
+    }
   }
-  const has0 = i0 >= 0 && targetMs - t0 <= 3 * 3600 * 1000;
-  const has1 = i1 >= 0 && t1 - targetMs <= 3 * 3600 * 1000;
-  if (!has0 && !has1) return null;
-  const clouds = payload.hourly?.cloud_cover;
-  const v0 = Number(clouds?.[has0 ? i0 : i1] ?? 0) || 0;
-  const v1 = has0 && has1 && i0 !== i1 ? (Number(clouds?.[i1] ?? v0) || 0) : v0;
-  const f = has0 && has1 && t1 > t0 ? (targetMs - t0) / (t1 - t0) : 0;
-  return { cloudCoverPct: Math.round(v0 + (v1 - v0) * f), isForecast: deltaMs > 0, isHistorical: deltaMs < 0 };
+  if (Math.abs(deltaMs) <= NEAR_NOW_MS && Number.isFinite(Number(payload.cloudCoverPct))) {
+    return { cloudCoverPct: Number(payload.cloudCoverPct) || 0, isForecast: false, isHistorical: false };
+  }
+  return null;
 }
 
 /** Iteratively find up to `maxWindows` distinct upcoming visibility windows within `scanDays`. */
@@ -54,6 +78,7 @@ export function findUpcomingWindows(
     ? Math.max(1, Math.min(365, Math.round(scanDays)))
     : (SCAN_DAYS_BY_TRIGGER[query?.triggerType] || 90);
   if (!loc) return { location: null, windows: [], scanDays: effScanDays };
+  const effectiveWeatherPayload = isWeatherMatchingLocation(weatherPayload, loc) ? weatherPayload : null;
   const limit = Math.max(1, Math.min(10, Math.round(Number(maxWindows) || 5)));
   let cursorMs = Math.max(nowMs + 60000, Number(query?.searchAfterMs || 0));
   const horizonEndMs = cursorMs + effScanDays * 86400000;
@@ -67,7 +92,7 @@ export function findUpcomingWindows(
     const remainingDays = Math.max(1, Math.ceil((horizonEndMs - cursorMs) / 86400000));
     const win = computeNextWindow(
       { ...query, searchAfterMs: cursorMs },
-      { startMs: cursorMs, nowMs, settings, cats, dynamicEvents, weatherPayload, unifiedCache, scanDays: remainingDays, selectWeatherFn, ...(searchObjectsFn ? { searchObjectsFn } : {}) }
+      { startMs: cursorMs, nowMs, settings, cats, dynamicEvents, weatherPayload: effectiveWeatherPayload, unifiedCache, scanDays: remainingDays, selectWeatherFn, ...(searchObjectsFn ? { searchObjectsFn } : {}) }
     );
     if (!win || win.eventStartMs > horizonEndMs) break;
     if (Number.isFinite(untilMs) && win.eventStartMs > untilMs) break;
