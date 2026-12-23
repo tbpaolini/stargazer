@@ -241,6 +241,8 @@ await test("3. Standalone Help Content & Backup/Restore Payload Validation", asy
   assert.equal("kinSettings" in exported || "kinReminders" in exported || "kinChats" in exported, false, "Standalone export must omit Kindroid-only categories");
   assert.equal(exported.settings.eventsAutoRefresh, false);
   assert.equal(exported.watchlists.items[0].title, "Orion Night");
+  const offBackupSrc = fs.readFileSync(path.join(ROOT, "dist", "web", "backup_manager.js"), "utf8");
+  assert.ok(offBackupSrc.includes('isStandalone ? "Present categories replace local data. Omitted categories stay untouched."'), "Standalone restore prompt must omit Kindroid chat merge wording");
   platformBridge.__clearStandaloneStorage();
 });
 

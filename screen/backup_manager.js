@@ -115,7 +115,7 @@ export function bindBackupControls({ $, applyLoadedSettingsDoc, applyLoadedLogDo
   try {
    const parsed = JSON.parse(txt), info = summarizeBackupPayload(parsed, { isStandalone });
    if (!info.ok) throw new Error(info.error);
-   const msg = [`Restore: ${info.supported.join(", ")}.`, ...(info.ignored.length ? [`Ignored in this edition: ${info.ignored.join(", ")}.`] : []), "Present categories replace local data (Kin chats merge by thread). Omitted categories stay untouched."].join("\n");
+   const msg = [`Restore: ${info.supported.join(", ")}.`, ...(info.ignored.length ? [`Ignored in this edition: ${info.ignored.join(", ")}.`] : []), isStandalone ? "Present categories replace local data. Omitted categories stay untouched." : "Present categories replace local data (Kin chats merge by thread). Omitted categories stay untouched."].join("\n");
    if (!(await showConfirmDialog({ title: "Restore Backup", message: msg, confirmLabel: "Restore" }))) return;
    const res = await importBackupPayload(parsed, { isStandalone });
    if (!res.ok) throw new Error(res.error || "Restore failed");

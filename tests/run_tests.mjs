@@ -3697,7 +3697,9 @@ await test("50. Solar System Fixes, Eclipses, Saturn Tilt, Renderer Polarity, No
 
 await test("51. Cross-Version Backup & Restore (Category Toggles, Build-Key Preservation, Chat Merge & Markup)", async () => {
   const html = fs.readFileSync(path.join(ROOT, "screen", "index.html"), "utf8");
+  const css = fs.readFileSync(path.join(ROOT, "screen", "styles.css"), "utf8");
   assert.ok(html.includes('id="cfg-backup-card"') && html.includes('id="backup-kin-opts"') && html.includes('id="app-import-modal"'), "index.html must include Backup card, Kindroid toggles wrapper, and Import modal");
+  assert.ok(css.includes("#app-confirm-modal{z-index:95}"), "styles.css must stack #app-confirm-modal above #app-import-modal");
   assert.ok(/id="bak-kin-chats"[^>]*\/>/.test(html) && !/id="bak-kin-chats"[^>]*checked/.test(html), "Kin Chat Logs export checkbox must be unchecked by default");
 
   // Run in a fresh subprocess so kin_bridge.js initializes with the mocked iframe window

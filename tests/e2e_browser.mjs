@@ -1091,6 +1091,15 @@ async function run() {
         document.getElementById("btn-import-apply").click();
       `);
       await waitFor('!document.getElementById("app-confirm-modal")?.classList.contains("hidden")', 3000, "Restore confirm opens");
+      const stackCheck = await evalScreen(`
+        const c = document.getElementById("app-confirm-modal");
+        const i = document.getElementById("app-import-modal");
+        const cz = Number(getComputedStyle(c).zIndex || 0);
+        const iz = Number(getComputedStyle(i).zIndex || 0);
+        const hit = document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2);
+        return { cz, iz, topIsConfirm: Boolean(hit && c.contains(hit)) };
+      `);
+      assert.ok(stackCheck.cz > stackCheck.iz && stackCheck.topIsConfirm, `Confirm modal must stack above Import modal, got ${JSON.stringify(stackCheck)}`);
       await evalScreen(`document.getElementById("btn-confirm-ok").click();`);
       await waitFor('document.getElementById("app-import-modal")?.classList.contains("hidden") && (document.getElementById("bortle-val")?.textContent || "").startsWith("1")', 5000, "Backup restore updates Bortle to 1");
       await evalScreen(`document.getElementById("close-config").click();`);
