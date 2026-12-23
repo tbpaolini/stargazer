@@ -251,6 +251,33 @@ export function mkOpt(val, txt) {
  o.textContent = txt;
  return o;
 }
+/** Build a DOM element with attribute/text/state shorthands and child nodes @param {str} tag HTML tag @param {obj} [attrs] Attributes/flags @param {...any} children Child nodes or strings @returns {HTMLElement} Created element */
+export function el(tag, attrs = {}, ...children) {
+ const node = document.createElement(tag);
+ for (const [key, val] of Object.entries(attrs || {})) {
+  if (val === null || val === undefined || val === false) continue;
+  if (key === "class") node.className = val;
+  else if (key === "text") node.textContent = String(val);
+  else if (key === "checked" || key === "disabled") node[key] = Boolean(val);
+  else if (key === "inert" && val) node.setAttribute("inert", "");
+  else node.setAttribute(key, val === true ? "" : String(val));
+ }
+ for (const child of children.flat()) {
+  if (child !== null && child !== undefined && child !== false) node.appendChild(typeof child === "string" ? document.createTextNode(child) : child);
+ }
+ return node;
+}
+/** Create a button element with optional click handler and attributes @param {str} cls CSS classes @param {str} text Button text @param {Function|null} [onClick] Optional click listener @param {obj} [attrs] Extra attributes @returns {HTMLButtonElement} Created button */
+export function mkBtn(cls, text, onClick = null, attrs = {}) {
+ const b = el("button", { type: "button", class: cls, text, ...attrs });
+ if (onClick) b.addEventListener("click", onClick);
+ return b;
+}
+/** Create a labeled form field wrapper (`<label class="kin-rem-field">`) @param {str} labelText Label text @param {HTMLElement} controlEl Form control @param {obj} [attrs] Extra label attributes @returns {HTMLLabelElement} Field wrapper */
+export function mkField(labelText, controlEl, attrs = {}) {
+ const forId = attrs.for || controlEl?.id || null;
+ return el("label", { class: attrs.class || "kin-rem-field", id: attrs.id || null, for: forId, style: attrs.style || null }, mk("span", "muted-small", labelText), controlEl);
+}
 const EMOJI_RUN_RE = /\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*/gu;
 /** Append plain text into a DOM element while wrapping Unicode emoji sequences in `<span class="nv-emoji">` so Night Vision red-channel filtering tints emojis cleanly @param {HTMLElement} el Target container element @param {str} text Raw text content */
 export function appendTextWithNvEmojis(el, text) {

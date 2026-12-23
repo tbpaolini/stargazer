@@ -2,10 +2,9 @@ export const DSO_CORE_TSV = `id	m	name	type	ra	dec	mag	size	con	alts	minAx	pa	hu
 Mel 25		Hyades	Open Cluster	4.45	15.867	0.5	330	Tau		330						153
 LMC		Large Magellanic Cloud	Galaxy	5.3928	-69.756	0.9	645	Dor		550	170	SB(s)m				163000
 Mel 22	M45	Pleiades	Open Cluster	3.79	24.117	1.6	110	Tau	Seven Sisters, Subaru	110						444
-NGC 292		Small Magellanic Cloud	Galaxy	0.8791	-72.829	2.3	299.9	Tuc		179.9	45	SBm	23.4		0.00049
+NGC 292		Small Magellanic Cloud	Galaxy	0.8791	-72.829	2.3	299.9	Tuc	SMC	179.9	45	SBm	23.4		0.00049	200000
 IC2391		omi Vel Cluster	Open Cluster	8.6755	-53.035	2.5	29.1	Vel						6.597	0.00005
 NGC6231			Open Cluster	16.903	-41.824	2.6	13.8	Sco						0.589	-0.00006
-SMC		Small Magellanic Cloud	Galaxy	0.8772	-72.8	2.7	320	Tuc		205	45	SB(s)m				200000
 NGC3372		Carina Nebula	Emission Nebula	10.7524	-59.867	3	120	Car	eta Car Nebula	120				0.38
 NGC3532		Wishing Well Cluster	Open Cluster	11.0966	-58.77	3	12	Car						2.066	0.00002
 NGC2632	M44	Beehive	Open Cluster	8.6728	19.672	3.1	108.6	Cnc	Praesepe Cluster					5.371	0.00012	577

@@ -363,26 +363,27 @@ export async function kinKins() {
  const res = await runKinWithMockFallback(["kins", "--json"]);
  return res.code === 0 ? parseKinKinsJson(res.stdout) : [];
 }
+async function failAndLogAiCall({ callType, mode, code, msg, isRetract = false, cats, event, durationMs, kinId, params, prompt, payload, errMsg = null, extra = null }) {
+ const cls = classifyError(code, msg);
+ if (!isRetract) await recordAiOutcome({ callType, mode, ok: false, errorKind: cls.kind, statusCode: cls.statusCode, message: cls.message });
+ await writeDebugLog([...cats, "errors"], event, { status: "error", duration_ms: durationMs, kin_id: kinId, params: { ...params, errorKind: cls.kind }, ...(prompt !== undefined ? { prompt } : {}), ...(payload !== undefined ? { payload } : {}), error: cls.message });
+ if (errMsg !== null) {
+	const err = new Error(errMsg);
+	err.statusCode = cls.statusCode; err.errorKind = cls.kind;
+	if (extra) Object.assign(err, extra);
+	return err;
+ }
+ return cls;
+}
 /** Ask a Kin a question via `kin ask` without adding to chat history, protected by `ai_guard` and opt-in disk logging @param {str} question Prompt text (clamped <= 7900 chars) @param {obj} [opts] Target Kin, group and guard mode opts @param {str|null} [opts.kinId] Target Kin ID @param {str|null} [opts.groupId] Target group ID @param {"interactive"|"auto"} [opts.mode] Rate-limiter trigger class (def `"interactive"`) @returns {Promise<str>} Kin reply text */
 export async function kinAsk(question, { kinId = null, groupId = null, mode = "interactive" } = {}) {
  const gate = await checkAndConsumeAiBudget({ callType: "kin_ask", mode });
  if (!gate.allowed) throw new AiGuardError(gate.code, gate.userMessage, { callType: "kin_ask", mode, retryAfterMs: gate.retryAfterMs, reason: gate.reason });
- const q = guardPositional(String(question || "").replace(/\0/g, "").slice(0, 7900));
- const args = ["ask", q];
+ const q = guardPositional(String(question || "").replace(/\0/g, "").slice(0, 7900)), args = ["ask", q];
  if (kinId) args.push("--kin", validateId(kinId, "kinId"));
  if (groupId) args.push("--group", validateId(groupId, "groupId"));
- const t0 = Date.now();
- const res = await runKinWithMockFallback(args, null, 60000);
- const duration_ms = Date.now() - t0;
- if (res.code !== 0) {
-	const cls = classifyError(res.code, res.stderr);
-	await recordAiOutcome({ callType: "kin_ask", mode, ok: false, errorKind: cls.kind, statusCode: cls.statusCode, message: cls.message });
-	await writeDebugLog(["kin_ask", "errors"], "kin_ask_failed", { status: "error", duration_ms, kin_id: kinId, params: { mode, groupId, code: res.code, errorKind: cls.kind }, prompt: q, error: cls.message });
-	const err = new Error(res.stderr?.trim() || `kin ask failed (${res.code})`);
-	err.statusCode = cls.statusCode;
-	err.errorKind = cls.kind;
-	throw err;
- }
+ const t0 = Date.now(), res = await runKinWithMockFallback(args, null, 60000), duration_ms = Date.now() - t0;
+ if (res.code !== 0) throw await failAndLogAiCall({ callType: "kin_ask", mode, code: res.code, msg: res.stderr, cats: ["kin_ask"], event: "kin_ask_failed", durationMs: duration_ms, kinId, params: { mode, groupId, code: res.code }, prompt: q, errMsg: res.stderr?.trim() || `kin ask failed (${res.code})` });
  const reply = res.stdout.trim();
  await recordAiOutcome({ callType: "kin_ask", mode, ok: true });
  await writeDebugLog("kin_ask", "kin_ask_ok", { status: "ok", duration_ms, kin_id: kinId, params: { mode, groupId }, prompt: q, response: reply });
@@ -395,109 +396,43 @@ export async function kinTell(fact, { kinId = null, groupId = null, key = null, 
  const isRetract = !rawText && Boolean(safeKey) && Number.isFinite(ttlHours) && Number(ttlHours) === 0;
  if (!rawText && !isRetract) return { ok: false, code: 1, statusCode: 400, errorKind: "bad_request", stdout: "", stderr: "Empty fact" };
  const gate = await checkAndConsumeAiBudget({ callType: "kin_tell", mode, isRetraction: isRetract });
- if (!gate.allowed) {
-	return { ok: false, code: 429, statusCode: 429, errorKind: gate.code, stdout: "", stderr: gate.userMessage, blocked: true, retryAfterMs: gate.retryAfterMs };
- }
+ if (!gate.allowed) return { ok: false, code: 429, statusCode: 429, errorKind: gate.code, stdout: "", stderr: gate.userMessage, blocked: true, retryAfterMs: gate.retryAfterMs };
  const args = isRetract ? ["tell"] : ["tell", guardPositional(rawText)];
  if (kinId) args.push("--kin", validateId(kinId, "kinId"));
  if (groupId) args.push("--group", validateId(groupId, "groupId"));
  if (safeKey) args.push("--key", safeKey);
- if (Number.isFinite(ttlHours)) {
-	const clampedTtl = Math.max(0, Math.min(168, Number(ttlHours)));
-	args.push("--ttl", String(Number(clampedTtl.toFixed(2))));
- }
- if (!isRetract && (reachOut === "soon" || reachOut === "today" || reachOut === "now")) {
-	const safeReach = (groupId || !kinId) && reachOut === "now" ? "soon" : reachOut;
-	args.push("--reach-out", safeReach);
- }
- const t0 = Date.now();
- const res = await runKinWithMockFallback(args);
- const duration_ms = Date.now() - t0;
+ if (Number.isFinite(ttlHours)) args.push("--ttl", String(Number(Math.max(0, Math.min(168, Number(ttlHours))).toFixed(2))));
+ if (!isRetract && (reachOut === "soon" || reachOut === "today" || reachOut === "now")) args.push("--reach-out", (groupId || !kinId) && reachOut === "now" ? "soon" : reachOut);
+ const t0 = Date.now(), res = await runKinWithMockFallback(args), duration_ms = Date.now() - t0;
  if (res.code !== 0) {
-	const cls = classifyError(res.code, res.stderr);
-	if (!isRetract) await recordAiOutcome({ callType: "kin_tell", mode, ok: false, errorKind: cls.kind, statusCode: cls.statusCode, message: cls.message });
-	await writeDebugLog(["kin_tell", "errors"], isRetract ? "kin_tell_retract_failed" : "kin_tell_failed", {
-	 status: "error", duration_ms, kin_id: kinId,
-	 params: { mode, groupId, key: safeKey, ttlHours, reachOut, code: res.code, errorKind: cls.kind },
-	 payload: rawText, error: cls.message
-	});
+	const cls = await failAndLogAiCall({ callType: "kin_tell", mode, code: res.code, msg: res.stderr, isRetract, cats: ["kin_tell"], event: isRetract ? "kin_tell_retract_failed" : "kin_tell_failed", durationMs: duration_ms, kinId, params: { mode, groupId, key: safeKey, ttlHours, reachOut, code: res.code }, payload: rawText });
 	return { ok: false, code: res.code, statusCode: cls.statusCode, errorKind: cls.kind, stdout: res.stdout, stderr: res.stderr };
  }
  if (!isRetract) await recordAiOutcome({ callType: "kin_tell", mode, ok: true });
- await writeDebugLog("kin_tell", isRetract ? "kin_tell_retract_ok" : "kin_tell_ok", {
-	status: "ok", duration_ms, kin_id: kinId,
-	params: { mode, groupId, key: safeKey, ttlHours, reachOut },
-	payload: rawText, response: res.stdout
- });
+ await writeDebugLog("kin_tell", isRetract ? "kin_tell_retract_ok" : "kin_tell_ok", { status: "ok", duration_ms, kin_id: kinId, params: { mode, groupId, key: safeKey, ttlHours, reachOut }, payload: rawText, response: res.stdout });
  return { ok: true, code: 0, statusCode: 200, errorKind: null, stdout: res.stdout, stderr: res.stderr };
 }
 /** Call Kindroid's OpenAI-compatible `/ai/chat/completions` endpoint with bounded response reading, optional `no_reasoning` (strictly for `kin/flash`), completion metadata logging (`finish_reason`, `usage`), structured error classification and `ai_guard` rate limiting/circuit breaking @param {obj} opts Completion params (`model`, `messages`, `temperature`, `maxTokens`, `noReasoning`, `returnMeta`, `mode`, `scope`, `kinId`, `timeoutMs`, `fetchFn`) @returns {Promise<str|{text:str,finishReason:str|null,usage:obj|null}>} Content str or metadata envelope when `returnMeta` is true */
-export async function kinAiChatCompletion({
- model = "kin/flash",
- messages = [],
- temperature = 0.65,
- maxTokens = 4000,
- noReasoning = false,
- returnMeta = false,
- mode = "auto",
- scope = "ai_completion",
- kinId = null,
- timeoutMs = 45000,
- fetchFn = fetch
-} = {}) {
- const callType = model === "kin/mid" ? "kin_mid" : "kin_flash";
- const applyNoReasoning = model === "kin/flash" && noReasoning === true;
+export async function kinAiChatCompletion({ model = "kin/flash", messages = [], temperature = 0.65, maxTokens = 4000, noReasoning = false, returnMeta = false, mode = "auto", scope = "ai_completion", kinId = null, timeoutMs = 45000, fetchFn = fetch } = {}) {
+ const callType = model === "kin/mid" ? "kin_mid" : "kin_flash", applyNoReasoning = model === "kin/flash" && noReasoning === true;
  const gate = await checkAndConsumeAiBudget({ callType, mode });
  if (!gate.allowed) throw new AiGuardError(gate.code, gate.userMessage, { callType, mode, retryAfterMs: gate.retryAfterMs, reason: gate.reason });
- const t0 = Date.now();
+ const t0 = Date.now(), cats = scope === "chat_summary" ? [callType, "chat_summary"] : [callType];
  if (process.env.KIN_MOCK && fetchFn === fetch && !process.env.KIN_API) {
-	const mockReply = scope === "chat_summary"
-	 ? (process.env.KIN_MOCK_AI || "Discussed tonight's celestial targets, visibility conditions, and observing plans in Stargazer.")
-	 : (process.env.KIN_MOCK_AI_CHAT || JSON.stringify({ reply: `Mock reply from ${model}.`, search: null, actions: [] }));
+	const mockReply = scope === "chat_summary" ? (process.env.KIN_MOCK_AI || "Discussed tonight's celestial targets, visibility conditions, and observing plans in Stargazer.") : (process.env.KIN_MOCK_AI_CHAT || JSON.stringify({ reply: `Mock reply from ${model}.`, search: null, actions: [] }));
 	await recordAiOutcome({ callType, mode, ok: true });
-	await writeDebugLog(scope === "chat_summary" ? [callType, "chat_summary"] : callType, `${scope}_mock_ok`, {
-	 status: "ok", duration_ms: Date.now() - t0, kin_id: kinId,
-	 params: { model, mode, temperature, maxTokens, noReasoning: applyNoReasoning, finishReason: "stop", usage: null },
-	 response: mockReply
-	});
+	await writeDebugLog(cats, `${scope}_mock_ok`, { status: "ok", duration_ms: Date.now() - t0, kin_id: kinId, params: { model, mode, temperature, maxTokens, noReasoning: applyNoReasoning, finishReason: "stop", usage: null }, response: mockReply });
 	return returnMeta ? { text: mockReply, finishReason: "stop", usage: null } : mockReply;
  }
- const baseUrl = String(process.env.KIN_API || "https://api.kinusercontent.com").replace(/\/+$/, "");
- const token = process.env.KIN_TOKEN || "";
+ const baseUrl = String(process.env.KIN_API || "https://api.kinusercontent.com").replace(/\/+$/, ""), token = process.env.KIN_TOKEN || "";
  const temp = Number.isFinite(Number(temperature)) ? Math.max(0, Math.min(1.2, Number(temperature))) : 0.65;
- const bodyObj = {
-	model,
-	messages,
-	temperature: temp,
-	...(Number.isFinite(Number(maxTokens)) && Number(maxTokens) > 0 ? { max_tokens: Math.round(Number(maxTokens)) } : {}),
-	...(applyNoReasoning ? { no_reasoning: true } : {})
- };
- const cats = scope === "chat_summary" ? [callType, "chat_summary"] : [callType];
+ const bodyObj = { model, messages, temperature: temp, ...(Number.isFinite(Number(maxTokens)) && Number(maxTokens) > 0 ? { max_tokens: Math.round(Number(maxTokens)) } : {}), ...(applyNoReasoning ? { no_reasoning: true } : {}) };
  try {
-	const res = await fetchFn(`${baseUrl}/ai/chat/completions`, {
-	 method: "POST",
-	 headers: {
-		"Content-Type": "application/json",
-		...(token ? { Authorization: `Bearer ${token}` } : {})
-	 },
-	 body: JSON.stringify(bodyObj),
-	 signal: AbortSignal.timeout(Math.max(5000, Number(timeoutMs) || 45000))
-	});
+	const res = await fetchFn(`${baseUrl}/ai/chat/completions`, { method: "POST", headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(bodyObj), signal: AbortSignal.timeout(Math.max(5000, Number(timeoutMs) || 45000)) });
 	const duration_ms = Date.now() - t0;
 	if (!res.ok) {
-	 let errSnippet = "";
-	 try { errSnippet = typeof res.text === "function" ? (await res.text()).slice(0, 200) : ""; } catch {}
-	 const cls = classifyError(res.status, errSnippet || `AI HTTP ${res.status}`);
-	 await recordAiOutcome({ callType, mode, ok: false, errorKind: cls.kind, statusCode: cls.statusCode, message: cls.message });
-	 await writeDebugLog([...cats, "errors"], `${scope}_http_${res.status}`, {
-		status: "error", duration_ms, kin_id: kinId,
-		params: { model, mode, temperature: temp, maxTokens, noReasoning: applyNoReasoning, statusCode: res.status, errorKind: cls.kind },
-		prompt: messages, error: cls.message
-	 });
-	 const err = new Error(`AI ${model} HTTP ${res.status}${errSnippet ? `: ${errSnippet}` : ""}`);
-	 err.statusCode = cls.statusCode;
-	 err.errorKind = cls.kind;
-	 throw err;
+	 let errSnippet = ""; try { errSnippet = typeof res.text === "function" ? (await res.text()).slice(0, 200) : ""; } catch {}
+	 throw await failAndLogAiCall({ callType, mode, code: res.status, msg: errSnippet || `AI HTTP ${res.status}`, cats, event: `${scope}_http_${res.status}`, durationMs: duration_ms, kinId, params: { model, mode, temperature: temp, maxTokens, noReasoning: applyNoReasoning, statusCode: res.status }, prompt: messages, errMsg: `AI ${model} HTTP ${res.status}${errSnippet ? `: ${errSnippet}` : ""}` });
 	}
 	// Bounded response read (256 KB cap)
 	let data;
@@ -505,47 +440,25 @@ export async function kinAiChatCompletion({
 	 const raw = await res.text();
 	 if (raw.length > 262144) throw new Error(`AI ${model} response exceeded 256 KB cap`);
 	 data = JSON.parse(raw);
-	} else {
-	 data = await res.json();
-	}
-	const choice = data?.choices?.[0] || null;
-	const finishReason = typeof choice?.finish_reason === "string" ? choice.finish_reason : null;
-	const usage = data?.usage && typeof data.usage === "object" ? data.usage : null;
-	const messageKeys = choice?.message && typeof choice.message === "object" ? Object.keys(choice.message) : [];
+	} else data = await res.json();
+	const choice = data?.choices?.[0] || null, finishReason = typeof choice?.finish_reason === "string" ? choice.finish_reason : null;
+	const usage = data?.usage && typeof data.usage === "object" ? data.usage : null, messageKeys = choice?.message && typeof choice.message === "object" ? Object.keys(choice.message) : [];
 	const content = choice?.message?.content;
 	if (typeof content !== "string" || !content.trim()) {
-	 const err = new Error(`Empty response from ${model}${finishReason ? ` (finish_reason=${finishReason})` : ""}`);
-	 err.statusCode = 200;
-	 err.errorKind = "empty_response";
-	 err.finishReason = finishReason;
-	 err.usage = usage;
-	 await recordAiOutcome({ callType, mode, ok: false, errorKind: "empty_response", statusCode: 200, message: err.message });
-	 await writeDebugLog([...cats, "errors"], `${scope}_empty`, {
-		status: "error", duration_ms, kin_id: kinId,
-		params: { model, mode, temperature: temp, maxTokens, noReasoning: applyNoReasoning, finishReason, usage, messageKeys },
-		prompt: messages, error: err.message
-	 });
+	 const msg = `Empty response from ${model}${finishReason ? ` (finish_reason=${finishReason})` : ""}`;
+	 const err = new Error(msg); err.statusCode = 200; err.errorKind = "empty_response"; err.finishReason = finishReason; err.usage = usage;
+	 await recordAiOutcome({ callType, mode, ok: false, errorKind: "empty_response", statusCode: 200, message: msg });
+	 await writeDebugLog([...cats, "errors"], `${scope}_empty`, { status: "error", duration_ms, kin_id: kinId, params: { model, mode, temperature: temp, maxTokens, noReasoning: applyNoReasoning, finishReason, usage, messageKeys }, prompt: messages, error: msg });
 	 throw err;
 	}
-	const text = content.trim();
-	const isTruncated = finishReason === "length";
+	const text = content.trim(), isTruncated = finishReason === "length";
 	await recordAiOutcome({ callType, mode, ok: true });
-	await writeDebugLog(isTruncated ? [...cats, "errors"] : cats, isTruncated ? `${scope}_truncated` : `${scope}_ok`, {
-	 status: isTruncated ? "truncated" : "ok", duration_ms, kin_id: kinId,
-	 params: { model, mode, temperature: temp, maxTokens, noReasoning: applyNoReasoning, finishReason, usage, messageKeys },
-	 prompt: messages, response: text
-	});
+	await writeDebugLog(isTruncated ? [...cats, "errors"] : cats, isTruncated ? `${scope}_truncated` : `${scope}_ok`, { status: isTruncated ? "truncated" : "ok", duration_ms, kin_id: kinId, params: { model, mode, temperature: temp, maxTokens, noReasoning: applyNoReasoning, finishReason, usage, messageKeys }, prompt: messages, response: text });
 	return returnMeta ? { text, finishReason, usage } : text;
  } catch (err) {
 	if (err instanceof AiGuardError || err.errorKind) throw err;
-	const cls = classifyError(null, err?.message || "network error");
-	await recordAiOutcome({ callType, mode, ok: false, errorKind: cls.kind, statusCode: cls.statusCode, message: cls.message });
-	await writeDebugLog([...cats, "errors"], `${scope}_network_err`, {
-	 status: "error", duration_ms: Date.now() - t0, kin_id: kinId,
-	 params: { model, mode, noReasoning: applyNoReasoning, errorKind: cls.kind }, prompt: messages, error: cls.message
-	});
-	err.statusCode = cls.statusCode;
-	err.errorKind = cls.kind;
+	const cls = await failAndLogAiCall({ callType, mode, code: null, msg: err?.message || "network error", cats, event: `${scope}_network_err`, durationMs: Date.now() - t0, kinId, params: { model, mode, noReasoning: applyNoReasoning }, prompt: messages });
+	err.statusCode = cls.statusCode; err.errorKind = cls.kind;
 	throw err;
  }
 }

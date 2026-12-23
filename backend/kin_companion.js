@@ -1,11 +1,11 @@
 /** @file Backend Kin companion turn runner: builds structured context prompts, executes 2-step search and validates UI actions */
 import { kinKins, kinAsk, kinAiChatCompletion, filesGetJson, filesPut, debugLog } from "./kin_cli.js";
-import { loadAllCatalogs, searchCelestialObjects } from "./catalog_loader.js";
+import { loadAllCatalogs, searchCelestialObjects, attachDynamicComets } from "./catalog_loader.js";
 import { getCachedEvents } from "./events_updater.js";
 import { buildUnifiedEvents, searchEvents } from "../screen/events_engine.js";
 import { searchCitiesWithFuzzy, normalizeSearchText } from "../screen/search_utils.js";
 import { getAiAssistant, DEFAULT_AI_PERSONALITY } from "../screen/ai_assistants.js";
-import { MIN_AI_MAX_TOKENS, MAX_AI_MAX_TOKENS } from "../screen/shared_utils.js";
+import { MIN_AI_MAX_TOKENS, MAX_AI_MAX_TOKENS, FILTER_KEYS, optNum as toFiniteNum } from "../screen/shared_utils.js";
 import { loadKinSettings } from "./chat_store.js";
 const PROMPT_MAX_CHARS = 7800;
 const VALID_SCOPES = new Set(["objects", "events", "cities", "log"]);
@@ -14,23 +14,12 @@ const VALID_ACTIONS = new Set([
  "slew", "select_object", "jump_event", "set_location", "set_time", "playback",
  "pin", "follow", "toggle_filter", "set_optics", "log_object", "manage_reminder"
 ]);
-const FILTER_KEYS = [
- "lightPollution", "daylight", "weather", "constellations", "constellationLabels",
- "starLabels", "dsos", "planets", "events", "milkyWay", "horizon",
- "altAzGrid", "eqGrid", "ecliptic", "nightVision"
-];
 const EQUIP_MODES = new Set(["naked_eye", "amateur", "long_exposure"]);
 const REM_TRIGGERS = new Set(["object_best_vis", "event_before", "event_best_vis", "visible_count"]);
 const REM_CATS = new Set(["any", "planets", "dsos", "events"]);
 const BASE_ACTION_SPEC = `{"type":"slew","az":0..360,"alt":-85..89,"fov":5..120}; {"type":"select_object","query":"..."}; {"type":"jump_event","query":"...","bestLocation?":true}; {"type":"set_location","name":"...","lat":0,"lon":0}|{"type":"set_location","query":"..."}; {"type":"set_time","iso":"..."}|{"type":"set_time","live":true}; {"type":"playback","speed":±0..86400}; {"type":"follow","query":"..."}|{"type":"follow","stop":true}; {"type":"pin","query":"...","remove?":true}|{"type":"pin","clearAll":true}; {"type":"toggle_filter","lightPollution|daylight|weather|constellations|constellationLabels|starLabels|dsos|planets|events|milkyWay|horizon|altAzGrid|eqGrid|ecliptic|nightVision":bool}; {"type":"set_optics","equipmentMode":"naked_eye"|"amateur"|"long_exposure","bortle":1..9,"fovReticleDeg":0..20,"manualMagLimit":null|1..14}; {"type":"log_object","query":"...","favorite?":bool,"observed?":bool}`;
 const REM_ACTION_SPEC = `{"type":"manage_reminder","mode":"create"|"cancel","id?":"...","title?":"...","triggerType?":"object_best_vis"|"event_before"|"event_best_vis"|"visible_count","query?":"...","leadMinutes?":60,"category?":"any|planets|dsos|events","minCount?":1,"delivery?":"soon|now|memory","recurrence?":"once|always","timeWindowStart?":"HH:MM","timeWindowEnd?":"HH:MM"}`;
 const REM_DELIVS = new Set(["soon", "now", "memory"]);
-/** Strictly convert a JSON field to a finite num, rejecting `null`, `undefined`, `""` and booleans; Prevents JavaScript `Number(null) === 0` / `Number("") === 0` coercion bugs @param {any} v Raw candidate value @returns {num|null} Finite numeric value or null */
-function toFiniteNum(v) {
- if (v === null || v === undefined || v === "" || typeof v === "boolean") return null;
- const n = Number(v);
- return Number.isFinite(n) ? n : null;
-}
 /** Escape raw unescaped control characters (`\n`, `\r`, `\t`) appearing inside JSON str literals @param {str} jsonStr Candidate JSON substring @returns {str} Repaired JSON str */
 function escapeControlCharsInJsonStrings(jsonStr) {
  let out = "", inStr = false, esc = false;
@@ -420,9 +409,7 @@ export async function executeBackendSearch({ scope = "objects", query = "", days
 	return { scope: "events", query: q, count: hits.length, items: hits.map((ev) => ({ id: ev.id, name: ev.name, type: ev.eventType, dateIso: ev.dateIso || null, summary: String(ev.summary || "").slice(0, 140), visibleLocally: ev.visibleLocally ?? null })) };
  }
  const dyn = await getCachedEvents();
- if (dyn?.comets?.length) {
-	cats.comets = dyn.comets.filter((c) => c?.orbit).map((c) => ({ kind: "event", eventType: "comet", name: c.name, designation: c.designation || c.name, orbit: c.orbit, mag: c.mag }));
- }
+ attachDynamicComets(cats, dyn);
  const hits = searchCelestialObjects(q, cats, validDate, 8, { lat, lon, lim: { nelm: Number.isFinite(safeCtx.nelm) ? safeCtx.nelm : 6.2, daylightFactor: 0 } });
  return { scope: "objects", query: q, count: hits.length, items: hits.map((o) => ({ kind: o.kind, name: o.name || o.id || o.hip || "Object", type: o.type || o.kind, mag: Number.isFinite(o.mag) ? o.mag : null, constellation: o.con || null, ra: Number.isFinite(o.ra) ? Number(o.ra.toFixed(3)) : null, dec: Number.isFinite(o.dec) ? Number(o.dec.toFixed(2)) : null })) };
 }
@@ -456,73 +443,35 @@ export function buildAiAssistantMessages({
 	searchRule,
 	`OPTIONAL ACTIONS (max 6, only when helpful or requested): Each action MUST be a flat object with "type" (never nest under the action name), e.g. {"type":"set_time","iso":"..."} or {"type":"select_object","query":"Sirius"}. Allowed schemas: ${BASE_ACTION_SPEC}.`
  ].join("\n\n");
- const recent = normalizeAlternatingHistory(history, userMessage, {
-	maxTurns: isExpert ? 10 : 6,
-	maxChars: isExpert ? 600 : 320
- });
- const ctxPayload = {
-	sky: safeCtx,
-	thread: threadKind === "subject" && threadMeta ? threadMeta : { kind: "main" },
-	...(searchResults ? { searchResults } : {})
- };
+ const recent = normalizeAlternatingHistory(history, userMessage, { maxTurns: isExpert ? 10 : 6, maxChars: isExpert ? 600 : 320 });
+ const ctxPayload = { sky: safeCtx, thread: threadKind === "subject" && threadMeta ? threadMeta : { kind: "main" }, ...(searchResults ? { searchResults } : {}) };
  let ctxStr = JSON.stringify(ctxPayload);
  if (ctxStr.length > 5200) {
-	const slim = {
+	ctxStr = JSON.stringify({
 	 sky: fitContextToBudget(safeCtx, 2800),
 	 thread: ctxPayload.thread,
 	 ...(searchResults ? { searchResults: { scope: searchResults.scope, query: searchResults.query, count: searchResults.count, items: (searchResults.items || []).slice(0, 6) } } : {})
-	};
-	ctxStr = JSON.stringify(slim);
+	});
  }
- const turnPrompt = `SKY_CONTEXT: ${ctxStr}\n\nUSER MESSAGE: ${String(userMessage || "").slice(0, 1200)}`;
- return [{ role: "system", content: systemPrompt }, ...recent, { role: "user", content: turnPrompt }];
+ return [{ role: "system", content: systemPrompt }, ...recent, { role: "user", content: `SKY_CONTEXT: ${ctxStr}\n\nUSER MESSAGE: ${String(userMessage || "").slice(0, 1200)}` }];
 }
 /** Call Kindroid's OpenAI-compatible `/ai/chat/completions` endpoint for Sky Assistant / Sky Expert @param {obj} opts Completion opts (`model`, `messages`, `temperature`, `maxTokens`, `noReasoning`, `returnMeta`, `fetchFn`, `kinId`) @returns {Promise<str|{text:str,finishReason:str|null,usage:obj|null}>} Raw assistant response content or metadata envelope */
-export async function callAiAssistantModel({
- model = "kin/flash",
- messages = [],
- temperature = 0.65,
- maxTokens = model === "kin/mid" ? 6000 : 4000,
- noReasoning = false,
- returnMeta = false,
- fetchFn = fetch,
- kinId = null
-} = {}) {
- return kinAiChatCompletion({
-	model,
-	messages,
-	temperature,
-	maxTokens,
-	noReasoning: model === "kin/flash" && noReasoning === true,
-	returnMeta,
-	mode: "interactive",
-	scope: "ai_assistant",
-	kinId,
-	fetchFn
- });
+export async function callAiAssistantModel({ model = "kin/flash", messages = [], temperature = 0.65, maxTokens = model === "kin/mid" ? 6000 : 4000, noReasoning = false, returnMeta = false, fetchFn = fetch, kinId = null } = {}) {
+ return kinAiChatCompletion({ model, messages, temperature, maxTokens, noReasoning: model === "kin/flash" && noReasoning === true, returnMeta, mode: "interactive", scope: "ai_assistant", kinId, fetchFn });
 }
 /** Execute an AI Assistant completion with `finish_reason === "length"` same-model 1.5x `max_tokens` retry (up to 2 retries, clamped to `MAX_AI_MAX_TOKENS`) before returning text for JSON parsing/salvage @param {obj} opts Call and retry params @returns {Promise<str>} Assistant raw response str */
 async function callAiAssistantWithLengthRetry({ aiModelFn, model, messages, temperature, baseMaxTokens, noReasoning, fetchFn, kinId }) {
- const MAX_RETRIES = 2;
- const defTok = model === "kin/mid" ? 6000 : 4000;
+ const MAX_RETRIES = 2, defTok = model === "kin/mid" ? 6000 : 4000;
  let curMax = Math.max(MIN_AI_MAX_TOKENS, Math.min(MAX_AI_MAX_TOKENS, Math.round(Number(baseMaxTokens) || defTok)));
  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
 	try {
 	 const res = await aiModelFn({ model, messages, temperature, maxTokens: curMax, noReasoning, returnMeta: true, fetchFn, kinId });
 	 const text = typeof res === "string" ? res : String(res?.text || "");
 	 const finishReason = typeof res === "object" && res ? (res.finishReason || null) : null;
-	 if (finishReason === "length" && attempt < MAX_RETRIES) {
-		curMax = Math.min(MAX_AI_MAX_TOKENS, Math.round(curMax * 1.5));
-		debugLog("assistant_length_retry", { kinId, model, attempt: attempt + 1, nextMaxTokens: curMax });
-		continue;
-	 }
+	 if (finishReason === "length" && attempt < MAX_RETRIES) { curMax = Math.min(MAX_AI_MAX_TOKENS, Math.round(curMax * 1.5)); debugLog("assistant_length_retry", { kinId, model, attempt: attempt + 1, nextMaxTokens: curMax }); continue; }
 	 return text;
 	} catch (err) {
-	 if (err?.errorKind === "empty_response" && err?.finishReason === "length" && attempt < MAX_RETRIES) {
-		curMax = Math.min(MAX_AI_MAX_TOKENS, Math.round(curMax * 1.5));
-		debugLog("assistant_empty_length_retry", { kinId, model, attempt: attempt + 1, nextMaxTokens: curMax });
-		continue;
-	 }
+	 if (err?.errorKind === "empty_response" && err?.finishReason === "length" && attempt < MAX_RETRIES) { curMax = Math.min(MAX_AI_MAX_TOKENS, Math.round(curMax * 1.5)); debugLog("assistant_empty_length_retry", { kinId, model, attempt: attempt + 1, nextMaxTokens: curMax }); continue; }
 	 throw err;
 	}
  }
@@ -532,36 +481,33 @@ async function callAiAssistantWithLengthRetry({ aiModelFn, model, messages, temp
 export async function runKinChatTurn(payload = {}, { askFn = kinAsk, fetchFn = fetch, aiModelFn = callAiAssistantModel } = {}) {
  const { kinId = null, kinName = "Kin", userMessage = "", threadKind = "main", threadMeta = null, history = [], skyContext = {}, aiConfig = null } = payload;
  const assistant = getAiAssistant(kinId);
+ let callPass, allowReminders = true, fallbackReply = "I looked at the sky, let me know what you'd like to explore next!";
  if (assistant) {
 	let savedCfg = null;
-	if (!aiConfig) {
-	 try { savedCfg = (await loadKinSettings())?.assistants?.[assistant.key] || null; } catch {}
-	}
+	if (!aiConfig) { try { savedCfg = (await loadKinSettings())?.assistants?.[assistant.key] || null; } catch {} }
 	const personality = aiConfig?.personality || savedCfg?.personality || assistant.defaultPersonality;
 	const temperature = aiConfig?.temperature ?? savedCfg?.temperature ?? assistant.defaultTemperature;
-	const rawMaxTok = aiConfig?.maxTokens ?? savedCfg?.maxTokens ?? assistant.defaultMaxTokens ?? (assistant.key === "sky_expert" ? 6000 : 4000);
-	const maxTokens = Math.max(MIN_AI_MAX_TOKENS, Math.min(MAX_AI_MAX_TOKENS, Math.round(Number(rawMaxTok) || (assistant.key === "sky_expert" ? 6000 : 4000))));
+	const defTok = assistant.key === "sky_expert" ? 6000 : 4000;
+	const maxTokens = Math.max(MIN_AI_MAX_TOKENS, Math.min(MAX_AI_MAX_TOKENS, Math.round(Number(aiConfig?.maxTokens ?? savedCfg?.maxTokens ?? assistant.defaultMaxTokens ?? defTok) || defTok)));
 	const noReasoning = assistant.model === "kin/flash" && Boolean(aiConfig?.noReasoning ?? savedCfg?.noReasoning ?? false);
-	const msgs1 = buildAiAssistantMessages({ assistant, personality, userMessage, threadKind, threadMeta, history, skyContext, allowSearch: true });
-	const raw1 = await callAiAssistantWithLengthRetry({ aiModelFn, model: assistant.model, messages: msgs1, temperature, baseMaxTokens: maxTokens, noReasoning, fetchFn, kinId });
-	const parsed1 = parseKinJsonReply(raw1, { allowReminders: false });
-	if (parsed1.search?.query) {
-	 const searchResults = await executeBackendSearch({ scope: parsed1.search.scope, query: parsed1.search.query, days: parsed1.search.days, skyContext });
-	 const msgs2 = buildAiAssistantMessages({ assistant, personality, userMessage, threadKind, threadMeta, history, skyContext, searchResults, allowSearch: false });
-	 const raw2 = await callAiAssistantWithLengthRetry({ aiModelFn, model: assistant.model, messages: msgs2, temperature, baseMaxTokens: maxTokens, noReasoning, fetchFn, kinId });
-	 const parsed2 = parseKinJsonReply(raw2, { allowReminders: false });
-	 return { reply: parsed2.reply || parsed1.reply || "Done!", actions: parsed2.actions.length ? parsed2.actions : parsed1.actions, searchUsed: searchResults, passes: 2 };
-	}
-	return { reply: parsed1.reply || "I looked at the sky—let me know what you'd like to explore next!", actions: parsed1.actions, searchUsed: null, passes: 1 };
+	allowReminders = false;
+	fallbackReply = "I looked at the sky—let me know what you'd like to explore next!";
+	callPass = (searchResults, allowSearch) => callAiAssistantWithLengthRetry({
+	 aiModelFn, model: assistant.model, temperature, baseMaxTokens: maxTokens, noReasoning, fetchFn, kinId,
+	 messages: buildAiAssistantMessages({ assistant, personality, userMessage, threadKind, threadMeta, history, skyContext, searchResults, allowSearch })
+	});
+ } else {
+	const cleanHistory = (Array.isArray(history) ? history : []).filter((m) => m && !m.failed);
+	callPass = (searchResults, allowSearch) => askFn(
+	 buildStructuredAskPrompt({ kinName, userMessage, threadKind, threadMeta, history: cleanHistory, skyContext, searchResults, allowSearch }),
+	 { kinId, mode: "interactive" }
+	);
  }
- const cleanHistory = (Array.isArray(history) ? history : []).filter((m) => m && !m.failed);
- const raw1 = await askFn(buildStructuredAskPrompt({ kinName, userMessage, threadKind, threadMeta, history: cleanHistory, skyContext, allowSearch: true }), { kinId, mode: "interactive" });
- const parsed1 = parseKinJsonReply(raw1, { allowReminders: true });
+ const parsed1 = parseKinJsonReply(await callPass(null, true), { allowReminders });
  if (parsed1.search?.query) {
 	const searchResults = await executeBackendSearch({ scope: parsed1.search.scope, query: parsed1.search.query, days: parsed1.search.days, skyContext });
-	const raw2 = await askFn(buildStructuredAskPrompt({ kinName, userMessage, threadKind, threadMeta, history: cleanHistory, skyContext, searchResults, allowSearch: false }), { kinId, mode: "interactive" });
-	const parsed2 = parseKinJsonReply(raw2, { allowReminders: true });
+	const parsed2 = parseKinJsonReply(await callPass(searchResults, false), { allowReminders });
 	return { reply: parsed2.reply || parsed1.reply || "Done!", actions: parsed2.actions.length ? parsed2.actions : parsed1.actions, searchUsed: searchResults, passes: 2 };
  }
- return { reply: parsed1.reply || "I looked at the sky, let me know what you'd like to explore next!", actions: parsed1.actions, searchUsed: null, passes: 1 };
+ return { reply: parsed1.reply || fallbackReply, actions: parsed1.actions, searchUsed: null, passes: 1 };
 }
