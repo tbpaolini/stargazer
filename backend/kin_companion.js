@@ -459,27 +459,27 @@ export function buildAiAssistantMessages({
 export async function callAiAssistantModel({ model = "kin/flash", messages = [], temperature = 0.65, maxTokens = model === "kin/mid" ? 6000 : 4000, noReasoning = false, returnMeta = false, fetchFn = fetch, kinId = null } = {}) {
  return kinAiChatCompletion({ model, messages, temperature, maxTokens, noReasoning: model === "kin/flash" && noReasoning === true, returnMeta, mode: "interactive", scope: "ai_assistant", kinId, fetchFn });
 }
-/** Execute an AI Assistant completion with `finish_reason === "length"` same-model 1.5x `max_tokens` retry (up to 2 retries, clamped to `MAX_AI_MAX_TOKENS`) before returning text for JSON parsing/salvage @param {obj} opts Call and retry params @returns {Promise<str>} Assistant raw response str */
-async function callAiAssistantWithLengthRetry({ aiModelFn, model, messages, temperature, baseMaxTokens, noReasoning, fetchFn, kinId }) {
- const MAX_RETRIES = 2, defTok = model === "kin/mid" ? 6000 : 4000;
- let curMax = Math.max(MIN_AI_MAX_TOKENS, Math.min(MAX_AI_MAX_TOKENS, Math.round(Number(baseMaxTokens) || defTok)));
- for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-	try {
-	 const res = await aiModelFn({ model, messages, temperature, maxTokens: curMax, noReasoning, returnMeta: true, fetchFn, kinId });
-	 const text = typeof res === "string" ? res : String(res?.text || "");
-	 const finishReason = typeof res === "object" && res ? (res.finishReason || null) : null;
-	 if (finishReason === "length" && attempt < MAX_RETRIES) { curMax = Math.min(MAX_AI_MAX_TOKENS, Math.round(curMax * 1.5)); debugLog("assistant_length_retry", { kinId, model, attempt: attempt + 1, nextMaxTokens: curMax }); continue; }
-	 return text;
-	} catch (err) {
-	 if (err?.errorKind === "empty_response" && err?.finishReason === "length" && attempt < MAX_RETRIES) { curMax = Math.min(MAX_AI_MAX_TOKENS, Math.round(curMax * 1.5)); debugLog("assistant_empty_length_retry", { kinId, model, attempt: attempt + 1, nextMaxTokens: curMax }); continue; }
-	 throw err;
-	}
+/** Execute a single AI Assistant completion without auto-retrying on `finish_reason === "length"` (per Kindroid guide; user may retry manually at 1.5x base max_tokens) @param {obj} opts Call params @returns {Promise<str>} Assistant raw response str */
+async function callAiAssistantOnce({ aiModelFn, model, messages, temperature, baseMaxTokens, retryWithBoost = false, noReasoning, fetchFn, kinId }) {
+ const defTok = model === "kin/mid" ? 6000 : 4000;
+ const base = Math.max(MIN_AI_MAX_TOKENS, Math.min(MAX_AI_MAX_TOKENS, Math.round(Number(baseMaxTokens) || defTok)));
+ const boosted = Math.min(MAX_AI_MAX_TOKENS, Math.round(base * 1.5));
+ const maxTokens = retryWithBoost ? boosted : base;
+ const mkLenErr = () => Object.assign(new Error(`Response hit the max_tokens limit (${maxTokens}). Click Retry to try again with ${boosted} max tokens.`), { errorKind: "length_truncated", finishReason: "length", baseMaxTokens: base, boostedMaxTokens: boosted });
+ try {
+	const res = await aiModelFn({ model, messages, temperature, maxTokens, noReasoning, returnMeta: true, fetchFn, kinId });
+	const text = typeof res === "string" ? res : String(res?.text || "");
+	const finishReason = typeof res === "object" && res ? (res.finishReason || null) : null;
+	if (finishReason === "length") throw mkLenErr();
+	return text;
+ } catch (err) {
+	if (err?.finishReason === "length") throw mkLenErr();
+	throw err;
  }
- return "";
 }
 /** Run a 1- or 2-pass Kin/AI Assistant chat turn @param {obj} [payload] Turn payload @param {obj} [deps] Overrides @returns {Promise<{reply:str,actions:Array<obj>,searchUsed:obj|null,passes:num}>} */
 export async function runKinChatTurn(payload = {}, { askFn = kinAsk, fetchFn = fetch, aiModelFn = callAiAssistantModel } = {}) {
- const { kinId = null, kinName = "Kin", userMessage = "", threadKind = "main", threadMeta = null, history = [], skyContext = {}, aiConfig = null } = payload;
+ const { kinId = null, kinName = "Kin", userMessage = "", threadKind = "main", threadMeta = null, history = [], skyContext = {}, aiConfig = null, retryWithBoost = false } = payload;
  const assistant = getAiAssistant(kinId);
  let callPass, allowReminders = true, fallbackReply = "I looked at the sky, let me know what you'd like to explore next!";
  if (assistant) {
@@ -492,12 +492,12 @@ export async function runKinChatTurn(payload = {}, { askFn = kinAsk, fetchFn = f
 	const noReasoning = assistant.model === "kin/flash" && Boolean(aiConfig?.noReasoning ?? savedCfg?.noReasoning ?? false);
 	allowReminders = false;
 	fallbackReply = "I looked at the sky—let me know what you'd like to explore next!";
-	callPass = (searchResults, allowSearch) => callAiAssistantWithLengthRetry({
-	 aiModelFn, model: assistant.model, temperature, baseMaxTokens: maxTokens, noReasoning, fetchFn, kinId,
+	callPass = (searchResults, allowSearch) => callAiAssistantOnce({
+	 aiModelFn, model: assistant.model, temperature, baseMaxTokens: maxTokens, retryWithBoost: Boolean(retryWithBoost), noReasoning, fetchFn, kinId,
 	 messages: buildAiAssistantMessages({ assistant, personality, userMessage, threadKind, threadMeta, history, skyContext, searchResults, allowSearch })
 	});
  } else {
-	const cleanHistory = (Array.isArray(history) ? history : []).filter((m) => m && !m.failed);
+	const cleanHistory = (Array.isArray(history) ? history : []).filter((m) => m && !m.failed && !m.synthetic);
 	callPass = (searchResults, allowSearch) => askFn(
 	 buildStructuredAskPrompt({ kinName, userMessage, threadKind, threadMeta, history: cleanHistory, skyContext, searchResults, allowSearch }),
 	 { kinId, mode: "interactive" }

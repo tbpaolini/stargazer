@@ -641,7 +641,7 @@ export async function handleAppChatHistory(input = {}, deps = {}, ctx = {}) {
 	 return `No Stargazer chat found matching "${input.chat}". Available chats: ${avail}.`;
 	}
 	const doc = await loadChatDoc(entry.kinId, entry.chatId, entry.filePath);
-	const msgs = Array.isArray(doc?.messages) ? doc.messages : [];
+	const msgs = Array.isArray(doc?.messages) ? doc.messages.filter((m) => m && !m.failed && !m.synthetic) : [];
 	const summaryLine = doc?.summaryText ? `Summary: ${String(doc.summaryText).replace(/\s+/g, " ").trim().slice(0, 320)}` : "";
 	if (!msgs.length) {
 	 return [`STARGAZER CHAT [${entry.chatId}] "${entry.title || entry.chatId}": No messages yet.`, ...(summaryLine ? [summaryLine] : [])].join("\n").slice(0, 3900);
@@ -680,7 +680,7 @@ export async function handleAppChatHistory(input = {}, deps = {}, ctx = {}) {
  for (const c of candidates) {
 	if (hits.length >= limit) break;
 	const doc = await loadChatDoc(c.kinId, c.chatId, c.filePath);
-	const msgs = Array.isArray(doc?.messages) ? doc.messages : [];
+	const msgs = Array.isArray(doc?.messages) ? doc.messages.filter((m) => m && !m.failed && !m.synthetic) : [];
 	for (let i = msgs.length - 1; i >= 0; i--) {
 	 const m = msgs[i];
 	 if (normalizeSearchText(m?.text || "").includes(qNorm)) {

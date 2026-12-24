@@ -290,9 +290,12 @@ export function el(tag, attrs = {}, ...children) {
  }
  return node;
 }
-/** Create a button element with optional click handler and attributes @param {str} cls CSS classes @param {str} text Button text @param {Function|null} [onClick] Optional click listener @param {obj} [attrs] Extra attributes @returns {HTMLButtonElement} Created button */
-export function mkBtn(cls, text, onClick = null, attrs = {}) {
- const b = el("button", { type: "button", class: cls, text, ...attrs });
+/** Create a button element with text or child node(s) and optional click handler @param {str} cls CSS classes @param {str|Node|Array<Node|str>} content Button label or child node(s) @param {Function|null} [onClick] Optional click listener @param {obj} [attrs] Extra attributes @returns {HTMLButtonElement} Created button */
+export function mkBtn(cls, content, onClick = null, attrs = {}) {
+ const isNodes = Array.isArray(content) || (content && typeof content === "object");
+ const b = isNodes
+  ? el("button", { type: "button", class: cls, ...attrs }, content)
+  : el("button", { type: "button", class: cls, text: content, ...attrs });
  if (onClick) b.addEventListener("click", onClick);
  return b;
 }

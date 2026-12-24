@@ -20,29 +20,22 @@ export const DEFAULT_FLASH_SUMMARY_TOKENS = 4000;
 export const DEFAULT_MID_SUMMARY_TOKENS = 6000;
 export const MAX_BATCH_INPUT_CHARS = 10000;
 export const MAX_TELL_CHARS = 980;
-const MAX_LENGTH_RETRIES = 2;
 const BACKOFF_MINS = [15, 60, 360];
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 /** Call Kindroid's OpenAI-compatible AI completion endpoint for summarization via `kinAiChatCompletion` @param {obj} opts Model request params @returns {Promise<str|{text:str,finishReason:str|null,usage:obj|null}>} Model output str or metadata envelope */
 export async function callSummaryModel({ messagesPayload, model = PRIMARY_SUMMARY_MODEL, maxTokens = model === FALLBACK_SUMMARY_MODEL ? DEFAULT_MID_SUMMARY_TOKENS : DEFAULT_FLASH_SUMMARY_TOKENS, noReasoning = model === PRIMARY_SUMMARY_MODEL, returnMeta = false, mode = "auto", kinId = null, fetchFn = fetch } = {}) {
  return kinAiChatCompletion({ model, messages: messagesPayload, temperature: 0.25, maxTokens, noReasoning: model === PRIMARY_SUMMARY_MODEL && noReasoning === true, returnMeta, mode, scope: "chat_summary", kinId, timeoutMs: 30000, fetchFn });
 }
-/** Run summary completion with 1.5x `max_tokens` retry on `finish_reason:"length"` @param {obj} opts Opts @returns {Promise<obj>} */
-async function callSummaryWithLengthRetry({ messagesPayload, model, baseMaxTokens, noReasoning, minLen = 15, mode = "auto", kinId = null, fetchFn = fetch }) {
- let curMax = Math.max(500, Math.min(MAX_AI_MAX_TOKENS, Math.round(Number(baseMaxTokens) || (model === FALLBACK_SUMMARY_MODEL ? DEFAULT_MID_SUMMARY_TOKENS : DEFAULT_FLASH_SUMMARY_TOKENS))));
- for (let attempt = 0; attempt <= MAX_LENGTH_RETRIES; attempt++) {
-	try {
-		const res = await callSummaryModel({ messagesPayload, model, maxTokens: curMax, noReasoning, returnMeta: true, mode, kinId, fetchFn });
-		const cleaned = cleanSummaryText(res?.text), finishReason = res?.finishReason || null;
-		if (finishReason === "length" && attempt < MAX_LENGTH_RETRIES) { curMax = Math.min(MAX_AI_MAX_TOKENS, Math.round(curMax * 1.5)); debugLog("summary_length_retry", { kinId, model, attempt: attempt + 1, nextMaxTokens: curMax }); continue; }
-		if (!cleaned || cleaned.length < minLen) { const e = new Error(`Summary output too short from ${model}${finishReason ? ` (finish_reason=${finishReason})` : ""}`); e.errorKind = "empty_response"; e.finishReason = finishReason; throw e; }
-		return { text: cleaned, finishReason, retries: attempt };
-	} catch (err) {
-		if (err?.errorKind === "empty_response" && err?.finishReason === "length" && attempt < MAX_LENGTH_RETRIES) { curMax = Math.min(MAX_AI_MAX_TOKENS, Math.round(curMax * 1.5)); debugLog("summary_empty_length_retry", { kinId, model, attempt: attempt + 1, nextMaxTokens: curMax }); continue; }
-		throw err;
-	}
- }
- const exhausted = new Error(`Summary exhausted length retries on ${model}`); exhausted.errorKind = "empty_response"; exhausted.finishReason = "length"; throw exhausted;
+/** Run a single summary completion without auto-retrying on `finish_reason:"length"` (per Kindroid guide) @param {obj} opts Opts @returns {Promise<obj>} */
+async function callSummaryOnce({ messagesPayload, model, baseMaxTokens, noReasoning, minLen = 15, mode = "auto", kinId = null, fetchFn = fetch }) {
+ const maxTokens = Math.max(500, Math.min(MAX_AI_MAX_TOKENS, Math.round(Number(baseMaxTokens) || (model === FALLBACK_SUMMARY_MODEL ? DEFAULT_MID_SUMMARY_TOKENS : DEFAULT_FLASH_SUMMARY_TOKENS))));
+ let res;
+ try { res = await callSummaryModel({ messagesPayload, model, maxTokens, noReasoning, returnMeta: true, mode, kinId, fetchFn }); }
+ catch (e) { if (e?.finishReason === "length") e.errorKind = "length_truncated"; throw e; }
+ const cleaned = cleanSummaryText(res?.text), finishReason = res?.finishReason || null;
+ if (finishReason === "length") { const e = new Error(`Summary hit max_tokens (${maxTokens}) on ${model}`); e.errorKind = "length_truncated"; e.finishReason = "length"; throw e; }
+ if (!cleaned || cleaned.length < minLen) { const e = new Error(`Summary output too short from ${model}${finishReason ? ` (finish_reason=${finishReason})` : ""}`); e.errorKind = "empty_response"; e.finishReason = finishReason; throw e; }
+ return { text: cleaned, finishReason, retries: 0 };
 }
 function cleanSummaryText(raw) {
  return String(raw || "").trim().replace(/^```(?:text|markdown)?\s*/i, "").replace(/\s*```$/i, "").trim().replace(/^(?:updated\s+)?summary\s*:\s*/i, "").replace(/\s+/g, " ").trim();
@@ -68,7 +61,7 @@ function splitUnsummarizedBatchesWithMeta(messages, kinName = "Kin", maxChars = 
  const safeMax = Math.max(500, Number(maxChars) || MAX_BATCH_INPUT_CHARS), batches = [];
  let cur = "", lastId = null, lastTs = 0;
  for (const m of messages || []) {
-	if (!m || typeof m !== "object") continue;
+	if (!m || typeof m !== "object" || m.failed || m.synthetic) continue;
 	const tsNum = Number(m.ts || 0), d = tsNum ? new Date(tsNum) : null;
 	const tsStr = d && !Number.isNaN(d.getTime()) ? d.toISOString().slice(0, 16).replace("T", " ") : "";
 	const line = `${tsStr ? `[${tsStr}] ` : ""}${m.role === "user" ? "User" : kinName}: ${String(m.text || "").replace(/\s+/g, " ").trim()}`;
@@ -105,7 +98,7 @@ export async function shortenSummaryCascade(text, { mode = "auto", kinId = null,
  for (const step of plan) {
 	attempts++; const isFlash = step.model === PRIMARY_SUMMARY_MODEL;
 	try {
-		const res = await callSummaryWithLengthRetry({ messagesPayload: buildShortenPrompt(cur, step.target), model: step.model, baseMaxTokens: isFlash ? flashMaxTokens : midMaxTokens, noReasoning: isFlash && flashNoReasoning === true, minLen: 20, mode, kinId, fetchFn });
+		const res = await callSummaryOnce({ messagesPayload: buildShortenPrompt(cur, step.target), model: step.model, baseMaxTokens: isFlash ? flashMaxTokens : midMaxTokens, noReasoning: isFlash && flashNoReasoning === true, minLen: 20, mode, kinId, fetchFn });
 		if (res?.text && res.text.length >= 20) { cur = res.text; if (cur.length <= MAX_TELL_CHARS) return { text: cur, attempts, truncated: false }; }
 	} catch (err) { if (isNonFallbackError(err)) break; }
  }
@@ -181,13 +174,13 @@ export async function summarizeChatIncremental({ kinId, chatId, kinName = "Kin",
 		let out;
 		try {
 		const isFlash = activeModel === PRIMARY_SUMMARY_MODEL;
-		out = (await callSummaryWithLengthRetry({ messagesPayload, model: activeModel, baseMaxTokens: isFlash ? flashMaxTokens : midMaxTokens, noReasoning: isFlash && flashNoReasoning, minLen: 15, mode, kinId, fetchFn })).text;
+		out = (await callSummaryOnce({ messagesPayload, model: activeModel, baseMaxTokens: isFlash ? flashMaxTokens : midMaxTokens, noReasoning: isFlash && flashNoReasoning, minLen: 15, mode, kinId, fetchFn })).text;
 		} catch (err) {
 		// Non-length empty/failure on kin/flash falls back once to kin/mid; length exhaustion or guard/network errors go straight to backoff
 		if (activeModel === PRIMARY_SUMMARY_MODEL && !isNonFallbackError(err) && err?.finishReason !== "length") {
 			debugLog("summary_model_fallback", { kinId, chatId, finishReason: err?.finishReason || null, err: err?.message });
 			activeModel = FALLBACK_SUMMARY_MODEL;
-			try { out = (await callSummaryWithLengthRetry({ messagesPayload, model: activeModel, baseMaxTokens: midMaxTokens, noReasoning: false, minLen: 15, mode, kinId, fetchFn })).text; }
+			try { out = (await callSummaryOnce({ messagesPayload, model: activeModel, baseMaxTokens: midMaxTokens, noReasoning: false, minLen: 15, mode, kinId, fetchFn })).text; }
 			catch (err2) { await recordSummaryFailure(kinId, chatId, doc, err2, nowMs); throw err2; }
 		} else { await recordSummaryFailure(kinId, chatId, doc, err, nowMs); throw err; }
 		}

@@ -2915,7 +2915,7 @@ await test("47. v1.8.0 AI Reasoning, Configurable max_tokens, finish_reason Retr
   await filesPut("state/debug_config.json", { enabled: false });
   resetDebugConfigCache();
 
-  // 3. AI Assistant finish_reason === "length" 1.5x retry (up to 2 retries) & default noReasoning: false
+  // 3. AI Assistant finish_reason === "length": NO auto-retry; manual retryWithBoost uses non-cumulative 1.5x max_tokens
   resetRunCounters();
   await resetAiGuard({ resetBreaker: true, resetCounters: true, resetLimits: true });
   const assistantCalls = [];
@@ -2925,22 +2925,42 @@ await test("47. v1.8.0 AI Reasoning, Configurable max_tokens, finish_reason Retr
     if (assistantCalls.length === 1) {
       return { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ finish_reason: "length", message: { content: "" } }] }) };
     }
-    if (assistantCalls.length === 2) {
-      return { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ finish_reason: "length", message: { content: "{\"reply\":\"Truncated" } }] }) };
-    }
     return { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ reply: "Sirius is bright tonight!", search: null, actions: [] }) } }] }) };
   };
+  let lenErr = null;
+  try {
+    await runKinChatTurn({
+      kinId: "ai:sky_assistant",
+      userMessage: "What is bright tonight?",
+      skyContext: { location: { name: "Test", lat: 0, lon: 0 }, timeIso: new Date().toISOString() },
+      aiConfig: { personality: "Helpful", temperature: 0.65, maxTokens: 4000, noReasoning: false }
+    }, { fetchFn: assistantFetch });
+  } catch (e) { lenErr = e; }
+  assert.ok(lenErr && lenErr.errorKind === "length_truncated", "AI assistant must throw length_truncated without auto-retrying");
+  assert.equal(lenErr.baseMaxTokens, 4000);
+  assert.equal(lenErr.boostedMaxTokens, 6000);
+  assert.deepEqual(assistantCalls.map((c) => c.max_tokens), [4000], "AI assistant must NOT auto-retry on finish_reason === length");
+
+  // Manual retry with retryWithBoost: true uses 1.5x base (6000), and repeated retries stay non-cumulative (still 6000)
   const aiTurn = await runKinChatTurn({
     kinId: "ai:sky_assistant",
     userMessage: "What is bright tonight?",
     skyContext: { location: { name: "Test", lat: 0, lon: 0 }, timeIso: new Date().toISOString() },
-    aiConfig: { personality: "Helpful", temperature: 0.65, maxTokens: 4000, noReasoning: false }
+    aiConfig: { personality: "Helpful", temperature: 0.65, maxTokens: 4000, noReasoning: false },
+    retryWithBoost: true
   }, { fetchFn: assistantFetch });
   assert.equal(aiTurn.reply, "Sirius is bright tonight!");
-  assert.deepEqual(assistantCalls.map((c) => c.max_tokens), [4000, 6000, 9000], "AI assistant must retry 1.5x up to 2 times on finish_reason === length");
+  await runKinChatTurn({
+    kinId: "ai:sky_assistant",
+    userMessage: "What is bright tonight?",
+    skyContext: { location: { name: "Test", lat: 0, lon: 0 }, timeIso: new Date().toISOString() },
+    aiConfig: { personality: "Helpful", temperature: 0.65, maxTokens: 4000, noReasoning: false },
+    retryWithBoost: true
+  }, { fetchFn: assistantFetch });
+  assert.deepEqual(assistantCalls.map((c) => c.max_tokens), [4000, 6000, 6000], "Manual retryWithBoost must be non-cumulative 1.5x (6000, never 9000)");
   assert.ok(assistantCalls.every((c) => c.no_reasoning === undefined), "Sky Assistant default noReasoning: false must omit no_reasoning");
 
-  // 4. Summarization finish_reason === "length" 1.5x retry on same model (with flashNoReasoning: true by default)
+  // 4. Summarization finish_reason === "length": NO auto-retry (goes straight to failure/backoff)
   resetRunCounters();
   await resetAiGuard({ resetBreaker: true, resetCounters: true, resetLimits: true });
   await saveKinSettings({
@@ -2959,15 +2979,14 @@ await test("47. v1.8.0 AI Reasoning, Configurable max_tokens, finish_reason Retr
   const sumLenFetch = async (_url, opts) => {
     const b = JSON.parse(opts.body);
     sumLenCalls.push({ model: b.model, max_tokens: b.max_tokens, no_reasoning: b.no_reasoning });
-    if (sumLenCalls.length < 3) {
-      return { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ finish_reason: "length", message: { content: "" } }] }) };
-    }
-    return { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: "Planned to observe Jupiter and its Great Red Spot tonight in the eastern sky after sunset." } }] }) };
+    return { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ finish_reason: "length", message: { content: "" } }] }) };
   };
-  const sumLenRes = await summarizeChatIncremental({ kinId: "k_v18", chatId: "len_retry", kinName: "Nova", nowMs: now18, fetchFn: sumLenFetch, tellFn: async () => ({ ok: true, code: 0 }) });
-  assert.equal(sumLenRes.ok, true);
-  assert.equal(sumLenRes.modelUsed, "kin/flash");
-  assert.deepEqual(sumLenCalls.map((c) => c.max_tokens), [4000, 6000, 9000], "Summary length retry must scale 4000 -> 6000 -> 9000 on same model");
+  let sumLenErr = null;
+  try {
+    await summarizeChatIncremental({ kinId: "k_v18", chatId: "len_retry", kinName: "Nova", nowMs: now18, fetchFn: sumLenFetch, tellFn: async () => ({ ok: true, code: 0 }) });
+  } catch (e) { sumLenErr = e; }
+  assert.ok(sumLenErr && sumLenErr.errorKind === "length_truncated", "Summarization must throw length_truncated without auto-retrying");
+  assert.deepEqual(sumLenCalls.map((c) => c.max_tokens), [4000], "Summary must NOT auto-retry on finish_reason === length");
   assert.ok(sumLenCalls.every((c) => c.no_reasoning === true), "Flash summarization must send no_reasoning: true by default");
 
   // 5. Non-length empty on kin/flash falls back ONCE to kin/mid (no same-model max_tokens bump)
@@ -3771,6 +3790,98 @@ await test("51. Cross-Version Backup & Restore (Category Toggles, Build-Key Pres
   `;
   const res = spawnSync(process.execPath, ["--input-type=module", "-e", probe], { cwd: ROOT, encoding: "utf8" });
   assert.equal(res.status, 0, `Backup subprocess test failed: ${res.stderr || res.stdout}`);
+});
+
+await test("52. UI & Kindroid Compliance Regressions (mkBtn Child Nodes, Error Exclusion, Zero innerHTML, Export Feedback)", async () => {
+  // 1. mkBtn must append DOM Node/array children instead of stringifying them to [object HTMLElement]
+  const sharedSrc = fs.readFileSync(path.join(ROOT, "screen", "shared_utils.js"), "utf8");
+  assert.ok(sharedSrc.includes("export function mkBtn"), "shared_utils.js must export mkBtn");
+  const mkBtnProbe = `
+    import assert from "node:assert/strict";
+    function makeNode(tag) {
+      return {
+        tag, attrs: {}, children: [], textContent: "", className: "", listeners: {},
+        setAttribute(k, v) { this.attrs[k] = String(v); },
+        appendChild(c) { this.children.push(c); return c; },
+        addEventListener(ev, fn) { this.listeners[ev] = fn; }
+      };
+    }
+    globalThis.document = {
+      createElement: (t) => makeNode(t),
+      createTextNode: (s) => ({ nodeType: 3, textContent: String(s) })
+    };
+    globalThis.Node = function Node() {};
+    const { mkBtn, el } = await import("./screen/shared_utils.js");
+    const child1 = el("strong", { text: "Home Observatory" });
+    const child2 = el("div", { text: "B4 • LP On" });
+    const b1 = mkBtn("preset-pick", [child1, child2], () => {});
+    assert.equal(b1.textContent, "", "Array children must not be coerced to textContent");
+    assert.equal(b1.children.length, 2);
+    assert.equal(b1.children[0].textContent, "Home Observatory");
+    const svgLike = Object.assign(Object.create(globalThis.Node.prototype), { tag: "svg" });
+    const b2 = mkBtn("kin-copy-btn", svgLike, () => {});
+    assert.equal(b2.textContent, "", "Single Node child must not be coerced to textContent");
+    assert.equal(b2.children.length, 1);
+    const b3 = mkBtn("btn", "Plain Label", () => {});
+    assert.equal(b3.textContent, "Plain Label");
+  `;
+  const mkRes = spawnSync(process.execPath, ["--input-type=module", "-e", mkBtnProbe], { cwd: ROOT, encoding: "utf8" });
+  assert.equal(mkRes.status, 0, `mkBtn probe failed: ${mkRes.stderr || mkRes.stdout}`);
+
+  // 2. Error / synthetic messages must be excluded from AI chat history, summarization, and app_chat_history
+  const capturedPayloads = [];
+  await runKinChatTurn({
+    kinId: "ai:sky_assistant",
+    userMessage: "Check Saturn",
+    history: [
+      { role: "user", text: "Hi" },
+      { role: "kin", text: "Error: Response hit max_tokens", failed: true, synthetic: true },
+      { role: "kin", text: "Hello! Ready to stargaze." },
+      { role: "user", text: "What about Jupiter?" },
+      { role: "kin", text: "Error: Timed out", failed: true }
+    ],
+    skyContext: { location: { name: "Test", lat: 0, lon: 0 }, timeIso: new Date().toISOString() },
+    aiConfig: { personality: "Helpful", temperature: 0.65, maxTokens: 4000 }
+  }, {
+    fetchFn: async (_url, opts) => {
+      capturedPayloads.push(JSON.parse(opts.body));
+      return { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ reply: "Saturn is visible.", search: null, actions: [] }) } }] }) };
+    }
+  });
+  const sentTexts = capturedPayloads[0].messages.map((m) => m.content).join("\n");
+  assert.equal(sentTexts.includes("hit max_tokens"), false, "Failed/synthetic error messages must never be sent to AI assistant");
+  assert.equal(sentTexts.includes("Timed out"), false, "Failed error messages must never be sent to AI assistant");
+
+  // Summarization skips failed/synthetic messages
+  const { splitUnsummarizedBatches } = await import("../backend/chat_summarizer.js");
+  const sumBatches = splitUnsummarizedBatches([
+    { id: "m1", role: "user", text: "Look at Orion.", ts: 1000 },
+    { id: "m2", role: "kin", text: "Error: Response hit max_tokens", failed: true, synthetic: true, ts: 1100 },
+    { id: "m3", role: "kin", text: "Orion is rising in the east.", ts: 1200 }
+  ], "Nova", 2000);
+  assert.equal(sumBatches.length, 1);
+  assert.equal(sumBatches[0].includes("hit max_tokens"), false, "Summarization must exclude failed/synthetic messages");
+
+  // app_chat_history excludes failed/synthetic messages on both read and search
+  await saveChatDoc({
+    kinId: "k_err_filter", chatId: "main", kind: "main", title: "Main Chat",
+    messages: [
+      { id: "ef1", role: "user", text: "Hello Nova", ts: 1000 },
+      { id: "ef2", role: "kin", text: "Error: failed_marker_xyz", failed: true, synthetic: true, ts: 1100 },
+      { id: "ef3", role: "kin", text: "Hi there!", ts: 1200 }
+    ]
+  });
+  const histRead = await handleAppChatHistory({ mode: "read", chat: "main" }, {}, { kinId: "k_err_filter" });
+  assert.equal(histRead.includes("failed_marker_xyz"), false, "app_chat_history read must exclude failed/synthetic messages");
+  assert.equal(histRead.includes("Hello Nova"), true, "app_chat_history read must include real user messages");
+  const histSearch = await handleAppChatHistory({ mode: "search", query: "failed_marker_xyz" }, {}, { kinId: "k_err_filter" });
+  assert.equal(histSearch.includes("Error: failed_marker_xyz"), false, "app_chat_history search must exclude failed/synthetic messages");
+
+  // 3. Zero innerHTML in screen/kin_companion.js & export progress indicators in screen/backup_manager.js
+  const compSrc = fs.readFileSync(path.join(ROOT, "screen", "kin_companion.js"), "utf8");
+  assert.equal(/\.innerHTML\s*=/.test(compSrc), false, "screen/kin_companion.js must not use innerHTML");
+  const bakSrc = fs.readFileSync(path.join(ROOT, "screen", "backup_manager.js"), "utf8");
+  assert.ok(bakSrc.includes("Exporting...") && bakSrc.includes("Data export in progress, please wait...") && bakSrc.includes("Data export finished!"), "backup_manager.js must include export button state and progress/finished toasts");
 });
 
 if (!process.exitCode) {

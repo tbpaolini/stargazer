@@ -304,25 +304,32 @@ export function createKinCompanion(host) {
 		}
 		const card = mk("div", `kin-msg ${m.role === "user" ? "kin-msg-user" : "kin-msg-kin"}${m.synthetic ? " kin-msg-intro" : ""}${m.failed ? " kin-msg-failed" : ""}`);
 		if (dateLabel) card.dataset.dateLabel = dateLabel;
-		const tsLabel = m.synthetic ? kinName : `${m.role === "user" ? "You" : kinName} • ${new Date(m.ts || nowMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}${m.failed ? " • Failed" : ""}`;
+		const tsLabel = m.synthetic ? (m.failed ? `${kinName} • Error` : kinName) : `${m.role === "user" ? "You" : kinName} • ${new Date(m.ts || nowMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}${m.failed ? " • Failed" : ""}`;
 		const copyBtn = mkBtn("kin-msg-copy", [buildCopyIconSvg()], async () => {
 			if (await copyTextSafe(m.text)) { copyBtn.classList.add("is-copied"); copyBtn.replaceChildren(document.createTextNode("✓")); setTimeout(() => { copyBtn.classList.remove("is-copied"); copyBtn.replaceChildren(buildCopyIconSvg()); }, 1500); }
 			else host.showToast("Copy unavailable in this browser.");
 		}, { title: "Copy message", "aria-label": "Copy message" });
 		const metaActs = el("span", { class: "kin-msg-meta-actions" }, copyBtn);
-		if (!m.synthetic) {
+		if (!m.synthetic || m.failed) {
 			const del = mkBtn("kin-msg-del", "✕", async () => {
-				if (!(await host.showConfirmDialog({ title: "Delete Message", message: "Remove this message from the chat history?", confirmLabel: "Delete", danger: true }))) return;
-				del.disabled = true; host.showToast("Deleting message...");
-				try { doc.messages = doc.messages.filter((x) => x.id !== m.id); await chatStore.saveChatDoc(doc); refreshChatViews(kinId, chatId); host.showToast("Message deleted."); }
+				if (!m.synthetic && !(await host.showConfirmDialog({ title: "Delete Message", message: "Remove this message from the chat history?", confirmLabel: "Delete", danger: true }))) return;
+				del.disabled = true; if (!m.synthetic) host.showToast("Deleting message...");
+				try { doc.messages = doc.messages.filter((x) => x.id !== m.id); await chatStore.saveChatDoc(doc); refreshChatViews(kinId, chatId); if (!m.synthetic) host.showToast("Message deleted."); }
 				catch (err) { del.disabled = false; host.showToast(`Delete failed: ${err.message}`); }
-			}, { title: "Delete message" });
+			}, { title: m.synthetic ? "Dismiss error" : "Delete message" });
 			metaActs.appendChild(del);
 		}
 		const bodyEl = mk("div", "kin-msg-body"); renderMarkdownInto(bodyEl, m.text);
 		card.append(el("div", { class: "kin-msg-meta" }, mk("span", null, tsLabel), metaActs), bodyEl);
-		if (m.searchUsed?.query || m.actions?.length || m.undoSnap) {
+		if (m.searchUsed?.query || m.actions?.length || m.undoSnap || (m.failed && m.retryPrompt)) {
 			const chips = mk("div", "kin-chips");
+			if (m.failed && m.retryPrompt) {
+				const retryBtn = mkBtn("kin-chip", m.retryBoost ? "↻ Retry (1.5× max tokens)" : "↻ Retry", () => {
+					const inp = q("#kin-chat-input"), sb = q("#btn-kin-send");
+					sendChatMessage(kinId, chatId, inp, sb, { retryText: m.retryPrompt, retryWithBoost: Boolean(m.retryBoost), retryUserMsgId: m.retryUserMsgId || null, errorMsgId: m.id });
+				}, { disabled: sendingKeys.has(chatIndexKey(kinId, chatId)) });
+				chips.appendChild(retryBtn);
+			}
 			if (m.searchUsed?.query) { const sc = mk("span", "kin-chip"); appendTextWithNvEmojis(sc, `🔍 ${m.searchUsed.scope}: "${m.searchUsed.query}" (${m.searchUsed.count})`); chips.appendChild(sc); }
 			for (const act of m.actions || []) {
 				const lbl = formatActionLabel(act), applied = autoApply || Boolean(m.appliedManual);
@@ -346,21 +353,25 @@ export function createKinCompanion(host) {
 	if (!doc || !Array.isArray(doc.messages)) return;
 	let kept = 0; for (let i = doc.messages.length - 1; i >= 0; i--) if (doc.messages[i]?.undoSnap && ++kept > 3) delete doc.messages[i].undoSnap;
  }
- async function sendChatMessage(kinId, chatId, inpEl, sendBtn) {
+ async function sendChatMessage(kinId, chatId, inpEl, sendBtn, retryOpts = null) {
 	const key = chatIndexKey(kinId, chatId); if (!kinId || sendingKeys.has(key)) return;
-	const text = inpEl.value.trim().slice(0, 2000); if (!text) return;
+	const isRetry = Boolean(retryOpts?.retryText);
+	const text = (isRetry ? String(retryOpts.retryText) : String(inpEl?.value || "")).trim().slice(0, 2000); if (!text) return;
 	const kinName = getKinName(kinId); let doc;
 	try { doc = await chatStore.loadChatDoc(kinId, chatId); } catch (err) { host.showToast(err.message); return; }
-	const priorHistory = doc.messages.filter((m) => m && !m.failed && !m.synthetic).slice(-10).map((m) => ({ role: m.role, text: String(m.text || "").slice(0, 650) }));
-	const userMsg = { id: uid(), role: "user", text, ts: Date.now() }, assistant = getAiAssistant(kinId);
-	doc.messages.push(userMsg);
+	if (isRetry && retryOpts.errorMsgId) doc.messages = doc.messages.filter((x) => x.id !== retryOpts.errorMsgId);
+	let userMsg = isRetry && retryOpts.retryUserMsgId ? doc.messages.find((x) => x.id === retryOpts.retryUserMsgId) : null;
+	const priorHistory = doc.messages.filter((m) => m && m !== userMsg && !m.failed && !m.synthetic).slice(-10).map((m) => ({ role: m.role, text: String(m.text || "").slice(0, 650) }));
+	const assistant = getAiAssistant(kinId);
+	if (userMsg) { delete userMsg.failed; } else { userMsg = { id: uid(), role: "user", text, ts: Date.now() }; doc.messages.push(userMsg); }
 	if (!assistant) { doc.unsummarizedCount = Number(doc.unsummarizedCount || 0) + 1; doc.unsummarizedChars = Number(doc.unsummarizedChars || 0) + text.length; }
 	if (doc.messages.length > MAX_CHAT_MSGS) doc.messages = doc.messages.slice(-MAX_CHAT_MSGS);
-	inpEl.value = ""; refreshChatViews(kinId, chatId); await chatStore.saveChatDoc(doc);
+	if (!isRetry && inpEl) inpEl.value = "";
 	sendingKeys.add(key); if (sendBtn) { sendBtn.disabled = true; sendBtn.textContent = "Thinking…"; }
+	refreshChatViews(kinId, chatId); await chatStore.saveChatDoc(doc);
 	try {
 		const aiConfig = assistant ? (kinSettings.assistants?.[assistant.key] || { personality: assistant.defaultPersonality, temperature: assistant.defaultTemperature, maxTokens: assistant.defaultMaxTokens, ...(assistant.model === "kin/flash" ? { noReasoning: false } : {}) }) : null;
-		const res = await submitMailboxJob("kin_chat_ask", { kinId, kinName, userMessage: text, threadKind: doc.kind || "main", threadMeta: doc.subject || null, history: priorHistory, skyContext: host.getSkyContext(), ...(aiConfig ? { aiConfig } : {}) });
+		const res = await submitMailboxJob("kin_chat_ask", { kinId, kinName, userMessage: text, threadKind: doc.kind || "main", threadMeta: doc.subject || null, history: priorHistory, skyContext: host.getSkyContext(), ...(aiConfig ? { aiConfig } : {}), ...(retryOpts?.retryWithBoost ? { retryWithBoost: true } : {}) });
 		const actions = Array.isArray(res?.actions) ? res.actions : []; let undoSnap = null;
 		if (actions.length && kinSettings.autoApplyActions !== false) {
 			undoSnap = host.captureViewSnapshot(actions); const reminderUndos = [];
@@ -383,8 +394,11 @@ export function createKinCompanion(host) {
 	} catch (err) {
 		userMsg.failed = true;
 		if (!assistant && doc.unsummarizedCount > 0) { doc.unsummarizedCount = Math.max(0, Number(doc.unsummarizedCount || 0) - 1); doc.unsummarizedChars = Math.max(0, Number(doc.unsummarizedChars || 0) - text.length); }
+		const isLen = err?.errorKind === "length_truncated" || /max_tokens/i.test(String(err?.message || ""));
+		doc.messages.push({ id: uid(), role: "kin", text: err?.message || `${kinName} reply failed.`, ts: Date.now(), failed: true, synthetic: true, retryPrompt: text, retryUserMsgId: userMsg.id, retryBoost: isLen });
+		if (doc.messages.length > MAX_CHAT_MSGS) doc.messages = doc.messages.slice(-MAX_CHAT_MSGS);
 		await chatStore.saveChatDoc(doc).catch(() => {}); refreshChatViews(kinId, chatId); host.showToast(`${kinName} reply failed: ${err.message}`);
-	} finally { sendingKeys.delete(key); if (sendBtn) { sendBtn.disabled = false; sendBtn.textContent = "Send"; } }
+	} finally { sendingKeys.delete(key); if (sendBtn) { sendBtn.disabled = false; sendBtn.textContent = "Send"; } refreshChatViews(kinId, chatId); }
  }
  async function refreshChatViews(kinId, chatId) {
  const key = chatIndexKey(kinId, chatId);
@@ -734,27 +748,78 @@ export function createKinCompanion(host) {
 	/* DOM Mount, Main Chat Area, & Loading State */
 	function mountDom() {
 		if (mountedEl) return mountedEl;
-		const optField = (lbl, ctrl) => `<label class="kin-opt-field"><span class="muted-small">${lbl}</span>${ctrl}</label>`;
-		const optNum = (lbl, id, min, max, step = "") => optField(lbl, `<input id="${id}" type="number" min="${min}" max="${max}"${step ? ` step="${step}"` : ""} class="input-dark input-compact"/>`);
-		const optsHtml = (pairs) => pairs.map(([v, t]) => `<option value="${v}">${t}</option>`).join("");
-		const btn = (id, cls, txt, ex = "") => `<button${id ? ` id="${id}"` : ""} type="button" class="${cls}"${ex}>${txt}</button>`;
-		const expGrp = (lbl, scope, a, b, pad = "4px 6px 2px") => `<div class="muted-small" style="padding:${pad}">${lbl}</div>${btn("", "", a, ` data-exp="${scope}:txt"`)}${btn("", "", b, ` data-exp="${scope}:json"`)}`;
-		const panel = document.createElement("aside");
-		panel.id = "kin-panel"; panel.className = "kin-sheet anim-panel"; panel.setAttribute("aria-hidden", "true"); panel.inert = true;
-		panel.innerHTML = `<div id="kin-drag-handle" class="kin-head" title="Drag to move"><div class="kin-head-left"><span class="drag-grip" aria-hidden="true">⋮⋮</span><div id="kin-avatar-box" class="kin-avatar">K</div><select id="kin-select" class="input-dark input-compact" style="max-width:170px"></select></div><div class="btn-row" style="flex-wrap:nowrap">${btn("btn-kin-options", "icon-btn", "⚙", ' title="Options" aria-label="Options"')}${btn("close-kin-panel", "icon-btn", "✕", ' title="Close" aria-label="Close Companion"')}</div></div>`
-		+ `<div class="kin-content-shell"><div id="kin-loading-overlay" class="kin-loading-overlay hidden"><span class="vis-spinner"></span><span id="kin-loading-text" class="muted-small">Loading Companion...</span></div><div id="kin-error-banner" class="kin-err-banner hidden"><span id="kin-error-text"></span>${btn("btn-kin-retry-load", "mini-btn accent", "Retry")}</div>`
-		+ `<div id="kin-main-tabs" class="tab-bar">${btn("tab-kin-messages", "tab-btn active", "Messages")}${btn("tab-kin-reminders", "tab-btn", "Reminders")}</div>`
-		+ `<div id="kin-body-wrap" class="kin-body"><div id="kin-messages-pane" class="kin-pane kin-pane-rel"><div class="kin-toolbar">${btn("btn-kin-switcher", "mini-btn kin-switcher-btn", '<span>☰</span><span id="kin-switcher-label" class="kin-switcher-label">Main Chat</span><span>▾</span>', ' title="Open chats sidebar"')}${btn("btn-kin-detach", "mini-btn", "⧉ Detach", ' title="Detach chat into floating window"')}<div class="kin-export-wrap">${btn("btn-kin-export", "mini-btn", "⬇ Export", ' title="Export chats"')}<div id="kin-export-menu" class="kin-export-menu hidden">${expGrp("This Chat", "single", "TXT Transcript", "JSON Data", "2px 6px")}${expGrp("All for Active Kin", "kin", "Kin Chats (TXT)", "Kin Chats (JSON)")}${expGrp("All Kins", "all", "All Kins (TXT)", "All Kins (JSON)")}</div></div></div>`
-		+ `<div id="kin-detached-placeholder" class="kin-detached-placeholder hidden"><div class="muted-small">This chat is currently detached in a floating window.</div><div class="btn-row" style="justify-content:center">${btn("btn-kin-reattach-cur", "mini-btn accent", "↙ Reattach Chat")}${btn("btn-kin-focus-cur", "mini-btn", "Focus Window")}</div></div>`
-		+ `<div id="kin-msg-wrap" class="kin-msgs-wrap"><div class="kin-float-date" aria-hidden="true"></div><div id="kin-msg-list" class="kin-msgs"></div></div><div id="kin-compose-row" class="kin-compose"><input id="kin-chat-input" type="text" class="input-dark" placeholder="Ask your Kin about tonight's sky..."/>${btn("btn-kin-send", "mini-btn accent", "Send")}</div>`
-		+ `<div id="kin-sidebar-backdrop" class="kin-sidebar-backdrop hidden"></div><div id="kin-sidebar" class="kin-sidebar"><div class="kin-sb-head"><strong>Chats</strong><span id="kin-sb-status" class="kin-opt-status" aria-live="polite"></span>${btn("btn-kin-bulk-mode", "mini-btn", "Select / Delete")}${btn("btn-kin-sb-close", "mini-btn", "✕")}</div><input id="kin-sidebar-search" type="text" class="input-dark input-compact" placeholder="Search chats..."/><div id="kin-bulk-bar" class="kin-bulk-bar hidden"><label class="toggle"><input id="chk-kin-check-all" type="checkbox"/><span>Check all</span></label>${btn("btn-kin-bulk-delete", "mini-btn danger", "Delete (0)")}</div><div id="kin-sidebar-list" class="list-stack kin-sb-list"></div></div></div><div id="kin-reminders-pane" class="kin-pane hidden"></div></div>`
-		+ `<div id="kin-options-pane" class="kin-pane kin-options-pane hidden"><div class="kin-opt-head">${btn("btn-kin-opt-back", "mini-btn", "← Back")}<strong id="kin-opt-title" style="font-size:13px">Integration Options</strong><span id="kin-opt-save-status" class="kin-opt-status" aria-live="polite"></span></div><div id="kin-options-body" class="kin-opt-body">`
-		+ `<section id="opt-sec-ai" class="card hidden"><h3>Assistant Personality &amp; Creativity</h3><details id="opt-ai-about-details" class="kin-ai-info mb-8"><summary id="opt-ai-about-summary">About this Assistant &amp; Limitations</summary><p id="opt-ai-about-text" class="muted-small" style="margin:6px 0 0;line-height:1.45"></p></details><label class="muted-small" for="opt-ai-personality" style="display:block;margin-bottom:4px">Personality</label><textarea id="opt-ai-personality" rows="3" maxlength="800" class="input-dark mb-8" style="width:100%;resize:vertical;font-family:inherit"></textarea><div class="coord-row row-between mb-8"><label class="muted-small" for="opt-ai-temp">Temperature: <strong id="opt-ai-temp-val">0.65</strong></label>${btn("btn-opt-ai-reset", "mini-btn", "Reset to default")}</div><input id="opt-ai-temp" type="range" min="0" max="1.2" step="0.05" value="0.65" class="slider mb-8"/><div class="coord-row mb-8">${optNum("Max tokens (500–16000)", "opt-ai-max-tokens", 500, 16000, 250)}</div><div id="opt-ai-noreason-wrap" class="hidden"><label class="toggle"><input id="opt-ai-noreason" type="checkbox"/> Disable reasoning (faster / cheaper)</label></div></section>`
-		+ `<section class="card"><h3>Behavior</h3><label class="toggle"><input id="opt-auto-actions" type="checkbox" checked/> Auto-apply map actions (slew, select, time, filters)</label></section>`
-		+ `<section id="opt-sec-summaries" class="card"><h3>AI Chat Memory Summaries (kin tell)</h3><div class="mb-8" style="padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--card-tint)"><label class="toggle" style="font-weight:600;margin-bottom:6px"><input id="opt-sum-enabled" type="checkbox" checked/> Enable automatic chat summaries</label><div id="opt-sum-credit-warn" class="kin-warn" style="margin:0">Automatic chat summarization runs in the background and uses AI credits. You can turn it off at any time above.</div></div><div class="coord-row mb-8">${optField("Summary model", `<select id="opt-sum-model" class="input-dark input-compact">${optsHtml([["kin/flash", "kin/flash (Fast / Default)"], ["kin/mid", "kin/mid (Higher quality)"]])}</select>`)}</div><label class="toggle mb-8"><input id="opt-sum-flash-noreason" type="checkbox" checked/> Disable reasoning on kin/flash (faster / cheaper)</label><div class="coord-row mb-8">${optNum("Flash max tokens", "opt-sum-flash-tokens", 500, 16000, 250)}${optNum("Mid max tokens", "opt-sum-mid-tokens", 500, 16000, 250)}</div><div class="coord-row mb-8">${optNum("Inactivity (min)", "opt-sum-idle", 1, 240)}${optNum("Checkpoint msgs", "opt-sum-msgs", 2, 200)}</div><div class="coord-row mb-8">${optNum("Checkpoint chars", "opt-sum-chars", 500, 40000, 250)}${optNum("TTL hours (1-168)", "opt-sum-ttl", 1, 168)}</div>${optNum("Max summary slots per Kin (1-10)", "opt-sum-slots", 1, 10)}</section>`
-		+ `<section class="card"><h3>Chat Retention &amp; Storage</h3><div class="coord-row mb-8"><select id="opt-ret-age" class="input-dark input-compact">${optsHtml([["30", "Max Age: 30 days"], ["90", "Max Age: 90 days"], ["180", "Max Age: 180 days"], ["365", "Max Age: 1 year"], ["custom", "Custom days..."], ["unlimited", "Unlimited"]])}</select><input id="opt-ret-age-custom" type="number" min="1" max="3650" placeholder="Days" class="input-dark input-compact hidden w-sm"/></div><div class="coord-row mb-8"><select id="opt-ret-bytes" class="input-dark input-compact">${optsHtml([["1048576", "Max Storage: 1 MB"], ["2097152", "Max Storage: 2 MB"], ["5242880", "Max Storage: 5 MB"], ["10485760", "Max Storage: 10 MB"], ["custom", "Custom MB..."], ["unlimited", "Unlimited"]])}</select><input id="opt-ret-bytes-custom" type="number" min="1" max="100" placeholder="MB" class="input-dark input-compact hidden w-sm"/></div><div id="opt-ret-unlimited-warn" class="kin-warn hidden">Unlimited chat retention/storage keeps all transcripts indefinitely and may increase Kindroid credit usage.</div></section>`
-		+ `<section id="opt-sec-rem-defaults" class="card"><h3>Reminder Defaults &amp; History</h3><div class="coord-row mb-8"><select id="opt-rem-delivery" class="input-dark input-compact">${optsHtml([["soon", "Default: Within ~1h"], ["now", "Default: Exact time (1-on-1)"], ["memory", "Default: Memory only"]])}</select><label class="toggle"><input id="opt-rem-light" type="checkbox" checked/> Filter by lights/weather</label></div></section>`
-		+ `<section class="card"><h3>Chat Data &amp; Export</h3><div class="btn-row">${btn("btn-opt-export-txt", "mini-btn", "Export All (TXT)")}${btn("btn-opt-export-json", "mini-btn", "Export All (JSON)")}${btn("btn-kin-clear-one", "mini-btn danger", "Clear Kin History")}${btn("btn-kin-clear-all", "mini-btn danger", "Clear All History")}</div></section></div></div></div><div id="kin-resize-handle" class="resize-grip" title="Drag corner to resize" aria-label="Resize Companion"></div>`;
+		const optField = (lbl, ctrl) => el("label", { class: "kin-opt-field" }, mk("span", "muted-small", lbl), ctrl);
+		const optNum = (lbl, id, min, max, step = null) => optField(lbl, el("input", { id, type: "number", min, max, step, class: "input-dark input-compact" }));
+		const mkSel = (id, pairs) => el("select", { id, class: "input-dark input-compact" }, pairs.map(([v, t]) => mkOpt(v, t)));
+		const mkChk = (id, txt, checked = false, cls = "toggle", style = null) => el("label", { class: cls, style }, el("input", { id, type: "checkbox", checked }), ` ${txt}`);
+		const b = (id, cls, content, attrs = {}) => mkBtn(cls, content, null, { ...(id ? { id } : {}), ...attrs });
+		const expGrp = (lbl, scope, a, c, pad = "4px 6px 2px") => [el("div", { class: "muted-small", style: `padding:${pad}`, text: lbl }), b("", "", a, { "data-exp": `${scope}:txt` }), b("", "", c, { "data-exp": `${scope}:json` })];
+		const panel = el("aside", { id: "kin-panel", class: "kin-sheet anim-panel", "aria-hidden": "true", inert: true },
+			el("div", { id: "kin-drag-handle", class: "kin-head", title: "Drag to move" },
+				el("div", { class: "kin-head-left" }, el("span", { class: "drag-grip", "aria-hidden": "true", text: "⋮⋮" }), el("div", { id: "kin-avatar-box", class: "kin-avatar", text: "K" }), el("select", { id: "kin-select", class: "input-dark input-compact", style: "max-width:170px" })),
+				el("div", { class: "btn-row", style: "flex-wrap:nowrap" }, b("btn-kin-options", "icon-btn", "⚙", { title: "Options", "aria-label": "Options" }), b("close-kin-panel", "icon-btn", "✕", { title: "Close", "aria-label": "Close Companion" }))
+			),
+			el("div", { class: "kin-content-shell" },
+				el("div", { id: "kin-loading-overlay", class: "kin-loading-overlay hidden" }, mk("span", "vis-spinner"), el("span", { id: "kin-loading-text", class: "muted-small", text: "Loading Companion..." })),
+				el("div", { id: "kin-error-banner", class: "kin-err-banner hidden" }, el("span", { id: "kin-error-text" }), b("btn-kin-retry-load", "mini-btn accent", "Retry")),
+				el("div", { id: "kin-main-tabs", class: "tab-bar" }, b("tab-kin-messages", "tab-btn active", "Messages"), b("tab-kin-reminders", "tab-btn", "Reminders")),
+				el("div", { id: "kin-body-wrap", class: "kin-body" },
+					el("div", { id: "kin-messages-pane", class: "kin-pane kin-pane-rel" },
+						el("div", { class: "kin-toolbar" },
+							b("btn-kin-switcher", "mini-btn kin-switcher-btn", [mk("span", null, "☰"), el("span", { id: "kin-switcher-label", class: "kin-switcher-label", text: "Main Chat" }), mk("span", null, "▾")], { title: "Open chats sidebar" }),
+							b("btn-kin-detach", "mini-btn", "⧉ Detach", { title: "Detach chat into floating window" }),
+							el("div", { class: "kin-export-wrap" }, b("btn-kin-export", "mini-btn", "⬇ Export", { title: "Export chats" }), el("div", { id: "kin-export-menu", class: "kin-export-menu hidden" }, ...expGrp("This Chat", "single", "TXT Transcript", "JSON Data", "2px 6px"), ...expGrp("All for Active Kin", "kin", "Kin Chats (TXT)", "Kin Chats (JSON)"), ...expGrp("All Kins", "all", "All Kins (TXT)", "All Kins (JSON)")))
+						),
+						el("div", { id: "kin-detached-placeholder", class: "kin-detached-placeholder hidden" }, mk("div", "muted-small", "This chat is currently detached in a floating window."), el("div", { class: "btn-row", style: "justify-content:center" }, b("btn-kin-reattach-cur", "mini-btn accent", "↙ Reattach Chat"), b("btn-kin-focus-cur", "mini-btn", "Focus Window"))),
+						el("div", { id: "kin-msg-wrap", class: "kin-msgs-wrap" }, el("div", { class: "kin-float-date", "aria-hidden": "true" }), el("div", { id: "kin-msg-list", class: "kin-msgs" })),
+						el("div", { id: "kin-compose-row", class: "kin-compose" }, el("input", { id: "kin-chat-input", type: "text", class: "input-dark", placeholder: "Ask your Kin about tonight's sky..." }), b("btn-kin-send", "mini-btn accent", "Send")),
+						el("div", { id: "kin-sidebar-backdrop", class: "kin-sidebar-backdrop hidden" }),
+						el("div", { id: "kin-sidebar", class: "kin-sidebar" },
+							el("div", { class: "kin-sb-head" }, mk("strong", null, "Chats"), el("span", { id: "kin-sb-status", class: "kin-opt-status", "aria-live": "polite" }), b("btn-kin-bulk-mode", "mini-btn", "Select / Delete"), b("btn-kin-sb-close", "mini-btn", "✕")),
+							el("input", { id: "kin-sidebar-search", type: "text", class: "input-dark input-compact", placeholder: "Search chats..." }),
+							el("div", { id: "kin-bulk-bar", class: "kin-bulk-bar hidden" }, el("label", { class: "toggle" }, el("input", { id: "chk-kin-check-all", type: "checkbox" }), mk("span", null, "Check all")), b("btn-kin-bulk-delete", "mini-btn danger", "Delete (0)")),
+							el("div", { id: "kin-sidebar-list", class: "list-stack kin-sb-list" })
+						)
+					),
+					el("div", { id: "kin-reminders-pane", class: "kin-pane hidden" })
+				),
+				el("div", { id: "kin-options-pane", class: "kin-pane kin-options-pane hidden" },
+					el("div", { class: "kin-opt-head" }, b("btn-kin-opt-back", "mini-btn", "← Back"), el("strong", { id: "kin-opt-title", style: "font-size:13px", text: "Integration Options" }), el("span", { id: "kin-opt-save-status", class: "kin-opt-status", "aria-live": "polite" })),
+					el("div", { id: "kin-options-body", class: "kin-opt-body" },
+						el("section", { id: "opt-sec-ai", class: "card hidden" },
+							mk("h3", null, "Assistant Personality & Creativity"),
+							el("details", { id: "opt-ai-about-details", class: "kin-ai-info mb-8" }, el("summary", { id: "opt-ai-about-summary", text: "About this Assistant & Limitations" }), el("p", { id: "opt-ai-about-text", class: "muted-small", style: "margin:6px 0 0;line-height:1.45" })),
+							el("label", { class: "muted-small", for: "opt-ai-personality", style: "display:block;margin-bottom:4px", text: "Personality" }),
+							el("textarea", { id: "opt-ai-personality", rows: 3, maxlength: 800, class: "input-dark mb-8", style: "width:100%;resize:vertical;font-family:inherit" }),
+							el("div", { class: "coord-row row-between mb-8" }, el("label", { class: "muted-small", for: "opt-ai-temp" }, "Temperature: ", el("strong", { id: "opt-ai-temp-val", text: "0.65" })), b("btn-opt-ai-reset", "mini-btn", "Reset to default")),
+							el("input", { id: "opt-ai-temp", type: "range", min: 0, max: 1.2, step: 0.05, value: 0.65, class: "slider mb-8" }),
+							el("div", { class: "coord-row mb-8" }, optNum("Max tokens (500–16000)", "opt-ai-max-tokens", 500, 16000, 250)),
+							el("div", { id: "opt-ai-noreason-wrap", class: "hidden" }, mkChk("opt-ai-noreason", "Disable reasoning (faster / cheaper)"))
+						),
+						el("section", { class: "card" }, mk("h3", null, "Behavior"), mkChk("opt-auto-actions", "Auto-apply map actions (slew, select, time, filters)", true)),
+						el("section", { id: "opt-sec-summaries", class: "card" },
+							mk("h3", null, "AI Chat Memory Summaries (kin tell)"),
+							el("div", { class: "mb-8", style: "padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--card-tint)" }, mkChk("opt-sum-enabled", "Enable automatic chat summaries", true, "toggle", "font-weight:600;margin-bottom:6px"), el("div", { id: "opt-sum-credit-warn", class: "kin-warn", style: "margin:0", text: "Automatic chat summarization runs in the background and uses AI credits. You can turn it off at any time above." })),
+							el("div", { class: "coord-row mb-8" }, optField("Summary model", mkSel("opt-sum-model", [["kin/flash", "kin/flash (Fast / Default)"], ["kin/mid", "kin/mid (Higher quality)"]]))),
+							mkChk("opt-sum-flash-noreason", "Disable reasoning on kin/flash (faster / cheaper)", true, "toggle mb-8"),
+							el("div", { class: "coord-row mb-8" }, optNum("Flash max tokens", "opt-sum-flash-tokens", 500, 16000, 250), optNum("Mid max tokens", "opt-sum-mid-tokens", 500, 16000, 250)),
+							el("div", { class: "coord-row mb-8" }, optNum("Inactivity (min)", "opt-sum-idle", 1, 240), optNum("Checkpoint msgs", "opt-sum-msgs", 2, 200)),
+							el("div", { class: "coord-row mb-8" }, optNum("Checkpoint chars", "opt-sum-chars", 500, 40000, 250), optNum("TTL hours (1-168)", "opt-sum-ttl", 1, 168)),
+							optNum("Max summary slots per Kin (1-10)", "opt-sum-slots", 1, 10)
+						),
+						el("section", { class: "card" },
+							mk("h3", null, "Chat Retention & Storage"),
+							el("div", { class: "coord-row mb-8" }, mkSel("opt-ret-age", [["30", "Max Age: 30 days"], ["90", "Max Age: 90 days"], ["180", "Max Age: 180 days"], ["365", "Max Age: 1 year"], ["custom", "Custom days..."], ["unlimited", "Unlimited"]]), el("input", { id: "opt-ret-age-custom", type: "number", min: 1, max: 3650, placeholder: "Days", class: "input-dark input-compact hidden w-sm" })),
+							el("div", { class: "coord-row mb-8" }, mkSel("opt-ret-bytes", [["1048576", "Max Storage: 1 MB"], ["2097152", "Max Storage: 2 MB"], ["5242880", "Max Storage: 5 MB"], ["10485760", "Max Storage: 10 MB"], ["custom", "Custom MB..."], ["unlimited", "Unlimited"]]), el("input", { id: "opt-ret-bytes-custom", type: "number", min: 1, max: 100, placeholder: "MB", class: "input-dark input-compact hidden w-sm" })),
+							el("div", { id: "opt-ret-unlimited-warn", class: "kin-warn hidden", text: "Unlimited chat retention/storage keeps all transcripts indefinitely and may increase Kindroid credit usage." })
+						),
+						el("section", { id: "opt-sec-rem-defaults", class: "card" }, mk("h3", null, "Reminder Defaults & History"), el("div", { class: "coord-row mb-8" }, mkSel("opt-rem-delivery", [["soon", "Default: Within ~1h"], ["now", "Default: Exact time (1-on-1)"], ["memory", "Default: Memory only"]]), mkChk("opt-rem-light", "Filter by lights/weather", true))),
+						el("section", { class: "card" }, mk("h3", null, "Chat Data & Export"), el("div", { class: "btn-row" }, b("btn-opt-export-txt", "mini-btn", "Export All (TXT)"), b("btn-opt-export-json", "mini-btn", "Export All (JSON)"), b("btn-kin-clear-one", "mini-btn danger", "Clear Kin History"), b("btn-kin-clear-all", "mini-btn danger", "Clear All History")))
+					)
+				)
+			),
+			el("div", { id: "kin-resize-handle", class: "resize-grip", title: "Drag corner to resize", "aria-label": "Resize Companion" })
+		);
 		document.getElementById("app").appendChild(panel);
 		mountedEl = panel;
 		host.makeDraggableResizable(panel, q("#kin-drag-handle"), q("#kin-resize-handle"));
