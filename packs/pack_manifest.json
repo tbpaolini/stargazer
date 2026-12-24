@@ -1,5 +1,5 @@
 {
-  "version": "1.7.0",
+  "version": "1.8.0",
   "files": {
     "amateur_stars": {
       "name": "amateur_stars.tsv",
@@ -35,11 +35,11 @@
       "name": "trivia.tsv",
       "gzName": "trivia.tsv.gz",
       "targetPath": "packs/trivia.tsv",
-      "gzBytes": 45504,
-      "gzSha256": "dfb97db438693c937a1759d7d5d71a447986d862989369e347960ba0bd3f6f94",
-      "rawBytes": 221607,
-      "rawSha256": "d5f10c27557a918d419822e015c656e4b7ab4fa1d494ade94602de796a09bb23",
-      "description": "Expanded astronomical trivia for named stars, Messier/NGC/IC DSOs, 88 constellations & celestial events"
+      "gzBytes": 345121,
+      "gzSha256": "3092c7f9e52dc3873e367f3d922be67d1fd5294d434f3f3b91df73307732bbc2",
+      "rawBytes": 1347212,
+      "rawSha256": "cb06eeb7e761451d8d039860b7ffe2ea26d3b61ede2a0693a020b169e862a99f",
+      "description": "Expanded pop-science astronomical trivia for named stars, Messier/NGC/IC DSOs, 88 constellations & celestial events"
     }
   }
 }

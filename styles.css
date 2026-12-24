@@ -94,7 +94,7 @@ select.input-dark{appearance:none;-webkit-appearance:none;padding-right:26px;bac
 .spec-cell{border:1px solid var(--border);border-radius:9px;padding:6px 8px}
 .spec-label{font-size:10px;color:var(--muted);text-transform:uppercase}
 .spec-val{font-weight:600;margin-top:2px;overflow-wrap:anywhere}
-.trivia-box{margin:0;font-size:13px;line-height:1.45;overflow-wrap:anywhere}
+.trivia-box{margin:0;padding:8px 10px;border:1px solid var(--border);border-radius:9px;background:var(--card-tint);font-size:13px;line-height:1.5;white-space:pre-line;overflow-wrap:anywhere}
 .credit-line,.muted-small{font-size:11px;color:var(--muted);overflow-wrap:anywhere}
 .list-stack,.mini-list{display:flex;flex-direction:column;gap:6px;min-width:0}
 .list-item{border:1px solid var(--border);border-radius:10px;padding:8px 10px;background:var(--card-tint);display:flex;justify-content:space-between;align-items:center;gap:8px;cursor:pointer;min-width:0;overflow-wrap:anywhere}
