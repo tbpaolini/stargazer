@@ -119,7 +119,7 @@ function transformApp(source, mode) {
   output = replaceExact(
     output,
     " isEmbeddedInKindroid,\n canOpenExternalLinks,",
-    " isEmbeddedInKindroid,\n getRuntimeMode,\n hasPersistentStorage,\n loadStandalonePacks,\n refreshStandaloneEvents,\n syncStandaloneUi,\n canOpenExternalLinks,",
+    " isEmbeddedInKindroid,\n getRuntimeMode,\n hasPersistentStorage,\n loadStandalonePacks,\n loadStandaloneLanguagePack,\n downloadAllStandaloneLanguages,\n listCachedStandaloneLanguages,\n clearCachedStandaloneLanguages,\n refreshStandaloneEvents,\n syncStandaloneUi,\n canOpenExternalLinks,",
     "app: import standalone bridge hooks"
   );
   output = replaceExact(

@@ -23,6 +23,7 @@ const STANDALONE_DIR = path.join(ROOT, "standalone");
 
 const GH_PAGES_URL = "https://tbpaolini.github.io/stargazer/";
 const GH_EVENTS_URL = "https://tbpaolini.github.io/stargazer/data/events.json";
+const GH_PACKS_URL = "https://tbpaolini.github.io/stargazer/packs";
 
 const EXCLUDED_WEB_SCREEN_FILES = new Set([
   "index.html",
@@ -95,6 +96,26 @@ async function resolvePacks(explicitDir) {
       fs.writeFileSync(path.join(cacheDir, spec.gzName), foundBuf);
     }
     packs[key] = foundBuf;
+  }
+  for (const [code, spec] of Object.entries(PACK_CONFIG.languages || {})) {
+    let foundBuf = null;
+    for (const dir of candidates) {
+      const fp = path.join(dir, spec.gzName);
+      if (fs.existsSync(fp)) {
+        foundBuf = verifyGzPack(fs.readFileSync(fp), spec);
+        break;
+      }
+    }
+    if (!foundBuf) {
+      const url = `${PACK_CONFIG.baseUrl.replace(/\/+$/, "")}/${spec.gzName}`;
+      console.log(`[build] Downloading ${url}`);
+      const res = await fetch(url, { headers: { "User-Agent": "Stargazer-Builder/1.0" } });
+      if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${url}`);
+      foundBuf = verifyGzPack(Buffer.from(await res.arrayBuffer()), spec);
+      fs.mkdirSync(cacheDir, { recursive: true });
+      fs.writeFileSync(path.join(cacheDir, spec.gzName), foundBuf);
+    }
+    packs[`lang_${code}`] = foundBuf;
   }
   return packs;
 }
@@ -232,14 +253,14 @@ function transformHtmlForStandalone(html, { mode, extraHead = "", extraBodyEnd =
   // Update Dynamic Events card to include auto-refresh toggle
   out = out.replace(
     /(<h3>Dynamic Celestial Events<\/h3>[\s\S]*?<button id="btn-refresh-events"[^>]*>Update Events Now<\/button><\/div>)(<\/section>)/,
-    `$1<label class="toggle"><input id="tog-events-auto-refresh" type="checkbox" checked /> Auto-refresh events when online</label>$2`
+    `$1<label class="toggle"><input id="tog-events-auto-refresh" type="checkbox" checked /> <span data-i18n="cfg.events_auto_refresh">Auto-refresh events when online</span></label>$2`
   );
   // Strip Kindroid-only backup category toggles (shared Settings/Log/Watchlists card stays native in screen/index.html)
   out = out.replace(/<div id="backup-kin-opts"[^>]*>[\s\S]*?<\/div>/, "");
   // Replace Offline Data Packs card with read-only Included Astronomy Catalogs
   out = out.replace(
     /<section class="card"><h3>Offline Data Packs \(Sky &amp; Cities\)<\/h3>[\s\S]*?<\/section>/,
-    `<section class="card"><h3>Included Astronomy Catalogs</h3><div id="pack-status-text" class="muted-small mb-8">Loading full offline catalogs...</div><div class="catalog-summary-grid"><div class="catalog-stat"><span id="cat-sum-stars" class="catalog-stat-val">—</span><span class="catalog-stat-lbl">Stars (HYG v4.1)</span></div><div class="catalog-stat"><span id="cat-sum-dsos" class="catalog-stat-val">—</span><span class="catalog-stat-lbl">Deep-Sky Objects</span></div><div class="catalog-stat"><span id="cat-sum-cities" class="catalog-stat-val">—</span><span class="catalog-stat-lbl">Global Cities</span></div><div class="catalog-stat"><span id="cat-sum-trivia" class="catalog-stat-val">—</span><span class="catalog-stat-lbl">Trivia Notes</span></div></div></section>`
+    `<section class="card"><h3 data-i18n="cfg.card_catalogs">Included Astronomy Catalogs</h3><div id="pack-status-text" class="muted-small mb-8">Loading full offline catalogs...</div><div class="catalog-summary-grid"><div class="catalog-stat"><span id="cat-sum-stars" class="catalog-stat-val">—</span><span class="catalog-stat-lbl">Stars (HYG v4.1)</span></div><div class="catalog-stat"><span id="cat-sum-dsos" class="catalog-stat-val">—</span><span class="catalog-stat-lbl">Deep-Sky Objects</span></div><div class="catalog-stat"><span id="cat-sum-cities" class="catalog-stat-val">—</span><span class="catalog-stat-lbl">Global Cities</span></div><div class="catalog-stat"><span id="cat-sum-trivia" class="catalog-stat-val">—</span><span class="catalog-stat-lbl">Trivia Notes</span></div></div></section>`
   );
   if (inlineCss !== null) {
     out = out.replace(/<link rel="stylesheet" href="\.\/styles\.css" \/>/, `<style>${inlineCss}</style>`);
@@ -293,7 +314,7 @@ function buildKindroid() {
   }
   const chars = dirTextCharCount(outDir);
   console.log(`[build:kindroid] ${outDir} (${chars.toLocaleString()} chars)`);
-  if (chars > 1280000) throw new Error(`Kindroid build exceeds soft budget (1,280,000): ${chars}`);
+  if (chars > 1450000) throw new Error(`Kindroid build exceeds soft budget (1,450,000): ${chars}`);
 }
 
 function buildWeb(packs, eventsText) {
@@ -332,10 +353,15 @@ function buildWeb(packs, eventsText) {
   fs.copyFileSync(path.join(SCREEN_DIR, "styles.css"), path.join(outDir, "styles.css"));
   fs.copyFileSync(path.join(STANDALONE_DIR, "standalone.css"), path.join(outDir, "standalone.css"));
 
-  // Packs + manifest
-  const manifestObj = { version: PACK_CONFIG.version, files: PACK_CONFIG.files };
+  // Packs + language packs + manifest
+  const manifestObj = { version: PACK_CONFIG.version, files: PACK_CONFIG.files, languages: PACK_CONFIG.languages || {} };
   for (const [key, spec] of Object.entries(PACK_CONFIG.files)) {
     fs.writeFileSync(path.join(outDir, "packs", spec.gzName), packs[key]);
+  }
+  for (const [code, spec] of Object.entries(PACK_CONFIG.languages || {})) {
+    if (packs[`lang_${code}`]) {
+      fs.writeFileSync(path.join(outDir, "packs", spec.gzName), packs[`lang_${code}`]);
+    }
   }
   fs.writeFileSync(path.join(outDir, "packs", "pack_manifest.json"), JSON.stringify(manifestObj, null, 2));
 
@@ -392,12 +418,14 @@ function buildOffline(packs, eventsText) {
 
   const combinedCss = fs.readFileSync(path.join(SCREEN_DIR, "styles.css"), "utf8") + "\n" + fs.readFileSync(path.join(STANDALONE_DIR, "standalone.css"), "utf8");
   const embeddedPacks = {};
-  for (const [key, buf] of Object.entries(packs)) embeddedPacks[key] = buf.toString("base64");
+  for (const key of Object.keys(PACK_CONFIG.files)) {
+    if (packs[key]) embeddedPacks[key] = packs[key].toString("base64");
+  }
 
   const safeEventsJson = eventsText.replace(/<\/script/gi, "<\\/script").trim();
   const baseHtml = fs.readFileSync(path.join(SCREEN_DIR, "index.html"), "utf8");
   const inlineBoot = [
-    `<script>window.__SG_CONFIG__=${JSON.stringify({ mode: "offline", eventsUrl: GH_EVENTS_URL })};`,
+    `<script>window.__SG_CONFIG__=${JSON.stringify({ mode: "offline", eventsUrl: GH_EVENTS_URL, packsBaseUrl: GH_PACKS_URL })};`,
     `window.__SG_EMBEDDED_EVENTS__=${safeEventsJson};`,
     `window.__SG_EMBEDDED_PACKS__=${JSON.stringify(embeddedPacks)};</script>`,
     `<script>${escapeScriptForHtml(bundledJs)}</script>`

@@ -186,6 +186,7 @@ await test("3. Static ES Core Catalogs, Manifest Sync, SIMBAD Mirror, UI Feature
   for (const key of ["amateur_stars", "amateur_dso", "cities", "trivia"]) {
     assert.deepEqual(PACK_CONFIG.files[key], distManifest.files[key]);
   }
+  assert.deepEqual(PACK_CONFIG.languages, distManifest.languages);
 
   let totalChars = 0;
   function walk(dir) {
@@ -199,8 +200,8 @@ await test("3. Static ES Core Catalogs, Manifest Sync, SIMBAD Mirror, UI Feature
     }
   }
   walk(ROOT);
-  console.log(`      Deployed master repo text size: ${totalChars.toLocaleString()} chars (soft target <= 1,280,000)`);
-  assert.ok(totalChars <= 1280000, `Repo text ${totalChars} exceeds 1,280,000 char budget`);
+  console.log(`      Deployed master repo text size: ${totalChars.toLocaleString()} chars (soft target <= 1,450,000)`);
+  assert.ok(totalChars <= 1450000, `Repo text ${totalChars} exceeds 1,450,000 char budget`);
 });
 
 await test("4. 4-Point .tsv.gz & .tar.gz Bundle Verification (Valid + Tamper/Bomb Rejection)", () => {
@@ -655,7 +656,7 @@ await test("16. Deployed Master Character Budget Discipline", () => {
   };
   for (const r of roots) walk(r);
   console.log(`       Deployed master-equivalent text size: ${totalChars.toLocaleString()} chars`);
-  assert.ok(totalChars <= 1280000, `Expected deployed text size <= 1,280,000 chars, got ${totalChars}`);
+  assert.ok(totalChars <= 1450000, `Expected deployed text size <= 1,450,000 chars, got ${totalChars}`);
 });
 
 await test("17. Long Exposure Optics (+5.2 mag), Strict Manual Mag Cap & Kin Action", async () => {
@@ -3939,7 +3940,79 @@ await test("53. v1.8.0 Pop-Science Trivia Pack: Clean Download, Precedence, Mult
   }
   const lookupOut = await handleLookupObject({ query: "Sirius", location: "Flagstaff", datetime: "2026-12-24T22:00:00Z", highlight: true }, { fetchFn: mockFetch });
   assert.ok(lookupOut.includes("Sirius reigns as the brightest star") && lookupOut.length < 3900, "handleLookupObject must return expanded trivia safely under 3,900 chars");
-  assert.equal(PACK_CONFIG.version, "1.8.0");
+  assert.equal(PACK_CONFIG.version, "1.9.0");
+});
+
+await test("54. Multi-language i18n engine, Wave 1 packs (pt-BR & ar RTL), Kindroid lang pack lifecycle & English Kin isolation", async () => {
+  const i18n = await import("../screen/i18n.js");
+  const { ensureLanguagePacks, inspectLocalLanguagePacks, removeLanguagePacks } = await import("../backend/pack_manager.js");
+  const { normalizeSearchText } = await import("../screen/search_utils.js");
+  const { handleSkyReport } = await import("../backend/actions.js");
+
+  // 1. Browser language priority detection & fallback
+  assert.equal(i18n.detectBrowserLanguage(undefined, ["fr-CA", "pt-PT", "en-US"]), "pt-BR", "pt-PT should fall back to pt-BR when fr not yet installed");
+  assert.equal(i18n.detectBrowserLanguage(undefined, ["ar-EG", "en-US"]), "ar", "ar-EG should resolve to ar");
+  assert.equal(i18n.detectBrowserLanguage(undefined, ["sw-KE", "xx-YY"]), "en", "Unsupported languages should fall back to en");
+
+  // 2. Load real Wave 1 pt-BR and ar packs from dist_pack and verify runtime localization
+  const ptGz = fs.readFileSync(path.join(DIST_PACK_DIR, "lang_pt-BR.json.gz"));
+  const arGz = fs.readFileSync(path.join(DIST_PACK_DIR, "lang_ar.json.gz"));
+  const ptPack = JSON.parse(zlib.gunzipSync(ptGz).toString("utf8"));
+  const arPack = JSON.parse(zlib.gunzipSync(arGz).toString("utf8"));
+
+  i18n.setActiveLanguagePack("pt-BR", ptPack);
+  assert.equal(i18n.getActiveLang(), "pt-BR");
+  assert.equal(i18n.getActiveDir(), "ltr");
+  assert.equal(i18n.localizeConstellationName({ id: "Cru", name: "Crux" }, "local"), "Cruzeiro do Sul");
+  assert.equal(i18n.localizeConstellationName({ id: "Cru", name: "Crux" }, "latin"), "Crux");
+  assert.ok(i18n.localizeObjectName({ name: "Sirius" }).includes("Sírius"), "Sirius should localize to Sírius in pt-BR");
+  assert.ok(i18n.getLocalizedWikiUrl("Sirius").startsWith("https://pt.wikipedia.org/wiki/"), "pt-BR wiki URL should target pt.wikipedia.org");
+  const ptSiriusTrivia = i18n.localizeTrivia(["Sirius"]);
+  assert.ok(ptSiriusTrivia && ptSiriusTrivia.length > 80, "pt-BR Sirius trivia should resolve from pack");
+  assert.equal(i18n.localizeTrivia(["__nonexistent_key__"]), null);
+
+  // 3. Arabic RTL, 6-form plurals, Western digits (numberingSystem: latn), and Arabic search normalization
+  i18n.setActiveLanguagePack("ar", arPack);
+  assert.equal(i18n.getActiveLang(), "ar");
+  assert.equal(i18n.getActiveDir(), "rtl");
+  const arZero = i18n.t("count.objects", { count: 0 });
+  const arOne = i18n.t("count.objects", { count: 1 });
+  const arTwo = i18n.t("count.objects", { count: 2 });
+  const arFew = i18n.t("count.objects", { count: 5 });
+  const arMany = i18n.t("count.objects", { count: 15 });
+  assert.ok(arOne !== arTwo && arTwo !== arFew && arFew !== arMany, `Arabic plural forms must be distinct: ${[arZero, arOne, arTwo, arFew, arMany].join(" | ")}`);
+  assert.ok(/^12[.,]3$/.test(i18n.formatLocaleNumber(12.34, { maximumFractionDigits: 1 })), "Arabic astronomical numbers must use Western digits (0-9)");
+  assert.equal(normalizeSearchText("أَلشِّعْرَى"), normalizeSearchText("الشعرى"), "Arabic search normalization must strip tashkeel & normalize Alef");
+  assert.ok(i18n.getLocalizedWikiUrl("Sirius").startsWith("https://ar.wikipedia.org/wiki/"), "ar wiki URL should target ar.wikipedia.org");
+
+  // Reset to English
+  i18n.setActiveLanguagePack("en", null);
+  assert.equal(i18n.getActiveLang(), "en");
+  assert.equal(i18n.getActiveDir(), "ltr");
+
+  // 4. Kindroid backend ensureLanguagePacks / inspectLocalLanguagePacks / removeLanguagePacks lifecycle
+  const mockFetch = makeLocalDistFetch();
+  const dlLang = await ensureLanguagePacks({ codes: ["pt-BR", "ar"], fetchFn: mockFetch, forceRedownload: true });
+  assert.deepEqual(dlLang.downloaded.sort(), ["ar", "pt-BR"]);
+  assert.deepEqual(dlLang.installed, ["ar", "pt-BR"]);
+  const insp = await inspectLocalLanguagePacks();
+  assert.ok(Boolean(insp.valid["pt-BR"]), "pt-BR must be valid after download");
+  assert.ok(Boolean(insp.valid["ar"]), "ar must be valid after download");
+  const rem = await removeLanguagePacks(["ar"]);
+  assert.deepEqual(rem.removed, ["ar"]);
+  assert.deepEqual(rem.installed, ["pt-BR"]);
+  const inspAfter = await inspectLocalLanguagePacks();
+  assert.ok(!inspAfter.valid["ar"], "ar must be removed");
+  assert.ok(Boolean(inspAfter.valid["pt-BR"]), "pt-BR must remain installed");
+
+  // 5. Kin backend output stays strictly English even when settings.language is "ar"
+  const settingsPath = path.join(MOCK_FILES, "state", "settings.json");
+  const curSettings = fs.existsSync(settingsPath) ? JSON.parse(fs.readFileSync(settingsPath, "utf8")) : {};
+  fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
+  fs.writeFileSync(settingsPath, JSON.stringify({ ...curSettings, language: "ar", constellationNames: "local" }), "utf8");
+  const kinReport = await handleSkyReport({ location: "São Paulo", datetime: "2026-12-24T22:00:00Z" }, { fetchFn: mockFetch });
+  assert.ok(/Sky Report|Visible|Constellations|Brightest/i.test(kinReport), "Kin sky_report must remain in English");
+  assert.equal(/[\u0600-\u06FF]/.test(kinReport), false, "Kin sky_report must not contain Arabic UI strings");
 });
 
 if (!process.exitCode) {

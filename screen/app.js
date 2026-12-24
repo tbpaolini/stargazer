@@ -14,6 +14,25 @@ import {
  BORTLE_LABELS
 } from "./astro.js";
 import { PACK_CONFIG } from "./pack_config.js";
+import {
+ DEFAULT_LANG,
+ getAvailableLanguageCodes,
+ getLanguageMeta,
+ resolveLanguageCode,
+ getActiveLang,
+ isRtl,
+ setConstellationNameMode,
+ setActiveLanguagePack,
+ t,
+ tDom,
+ localizeBortleLabel,
+ localizeConstellationName,
+ localizeObjectName,
+ localizeObjectType,
+ localizeEventText,
+ localizeTrivia,
+ getLocalizedWikiUrl
+} from "./i18n.js";
 import { STARS_CORE_TSV } from "./data_stars.js";
 import { DSO_CORE_TSV } from "./data_dso.js";
 import { CONSTELLATIONS } from "./data_constellations.js";
@@ -102,6 +121,8 @@ const DEFAULT_SETTINGS = {
  eventsMaxAgeDays: 7,
  timezoneMode: "user",
  customTzOffsetMin: 0,
+ language: "auto",
+ constellationNames: "local",
  maxPinnedObjects: 10,
  presets: [
 	{ name: "Flagstaff Dark Sky, US", lat: 35.2, lon: -111.65, tz: "America/Phoenix", bortle: 3, lightSettings: defLight(3) },
@@ -144,6 +165,8 @@ const state = {
  eventsMaxAgeDays: 7,
  timezoneMode: "user",
  customTzOffsetMin: 0,
+ language: "auto",
+ constellationNames: "local",
  maxPinnedObjects: 10,
  presets: [...DEFAULT_SETTINGS.presets],
  bortle: 3,
@@ -331,7 +354,7 @@ function refreshMarquees() {
    const prev = Number(wrap.dataset.mOv || 0);
    if (overflow > 3 && width > 0) {
     if (Math.abs(overflow - prev) > 1 || !wrap.classList.contains("is-overflowing")) {
-     wrap.dataset.mOv = String(overflow); wrap.style.setProperty("--marquee-dist", `${-overflow}px`);
+     wrap.dataset.mOv = String(overflow); wrap.style.setProperty("--marquee-dist", `${(isRtl() ? 1 : -1) * overflow}px`);
      wrap.style.setProperty("--marquee-dur", `${Math.max(5.5, 3.2 + overflow / 34).toFixed(2)}s`); wrap.classList.add("is-overflowing");
     }
    } else if (wrap.classList.contains("is-overflowing") || prev !== 0) {
@@ -370,10 +393,21 @@ function loadCoreCatalogsSync() {
  snapshot.dsos = catalogs.dsos; snapshot.constellations = catalogs.constellations; updateCitiesHeading();
 }
 function updateCitiesHeading() { const h = $("loc-search-heading"); if (h) h.textContent = `Search Global Cities (${catalogs.cities.length.toLocaleString()})`; }
+/** Return the localized user-facing display name for any sky object, constellation, or event. */
+function localizedDisplayName(obj) {
+ if (!obj) return "";
+ if (obj.kind === "constellation") return localizeConstellationName(obj);
+ if (obj.kind === "event") return localizeEventText(obj.name || "");
+ const loc = localizeObjectName(obj);
+ return loc || objectDisplayName(obj);
+}
 function lookupTriviaForObject(obj) {
  if (!obj) return null;
  const name = objectDisplayName(obj), idSpaced = typeof obj.id === "string" ? obj.id.replace(/^(NGC|IC)0*(\d)/i, "$1 $2") : "";
- return catalogs.trivia[name] || (obj.messier ? catalogs.trivia[obj.messier] : null) || (obj.id ? catalogs.trivia[obj.id] : null) || (idSpaced ? catalogs.trivia[idSpaced] : null) || (obj.name ? catalogs.trivia[obj.name] : null) || null;
+ const base = catalogs.trivia[name] || (obj.messier ? catalogs.trivia[obj.messier] : null) || (obj.id ? catalogs.trivia[obj.id] : null) || (idSpaced ? catalogs.trivia[idSpaced] : null) || (obj.name ? catalogs.trivia[obj.name] : null) || null;
+ const locText = localizeTrivia([name, obj.messier, obj.id, idSpaced, obj.name, obj.kind === "constellation" ? obj.id : null]);
+ if (locText) return { ...(base || {}), t: locText };
+ return base;
 }
 let citiesPackLoaded = false, citiesLoadPromise = null, lastResolvedPack = null;
 function buildManifestFilesHash(manifest) { const f = manifest?.files || {}; return Object.keys(f).sort().map((k) => `${k}:${f[k].rawBytes}:${f[k].rawSha256}`).join("|"); }
@@ -570,6 +604,8 @@ function applyLoadedSettingsDoc(savedSettings) {
  if (isLoc(savedSettings.location)) state.location = { ...savedSettings.location, lat: Math.max(-90, Math.min(90, savedSettings.location.lat)), lon: Math.max(-180, Math.min(180, savedSettings.location.lon)) };
  if (isLoc(savedSettings.defaultLocation)) state.defaultLocation = { ...savedSettings.defaultLocation, lat: Math.max(-90, Math.min(90, savedSettings.defaultLocation.lat)), lon: Math.max(-180, Math.min(180, savedSettings.defaultLocation.lon)) };
  if (["user", "utc", "location", "custom"].includes(savedSettings.timezoneMode)) state.timezoneMode = savedSettings.timezoneMode;
+ if (typeof savedSettings.language === "string" && savedSettings.language.trim()) state.language = savedSettings.language.trim();
+ if (savedSettings.constellationNames === "latin" || savedSettings.constellationNames === "local") { state.constellationNames = savedSettings.constellationNames; setConstellationNameMode(state.constellationNames); }
  if (["naked_eye", "amateur", "long_exposure"].includes(savedSettings.equipmentMode)) state.equipmentMode = savedSettings.equipmentMode;
  if (typeof savedSettings.alwaysOpenDefaultLocation === "boolean") state.alwaysOpenDefaultLocation = savedSettings.alwaysOpenDefaultLocation;
  if (Number.isFinite(savedSettings.eventsMaxAgeDays)) state.eventsMaxAgeDays = Math.max(1, Math.min(90, Math.round(savedSettings.eventsMaxAgeDays)));
@@ -730,6 +766,8 @@ function scheduleSaveSettings() {
 	 eventsMaxAgeDays: state.eventsMaxAgeDays,
 	 timezoneMode: state.timezoneMode,
 	 customTzOffsetMin: state.customTzOffsetMin,
+	 language: state.language || "auto",
+	 constellationNames: state.constellationNames || "local",
 	 maxPinnedObjects: state.maxPinnedObjects,
 	 userTzOffsetMin: -new Date().getTimezoneOffset(),
 	 presets: state.presets,
@@ -1046,11 +1084,11 @@ function updateInfoSheet() {
 	if (!packSyncInFlight) setStatusStrip("");
 	const key = objectKey(obj), isEvent = obj.kind === "event", isPinned = state.pinnedObjects.some((p) => objectKey(p) === key);
 	const isFollowed = Boolean(state.followObject && objectKey(state.followObject) === key);
-	$("info-name").textContent = objectDisplayName(obj);
+	$("info-name").textContent = localizedDisplayName(obj);
 	const pinLblEl = $("btn-info-pin-lbl");
-	if (pinLblEl) pinLblEl.textContent = isPinned ? "Unpin" : "Pin Object";
+	if (pinLblEl) pinLblEl.textContent = isPinned ? t("info.unpin") : t("info.pin");
 	else { const pb = $("btn-info-pin"); pb.replaceChildren(); appendTextWithNvEmojis(pb, isPinned ? "📌 Unpin" : "📌 Pin Object"); }
-	$("btn-info-follow").textContent = isFollowed ? "Following ✓" : "Follow";
+	$("btn-info-follow").textContent = isFollowed ? `${t("info.following")} ✓` : t("info.follow");
 	const grid = $("info-grid"); grid.replaceChildren();
 	const addCell = (lbl, val) => grid.appendChild(el("div", { class: "spec-cell" }, mk("div", "spec-label", lbl), mk("div", "spec-val", val)));
 	if (isEvent) {
@@ -2227,6 +2265,19 @@ function bindEvents() {
 	 if (key === "weather") { if (e.target.checked) refreshWeatherDirect(); else { state.weather = null; syncWeatherSummaryOnly(); } }
 	});
  }
+ on("lang-select", "change", (e) => {
+  state.language = e.target.value || "auto";
+  scheduleSaveSettings();
+  applyLanguageSelection(state.language, { silent: false, autoDownload: true });
+ });
+ on("const-name-mode-select", "change", (e) => {
+  state.constellationNames = e.target.value === "latin" ? "latin" : "local";
+  setConstellationNameMode(state.constellationNames);
+  scheduleSaveSettings();
+  if (state.selectedObject && isPanelOpen($("info-sheet"))) updateInfoSheet();
+ });
+ on("btn-download-all-langs", "click", () => { downloadAllLanguagePacksUi(); });
+ on("btn-clear-langs", "click", () => { clearDownloadedLanguagePacksUi(); });
  on("events-age-input", "change", (e) => { state.eventsMaxAgeDays = Math.max(1, Math.min(90, parseInt(e.target.value, 10) || 7)); scheduleSaveSettings(); syncUiControls(); });
  bindBackupControls({ $, applyLoadedSettingsDoc, applyLoadedLogDoc, backfillLocationTimezones, syncUiControls, showConfirmDialog, showExportFallbackModal, showToast, getPlanner: () => visibilityPlanner, getCompanion: () => kinCompanion });
  let eventsRefreshInFlight = false;
@@ -2319,6 +2370,219 @@ async function ensureEventsUpToDateOnBoot() {
 	if (res && typeof res === "object") { state.dynamicEvents = res; unifiedEventsKey = ""; syncUiControls(); }
  } catch {}
 }
+
+/* === Language Pack Selection, On-Demand Download & Caching === */
+let langSyncInFlight = false;
+let cachedLangCodes = new Set();
+
+function formatBytesShort(bytes) {
+ const n = Number(bytes) || 0;
+ if (n >= 1048576) return `${(n / 1048576).toFixed(1)} MB`;
+ return `${Math.max(1, Math.round(n / 1024))} KB`;
+}
+
+function populateLanguageSelect() {
+ const sel = $("lang-select");
+ if (!sel) return;
+ const avail = getAvailableLanguageCodes();
+ const detected = resolveLanguageCode("auto", avail);
+ const detMeta = getLanguageMeta(detected);
+ sel.replaceChildren();
+ const optAuto = document.createElement("option");
+ optAuto.value = "auto";
+ optAuto.textContent = t("cfg.language_auto", { resolved: detMeta.nativeName });
+ sel.appendChild(optAuto);
+ for (const code of avail) {
+  const meta = getLanguageMeta(code);
+  const opt = document.createElement("option");
+  opt.value = code;
+  opt.textContent = meta.nativeName;
+  sel.appendChild(opt);
+ }
+ sel.value = avail.includes(state.language) ? state.language : "auto";
+}
+
+function syncLanguageUi() {
+ populateLanguageSelect();
+ const modeSel = $("const-name-mode-select");
+ if (modeSel) modeSel.value = state.constellationNames === "latin" ? "latin" : "local";
+ const statusEl = $("lang-pack-status");
+ const dlAllBtn = $("btn-download-all-langs");
+ const clearBtn = $("btn-clear-langs");
+ const packCodes = Object.keys(PACK_CONFIG?.languages || {});
+ if (dlAllBtn) dlAllBtn.classList.toggle("hidden", packCodes.length === 0);
+ if (clearBtn) clearBtn.classList.toggle("hidden", cachedLangCodes.size === 0);
+ if (statusEl) {
+  const active = getActiveLang();
+  if (packCodes.length === 0) {
+   statusEl.textContent = t("cfg.lang_status_bundled");
+  } else if (active === DEFAULT_LANG) {
+   statusEl.textContent = cachedLangCodes.size > 0
+    ? `${t("cfg.lang_status_bundled")} ${t("cfg.lang_installed_summary", { count: cachedLangCodes.size })}`
+    : t("cfg.lang_status_bundled");
+  } else {
+   const spec = PACK_CONFIG.languages?.[active];
+   const sz = formatBytesShort(spec?.gzBytes || 0);
+   statusEl.textContent = cachedLangCodes.size >= packCodes.length
+    ? t("cfg.lang_all_installed", { count: packCodes.length })
+    : `${t("cfg.lang_status_cached", { size: sz })} (${cachedLangCodes.size}/${packCodes.length})`;
+  }
+ }
+}
+
+async function refreshCachedLanguageList() {
+ const packCodes = Object.keys(PACK_CONFIG?.languages || {});
+ if (packCodes.length === 0) { cachedLangCodes = new Set(); return; }
+ if (typeof listCachedStandaloneLanguages === "function") {
+  cachedLangCodes = new Set(await listCachedStandaloneLanguages());
+  return;
+ }
+ if (isEmbeddedInKindroid()) {
+  const stRes = await readKinJson("packs/lang_status.json");
+  if (stRes?.ok && Array.isArray(stRes.data?.installed)) {
+   cachedLangCodes = new Set(stRes.data.installed.filter((c) => packCodes.includes(c)));
+  }
+ }
+}
+
+async function loadKindroidLanguagePack(code, { autoDownload = true } = {}) {
+ const spec = PACK_CONFIG?.languages?.[code];
+ if (!spec) return { ok: false, error: "Unsupported language" };
+ const rd = await readPackTextBrowser(spec.targetPath);
+ if (rd.status === "ok" && (await verifyTextIntegrityBrowser(rd.text, spec))) {
+  cachedLangCodes.add(code);
+  return { ok: true, data: JSON.parse(rd.text), cached: true };
+ }
+ if (!autoDownload || !isEmbeddedInKindroid()) return { ok: false, error: "Not downloaded" };
+ const meta = getLanguageMeta(code);
+ setStatusStrip(t("cfg.lang_status_downloading", { lang: meta.nativeName }));
+ await submitMailboxJob("download_language", {
+  code,
+  useCustomBaseUrl: Boolean(state.packSource?.useCustomBaseUrl && state.packSource?.customBaseUrl),
+  baseUrl: state.packSource?.customBaseUrl || ""
+ }, (p) => { if (p?.detail) setStatusStrip(p.detail); });
+ const rd2 = await readPackTextBrowser(spec.targetPath);
+ if (rd2.status === "ok" && (await verifyTextIntegrityBrowser(rd2.text, spec))) {
+  cachedLangCodes.add(code);
+  return { ok: true, data: JSON.parse(rd2.text), cached: false };
+ }
+ return { ok: false, error: "Verification failed after download" };
+}
+
+async function applyLanguageSelection(settingVal, { silent = false, autoDownload = true } = {}) {
+ const avail = getAvailableLanguageCodes();
+ const target = resolveLanguageCode(settingVal, avail);
+ if (target === DEFAULT_LANG) {
+  setActiveLanguagePack(DEFAULT_LANG, null);
+  tDom(document);
+  syncUiControls();
+  syncLanguageUi();
+  if (state.selectedObject && isPanelOpen($("info-sheet"))) updateInfoSheet();
+  refreshMarquees();
+  if (!silent) showToast(t("cfg.lang_toast_applied", { lang: "English" }));
+  return true;
+ }
+ if (langSyncInFlight) return false;
+ langSyncInFlight = true;
+ const meta = getLanguageMeta(target);
+ try {
+  setStatusStrip(t("status.loading_language", { lang: meta.nativeName }));
+  let res;
+  if (typeof loadStandaloneLanguagePack === "function") {
+   res = await loadStandaloneLanguagePack(target);
+  } else {
+   res = await loadKindroidLanguagePack(target, { autoDownload });
+  }
+  if (res?.ok && res.data) {
+   cachedLangCodes.add(target);
+   setActiveLanguagePack(target, res.data);
+   tDom(document);
+   syncUiControls();
+   syncLanguageUi();
+   if (state.selectedObject && isPanelOpen($("info-sheet"))) updateInfoSheet();
+   refreshMarquees();
+   if (!silent) showToast(res.cached ? t("cfg.lang_toast_applied", { lang: meta.nativeName }) : t("cfg.lang_toast_downloaded", { lang: meta.nativeName }));
+   return true;
+  }
+  if (!silent) showToast(t("cfg.lang_toast_failed", { lang: meta.nativeName, error: res?.error || "offline" }));
+  return false;
+ } catch (err) {
+  if (!silent) showToast(t("cfg.lang_toast_failed", { lang: meta.nativeName, error: err?.message || "error" }));
+  return false;
+ } finally {
+  setStatusStrip("");
+  langSyncInFlight = false;
+  syncLanguageUi();
+ }
+}
+
+async function downloadAllLanguagePacksUi() {
+ const packCodes = Object.keys(PACK_CONFIG?.languages || {});
+ if (packCodes.length === 0 || langSyncInFlight) return;
+ langSyncInFlight = true;
+ try {
+  if (typeof downloadAllStandaloneLanguages === "function") {
+   const res = await downloadAllStandaloneLanguages((done, total) => {
+    setStatusStrip(t("cfg.lang_downloading_all", { done, total }));
+   });
+   for (const c of res.downloaded) cachedLangCodes.add(c);
+   showToast(t("cfg.lang_all_installed", { count: cachedLangCodes.size }));
+  } else if (isEmbeddedInKindroid()) {
+   const res = await submitMailboxJob("download_all_languages", {
+    useCustomBaseUrl: Boolean(state.packSource?.useCustomBaseUrl && state.packSource?.customBaseUrl),
+    baseUrl: state.packSource?.customBaseUrl || ""
+   }, (p) => { if (p?.detail) setStatusStrip(p.detail); });
+   for (const c of res?.installed || []) cachedLangCodes.add(c);
+   showToast(t("cfg.lang_all_installed", { count: cachedLangCodes.size }));
+  }
+ } catch (err) {
+  showToast(t("cfg.lang_toast_failed", { lang: "all", error: err?.message || "error" }));
+ } finally {
+  setStatusStrip("");
+  langSyncInFlight = false;
+  syncLanguageUi();
+ }
+}
+
+async function clearDownloadedLanguagePacksUi() {
+ if (langSyncInFlight) return;
+ langSyncInFlight = true;
+ try {
+  if (typeof clearCachedStandaloneLanguages === "function") {
+   await clearCachedStandaloneLanguages();
+  } else if (isEmbeddedInKindroid()) {
+   await submitMailboxJob("remove_language", {});
+  }
+  cachedLangCodes = new Set();
+  if (getActiveLang() !== DEFAULT_LANG) {
+   state.language = "en";
+   scheduleSaveSettings();
+   setActiveLanguagePack(DEFAULT_LANG, null);
+   tDom(document);
+   syncUiControls();
+  }
+  showToast(t("cfg.lang_toast_applied", { lang: "English" }));
+ } catch (err) {
+  showToast(err?.message || "Could not clear language packs");
+ } finally {
+  langSyncInFlight = false;
+  syncLanguageUi();
+ }
+}
+
+async function initLanguageOnBoot() {
+ setConstellationNameMode(state.constellationNames === "latin" ? "latin" : "local");
+ await refreshCachedLanguageList();
+ syncLanguageUi();
+ const target = resolveLanguageCode(state.language || "auto");
+ if (target !== DEFAULT_LANG) {
+  await applyLanguageSelection(state.language || "auto", { silent: true, autoDownload: true });
+ } else {
+  tDom(document);
+  refreshMarquees();
+ }
+}
+
 async function boot() {
  renderer = new SkyRenderer($("gl-canvas"), $("hud-canvas"), state);
  loadCoreCatalogsSync(); bindEvents(); await loadSavedOrSampleState(); backfillLocationTimezones();
@@ -2335,6 +2599,6 @@ async function boot() {
  requestAnimationFrame(tick);
  // Non-blocking boot discovery & pack sync
  visibilityPlanner?.init(); kinCompanion?.init();
- verifyAndSyncPackFiles({ autoDownload: true, silent: true }).finally(() => ensureEventsUpToDateOnBoot());
+ initLanguageOnBoot().finally(() => verifyAndSyncPackFiles({ autoDownload: true, silent: true }).finally(() => ensureEventsUpToDateOnBoot()));
 }
 boot();

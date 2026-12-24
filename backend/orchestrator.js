@@ -3,7 +3,7 @@ import { filesGetJson, filesGetJsonSafe, filesPut, filesLs, filesRm, kinEnd, deb
 import { writeDebugLog, saveDebugConfig, deleteDebugLogs } from "./debug_logger.js";
 import { resetRunCounters, updateAiGuardLimits, resetAiGuard } from "./ai_guard.js";
 import { TaskScheduler } from "./scheduler.js";
-import { ensurePackFiles, removeAllPackFiles } from "./pack_manager.js";
+import { ensurePackFiles, removeAllPackFiles, ensureLanguagePacks, removeLanguagePacks } from "./pack_manager.js";
 import { ensureFreshEvents } from "./events_updater.js";
 import { fetchAndCacheWeather, getWeather, getWeatherForDate, lookupTimezoneForCoords } from "./weather.js";
 import { listAttachedKinsWithGroups, runKinChatTurn } from "./kin_companion.js";
@@ -29,6 +29,7 @@ async function writeProgress(jobId, stage, detail = "") {
 }
 const DEBUG_REQ_TYPES = new Set(["debug_set_config", "debug_update_ai_limits", "debug_reset_ai_guard", "debug_delete_logs", "debug_log_client"]);
 const PACK_REQ_TYPES = new Set(["download_pack_files", "download_pack_bundle", "download_amateur_pack", "ensure_pack"]);
+const LANG_REQ_TYPES = new Set(["download_language", "download_all_languages", "remove_language"]);
 const PRIO_TABLE = {
 	ping: { lane: "control", basePriority: 100, agingRate: 0, keys: [] },
 	kin_chat_ask: { lane: "default", basePriority: 95, agingRate: 5, keys: ["kin_io"] },
@@ -45,6 +46,7 @@ const PRIO_TABLE = {
 export function classifyJobPriority(reqType, payload = null) {
 	if (PRIO_TABLE[reqType]) return PRIO_TABLE[reqType];
 	if (DEBUG_REQ_TYPES.has(reqType)) return { lane: "control", basePriority: 92, agingRate: 0, keys: ["debug_io"] };
+	if (LANG_REQ_TYPES.has(reqType)) return { lane: "default", basePriority: 88, agingRate: 3, keys: ["lang_io"] };
 	if (PACK_REQ_TYPES.has(reqType)) return { lane: "default", basePriority: 75, agingRate: 3, keys: ["pack_io"] };
 	if (reqType === "kin_summarize_chat") return { lane: "default", basePriority: 70, agingRate: 3, keys: [payload?.kinId ? `kin_sum_${payload.kinId}` : "kin_sum", "kin_chat_meta"] };
 	return { lane: "default", basePriority: 50, agingRate: 2, keys: ["pack_io"] };
@@ -61,6 +63,9 @@ async function processJobRequest(reqPath, preloadedReq = null, deps = {}) {
 			const { texts, ...meta } = await ensurePackFiles({ keys, useCustomBaseUrl: p.useCustomBaseUrl ?? null, baseUrl: p.baseUrl || null, fetchFn, onProgress, forceRedownload: Boolean(p.forceRedownload), refreshRemoteManifest: Boolean(p.refreshRemoteManifest) });
 			data = meta;
 		} else if (req.type === "remove_amateur_pack") data = await removeAllPackFiles();
+		else if (req.type === "download_language") data = await ensureLanguagePacks({ codes: p.code ? [String(p.code)] : (Array.isArray(p.codes) ? p.codes : []), useCustomBaseUrl: p.useCustomBaseUrl ?? null, baseUrl: p.baseUrl || null, fetchFn, onProgress, forceRedownload: Boolean(p.forceRedownload) });
+		else if (req.type === "download_all_languages") data = await ensureLanguagePacks({ codes: null, useCustomBaseUrl: p.useCustomBaseUrl ?? null, baseUrl: p.baseUrl || null, fetchFn, onProgress, forceRedownload: Boolean(p.forceRedownload) });
+		else if (req.type === "remove_language") data = await removeLanguagePacks(p.codes || (p.code ? [String(p.code)] : null));
 		else if (req.type === "refresh_events") {
 			await onProgress("downloading", "Updating dynamic celestial events (USNO & COBS)...");
 			data = await ensureFreshEvents({ maxAgeDays: p.maxAgeDays, force: p.force !== false, fetchFn });
