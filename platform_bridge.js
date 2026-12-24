@@ -239,6 +239,18 @@ function idbPut(db, key, value) {
   });
 }
 
+function idbDel(db, key) {
+  return new Promise((resolve) => {
+    if (!db) { resolve(false); return; }
+    try {
+      const tx = db.transaction(IDB_STORE, "readwrite");
+      tx.objectStore(IDB_STORE).delete(key);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+    } catch { resolve(false); }
+  });
+}
+
 /** Load and decompress all 4 astronomy/city/trivia packs (embedded Base64 in offline mode; IndexedDB + ./packs/ in web mode). */
 export async function loadStandalonePacks(onProgress = null) {
   const cfg = getCfg();
@@ -454,4 +466,111 @@ export function __clearStandaloneStorage() {
     lsDel(k);
   }
   memStore.clear();
+}
+
+/**
+ * Load one language pack (`lang_<cc>.json.gz`) in standalone (`web` or `offline`) mode.
+ * Checks IndexedDB cache first; when absent, fetches from `cfg.packsBaseUrl` (with
+ * fallback to `PACK_CONFIG.baseUrl`), verifies SHA-256 & byte sizes, decompresses, and caches.
+ * @param {string} code Language code (e.g., "pt-BR", "ar")
+ * @param {{force?:boolean, fetchFn?:Function}} [opts={}] Load options
+ * @returns {Promise<{ok:boolean, data?:object, cached?:boolean, error?:string}>}
+ */
+export async function loadStandaloneLanguagePack(code, { force = false, fetchFn = null } = {}) {
+  const spec = PACK_CONFIG?.languages?.[code];
+  if (!spec) return { ok: false, error: `Unsupported language pack: ${code}` };
+  const cacheKey = `lang:${code}:${spec.rawSha256}`;
+  const db = await openPacksDb();
+  try {
+    if (!force && db) {
+      const cachedText = await idbGet(db, cacheKey);
+      if (typeof cachedText === "string" && cachedText.length > 0) {
+        try {
+          return { ok: true, data: JSON.parse(cachedText), cached: true };
+        } catch {}
+      }
+    }
+    const cfg = getCfg();
+    const urls = [];
+    if (cfg.packsBaseUrl) urls.push(`${cfg.packsBaseUrl.replace(/\/+$/, "")}/${spec.gzName}`);
+    if (PACK_CONFIG.baseUrl) urls.push(`${PACK_CONFIG.baseUrl.replace(/\/+$/, "")}/${spec.gzName}`);
+    let gzBytes = null;
+    let lastErr = null;
+    for (const url of urls) {
+      try {
+        const res = typeof fetchFn === "function" ? await fetchFn(url) : await fetchWithTimeout(url, 20000);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        gzBytes = new Uint8Array(await res.arrayBuffer());
+        break;
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    if (!gzBytes) return { ok: false, error: lastErr?.message || "Offline or unreachable" };
+    if (spec.gzBytes && gzBytes.byteLength !== spec.gzBytes) {
+      throw new Error(`Compressed size mismatch for ${spec.gzName}`);
+    }
+    const text = await decompressGzipBytes(gzBytes);
+    const rawBytes = new TextEncoder().encode(text);
+    if (spec.rawBytes && rawBytes.byteLength !== spec.rawBytes) {
+      throw new Error(`Uncompressed size mismatch for ${spec.name}`);
+    }
+    const rawSha = await sha256HexIfAvailable(rawBytes);
+    if (rawSha && spec.rawSha256 && rawSha !== String(spec.rawSha256).toLowerCase()) {
+      throw new Error(`SHA-256 mismatch for ${spec.name}`);
+    }
+    const parsed = JSON.parse(text);
+    if (db) await idbPut(db, cacheKey, text);
+    return { ok: true, data: parsed, cached: false };
+  } catch (err) {
+    return { ok: false, error: err?.message || "Language pack load failed" };
+  } finally {
+    try { db?.close(); } catch {}
+  }
+}
+
+/** Return sorted list of language codes currently cached in IndexedDB for this manifest version. */
+export async function listCachedStandaloneLanguages() {
+  const langs = PACK_CONFIG?.languages || {};
+  const db = await openPacksDb();
+  const cached = [];
+  try {
+    for (const [code, spec] of Object.entries(langs)) {
+      const hit = db ? await idbGet(db, `lang:${code}:${spec.rawSha256}`) : null;
+      if (typeof hit === "string" && hit.length > 0) cached.push(code);
+    }
+  } finally {
+    try { db?.close(); } catch {}
+  }
+  return cached.sort();
+}
+
+/** Download and cache all configured language packs in standalone mode. */
+export async function downloadAllStandaloneLanguages(onProgress = null) {
+  const codes = Object.keys(PACK_CONFIG?.languages || {});
+  const downloaded = [];
+  const failed = [];
+  for (let i = 0; i < codes.length; i++) {
+    const code = codes[i];
+    onProgress?.(i, codes.length, code);
+    const res = await loadStandaloneLanguagePack(code);
+    if (res.ok) downloaded.push(code);
+    else failed.push({ code, error: res.error });
+  }
+  onProgress?.(codes.length, codes.length, null);
+  return { downloaded, failed };
+}
+
+/** Remove all cached language packs from IndexedDB in standalone mode. */
+export async function clearCachedStandaloneLanguages() {
+  const langs = PACK_CONFIG?.languages || {};
+  const db = await openPacksDb();
+  try {
+    for (const [code, spec] of Object.entries(langs)) {
+      if (db) await idbDel(db, `lang:${code}:${spec.rawSha256}`);
+    }
+  } finally {
+    try { db?.close(); } catch {}
+  }
+  return true;
 }

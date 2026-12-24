@@ -1,8 +1,18 @@
+import { localizeConstellationAlts, localizeObjectName, localizeObjectAliases } from "./i18n.js";
 /** @file Multi-name astronomical obj & global city search utilities; Supports NFD accent folding, Bayer/Flamsteed Greek & constellation genitive expansion, common alias lookup, Damerau-Levenshtein typo tolerance and live visibility tagging */
 import { OBJECT_ALIASES } from "./data_aliases.js";
 import { equatorialToHorizontal, sunPosition, moonPosition, planetPositions, cometPosition, effectiveLimitingMag } from "./astro.js";
 /** Normalize text for accent-insensitive, case-insensitive search matching @param {unknown} str Input str @returns {str} Folded lowercase trimmed str */
-export function normalizeSearchText(str) { return String(str || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim(); }
+export function normalizeSearchText(str) {
+ return String(str || "")
+  .normalize("NFD")
+  .replace(/[\u0300-\u036f\u064B-\u065F\u0670]/g, "")
+  .replace(/[أإآ]/g, "ا")
+  .replace(/ة/g, "ه")
+  .replace(/ى/g, "ي")
+  .toLowerCase()
+  .trim();
+}
 export const BAYER_GREEK_MAP = { alp: ["Alpha", "α"], bet: ["Beta", "β"], gam: ["Gamma", "γ"], del: ["Delta", "δ"], eps: ["Epsilon", "ε"], zet: ["Zeta", "ζ"], eta: ["Eta", "η"], the: ["Theta", "θ"], iot: ["Iota", "ι"], kap: ["Kappa", "κ"], lam: ["Lambda", "λ"], mu: ["Mu", "μ"], nu: ["Nu", "ν"], xi: ["Xi", "ξ"], omi: ["Omicron", "ο"], pi: ["Pi", "π"], rho: ["Rho", "ρ"], sig: ["Sigma", "σ"], tau: ["Tau", "τ"], ups: ["Upsilon", "υ"], phi: ["Phi", "φ"], chi: ["Chi", "χ"], psi: ["Psi", "ψ"], ome: ["Omega", "ω"] };
 export const CON_GENITIVE_MAP = {
  And: "Andromedae", Ant: "Antliae", Aps: "Apodis", Aqr: "Aquarii", Aql: "Aquilae", Ara: "Arae", Ari: "Arietis", Aur: "Aurigae", Boo: "Bootis", Cae: "Caeli", Cam: "Camelopardalis", Cnc: "Cancri", CVn: "Canum Venaticorum", CMa: "Canis Majoris", CMi: "Canis Minoris", Cap: "Capricorni", Car: "Carinae", Cas: "Cassiopeiae", Cen: "Centauri", Cep: "Cephei", Cet: "Ceti", Cha: "Chamaeleontis", Cir: "Circini", Col: "Columbae", Com: "Comae Berenices", CrA: "Coronae Australis", CrB: "Coronae Borealis", Crv: "Corvi", Crt: "Crateris", Cru: "Crucis", Cyg: "Cygni", Del: "Delphini", Dor: "Doradus", Dra: "Draconis", Equ: "Equulei", Eri: "Eridani", For: "Fornacis", Gem: "Geminorum", Gru: "Gruis", Her: "Herculis", Hor: "Horologii", Hya: "Hydrae", Hyi: "Hydri", Ind: "Indi", Lac: "Lacertae", Leo: "Leonis", LMi: "Leonis Minoris", Lep: "Leporis", Lib: "Librae", Lup: "Lupi", Lyn: "Lyncis", Lyr: "Lyrae", Men: "Mensae", Mic: "Microscopii", Mon: "Monocerotis", Mus: "Muscae", Nor: "Normae", Oct: "Octantis", Oph: "Ophiuchi", Ori: "Orionis", Pav: "Pavonis", Peg: "Pegasi", Per: "Persei", Phe: "Phoenicis", Pic: "Pictoris", Psc: "Piscium", PsA: "Piscis Austrini", Pup: "Puppis", Pyx: "Pyxidis", Ret: "Reticuli", Sge: "Sagittae", Sgr: "Sagittarii", Sco: "Scorpii", Scl: "Sculptoris", Sct: "Scuti", Ser: "Serpentis", Sex: "Sextantis", Tau: "Tauri", Tel: "Telescopii", Tri: "Trianguli", TrA: "Trianguli Australis", Tuc: "Tucanae", UMa: "Ursae Majoris", UMi: "Ursae Minoris", Vel: "Velorum", Vir: "Virginis", Vol: "Volantis", Vul: "Vulpeculae"
@@ -25,6 +35,11 @@ export function getObjectAliases(obj, { includeCodes = true } = {}) {
  if (!obj) return [];
  const primary = obj.name || obj.messier || obj.id || "", primaryNorm = normalizeSearchText(primary), candidates = [];
  const add = (val) => { const s = String(val || "").replace(/\u2005/g, " ").trim(); if (s) candidates.push(s); };
+ if (obj.kind === "constellation") { localizeConstellationAlts(obj).forEach(add); }
+ else {
+  const locN = localizeObjectName(obj); if (locN) add(locN);
+  localizeObjectAliases(obj.name || obj.id || "", []).forEach(add);
+ }
  if (Array.isArray(obj.alts)) obj.alts.forEach(add); else if (typeof obj.alts === "string" && obj.alts.trim()) obj.alts.split(/[;,]/).forEach(add);
  if (obj.en && obj.en !== obj.name) add(obj.en);
  for (const key of [obj.name, obj.messier, obj.id]) if (key && OBJECT_ALIASES[key]) OBJECT_ALIASES[key].forEach(add);

@@ -1,5 +1,5 @@
 {
-  "version": "1.8.0",
+  "version": "1.9.0",
   "files": {
     "amateur_stars": {
       "name": "amateur_stars.tsv",
@@ -40,6 +40,32 @@
       "rawBytes": 1347212,
       "rawSha256": "cb06eeb7e761451d8d039860b7ffe2ea26d3b61ede2a0693a020b169e862a99f",
       "description": "Expanded pop-science astronomical trivia for named stars, Messier/NGC/IC DSOs, 88 constellations & celestial events"
+    }
+  },
+  "languages": {
+    "pt-BR": {
+      "name": "lang_pt-BR.json",
+      "gzName": "lang_pt-BR.json.gz",
+      "targetPath": "packs/lang_pt-BR.json",
+      "gzBytes": 140957,
+      "gzSha256": "3c474aac9594954bd2693b373b52e258b39ed1e41727cb0a281d8bc8970a3b3d",
+      "rawBytes": 536162,
+      "rawSha256": "5faebdcef4cb404cc3e0cb203acab6b27e84eba9ba6699771b6f0483a2f80abc",
+      "nativeName": "Português (Brasil)",
+      "dir": "ltr",
+      "wikiLang": "pt"
+    },
+    "ar": {
+      "name": "lang_ar.json",
+      "gzName": "lang_ar.json.gz",
+      "targetPath": "packs/lang_ar.json",
+      "gzBytes": 164924,
+      "gzSha256": "b536b270e00b75a5ea50a05d0e7c081ab3c78ea175edbdc2f51bf3dd915e4516",
+      "rawBytes": 642697,
+      "rawSha256": "04e04fbfb53255042e3ffbdc3f5109b3057c1a148a3d779a4d526beb06a92315",
+      "nativeName": "العربية",
+      "dir": "rtl",
+      "wikiLang": "ar"
     }
   }
 }
