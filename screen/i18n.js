@@ -388,7 +388,14 @@ export const EN_UI = {
   "status.manifest_remote": "Validation Mode: Remote Manifest ({url})",
   "status.manifest_local": "Validation Mode: Local Bundled Manifest (tamper-hardened default)",
   "status.events_updated": "Updated {date} ({eclipses}, {comets}).",
-  "status.events_offline": "Offline moon/meteor/planet events active. Daily cron checks USNO & COBS."
+  "status.events_offline": "Offline moon/meteor/planet events active. Daily cron checks USNO & COBS.",
+  "weather.off": "Weather simulation is off (100% offline).",
+  "info.overcast": "Overcast",
+  "info.circumpolar": "Circumpolar",
+  "info.never_rises": "Never Rises",
+  "info.parallax": "Parallax",
+  "info.redshift": "Redshift (z)",
+  "search.popular_prompt": "Search stars, constellations, Messier/NGC objects, planets, or comets — or pick a popular target:"
 };
 
 /* Active runtime i18n state (defaults to English so Node/Kin backend stays strictly English). */

@@ -3940,7 +3940,7 @@ await test("53. v1.8.0 Pop-Science Trivia Pack: Clean Download, Precedence, Mult
   }
   const lookupOut = await handleLookupObject({ query: "Sirius", location: "Flagstaff", datetime: "2026-12-24T22:00:00Z", highlight: true }, { fetchFn: mockFetch });
   assert.ok(lookupOut.includes("Sirius reigns as the brightest star") && lookupOut.length < 3900, "handleLookupObject must return expanded trivia safely under 3,900 chars");
-  assert.equal(PACK_CONFIG.version, "1.9.0");
+  assert.equal(PACK_CONFIG.version, "1.10.0");
 });
 
 await test("54. Multi-language i18n engine, Wave 1 packs (pt-BR & ar RTL), Kindroid lang pack lifecycle & English Kin isolation", async () => {
@@ -3950,7 +3950,8 @@ await test("54. Multi-language i18n engine, Wave 1 packs (pt-BR & ar RTL), Kindr
   const { handleSkyReport } = await import("../backend/actions.js");
 
   // 1. Browser language priority detection & fallback
-  assert.equal(i18n.detectBrowserLanguage(undefined, ["fr-CA", "pt-PT", "en-US"]), "pt-BR", "pt-PT should fall back to pt-BR when fr not yet installed");
+  assert.equal(i18n.detectBrowserLanguage(undefined, ["fr-CA", "pt-PT", "en-US"]), "fr", "fr-CA should resolve directly to fr now that Wave 2 is installed");
+  assert.equal(i18n.detectBrowserLanguage(undefined, ["sw-KE", "pt-PT", "en-US"]), "pt-BR", "pt-PT should fall back to pt-BR after unsupported sw-KE");
   assert.equal(i18n.detectBrowserLanguage(undefined, ["ar-EG", "en-US"]), "ar", "ar-EG should resolve to ar");
   assert.equal(i18n.detectBrowserLanguage(undefined, ["sw-KE", "xx-YY"]), "en", "Unsupported languages should fall back to en");
 
@@ -3984,6 +3985,27 @@ await test("54. Multi-language i18n engine, Wave 1 packs (pt-BR & ar RTL), Kindr
   assert.ok(/^12[.,]3$/.test(i18n.formatLocaleNumber(12.34, { maximumFractionDigits: 1 })), "Arabic astronomical numbers must use Western digits (0-9)");
   assert.equal(normalizeSearchText("أَلشِّعْرَى"), normalizeSearchText("الشعرى"), "Arabic search normalization must strip tashkeel & normalize Alef");
   assert.ok(i18n.getLocalizedWikiUrl("Sirius").startsWith("https://ar.wikipedia.org/wiki/"), "ar wiki URL should target ar.wikipedia.org");
+
+  // 3b. Wave 2 languages (es, fr, de, it, ru with 3-form Slavic plurals)
+  for (const [code, conId, expectedCon, wikiHost] of [
+    ["es", "Cru", "Cruz del Sur", "https://es.wikipedia.org/wiki/"],
+    ["fr", "UMa", "Grande Ourse", "https://fr.wikipedia.org/wiki/"],
+    ["de", "Cru", "Kreuz des Südens", "https://de.wikipedia.org/wiki/"],
+    ["it", "UMa", "Orsa Maggiore", "https://it.wikipedia.org/wiki/"],
+    ["ru", "Cru", "Южный Крест", "https://ru.wikipedia.org/wiki/"]
+  ]) {
+    const pack = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(DIST_PACK_DIR, `lang_${code}.json.gz`))).toString("utf8"));
+    i18n.setActiveLanguagePack(code, pack);
+    assert.equal(i18n.getActiveLang(), code);
+    assert.equal(i18n.localizeConstellationName({ id: conId, name: conId }, "local"), expectedCon, `${code} constellation ${conId}`);
+    assert.ok(i18n.getLocalizedWikiUrl("Sirius").startsWith(wikiHost), `${code} wiki URL should target ${wikiHost}`);
+    if (code === "ru") {
+      const r1 = i18n.t("count.stars", { count: 1 });
+      const r2 = i18n.t("count.stars", { count: 2 });
+      const r5 = i18n.t("count.stars", { count: 5 });
+      assert.ok(r1 !== r2 && r2 !== r5, `Russian Slavic plurals must be distinct: ${r1} | ${r2} | ${r5}`);
+    }
+  }
 
   // Reset to English
   i18n.setActiveLanguagePack("en", null);
