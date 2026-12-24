@@ -1,5 +1,5 @@
 /* Stargazer PWA Service Worker: offline app shell, cache-first packs, network-first events */
-const CACHE_NAME = "stargazer-web-8996ebffb509";
+const CACHE_NAME = "stargazer-web-b2c066ff95be";
 const APP_SHELL = ["./","./index.html","./styles.css","./standalone.css","./manifest.webmanifest","./icons/icon.svg","./icons/icon-192.png","./icons/icon-512.png","./app.js","./astro.js","./backup_manager.js","./companion_stub.js","./data_aliases.js","./data_cities.js","./data_constellations.js","./data_dso.js","./data_stars.js","./data_trivia.js","./debug_stub.js","./events_engine.js","./help_base.js","./help_content.js","./help_ui.js","./pack_config.js","./planner_engine.js","./platform_bridge.js","./query_form_ui.js","./reminder_feasibility.js","./renderer.js","./search_utils.js","./shared_utils.js","./vis_chart.js","./visibility_engine.js","./visibility_planner_ui.js"];
 
 self.addEventListener("install", (event) => {
