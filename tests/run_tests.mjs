@@ -3940,7 +3940,7 @@ await test("53. v1.8.0 Pop-Science Trivia Pack: Clean Download, Precedence, Mult
   }
   const lookupOut = await handleLookupObject({ query: "Sirius", location: "Flagstaff", datetime: "2026-12-24T22:00:00Z", highlight: true }, { fetchFn: mockFetch });
   assert.ok(lookupOut.includes("Sirius reigns as the brightest star") && lookupOut.length < 3900, "handleLookupObject must return expanded trivia safely under 3,900 chars");
-  assert.equal(PACK_CONFIG.version, "1.10.0");
+  assert.equal(PACK_CONFIG.version, "1.11.0");
 });
 
 await test("54. Multi-language i18n engine, Wave 1 packs (pt-BR & ar RTL), Kindroid lang pack lifecycle & English Kin isolation", async () => {
@@ -3954,6 +3954,11 @@ await test("54. Multi-language i18n engine, Wave 1 packs (pt-BR & ar RTL), Kindr
   assert.equal(i18n.detectBrowserLanguage(undefined, ["sw-KE", "pt-PT", "en-US"]), "pt-BR", "pt-PT should fall back to pt-BR after unsupported sw-KE");
   assert.equal(i18n.detectBrowserLanguage(undefined, ["ar-EG", "en-US"]), "ar", "ar-EG should resolve to ar");
   assert.equal(i18n.detectBrowserLanguage(undefined, ["sw-KE", "xx-YY"]), "en", "Unsupported languages should fall back to en");
+  assert.equal(i18n.detectBrowserLanguage(undefined, ["zh-CN", "en-US"]), "zh-Hans", "zh-CN should resolve to zh-Hans");
+  assert.equal(i18n.detectBrowserLanguage(undefined, ["ja-JP"]), "ja", "ja-JP should resolve to ja");
+  assert.equal(i18n.detectBrowserLanguage(undefined, ["ko-KR"]), "ko", "ko-KR should resolve to ko");
+  assert.equal(i18n.detectBrowserLanguage(undefined, ["id-ID"]), "id", "id-ID should resolve to id");
+  assert.equal(i18n.detectBrowserLanguage(undefined, ["hi-IN"]), "hi", "hi-IN should resolve to hi");
 
   // 2. Load real Wave 1 pt-BR and ar packs from dist_pack and verify runtime localization
   const ptGz = fs.readFileSync(path.join(DIST_PACK_DIR, "lang_pt-BR.json.gz"));
@@ -4004,6 +4009,25 @@ await test("54. Multi-language i18n engine, Wave 1 packs (pt-BR & ar RTL), Kindr
       const r2 = i18n.t("count.stars", { count: 2 });
       const r5 = i18n.t("count.stars", { count: 5 });
       assert.ok(r1 !== r2 && r2 !== r5, `Russian Slavic plurals must be distinct: ${r1} | ${r2} | ${r5}`);
+    }
+  }
+
+  // 3c. Wave 3 languages (zh-Hans, ja, ko, id, hi with Western digits)
+  for (const [code, conId, expectedCon, wikiHost] of [
+    ["zh-Hans", "Cru", "南十字座", "https://zh.wikipedia.org/wiki/"],
+    ["ja", "Cru", "みなみじゅうじ座", "https://ja.wikipedia.org/wiki/"],
+    ["ko", "Cru", "남십자자리", "https://ko.wikipedia.org/wiki/"],
+    ["id", "Cru", "Salib Selatan", "https://id.wikipedia.org/wiki/"],
+    ["hi", "Cru", "त्रिशंकु", "https://hi.wikipedia.org/wiki/"]
+  ]) {
+    const pack = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(DIST_PACK_DIR, `lang_${code}.json.gz`))).toString("utf8"));
+    i18n.setActiveLanguagePack(code, pack);
+    assert.equal(i18n.getActiveLang(), code);
+    assert.equal(i18n.getActiveDir(), "ltr");
+    assert.equal(i18n.localizeConstellationName({ id: conId, name: conId }, "local"), expectedCon, `${code} constellation ${conId}`);
+    assert.ok(i18n.getLocalizedWikiUrl("Sirius").startsWith(wikiHost), `${code} wiki URL should target ${wikiHost}`);
+    if (code === "hi") {
+      assert.ok(/^12[.,]3$/.test(i18n.formatLocaleNumber(12.34, { maximumFractionDigits: 1 })), "Hindi astronomical numbers must use Western digits (0-9)");
     }
   }
 
