@@ -1,8 +1,11 @@
 /** @file Floating draggable/resizable Help & Astronomy Guide window (9 chapters, 7 NV-safe SVG diagrams, search, A–Z glossary, Credits) */
 import { HELP_PAGES, HELP_GLOSSARY, HELP_CREDITS } from "./help_content.js";
+import { t, localizeHelpContent, onI18nChange } from "./i18n.js";
 import { createDebugPane } from "./debug_ui.js";
 import { appendTextWithNvEmojis, el } from "./shared_utils.js";
 const SVG_NS = "http://www.w3.org/2000/svg";
+const getLocalizedHelpPages = () => localizeHelpContent(HELP_PAGES, HELP_GLOSSARY).pages;
+const getLocalizedHelpGlossary = () => localizeHelpContent(HELP_PAGES, HELP_GLOSSARY).glossary;
 export const DEBUG_TRIGGER_CLICKS = 7, DEBUG_TRIGGER_WINDOW_MS = 15000;
 /** Record a badge click timestamp and report if 7 clicks occurred within 15 seconds @param {num[]} timestamps Mutable click timestamp array @param {num} [nowMs] cur epoch ms @returns {bool} True once the trigger threshold is reached */
 export function recordDebugTriggerClick(timestamps, nowMs = Date.now()) {
@@ -11,7 +14,7 @@ export function recordDebugTriggerClick(timestamps, nowMs = Date.now()) {
  if (timestamps.length >= DEBUG_TRIGGER_CLICKS) { timestamps.length = 0; return true; }
  return false;
 }
-/** List of supported inline SVG diagram identifiers referenced by HELP_PAGES @type {str[]} */
+/** List of supported inline SVG diagram identifiers referenced by getLocalizedHelpPages() @type {str[]} */
 export const HELP_DIAGRAM_IDS = ["sky_dome", "coords_mag", "bortle_reticles", "vis_chart_guide", "eclipse_opposition", "planner_flow", "kin_flow"];
 /** Create an SVG element in the SVG namespace with optional attributes and children @param {str} tag SVG tag name @param {Record<str,str|num|null|undef>} [attrs] SVG attributes @param {...(Node|str|null|undef)} children Child SVG nodes or text @returns {SVGElement} Created SVG element */
 function svgEl(tag, attrs = {}, ...children) {
@@ -109,7 +112,7 @@ function buildListItem(raw) {
 }
 /** Create and mount floating Help & Astronomy Guide window @param {obj} host Host hooks @returns {{open:Function,close:Function,isOpen:Function,setPage:Function}} */
 export function createHelpWindow(host) {
- let activePageId = HELP_PAGES[0].id, searchQuery = "", debugMode = false;
+ let activePageId = getLocalizedHelpPages()[0].id, searchQuery = "", debugMode = false;
  const appRoot = document.getElementById("app") || document.body, badgeClicks = [];
  const titleEl = el("h2", { class: "help-win-title" }, "Help & Astronomy Guide"), badgeEl = el("span", { class: "help-head-badge" }, "?");
  const closeBtn = el("button", { id: "help-close-btn", type: "button", class: "icon-btn", title: "Close Help", "aria-label": "Close Help" }, "✕");
@@ -121,9 +124,9 @@ export function createHelpWindow(host) {
  const chapterMenu = el("div", { class: "help-chapter-menu hidden", role: "listbox", "aria-label": "Help chapters list" });
  const setChapterOpen = (open) => { chapterMenu.classList.toggle("hidden", !open); chapterSelect.setAttribute("aria-expanded", String(Boolean(open))); };
  const syncChapterMenu = () => {
-	const cur = HELP_PAGES.find((p) => p.id === activePageId) || HELP_PAGES[0];
+	const cur = getLocalizedHelpPages().find((p) => p.id === activePageId) || getLocalizedHelpPages()[0];
 	chapterLbl.replaceChildren(el("span", { class: "nv-emoji", "aria-hidden": "true" }, cur.icon), document.createTextNode(` ${cur.shortTitle}`));
-	chapterMenu.replaceChildren(...HELP_PAGES.map((p) => {
+	chapterMenu.replaceChildren(...getLocalizedHelpPages().map((p) => {
 		const opt = el("button", { type: "button", role: "option", "aria-selected": String(p.id === activePageId), class: `help-chapter-opt${p.id === activePageId ? " active" : ""}` }, el("span", { class: "nv-emoji", "aria-hidden": "true" }, p.icon), el("span", {}, p.shortTitle));
 		opt.addEventListener("click", () => { setChapterOpen(false); setPage(p.id); }); return opt;
 	}));
@@ -161,15 +164,15 @@ export function createHelpWindow(host) {
 		if (b.text) parts.push(b.text);
 		if (b.caption) parts.push(b.caption);
 		if (Array.isArray(b.items)) parts.push(...b.items);
-		if (b.type === "glossary") for (const g of HELP_GLOSSARY) parts.push(g.term, g.def);
+		if (b.type === "glossary") for (const g of getLocalizedHelpGlossary()) parts.push(g.term, g.def);
 		if (b.type === "credits") { for (const t of HELP_CREDITS.team) parts.push(t.role, t.name, t.detail); for (const s of HELP_CREDITS.sources) parts.push(s.name, s.origin, s.usage); }
 	}
 	return parts.join(" ").toLowerCase();
  }
- const pageBlobs = new Map(HELP_PAGES.map((p) => [p.id, pageSearchBlob(p)]));
+ const pageBlobs = new Map(getLocalizedHelpPages().map((p) => [p.id, pageSearchBlob(p)]));
  /** Render the sidebar Table of Contents and sync the narrow-screen dropdown */
  function renderToc() {
-	tocNav.replaceChildren(...HELP_PAGES.map((p) => {
+	tocNav.replaceChildren(...getLocalizedHelpPages().map((p) => {
 		const btn = el("button", { type: "button", class: `help-toc-btn${p.id === activePageId ? " active" : ""}`, "data-page": p.id }, el("span", { class: "help-toc-icon", "aria-hidden": "true" }, p.icon), el("span", { class: "help-toc-label" }, p.shortTitle));
 		btn.addEventListener("click", () => setPage(p.id)); return btn;
 	}));
@@ -177,8 +180,8 @@ export function createHelpWindow(host) {
  }
  /** Render search match quick-jump cards when the user types in #help-search */
  function buildSearchBanner(qLower) {
-	const matchedPages = HELP_PAGES.filter((p) => p.id !== "glossary" && pageBlobs.get(p.id)?.includes(qLower));
-	const matchedGlossary = HELP_GLOSSARY.filter((g) => g.term.toLowerCase().includes(qLower) || g.def.toLowerCase().includes(qLower));
+	const matchedPages = getLocalizedHelpPages().filter((p) => p.id !== "glossary" && pageBlobs.get(p.id)?.includes(qLower));
+	const matchedGlossary = getLocalizedHelpGlossary().filter((g) => g.term.toLowerCase().includes(qLower) || g.def.toLowerCase().includes(qLower));
 	const total = matchedPages.length + matchedGlossary.length;
 	const box = el("div", { class: "help-search-results" }, el("div", { class: "help-search-head" }, total ? `Matches for "${searchQuery.trim()}" (${total})` : `No help topics or glossary entries matched "${searchQuery.trim()}".`));
 	if (matchedPages.length) {
@@ -198,7 +201,7 @@ export function createHelpWindow(host) {
  }
  /** Render the currently selected Help page and update Prev/Next footer controls */
  function renderPage() {
-	const idx = Math.max(0, HELP_PAGES.findIndex((p) => p.id === activePageId)), page = HELP_PAGES[idx] || HELP_PAGES[0];
+	const idx = Math.max(0, getLocalizedHelpPages().findIndex((p) => p.id === activePageId)), page = getLocalizedHelpPages()[idx] || getLocalizedHelpPages()[0];
 	activePageId = page.id; renderToc(); article.replaceChildren();
 	const qLower = searchQuery.trim().toLowerCase(); searchClearBtn.classList.toggle("hidden", !qLower);
 	if (qLower) article.appendChild(buildSearchBanner(qLower));
@@ -211,7 +214,7 @@ export function createHelpWindow(host) {
 		else if (b.type === "tip") { const tip = el("div", { class: "help-tip" }, el("strong", {}, "Tip: ")); appendTextWithNvEmojis(tip, b.text || ""); article.appendChild(tip); }
 		else if (b.type === "diagram") article.appendChild(el("figure", { class: "help-diagram-card" }, buildHelpDiagram(b.id), b.caption ? elNvText("figcaption", { class: "help-diagram-cap" }, b.caption) : null));
 		else if (b.type === "glossary") {
-			const filtered = qLower ? HELP_GLOSSARY.filter((g) => g.term.toLowerCase().includes(qLower) || g.def.toLowerCase().includes(qLower)) : HELP_GLOSSARY;
+			const filtered = qLower ? getLocalizedHelpGlossary().filter((g) => g.term.toLowerCase().includes(qLower) || g.def.toLowerCase().includes(qLower)) : getLocalizedHelpGlossary();
 			article.appendChild(filtered.length ? el("dl", { class: "help-glossary" }, ...filtered.map((g) => el("div", { class: "help-glossary-item" }, elNvText("dt", {}, g.term), elNvText("dd", {}, g.def)))) : el("div", { class: "muted-small" }, "No glossary terms match your search."));
 		} else if (b.type === "credits") {
 			article.append(
@@ -222,17 +225,17 @@ export function createHelpWindow(host) {
 			);
 		}
 	}
-	prevBtn.disabled = idx <= 0; nextBtn.disabled = idx >= HELP_PAGES.length - 1;
-	pageCounter.textContent = `Page ${idx + 1} of ${HELP_PAGES.length}`; article.scrollTop = 0;
+	prevBtn.disabled = idx <= 0; nextBtn.disabled = idx >= getLocalizedHelpPages().length - 1;
+	pageCounter.textContent = `Page ${idx + 1} of ${getLocalizedHelpPages().length}`; article.scrollTop = 0;
  }
  const setOpen = (on) => {
 	if (host?.setPanelOpen) host.setPanelOpen(win, on);
 	else { win.classList.toggle("is-open", on); win.toggleAttribute("inert", !on); win.setAttribute("aria-hidden", String(!on)); }
  };
- /** Switch to a specific Help page by ID @param {str} pageId Page ID from HELP_PAGES */
- function setPage(pageId) { if (HELP_PAGES.some((p) => p.id === pageId)) activePageId = pageId; renderPage(); }
+ /** Switch to a specific Help page by ID @param {str} pageId Page ID from getLocalizedHelpPages() */
+ function setPage(pageId) { if (getLocalizedHelpPages().some((p) => p.id === pageId)) activePageId = pageId; renderPage(); }
  /** Open the floating Help window (optionally jumping to a specific chapter) @param {str} [pageId] page ID to display */
- function open(pageId) { if (pageId && HELP_PAGES.some((p) => p.id === pageId)) activePageId = pageId; renderPage(); setOpen(true); host?.windowManager?.bringToFront?.(win); }
+ function open(pageId) { if (pageId && getLocalizedHelpPages().some((p) => p.id === pageId)) activePageId = pageId; renderPage(); setOpen(true); host?.windowManager?.bringToFront?.(win); }
  /** Close the floating Help window */
  function close() { if (debugMode) setDebugMode(false); badgeClicks.length = 0; setOpen(false); }
  /** Check if the Help window is currently open @returns {bool} True when visible */
@@ -240,14 +243,14 @@ export function createHelpWindow(host) {
  closeBtn.addEventListener("click", close);
  chapterSelect.addEventListener("click", (e) => { e.stopPropagation(); setChapterOpen(chapterMenu.classList.contains("hidden")); });
  chapterSelect.addEventListener("keydown", (e) => {
-	const idx = HELP_PAGES.findIndex((p) => p.id === activePageId);
-	if (e.key === "ArrowDown" && idx < HELP_PAGES.length - 1) { e.preventDefault(); setPage(HELP_PAGES[idx + 1].id); }
-	else if (e.key === "ArrowUp" && idx > 0) { e.preventDefault(); setPage(HELP_PAGES[idx - 1].id); }
+	const idx = getLocalizedHelpPages().findIndex((p) => p.id === activePageId);
+	if (e.key === "ArrowDown" && idx < getLocalizedHelpPages().length - 1) { e.preventDefault(); setPage(getLocalizedHelpPages()[idx + 1].id); }
+	else if (e.key === "ArrowUp" && idx > 0) { e.preventDefault(); setPage(getLocalizedHelpPages()[idx - 1].id); }
 	else if (e.key === "Escape") setChapterOpen(false);
  });
  win.addEventListener("click", (e) => { if (!chapterWrap.contains(e.target)) setChapterOpen(false); });
- prevBtn.addEventListener("click", () => { const idx = HELP_PAGES.findIndex((p) => p.id === activePageId); if (idx > 0) setPage(HELP_PAGES[idx - 1].id); });
- nextBtn.addEventListener("click", () => { const idx = HELP_PAGES.findIndex((p) => p.id === activePageId); if (idx >= 0 && idx < HELP_PAGES.length - 1) setPage(HELP_PAGES[idx + 1].id); });
+ prevBtn.addEventListener("click", () => { const idx = getLocalizedHelpPages().findIndex((p) => p.id === activePageId); if (idx > 0) setPage(getLocalizedHelpPages()[idx - 1].id); });
+ nextBtn.addEventListener("click", () => { const idx = getLocalizedHelpPages().findIndex((p) => p.id === activePageId); if (idx >= 0 && idx < getLocalizedHelpPages().length - 1) setPage(getLocalizedHelpPages()[idx + 1].id); });
  searchInput.addEventListener("input", () => { searchQuery = searchInput.value; renderPage(); });
  searchClearBtn.addEventListener("click", () => { searchQuery = ""; searchInput.value = ""; renderPage(); searchInput.focus(); });
  win.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } });

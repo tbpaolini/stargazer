@@ -26,7 +26,8 @@ function isSafeFileName(s) {
 const LOCAL_MANIFEST = {
  version: PACK_CONFIG.version,
  bundle: PACK_CONFIG.bundle,
- files: PACK_CONFIG.files
+ files: PACK_CONFIG.files,
+ languages: PACK_CONFIG.languages || {}
 };
 /** Compute lowercase hex SHA-256 digest for a Buffer or UTF-8 str @param {Buffer|str} bufOrStr Payload to hash @returns {str} 64-character hex SHA-256 digest */
 export function sha256Hex(bufOrStr) {
@@ -300,10 +301,41 @@ export function validateManifestSchema(manifest) {
 	 rawSha256: b.rawSha256.toLowerCase()
 	};
  }
+ const cleanLanguages = {};
+ if (manifest.languages && typeof manifest.languages === "object" && !Array.isArray(manifest.languages)) {
+	const langEntries = Object.entries(manifest.languages);
+	if (langEntries.length > 32) throw new Error("Invalid manifest: too many language packs");
+	for (const [code, spec] of langEntries) {
+	 if (FORBIDDEN_KEYS.has(code) || !SAFE_KEY_RX.test(code)) throw new Error(`Unsafe language key "${code}"`);
+	 if (!spec || typeof spec !== "object" || Array.isArray(spec)) throw new Error(`Invalid language spec for "${code}"`);
+	 if (!isSafeFileName(spec.name) || !isSafeFileName(spec.gzName)) throw new Error(`Invalid language filename for "${code}"`);
+	 if (typeof spec.targetPath !== "string" || !/^packs\/lang_[a-zA-Z0-9._-]+\.json$/.test(spec.targetPath) || spec.targetPath.includes("..")) {
+		throw new Error(`Unsafe or invalid language targetPath for "${code}": ${spec.targetPath}`);
+	 }
+	 if (!Number.isSafeInteger(spec.gzBytes) || spec.gzBytes <= 0 || spec.gzBytes > MAX_FILE_GZ_BYTES || !isHex64(spec.gzSha256)) {
+		throw new Error(`Invalid language gz integrity for "${code}"`);
+	 }
+	 if (!Number.isSafeInteger(spec.rawBytes) || spec.rawBytes <= 0 || spec.rawBytes > MAX_FILE_RAW_BYTES || !isHex64(spec.rawSha256)) {
+		throw new Error(`Invalid language raw integrity for "${code}"`);
+	 }
+	 cleanLanguages[code] = {
+		name: spec.name,
+		gzName: spec.gzName,
+		targetPath: spec.targetPath,
+		gzBytes: spec.gzBytes,
+		gzSha256: spec.gzSha256.toLowerCase(),
+		rawBytes: spec.rawBytes,
+		rawSha256: spec.rawSha256.toLowerCase(),
+		nativeName: typeof spec.nativeName === "string" ? spec.nativeName.slice(0, 64) : code,
+		dir: spec.dir === "rtl" ? "rtl" : "ltr"
+	 };
+	}
+ }
  return {
 	version: typeof manifest.version === "string" ? manifest.version.slice(0, 32) : PACK_CONFIG.version,
 	bundle: cleanBundle,
-	files: cleanFiles
+	files: cleanFiles,
+	languages: cleanLanguages
  };
 }
 /** Resolve active pack source (bundled vs custom URL manifest) @param {obj} [opts] Opts @returns {Promise<{mode:str,baseUrl:str,manifest:obj}>} */
@@ -521,5 +553,62 @@ export async function removeAllPackFiles() {
  await filesRm(CUSTOM_MANIFEST_PATH); await filesRm(VERIFIED_STAMP_PATH);
  const statusObj = { installed: false, removedAtIso: new Date().toISOString() };
  await filesPut("packs/status.json", statusObj);
+ return statusObj;
+}
+
+/** Inspect installed language packs in `kin files`, partitioning valid vs missing/corrupt codes @param {str[]|null} [codes] Language codes @param {obj} [manifest] Manifest @returns {Promise<{valid:Record<str,str>,invalidCodes:str[],readErrors:str[]}>} */
+export async function inspectLocalLanguagePacks(codes = null, manifest = LOCAL_MANIFEST) {
+ const langMap = manifest?.languages || PACK_CONFIG.languages || {};
+ const targetCodes = (Array.isArray(codes) && codes.length > 0 ? codes : Object.keys(langMap)).filter((c) => Object.hasOwn(langMap, c));
+ const valid = {}, invalidCodes = [], readErrors = [];
+ await Promise.all(targetCodes.map(async (code) => {
+	const spec = langMap[code];
+	if (!spec) return;
+	const rd = await readPackFileSafe(spec.targetPath);
+	if (!rd.ok) { readErrors.push(code); return; }
+	if (verifyLocalFile(rd.text, spec)) valid[code] = rd.text; else invalidCodes.push(code);
+ }));
+ return { valid, invalidCodes, readErrors };
+}
+/** Download, 4-point verify, and save one or more language packs (`lang_<cc>.json.gz`) into `kin files` @param {obj} [opts] Sync options @returns {Promise<obj>} */
+export async function ensureLanguagePacks({ codes = null, settings = null, useCustomBaseUrl = null, baseUrl = null, fetchFn = fetch, onProgress = null, forceRedownload = false, refreshRemoteManifest = false, maxChunkBytes = MAX_SINGLE_FILE_BYTES } = {}) {
+ const report = async (stage, detail) => { if (onProgress) await onProgress(stage, detail); };
+ const source = await resolveActivePackSource({ settings, useCustomBaseUrl, baseUrl, fetchFn, refreshRemoteManifest });
+ const manifest = source.manifest, resolvedBaseUrl = source.baseUrl, langMap = manifest.languages || PACK_CONFIG.languages || {};
+ const allCodes = Object.keys(langMap);
+ const targetCodes = (Array.isArray(codes) && codes.length > 0 ? codes : allCodes).filter((c) => Object.hasOwn(langMap, c));
+ if (targetCodes.length === 0) return { installed: [], downloaded: [], version: manifest.version || PACK_CONFIG.version, manifestSource: source.mode };
+ const { valid, invalidCodes, readErrors } = await inspectLocalLanguagePacks(targetCodes, manifest);
+ if (readErrors.length > 0 && invalidCodes.length === 0 && !forceRedownload) {
+	throw new Error(`Temporary storage read error while verifying language packs (${readErrors.join(", ")})`);
+ }
+ const codesToFetch = forceRedownload ? targetCodes : invalidCodes;
+ const downloaded = [];
+ for (let i = 0; i < codesToFetch.length; i++) {
+	const code = codesToFetch[i], spec = langMap[code];
+	await report("downloading", `Downloading ${spec.nativeName || code} (${i + 1}/${codesToFetch.length})...`);
+	const gzBuf = await downloadBoundedGz(fetchFn, resolvedBaseUrl, spec, "lang_download_file", { code, manifestSource: source.mode });
+	await report("verifying", `Verifying ${spec.gzName}...`);
+	const text = verifyAndUnpackGz(gzBuf, spec);
+	await report("saving", `Saving ${spec.name}...`);
+	await writePackFile(spec.targetPath, text, { maxChunkBytes });
+	valid[code] = text; downloaded.push(code);
+ }
+ const allInspect = await inspectLocalLanguagePacks(allCodes, manifest);
+ const installedCodes = Object.keys(allInspect.valid).sort();
+ const statusObj = { installed: installedCodes, version: manifest.version || PACK_CONFIG.version, manifestSource: source.mode, updatedAtIso: new Date().toISOString() };
+ await filesPut("packs/lang_status.json", statusObj);
+ await writeDebugLog("packs", "lang_pack_synced", { downloaded, installed: installedCodes, version: statusObj.version });
+ return { ...statusObj, downloaded };
+}
+/** Remove specified (or all) downloaded language packs from `kin files` @param {str[]|null} [codes=null] Codes to delete (null = all) @returns {Promise<obj>} */
+export async function removeLanguagePacks(codes = null) {
+ const langMap = PACK_CONFIG.languages || {};
+ const allCodes = Object.keys(langMap);
+ const targetCodes = (Array.isArray(codes) && codes.length > 0 ? codes : allCodes).filter((c) => Object.hasOwn(langMap, c));
+ for (const code of targetCodes) await removePackFile(langMap[code].targetPath);
+ const remaining = await inspectLocalLanguagePacks(allCodes, LOCAL_MANIFEST);
+ const statusObj = { installed: Object.keys(remaining.valid).sort(), removed: targetCodes, updatedAtIso: new Date().toISOString() };
+ await filesPut("packs/lang_status.json", statusObj);
  return statusObj;
 }
