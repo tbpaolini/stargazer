@@ -36,10 +36,13 @@ if (typeof window !== "undefined") {
 		if (norm.ok) for (const cb of kinsListeners) try { cb(norm); } catch {}
 		if (msg.id == null) return;
 	}
-	if (msg.id == null) return;
-	const entry = pending.get(msg.id);
+	let matchKey = msg.id != null ? msg.id : null, entry = matchKey != null ? pending.get(matchKey) : null;
+	if (!entry) {
+		const fb = `${msg.kin}:${msg.path || msg.name || ""}`;
+		for (const [k, v] of pending.entries()) { if (v.fallbackKey === fb) { matchKey = k; entry = v; break; } }
+	}
 	if (!entry || (entry.kin && msg.kin !== entry.kin)) return;
-	pending.delete(msg.id); clearTimeout(entry.timer); entry.resolve(msg);
+	pending.delete(matchKey); clearTimeout(entry.timer); entry.resolve(msg);
  });
  window.addEventListener("pagehide", (ev) => { if (!ev?.persisted) revokeAllKinAvatarUrls(); });
  window.addEventListener("beforeunload", revokeAllKinAvatarUrls);
@@ -49,7 +52,7 @@ function sendKinRequest(payload, timeoutMs = 4000) {
  const id = nextMsgId++;
  return new Promise((resolve) => {
 	const timer = setTimeout(() => { pending.delete(id); resolve({ kin: payload.kin, id, ok: false, body: null, timeout: true }); }, timeoutMs);
-	pending.set(id, { resolve, timer, kin: payload.kin });
+	pending.set(id, { resolve, timer, kin: payload.kin, fallbackKey: `${payload.kin}:${payload.path || payload.name || ""}` });
 	window.parent.postMessage({ ...payload, id }, "*");
  });
 }
@@ -161,7 +164,7 @@ export async function saveKinFile(name, body) {
  if (!isIframe) {
 	let url = null;
 	try {
-		const mime = safeName.endsWith(".json") ? "application/json;charset=utf-8" : safeName.endsWith(".txt") ? "text/plain;charset=utf-8" : safeName.endsWith(".csv") ? "text/csv;charset=utf-8" : "application/octet-stream";
+		const mime = safeName.endsWith(".json") ? "application/json;charset=utf-8" : safeName.endsWith(".txt") ? "text/plain;charset=utf-8" : safeName.endsWith(".csv") ? "text/csv;charset=utf-8" : safeName.endsWith(".ics") ? "text/calendar;charset=utf-8" : "application/octet-stream";
 		url = URL.createObjectURL(body instanceof Blob ? body : new Blob([String(body)], { type: mime }));
 		const a = document.createElement("a"); a.href = url; a.download = safeName; document.body.appendChild(a); a.click(); a.remove();
 		const revokeTarget = url; setTimeout(() => { try { URL.revokeObjectURL(revokeTarget); } catch {} }, 10000);
@@ -170,8 +173,9 @@ export async function saveKinFile(name, body) {
  }
  const t0 = Date.now(), res = await sendKinRequest({ kin: "save", name: safeName, body }, 60000);
  // Desktop Cancel blocks save & open for the session; fast (<250ms) rejections on mobile mean unsupported save
- if (!res.ok && !res.timeout && Date.now() - t0 >= 250) openBlockedByHost = true;
- return { ok: Boolean(res.ok), mode: "kindroid", timeout: Boolean(res.timeout) };
+ const canceled = !res.ok && !res.timeout && Date.now() - t0 >= 250;
+ if (canceled) openBlockedByHost = true;
+ return { ok: Boolean(res.ok), mode: "kindroid", timeout: Boolean(res.timeout), canceled };
 }
 /** Wake the single-runner backend orchestrator via `process_queue` unless it is already running or rate-limited @returns {Promise<void>} */
 function maybeWakeOrchestrator() {
@@ -205,7 +209,7 @@ export async function submitMailboxJob(type, payload = {}, onProgress = null) {
 	await new Promise((r) => setTimeout(r, delayMs));
 	delayMs = Math.min(3000, Math.round(delayMs * 1.15));
 	const res = await readKinFile(resPath);
-	if (res && typeof res === "object") { if (!res.ok) throw new Error(res.error || "Job failed"); return res.data; }
+	if (res && typeof res === "object") { if (!res.ok) { const e = new Error(res.error || "Job failed"); e.errorKind = res.errorKind || null; e.statusCode = res.statusCode ?? null; throw e; } return res.data; }
 	if (onProgress) { const prog = await readKinFile(progPath); if (prog?.detail) { sawProg = true; onProgress(prog); } }
 	if (!rewoke && !sawProg && Date.now() - start > 10000) { rewoke = true; maybeWakeOrchestrator(); }
  }
