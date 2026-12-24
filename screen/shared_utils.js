@@ -219,6 +219,15 @@ export function parseDsoTsv(tsvText, tier = "core") {
  }
  return out;
 }
+/** Parse trivia TSV (`key\ttrivia\twiki\tsimbad[\tkin_trivia]`) @param {str} txt Raw TSV @returns {obj} Key map */
+export function parseTriviaTsv(txt) {
+ const ls = String(txt || "").split(/\r?\n/), out = {}, u = (x) => x.replace(/\\n/g, "\n");
+ for (let i = 1; i < ls.length; i++) {
+	const [key, t, w, s, k] = ls[i].split("\t");
+	if (key && t) out[key] = { t: u(t), ...(w && { w }), ...(s && { s }), ...(k && { k: u(k) }) };
+ }
+ return out;
+}
 /** Compute shortest angular longitude difference deg across the ±180° antimeridian @param {num} a First longitude deg @param {num} b Second longitude deg @returns {num} Non-negative angular difference deg */
 export function lonDeltaDeg(a, b) {
  let d = Math.abs(Number(a) - Number(b)) % 360;

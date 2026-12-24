@@ -184,6 +184,7 @@ async function loadContext(input, deps = {}, opts = {}) {
 	includeAmateurStars: opts.includeAmateurStars !== undefined ? opts.includeAmateurStars : true,
 	includeAmateurDso: opts.includeAmateurDso !== undefined ? opts.includeAmateurDso : true,
 	includeCities: needCities,
+	includeTrivia: Boolean(opts.includeTrivia),
 	autoDownload: deps.autoDownload !== false,
 	settings,
 	fetchFn: deps.fetchFn || fetch
@@ -260,7 +261,7 @@ export async function handleSkyReport(input = {}, deps = {}, ctx = {}) {
 export async function handleLookupObject(input = {}, deps = {}, ctx = {}) {
  const query = String(input.query || "").trim();
  if (!query) throw new Error("Missing required 'query' parameter.");
- const { catalogs, date, tzFallbackUtc, loc, equipmentMode, useLightPollution, useDaylight, weather } = await loadContext(input, deps);
+ const { catalogs, date, tzFallbackUtc, loc, equipmentMode, useLightPollution, useDaylight, weather } = await loadContext(input, deps, { includeTrivia: true });
  const { sunH, lim } = computeSkyConditions(date, loc, equipmentMode, useLightPollution, useDaylight, weather);
  const matches = searchCelestialObjects(query, catalogs, date, 3, { lat: loc.lat, lon: loc.lon, lim });
  if (!matches.length) return `No celestial object found matching "${query}" in Stargazer's offline catalogs${catalogs.amateurLoaded ? " (including Amateur Pack)" : ""}.`;
@@ -271,25 +272,11 @@ export async function handleLookupObject(input = {}, deps = {}, ctx = {}) {
 	: obj.kind === "moon" ? moonRiseTransitSet(date, loc.lat, loc.lon) : riseTransitSet(obj.ra, obj.dec, loc.lat, loc.lon, date, -0.5667);
  const objMag = Number.isFinite(obj.mag) ? obj.mag : 4.5;
  let verdict = "Visible";
- if (obj.kind !== "sun" && weather && weather.cloudCoverPct > 85) {
-	verdict = `Obscured by overcast clouds (${weather.cloudCoverPct}%)`;
- } else if (horiz.alt <= 0) {
-	verdict = `Below horizon (Alt ${horiz.alt.toFixed(1)}°)`;
- } else if (obj.kind !== "sun" && obj.kind !== "moon" && obj.kind !== "constellation" && objMag > lim.nelm) {
-	verdict = sunH.alt > -6
-	 ? "Washed out by daylight/twilight"
-	 : `Too faint for current limit (mag ${objMag.toFixed(2)} > NELM ${lim.nelm})`;
- }
+ if (obj.kind !== "sun" && weather?.cloudCoverPct > 85) verdict = `Obscured by overcast clouds (${weather.cloudCoverPct}%)`;
+ else if (horiz.alt <= 0) verdict = `Below horizon (Alt ${horiz.alt.toFixed(1)}°)`;
+ else if (!["sun", "moon", "constellation"].includes(obj.kind) && objMag > lim.nelm) verdict = sunH.alt > -6 ? "Washed out by daylight/twilight" : `Too faint for current limit (mag ${objMag.toFixed(2)} > NELM ${lim.nelm})`;
  const label = obj.name || obj.messier || obj.id || obj.bf || `HIP ${obj.hip}`;
- const codes = [
-	obj.messier,
-	obj.id && obj.id !== obj.messier ? obj.id : "",
-	obj.hip ? `HIP ${obj.hip}` : "",
-	obj.hr ? `HR ${obj.hr}` : "",
-	obj.bf
- ]
-	.filter(Boolean)
-	.join(" / ");
+ const codes = [obj.messier, obj.id && obj.id !== obj.messier ? obj.id : "", obj.hip ? `HIP ${obj.hip}` : "", obj.hr ? `HR ${obj.hr}` : "", obj.bf].filter(Boolean).join(" / ");
  const aliases = getObjectAliases(obj, { includeCodes: false }).slice(0, 6);
  const simbadIdent = obj.messier || (obj.hip ? `HIP ${obj.hip}` : label);
  const lines = [
@@ -344,14 +331,9 @@ export async function handleLookupObject(input = {}, deps = {}, ctx = {}) {
 	 }`
 	);
  }
- const triviaEntry =
-	catalogs.trivia[label] ||
-	catalogs.trivia[obj.messier] ||
-	catalogs.trivia[obj.id] ||
-	(obj.kind === "constellation" ? { t: obj.lore } : null);
- if (triviaEntry?.t) {
-	lines.push(`Trivia: ${triviaEntry.t}`);
- }
+ const trE = catalogs.trivia[label] || catalogs.trivia[obj.messier] || catalogs.trivia[obj.id] || (obj.kind === "constellation" ? { t: obj.lore } : null);
+ const trTxt = trE?.k || trE?.t;
+ if (trTxt) lines.push(`Trivia: ${trTxt}`);
  lines.push(`SIMBAD Mirror: https://simbad.cfa.harvard.edu/simbad/sim-id?Ident=${encodeURIComponent(simbadIdent)}`);
  lines.push(`Credit: ${obj.credit || PACK_CONFIG.credits.stars}`);
  if (input.highlight === true) {
