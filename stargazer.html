@@ -7761,9 +7761,12 @@ function el(tag, attrs = {}, ...children) {
  }
  return node;
 }
-/** Create a button element with optional click handler and attributes @param {str} cls CSS classes @param {str} text Button text @param {Function|null} [onClick] Optional click listener @param {obj} [attrs] Extra attributes @returns {HTMLButtonElement} Created button */
-function mkBtn(cls, text, onClick = null, attrs = {}) {
- const b = el("button", { type: "button", class: cls, text, ...attrs });
+/** Create a button element with text or child node(s) and optional click handler @param {str} cls CSS classes @param {str|Node|Array<Node|str>} content Button label or child node(s) @param {Function|null} [onClick] Optional click listener @param {obj} [attrs] Extra attributes @returns {HTMLButtonElement} Created button */
+function mkBtn(cls, content, onClick = null, attrs = {}) {
+ const isNodes = Array.isArray(content) || (content && typeof content === "object");
+ const b = isNodes
+  ? el("button", { type: "button", class: cls, ...attrs }, content)
+  : el("button", { type: "button", class: cls, text: content, ...attrs });
  if (onClick) b.addEventListener("click", onClick);
  return b;
 }
@@ -11021,14 +11024,24 @@ function bindBackupControls({ $, applyLoadedSettingsDoc, applyLoadedLogDoc, back
  const byId = $, modal = byId("app-import-modal"), fileInp = byId("backup-import-file"), ta = byId("import-modal-text");
  const chk = (id, d = true) => (byId(id) ? Boolean(byId(id).checked) : d);
  const close = () => { modal?.classList.add("hidden"); modal?.setAttribute("aria-hidden", "true"); };
- byId("btn-backup-export")?.addEventListener("click", async () => {
+ let exportInFlight = false;
+ const exportBtn = byId("btn-backup-export");
+ exportBtn?.addEventListener("click", async () => {
+  if (exportInFlight) return;
   const opts = { isStandalone, includeSettings: chk("bak-settings"), includeLog: chk("bak-log"), includeWatchlists: chk("bak-watchlists"), includeKinSettings: chk("bak-kin-settings"), includeKinReminders: chk("bak-kin-reminders"), includeKinChats: chk("bak-kin-chats", false) };
   if (!(opts.includeSettings || opts.includeLog || opts.includeWatchlists || (!isStandalone && (opts.includeKinSettings || opts.includeKinReminders || opts.includeKinChats)))) { showToast("Select at least one category to export."); return; }
+  const origLabel = exportBtn.textContent;
+  exportInFlight = true; exportBtn.disabled = true; exportBtn.textContent = "Exporting...";
+  showToast("Data export in progress, please wait...");
+  await new Promise((r) => (typeof requestAnimationFrame === "function" ? requestAnimationFrame(() => setTimeout(r, 0)) : setTimeout(r, 0)));
   try {
    const content = JSON.stringify(await exportBackupPayload(opts), null, 2), filename = `stargazer_backup_${new Date().toISOString().slice(0, 10)}.json`;
    const res = await saveKinFile(filename, content);
-   if (res.ok) showToast("Backup JSON exported!"); else showExportFallbackModal?.({ filename, content });
+   if (res.ok) showToast("Data export finished!");
+   else if (res.canceled) showToast("Export canceled.");
+   else { showExportFallbackModal?.({ filename, content }); showToast("Export ready — copy from the preview dialog."); }
   } catch (err) { showToast(`Export failed: ${err.message}`); }
+  finally { exportInFlight = false; exportBtn.disabled = false; exportBtn.textContent = origLabel; }
  });
  byId("btn-backup-import")?.addEventListener("click", () => { if (!modal) return; if (ta) ta.value = ""; modal.classList.remove("hidden"); modal.setAttribute("aria-hidden", "false"); ta?.focus(); });
  byId("btn-import-cancel")?.addEventListener("click", close);
