@@ -65,6 +65,7 @@ import {
  parseCitiesTsv,
  parseStarsTsv,
  parseDsoTsv,
+ parseTriviaTsv,
  objectKey,
  objectDisplayName,
  isAllowedCustomPackUrl,
@@ -369,15 +370,6 @@ function loadCoreCatalogsSync() {
  snapshot.dsos = catalogs.dsos; snapshot.constellations = catalogs.constellations; updateCitiesHeading();
 }
 function updateCitiesHeading() { const h = $("loc-search-heading"); if (h) h.textContent = `Search Global Cities (${catalogs.cities.length.toLocaleString()})`; }
-function parseTriviaTsv(text) {
- const lines = String(text || "").split(/\r?\n/), out = {};
- for (let i = 1; i < lines.length; i++) {
-  if (!lines[i]) continue;
-  const [key, t, w, s] = lines[i].split("\t");
-  if (key && t) out[key] = { t, ...(w ? { w } : {}), ...(s ? { s } : {}) };
- }
- return out;
-}
 function lookupTriviaForObject(obj) {
  if (!obj) return null;
  const name = objectDisplayName(obj), idSpaced = typeof obj.id === "string" ? obj.id.replace(/^(NGC|IC)0*(\d)/i, "$1 $2") : "";
@@ -397,7 +389,7 @@ function applyVerifiedPackTexts(validTexts, { preserveCities = false } = {}) {
  if (validTexts.amateur_stars) catalogs.stars = catalogs.stars.concat(parseStarsTsv(validTexts.amateur_stars, "amateur"));
  if (validTexts.amateur_dso) catalogs.dsos = catalogs.dsos.concat(parseDsoTsv(validTexts.amateur_dso, "amateur"));
  if (validTexts.cities) { const parsedCities = parseCitiesTsv(validTexts.cities); if (parsedCities.length > 0) { catalogs.cities = parsedCities; citiesPackLoaded = true; } }
- if (validTexts.trivia) catalogs.trivia = { ...parseTriviaTsv(validTexts.trivia), ...TRIVIA };
+ if (validTexts.trivia) catalogs.trivia = { ...TRIVIA, ...parseTriviaTsv(validTexts.trivia) };
  updateCitiesHeading(); backfillLocationTimezones(); snapshot.dsos = catalogs.dsos;
  if (renderer) renderer.uploadStars(catalogs.stars);
  if (state.selectedObject && isPanelOpen($("info-sheet"))) updateInfoSheet();

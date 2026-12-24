@@ -8,14 +8,14 @@ import { CONSTELLATIONS } from "../screen/data_constellations.js";
 import { CITIES_CORE } from "../screen/data_cities.js";
 import { TRIVIA } from "../screen/data_trivia.js";
 import { normalizeSearchText, searchCitiesWithFuzzy, searchObjectsWithFuzzy } from "../screen/search_utils.js";
-import { parseCitiesTsv, parseStarsTsv, parseDsoTsv, lonDeltaDeg } from "../screen/shared_utils.js";
+import { parseCitiesTsv, parseStarsTsv, parseDsoTsv, parseTriviaTsv, lonDeltaDeg } from "../screen/shared_utils.js";
 import { cometPosition } from "../screen/astro.js";
 export { parseCitiesTsv, parseStarsTsv, parseDsoTsv };
 /** Load core catalogs and optionally merge runtime TSV packs @param {obj} [opts] Loader opts @returns {Promise<obj>} Merged catalogs */
-export async function loadAllCatalogs({ includeAmateur = true, includeAmateurStars = includeAmateur, includeAmateurDso = includeAmateur, includeCities = true, autoDownload = true, settings = null, fetchFn = fetch } = {}) {
- let stars = parseStarsTsv(STARS_CORE_TSV, "core"), dsos = parseDsoTsv(DSO_CORE_TSV, "core"), cities = CITIES_CORE, amateurLoaded = false, citiesPackLoaded = false;
+export async function loadAllCatalogs({ includeAmateur = true, includeAmateurStars = includeAmateur, includeAmateurDso = includeAmateur, includeCities = true, includeTrivia = false, autoDownload = true, settings = null, fetchFn = fetch } = {}) {
+ let stars = parseStarsTsv(STARS_CORE_TSV, "core"), dsos = parseDsoTsv(DSO_CORE_TSV, "core"), cities = CITIES_CORE, trivia = TRIVIA, amateurLoaded = false, citiesPackLoaded = false;
  const constellations = CONSTELLATIONS.map((c) => ({ ...c, lore: c.lore || `${c.en || c.name} (${c.name}) — one of the 88 official IAU constellations.`, kind: "constellation", type: "IAU Constellation", credit: PACK_CONFIG.credits.constellations }));
- const requestedKeys = [...(includeAmateurStars ? ["amateur_stars"] : []), ...(includeAmateurDso ? ["amateur_dso"] : []), ...(includeCities ? ["cities"] : [])];
+ const requestedKeys = [["amateur_stars", includeAmateurStars], ["amateur_dso", includeAmateurDso], ["cities", includeCities], ["trivia", includeTrivia]].filter(([, v]) => v).map(([k]) => k);
  if (requestedKeys.length) {
 	let valid = {};
 	const readLocal = async () => { try { return (await inspectLocalPackFiles(requestedKeys, (await resolveActivePackSource({ settings, fetchFn }))?.manifest)).valid; } catch (err) { debugLog("resolve_source_fallback", { error: err.message }); return {}; } };
@@ -24,8 +24,9 @@ export async function loadAllCatalogs({ includeAmateur = true, includeAmateurSta
 	if (valid.amateur_stars) { stars = stars.concat(parseStarsTsv(valid.amateur_stars, "amateur")); amateurLoaded = true; }
 	if (valid.amateur_dso) { dsos = dsos.concat(parseDsoTsv(valid.amateur_dso, "amateur")); amateurLoaded = true; }
 	if (valid.cities) { const parsedCities = parseCitiesTsv(valid.cities); if (parsedCities.length) { cities = parsedCities; citiesPackLoaded = true; } }
+	if (valid.trivia) trivia = { ...TRIVIA, ...parseTriviaTsv(valid.trivia) };
  }
- return { stars, dsos, constellations, cities, trivia: TRIVIA, amateurLoaded, citiesPackLoaded };
+ return { stars, dsos, constellations, cities, trivia, amateurLoaded, citiesPackLoaded };
 }
 /** Search a cities array with accent-folding and fuzzy fallback @param {Array<obj>} cities City catalog array @param {str} [query] Search query str @param {num} [limit] Maximum results to return @returns {Array<obj>} Matching city records */
 export function searchCitiesList(cities, query = "", limit = 15) { return searchCitiesWithFuzzy(cities, query, { limit }).results; }

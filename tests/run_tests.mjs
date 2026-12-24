@@ -3884,6 +3884,64 @@ await test("52. UI & Kindroid Compliance Regressions (mkBtn Child Nodes, Error E
   assert.ok(bakSrc.includes("Exporting...") && bakSrc.includes("Data export in progress, please wait...") && bakSrc.includes("Data export finished!"), "backup_manager.js must include export button state and progress/finished toasts");
 });
 
+await test("53. v1.8.0 Pop-Science Trivia Pack: Clean Download, Precedence, Multi-Paragraph CSS & Kin End Cap", async () => {
+  const { parseTriviaTsv } = await import("../screen/shared_utils.js");
+  const { PACK_CONFIG } = await import("../screen/pack_config.js");
+  const { TRIVIA } = await import("../screen/data_trivia.js");
+  const { ensurePackFiles } = await import("../backend/pack_manager.js");
+  const { loadAllCatalogs } = await import("../backend/catalog_loader.js");
+  const { handleLookupObject } = await import("../backend/actions.js");
+
+  // 1. parseTriviaTsv unescapes \n\n paragraphs and optional 5th column kin_trivia (k)
+  const parsedSample = parseTriviaTsv("key\ttrivia\twiki\tsimbad\tkin_trivia\nTestStar\tPara 1.\\n\\nPara 2.\tTest_Star\tHIP 1\tShort kin version.");
+  assert.equal(parsedSample.TestStar.t, "Para 1.\n\nPara 2.");
+  assert.equal(parsedSample.TestStar.k, "Short kin version.");
+  assert.equal(parsedSample.TestStar.w, "Test_Star");
+
+  // 2. Fallback-vs-pack precedence in screen/app.js and .trivia-box outline CSS
+  const appSrc = fs.readFileSync(path.join(ROOT, "screen", "app.js"), "utf8");
+  assert.ok(appSrc.includes("{ ...TRIVIA, ...parseTriviaTsv(validTexts.trivia) }"), "screen/app.js must merge downloaded trivia pack over short TRIVIA fallback");
+  const cssSrc = fs.readFileSync(path.join(ROOT, "screen", "styles.css"), "utf8");
+  assert.ok(/\.trivia-box\{[^}]*border:1px solid var\(--border\)[^}]*white-space:pre-line/.test(cssSrc), ".trivia-box must have subtle border and pre-line paragraph formatting");
+
+  // 3. Built-in TRIVIA stays concise as pre-download fallback
+  assert.ok(TRIVIA.Sirius && TRIVIA.Sirius.t.length < 300, "Built-in TRIVIA.Sirius should remain concise offline fallback");
+
+  // 4. Clean-install Kindroid pack download & 4-point SHA-256 verification of trivia.tsv.gz
+  const distFiles = {
+    "stargazer_pack.tar.gz": fs.readFileSync(path.join(DIST_PACK_DIR, "stargazer_pack.tar.gz")),
+    "trivia.tsv.gz": fs.readFileSync(path.join(DIST_PACK_DIR, "trivia.tsv.gz")),
+    "amateur_stars.tsv.gz": fs.readFileSync(path.join(DIST_PACK_DIR, "amateur_stars.tsv.gz")),
+    "amateur_dso.tsv.gz": fs.readFileSync(path.join(DIST_PACK_DIR, "amateur_dso.tsv.gz")),
+    "cities.tsv.gz": fs.readFileSync(path.join(DIST_PACK_DIR, "cities.tsv.gz"))
+  };
+  const mockFetch = async (url) => {
+    const name = String(url).split("/").pop();
+    const buf = distFiles[name];
+    if (!buf) return { ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) };
+    return { ok: true, status: 200, arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) };
+  };
+  const dl = await ensurePackFiles({ keys: ["trivia"], fetchFn: mockFetch });
+  assert.ok(dl.texts.trivia && dl.texts.trivia.length > 1000000, "Clean-install trivia pack download must succeed and verify 4-point SHA-256");
+
+  // 5. Backend loadAllCatalogs({ includeTrivia: true }) overrides TRIVIA & fixes Citalá
+  const cats = await loadAllCatalogs({ includeAmateur: false, includeCities: false, includeTrivia: true, autoDownload: true, fetchFn: mockFetch });
+  assert.ok(cats.trivia.Sirius.t.length > 900 && cats.trivia.Sirius.t.includes("\n\n"), "Loaded pack Sirius trivia must override short fallback with multi-paragraph text");
+  assert.ok(cats.trivia["Citalá"] && /HD 52265|Cayahuanca/i.test(cats.trivia["Citalá"].t), "Citalá trivia must describe star HD 52265, not El Salvador town");
+
+  // 6. Every single row in trivia.tsv stays safely under kin end 3,900-char cap (worst-case overhead <= 1,200 chars)
+  const allTrivia = parseTriviaTsv(dl.texts.trivia);
+  const keys = Object.keys(allTrivia);
+  assert.ok(keys.length >= 1380, `Expected >= 1380 trivia keys, got ${keys.length}`);
+  for (const k of keys) {
+    const kinTxt = allTrivia[k].k || allTrivia[k].t;
+    assert.ok(kinTxt.length <= 2600, `Trivia for "${k}" (${kinTxt.length} chars) risks exceeding kin end 3,900-char cap without a shorter kin_trivia`);
+  }
+  const lookupOut = await handleLookupObject({ query: "Sirius", location: "Flagstaff", datetime: "2026-12-24T22:00:00Z", highlight: true }, { fetchFn: mockFetch });
+  assert.ok(lookupOut.includes("Sirius reigns as the brightest star") && lookupOut.length < 3900, "handleLookupObject must return expanded trivia safely under 3,900 chars");
+  assert.equal(PACK_CONFIG.version, "1.8.0");
+});
+
 if (!process.exitCode) {
   console.log(`\nALL ${passed} TESTS PASSED!`);
 }
