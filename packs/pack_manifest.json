@@ -1,5 +1,5 @@
 {
-  "version": "1.10.0",
+  "version": "1.11.0",
   "files": {
     "amateur_stars": {
       "name": "amateur_stars.tsv",
@@ -114,6 +114,66 @@
       "nativeName": "Русский",
       "dir": "ltr",
       "wikiLang": "ru"
+    },
+    "zh-Hans": {
+      "name": "lang_zh-Hans.json",
+      "gzName": "lang_zh-Hans.json.gz",
+      "targetPath": "packs/lang_zh-Hans.json",
+      "gzBytes": 123712,
+      "gzSha256": "1908eabbf6a1ad20e9d1ba396786f2701d5c4f78ca13a5cca52043c28ede2cfe",
+      "rawBytes": 344104,
+      "rawSha256": "81bfa95cdb83c6854c397ee284e6eaccef679e5ea930a7ccecc5be027195c3f7",
+      "nativeName": "简体中文",
+      "dir": "ltr",
+      "wikiLang": "zh"
+    },
+    "ja": {
+      "name": "lang_ja.json",
+      "gzName": "lang_ja.json.gz",
+      "targetPath": "packs/lang_ja.json",
+      "gzBytes": 67090,
+      "gzSha256": "ab1ae7f637aa0f796ff909a9b031cb025a427c6aa19e90bfabedecce77972f15",
+      "rawBytes": 244611,
+      "rawSha256": "12e04b8090f912a66d4ccc94a37d4e7dcfb3fd9958f46288730092118b7961b8",
+      "nativeName": "日本語",
+      "dir": "ltr",
+      "wikiLang": "ja"
+    },
+    "ko": {
+      "name": "lang_ko.json",
+      "gzName": "lang_ko.json.gz",
+      "targetPath": "packs/lang_ko.json",
+      "gzBytes": 76910,
+      "gzSha256": "93b56e06d6277d60bcb4f8162e0cfa028f086c61bc0e46c607a7260fe1964e0a",
+      "rawBytes": 258407,
+      "rawSha256": "9660b5fade9ebbfc42f19760bdb554b20378f27a02f76c2325e33eb9c8e3dd66",
+      "nativeName": "한국어",
+      "dir": "ltr",
+      "wikiLang": "ko"
+    },
+    "id": {
+      "name": "lang_id.json",
+      "gzName": "lang_id.json.gz",
+      "targetPath": "packs/lang_id.json",
+      "gzBytes": 56493,
+      "gzSha256": "5336b8a34b941394748e35aa5a2623d0621b36bb47641bb1ad775e8a4127727b",
+      "rawBytes": 199414,
+      "rawSha256": "034bc00e8bfb49e997e54bdc7984745a4f2d64fe227570d369565b9d28a2646d",
+      "nativeName": "Bahasa Indonesia",
+      "dir": "ltr",
+      "wikiLang": "id"
+    },
+    "hi": {
+      "name": "lang_hi.json",
+      "gzName": "lang_hi.json.gz",
+      "targetPath": "packs/lang_hi.json",
+      "gzBytes": 49729,
+      "gzSha256": "2c6a60b6beab5df2dc62fc06322da5cc70d4962d8087169a4f33c4d04b1c7e22",
+      "rawBytes": 308688,
+      "rawSha256": "375d3525d42b4ac97feca738f025e0c5f842f6f1641a66af797d4fc8349a4b00",
+      "nativeName": "हिन्दी",
+      "dir": "ltr",
+      "wikiLang": "hi"
     },
     "ar": {
       "name": "lang_ar.json",
