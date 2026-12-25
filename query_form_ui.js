@@ -17,13 +17,13 @@ export function formatFeasibilityMessage(msg) {
 /** Derive a short display title for a reminder or planner query. */
 export function buildAutoQueryTitle(q) {
  if (q.triggerType === "object_best_vis") {
-	const names = (q.targets || []).map((t) => t.name || t.query).filter(Boolean);
-	if (!names.length) return "Sky Target Window";
+	const names = (q.targets || []).map((tgt) => tgt.name || tgt.query).filter(Boolean);
+	if (!names.length) return t("planner.auto_title_default");
 	if (names.length === 1) return names[0];
-	const tag = q.matchMode === "any" ? "any of " : q.matchMode === "at_least" ? `${q.matchMinCount}+ of ` : "";
-	return `${tag}${names.slice(0, 3).join(", ")}${names.length > 3 ? "…" : ""}`;
+	const joined = `${names.slice(0, 3).join(", ")}${names.length > 3 ? "…" : ""}`;
+	return q.matchMode === "any" ? t("planner.auto_any_of", { names: joined }) : q.matchMode === "at_least" ? t("planner.auto_at_least", { min: q.matchMinCount, names: joined }) : joined;
  }
- return q.triggerType === "visible_count" ? `${q.minCount}+ visible ${q.category === "any" ? "objects/events" : q.category}` : (q.eventQuery || "Celestial Event");
+ return q.triggerType === "visible_count" ? t("planner.auto_count_title", { min: q.minCount, cat: q.category === "any" ? t("feas.cat_any") : (t(`planner.cat_${q.category}`) || q.category) }) : (q.eventQuery || t("planner.auto_event_default"));
 }
 /** Format a GeoNames city entry as an autocomplete option with location snapshot. */
 export function formatCityEntry(city, fallbackBortle = 4) {
@@ -141,7 +141,7 @@ export function createQueryForm({ prefix, host, onFormChange, onClearError, useV
 	const term = locCustomInp.value.trim();
 	if (!term) return null;
 	const coords = parseCoordQuery(term);
-	if (coords) return { name: `Custom (${coords.lat.toFixed(2)}, ${coords.lon.toFixed(2)})`, lat: coords.lat, lon: coords.lon, tz: null, bortle: host.getState().bortle };
+	if (coords) return { name: t("planner.custom_coords_name", { lat: coords.lat.toFixed(2), lon: coords.lon.toFixed(2) }), lat: coords.lat, lon: coords.lon, tz: null, bortle: host.getState().bortle };
 	host.ensureCitiesLoaded?.();
 	const first = searchCitiesWithFuzzy(host.getCatalogs()?.cities || [], term, { limit: 1 }).results[0];
 	return first ? formatCityEntry(first, host.getState().bortle).item : null;
@@ -171,7 +171,7 @@ export function createQueryForm({ prefix, host, onFormChange, onClearError, useV
 		return { mode, error: t("planner.err_custom_loc") };
 		}
 		const typed = locCustomInp.value.trim();
-		return { mode, missingNotice: typed ? `Will resolve "${typed}" on scan (or pick a suggestion)` : "Enter a city name or coordinates (lat, lon)", snapshot: snap };
+		return { mode, missingNotice: typed ? t("planner.will_resolve_loc", { typed }) : t("planner.enter_loc_hint"), snapshot: snap };
 	}
 	return { mode: "current", snapshot: snap };
  };
@@ -195,13 +195,13 @@ export function createQueryForm({ prefix, host, onFormChange, onClearError, useV
 	matchKInp.max = String(Math.max(1, draftTargets.length));
  };
  const sync = () => {
-	const t = triggerSel.value, reg = regionModeSel.value, twOn = twModeSel.value === "custom", st = host.getState();
-	objectsBox.classList.toggle("hidden", t !== "object_best_vis");
-	matchWrap.classList.toggle("hidden", t !== "object_best_vis" || draftTargets.length < 2);
+	const trigType = triggerSel.value, reg = regionModeSel.value, twOn = twModeSel.value === "custom", st = host.getState();
+	objectsBox.classList.toggle("hidden", trigType !== "object_best_vis");
+	matchWrap.classList.toggle("hidden", trigType !== "object_best_vis" || draftTargets.length < 2);
 	matchKInp.classList.toggle("hidden", matchModeSel.value !== "at_least");
-	eventWrap.classList.toggle("hidden", t !== "event_before" && t !== "event_best_vis");
-	countRow.classList.toggle("hidden", t !== "visible_count");
-	leadRow.classList.toggle("hidden", t !== "event_before");
+	eventWrap.classList.toggle("hidden", trigType !== "event_before" && trigType !== "event_best_vis");
+	countRow.classList.toggle("hidden", trigType !== "visible_count");
+	leadRow.classList.toggle("hidden", trigType !== "event_before");
 	const defOpt = locModeSel.querySelector('option[value="default"]');
 	if (defOpt) { defOpt.disabled = !st.defaultLocation && useViewMode === "camera"; defOpt.textContent = st.defaultLocation ? t("planner.loc_default_named", { name: localizeLocationString(st.defaultLocation.name) }) : t("planner.loc_default"); }
 	syncLocPresets();
@@ -274,7 +274,7 @@ export function createQueryForm({ prefix, host, onFormChange, onClearError, useV
  attachAutocomplete(locCustomInp, locCustomAc,
 	(term) => {
 		const coords = parseCoordQuery(term);
-		if (coords) { const name = `Custom (${coords.lat.toFixed(2)}, ${coords.lon.toFixed(2)})`; return [{ label: name, sub: t("planner.manual_coords"), item: { name, lat: coords.lat, lon: coords.lon, tz: null, bortle: host.getState().bortle } }]; }
+		if (coords) { const name = t("planner.custom_coords_name", { lat: coords.lat.toFixed(2), lon: coords.lon.toFixed(2) }); return [{ label: name, sub: t("planner.manual_coords"), item: { name, lat: coords.lat, lon: coords.lon, tz: null, bortle: host.getState().bortle } }]; }
 		host.ensureCitiesLoaded?.();
 		return searchCitiesWithFuzzy(host.getCatalogs()?.cities || [], term, { limit: 8 }).results.map((c) => formatCityEntry(c, host.getState().bortle));
 	},

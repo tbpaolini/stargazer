@@ -68,7 +68,7 @@ export async function fetchKinAvatarBlob() { return null; }
 /** Get Kin Avatar Object Url @returns {Promise<*>} */
 export async function getKinAvatarObjectUrl() { return null; }
 /** Format Storage Read Hint @returns {*} */
-export function formatStorageReadHint() { return "Browser storage read unavailable."; }
+export function formatStorageReadHint() { return i18nT("bridge.browser_read_unavail"); }
 /** Submit Mailbox Job @returns {Promise<*>} */
 export async function submitMailboxJob() { throw new Error("Background runner is not used in standalone mode."); }
 
@@ -361,7 +361,7 @@ export async function refreshStandaloneEvents({ force = false, maxAgeDays = 7, a
     return data;
   } catch {
     if (!force) return baseline || null;
-    throw new Error("Offline or events feed unreachable — using cached events.");
+    throw new Error(i18nT("bridge.events_offline_cached"));
   }
 }
 
@@ -549,9 +549,9 @@ export async function loadStandaloneLanguagePack(code, { force = false, fetchFn 
         lastErr = err;
       }
     }
-    return { ok: false, error: lastErr?.message || "Offline or unreachable" };
+    return { ok: false, error: lastErr?.message || i18nT("bridge.offline_unreach") };
   } catch (err) {
-    return { ok: false, error: err?.message || "Language pack load failed" };
+    return { ok: false, error: err?.message || i18nT("bridge.lang_load_failed") };
   } finally {
     try { db?.close(); } catch {}
   }
@@ -738,7 +738,7 @@ export async function checkForOfflineUpdate({ force = false, fetchFn = null, now
     saveOfflineUpdateSettings({ lastCheckedMs: nowMs, lastResult: result });
     return result;
   } catch (err) {
-    const msg = err?.message || "Network error";
+    const msg = err?.message || i18nT("bridge.network_err");
     return {
       ok: false,
       updateAvailable: Boolean(settings.lastResult?.updateAvailable),
@@ -882,7 +882,7 @@ export function initOfflineUpdateUi($) {
     render();
     const res = await checkForOfflineUpdate({ force });
     busy = false;
-    if (!res.ok) lastError = res.error || "Unknown error";
+    if (!res.ok) lastError = res.error || i18nT("bridge.unknown_err");
     render();
     const s = getOfflineUpdateSettings();
     if (res.ok && res.updateAvailable && allowModal && (force || !s.suppressModal)) {
