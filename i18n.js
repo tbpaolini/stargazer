@@ -384,6 +384,90 @@ export const EN_UI = {
 	"toast.weather_unavailable": "Weather fetch unavailable: {err}",
 	"toast.storage_read_unavailable": "Storage read still unavailable. Try again shortly.",
 	"toast.lang_clear_failed": "Could not clear language packs",
+	"app.title": "Stargazer — 3D Star Map & Planetarium",
+	"svg.sky_dome.aria": "3D Sky Dome with Horizon, Compass, Zenith, and Field of View",
+	"svg.sky_dome.zenith": "Zenith (90° overhead)",
+	"svg.sky_dome.fov": "Field of View",
+	"svg.sky_dome.zoom": "(Zoom in / out)",
+	"svg.sky_dome.you": "You",
+	"svg.sky_dome.horizon": "S  •  Horizon (0°)",
+	"svg.coords_mag.aria": "Altitude and Azimuth diagram alongside Apparent Magnitude brightness scale",
+	"svg.coords_mag.alt_az": "Altitude & Azimuth",
+	"svg.coords_mag.star": "Star",
+	"svg.coords_mag.alt": "Alt",
+	"svg.coords_mag.az_axis": "Az: 0° N → 90° E → 180° S",
+	"svg.coords_mag.app_mag": "Apparent Magnitude",
+	"svg.coords_mag.brighter": "← BRIGHTER",
+	"svg.coords_mag.fainter": "FAINTER →",
+	"svg.coords_mag.eye_limit": "Eye limit",
+	"svg.coords_mag.scope": "Scope",
+	"svg.coords_mag.lower_brighter": "Lower number = Brighter",
+	"svg.coords_mag.step_dimmer": "Each +1 step is ~2.5× dimmer",
+	"svg.bortle.aria": "Bortle Light Pollution Classes 1, 5, and 9 compared with Eyepiece Reticles",
+	"svg.bortle.title": "Bortle Light Pollution",
+	"svg.bortle.b1": "Bortle 1",
+	"svg.bortle.b1_sub": "Dark Reserve",
+	"svg.bortle.b5": "Bortle 5",
+	"svg.bortle.b5_sub": "Suburban",
+	"svg.bortle.b9": "Bortle 9",
+	"svg.bortle.b9_sub": "Inner City",
+	"svg.bortle.reticles": "Eyepiece Reticles",
+	"svg.bortle.reticles_sub": "6.5° Bino • 1.5° Wide • 0.5° High",
+	"svg.vis.aria": "Annotated Annual Visibility Window heatmap chart",
+	"svg.vis.title": "Annual Visibility Window (Jan – Dec)",
+	"svg.vis.centered": "Centered on Local Midnight (00h)",
+	"svg.vis.leg_now": "Visible Now",
+	"svg.vis.leg_now_sub": "(Current LP)",
+	"svg.vis.leg_dark": "Dark Sky Only",
+	"svg.vis.leg_dark_sub": "(Lower Bortle)",
+	"svg.vis.leg_off": "Daylight /",
+	"svg.vis.leg_off_sub": "Too Faint",
+	"svg.eclipse.aria": "Alignment of Solar Eclipse, Lunar Eclipse, and Planetary Opposition",
+	"svg.eclipse.title": "Sun – Earth – Moon & Outer Planet Alignments",
+	"svg.eclipse.earth": "Earth",
+	"svg.eclipse.solar": "Solar Eclipse",
+	"svg.eclipse.new_moon": "(New Moon)",
+	"svg.eclipse.lunar": "Lunar Eclipse",
+	"svg.eclipse.full_moon": "(Full Moon)",
+	"svg.eclipse.opposition": "Opposition",
+	"svg.eclipse.closest": "Closest & Up",
+	"svg.eclipse.all_night": "All Night",
+	"svg.planner.aria": "How Visibility Planner evaluates targets and conditions to find observing windows, jump the sky dome, or export calendar files",
+	"svg.planner.title": "Visibility Planner Workflow",
+	"svg.planner.c1": "1. Conditions",
+	"svg.planner.c1_1": "• 1–10 Targets",
+	"svg.planner.c1_2": "• Events or Count",
+	"svg.planner.c1_3": "• Location & Optics",
+	"svg.planner.c1_4": "• Region & Time Win",
+	"svg.planner.c2": "2. Scan Engine",
+	"svg.planner.c2_1": "• Feasibility Check",
+	"svg.planner.c2_2": "• Bortle & Twilight",
+	"svg.planner.c2_3": "• Weather Forecast",
+	"svg.planner.c2_4": "• 30d–365d Horizon",
+	"svg.planner.c3": "3. Observe",
+	"svg.planner.c3_1": "• Up to 10 Windows",
+	"svg.planner.c3_2": "→ Jump to Sky",
+	"svg.planner.c3_3": "• Export .ics Alert",
+	"svg.planner.c3_4": "• Saved Watchlists",
+	"svg.planner.footer": "Open anytime via ✦ Planner or Find Windows on any Info Sheet",
+	"svg.kin.aria": "How Kin Companion connects your 3D Sky Dome, In-App Chat, and Main Kindroid Chat",
+	"svg.kin.title": "How Kin Companion Works Together",
+	"svg.kin.c1": "3D Sky Dome",
+	"svg.kin.c1_1": "• Live view & FoV",
+	"svg.kin.c1_2": "• Info Sheets",
+	"svg.kin.c1_3": "• Observing Log",
+	"svg.kin.c1_4": "↩ Undo Chips",
+	"svg.kin.c2": "In-App Kins",
+	"svg.kin.c2_1": "• Topic Subchats",
+	"svg.kin.c2_2": "• Floating Bubbles",
+	"svg.kin.c2_3": "• Live Map Control",
+	"svg.kin.c2_4": "• Sky Reminders",
+	"svg.kin.c3": "Main Chat",
+	"svg.kin.c3_1": "• Memory Sync",
+	"svg.kin.c3_2": "• Sky Reminders",
+	"svg.kin.c3_3": "• Sky Reports",
+	"svg.kin.c3_4": "• Map Highlights",
+	"svg.kin.footer": "Optional: toggle anytime in Settings → Kin Companion",
   "cfg.card_updates": "Offline Edition Updates",
   "cfg.update_auto": "Automatically check for updates",
   "cfg.update_interval": "Check every (days):",
@@ -1199,6 +1283,7 @@ export function applyDocumentDirection() {
   document.documentElement.lang = activeLang;
   document.documentElement.dir = dir;
   document.documentElement.classList.toggle("is-rtl", dir === "rtl");
+  document.title = t("app.title");
 }
 
 /* Plural rules cache per locale */
@@ -1815,4 +1900,19 @@ export function getCanvasFontFamily() {
     return '"Noto Sans CJK SC", "PingFang SC", "Hiragino Sans", "Malgun Gothic", "Microsoft YaHei", system-ui, sans-serif';
   }
   return 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+}
+
+/** Return localized Help Credits (team roles/names/details and reference origins/usages), falling back to English @param {object} fallbackCredits Default HELP_CREDITS object @returns {object} Localized credits object */
+export function getLocalizedHelpCredits(fallbackCredits) {
+  const loc = activePack?.help?.credits;
+  if (!loc || !fallbackCredits) return fallbackCredits;
+  const team = (fallbackCredits.team || []).map((item, i) => {
+    const o = Array.isArray(loc.team) ? loc.team[i] : null;
+    return o ? { role: o.role || item.role, name: o.name || item.name, detail: o.detail || item.detail } : item;
+  });
+  const sources = (fallbackCredits.sources || []).map((item, i) => {
+    const o = Array.isArray(loc.sources) ? loc.sources[i] : null;
+    return o ? { name: o.name || item.name, origin: o.origin || item.origin, usage: o.usage || item.usage } : item;
+  });
+  return { team, sources };
 }

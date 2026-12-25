@@ -405,9 +405,20 @@ function refreshMarquees() {
 function closePopovers(exceptId = null) { for (const id of ["time-machine", "location-popover"]) if (id !== exceptId) setPanelOpen($(id), false); }
 /** Close All Drawers @param {*} exceptId @returns {*} */
 function closeAllDrawers(exceptId = null) { for (const id of ["search-panel", "config-panel", "tonight-panel"]) if (id !== exceptId) setPanelOpen($(id), false); }
+function closeFloatingSheets(exceptId = null) {
+ for (const id of ["help-window", "info-sheet", "planner-panel", "kin-panel"]) {
+  if (id === exceptId) continue;
+  const el = $(id);
+  if (!el || !isPanelOpen(el)) continue;
+  if (id === "help-window") helpWindow?.close?.();
+  else if (id === "planner-panel") visibilityPlanner?.close?.();
+  else if (id === "kin-panel") kinCompanion?.close?.();
+  else setPanelOpen(el, false);
+ }
+}
 /** Open Config Panel @param {*} tab @returns {*} */
 function openConfigPanel(tab = "settings") {
- state.configTab = tab === "location" ? "location" : "settings"; closePopovers(); closeAllDrawers("config-panel");
+ state.configTab = tab === "location" ? "location" : "settings"; closePopovers(); closeAllDrawers("config-panel"); if (window.innerWidth < 600) closeFloatingSheets();
  if ((window.innerWidth || 390) < 860 && isPanelOpen($("info-sheet"))) setPanelOpen($("info-sheet"), false);
  const isLoc = state.configTab === "location";
  $("tab-cfg-settings").classList.toggle("active", !isLoc); $("tab-cfg-location").classList.toggle("active", isLoc);
@@ -1134,6 +1145,7 @@ function positionInfoSheetForObject(obj, { targetAz = null, targetAlt = null } =
 }
 /** Open Info Sheet @param {*} obj @param {*} placementOpts @returns {*} */
 function openInfoSheet(obj, placementOpts = {}) {
+ if (window.innerWidth < 600) { closeAllDrawers(); closeFloatingSheets("info-sheet"); }
  state.selectedObject = obj;
  lastVisChartData = null;
  popoverPinned = false;
@@ -2152,7 +2164,7 @@ function bindEvents() {
 	else if (ev.key === "Home") { ev.preventDefault(); setCameraFov(72); }
  });
  // Top bar buttons
- on("btn-search", "click", () => { closePopovers(); closeAllDrawers("search-panel"); $("search-input").value = state.searchQueries[state.searchTab] || ""; renderSearchPanel(); setPanelOpen($("search-panel"), true); $("search-input").focus(); });
+ on("btn-search", "click", () => { closePopovers(); closeAllDrawers("search-panel"); if (window.innerWidth < 600) closeFloatingSheets(); $("search-input").value = state.searchQueries[state.searchTab] || ""; renderSearchPanel(); setPanelOpen($("search-panel"), true); $("search-input").focus(); });
  on("close-search", "click", () => setPanelOpen($("search-panel"), false));
  const switchSearchTab = (tab) => { state.searchQueries[state.searchTab] = $("search-input").value; state.searchTab = tab; if (tab === "favorites") state.favoritesPage = 1; $("search-input").value = state.searchQueries[tab] || ""; renderSearchPanel(); };
  for (const tab of ["objects", "favorites", "events"]) on(`tab-search-${tab}`, "click", () => switchSearchTab(tab));
@@ -2253,7 +2265,7 @@ function bindEvents() {
 	showToast(nextVal ? t("toast.filters_enabled") : t("toast.filters_disabled"));
  });
  // Observing Guide & Kin Companion drawers
- on("btn-tonight", "click", () => { closePopovers(); closeAllDrawers("tonight-panel"); renderTonightAndLog(); setPanelOpen($("tonight-panel"), true); });
+ on("btn-tonight", "click", () => { closePopovers(); closeAllDrawers("tonight-panel"); if (window.innerWidth < 600) closeFloatingSheets(); renderTonightAndLog(); setPanelOpen($("tonight-panel"), true); });
  on("btn-planner", "click", () => { closePopovers(); closeAllDrawers(); visibilityPlanner?.open("finder"); });
  on("btn-kin-companion", "click", () => { closePopovers(); closeAllDrawers(); kinCompanion?.open("messages"); });
  on("btn-info-find-windows", "click", () => { if (state.selectedObject) visibilityPlanner?.openForSubject(state.selectedObject); });
@@ -2768,7 +2780,7 @@ async function boot() {
  renderer = new SkyRenderer($("gl-canvas"), $("hud-canvas"), state);
  loadCoreCatalogsSync(); bindEvents(); await loadSavedOrSampleState(); backfillLocationTimezones();
  renderer.uploadStars(catalogs.stars);
- const uiHost = { makeDraggableResizable: attachDragAndResize, windowManager, setPanelOpen, isPanelOpen, showConfirmDialog, showToast, openExternalUrl, canOpenExternalLinks };
+ const uiHost = { makeDraggableResizable: attachDragAndResize, windowManager, setPanelOpen, isPanelOpen, closeAllDrawers, closeFloatingSheets, showConfirmDialog, showToast, openExternalUrl, canOpenExternalLinks };
  const dataHost = { ...uiHost, getState: () => state, getCatalogs: () => catalogs, ensureCitiesLoaded, getUnifiedEvents, getSnapshotDate: () => snapshot.date, captureViewSnapshot, restoreViewSnapshot, showExportFallbackModal };
  kinCompanion = createKinCompanion({ ...dataHost, getSkyContext: buildCondensedSkyContext, executeUiAction: executeKinUiAction });
  visibilityPlanner = createVisibilityPlanner({ ...dataHost, jumpToSkyWindow, getWeatherPayload: () => state.weatherPayload, pickHourlyWeather, getDisplayTzInfo });
