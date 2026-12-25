@@ -563,6 +563,7 @@ export const EN_UI = {
  "count.eclipses": { one: "{count} eclipse", other: "{count} eclipses" },
  "count.comets": { one: "{count} comet", other: "{count} comets" },
  "count.objects": { one: "{count} object", other: "{count} objects" },
+ "count.windows": { one: "{count} window", other: "{count} windows" },
 
  // Dynamic Status / Weather / Events
  "status.loading_catalogs": "Loading catalogs...",
@@ -696,7 +697,6 @@ export const EN_UI = {
  "help.debug_title": "Debug & AI Guard",
 
  // v1.13.0 — Complete UI coverage
- "info.jump_event": "Jump to Event Time",
  "info.wiki_cancelled": "External links were cancelled or are unavailable in this session.",
  "ev.lunar_phase": "Lunar Phase",
  "ev.planet_highlight": "Planet Highlight",
@@ -1350,6 +1350,39 @@ export const EN_UI = {
  "obj.unknown": "Unknown Object",
  "backup.restore_err_generic": "Restore failed",
  "kin.err_save_chat_idx": "Failed to save chat index.",
+ "kin.save_failed": "Failed to save Kin settings.",
+ "cfg.packs_verifying_btn": "Verifying...",
+ "cfg.packs_downloading_btn": "Downloading...",
+ "cfg.packs_deleting_btn": "Deleting...",
+ "cfg.packs_syncing_toast": "Verifying & syncing offline data packs...",
+ "cfg.lang_downloading_btn": "Downloading...",
+ "cfg.lang_downloading_prog_btn": "Downloading ({done}/{total})...",
+ "cfg.lang_removing_btn": "Removing...",
+ "cfg.lang_download_start_toast": "Downloading all language packs...",
+ "cfg.lang_download_partial_toast": "Downloaded {done}/{total} language packs ({failed} failed).",
+ "cfg.lang_clear_title": "Remove Downloaded Languages",
+ "cfg.lang_clear_msg": "Remove all downloaded language packs? If a non-English language is active, the interface will switch back to English. You can re-download any language anytime.",
+ "cfg.lang_clear_btn": "Remove Languages",
+ "cfg.lang_clearing_toast": "Removing downloaded language packs...",
+ "cfg.lang_cleared_toast": "Downloaded language packs removed.",
+ "cfg.lang_switching_toast": "Loading {lang} language pack...",
+ "storage.item_settings": "settings",
+ "storage.item_log": "observing log",
+ "star.color_blue": "Blue",
+ "star.color_blue_white": "Blue-White",
+ "star.color_white": "White",
+ "star.color_yellow_white": "Yellow-White",
+ "star.color_yellow": "Yellow",
+ "star.color_orange": "Orange",
+ "star.color_orange_red": "Orange-Red",
+ "ev.loc_optimal": "Optimal Sky",
+ "ev.loc_greatest_solar": "Greatest Eclipse",
+ "ev.loc_greatest_lunar": "Greatest Lunar Eclipse",
+ "ev.loc_sub_lunar": "Sub-Lunar Zenith",
+ "ev.loc_radiant_zenith": "Pre-Dawn Radiant Zenith",
+ "status.catalog_load_issue": "Catalog load issue: {err}",
+ "ui.below_short": "below",
+ "ui.mag_short": "mag",
 };
 
 /* Active runtime i18n state (defaults to English so Node/Kin backend stays strictly English). */
@@ -1935,7 +1968,7 @@ export function localizeEventText(text) {
  "Overcast": "ev.overcast",
  "Radiant Rises": "ev.radiant_rises",
  "Never rises at latitude": "ev.never_rises_lat",
- "Above Horizon": "info.above_horizon",
+ "Above Horizon": "ev.reason_above_horizon",
  "Below Horizon": "info.below_horizon",
  "Too Faint": "info.too_faint",
  "Visible": "info.visible_now",
@@ -2109,9 +2142,10 @@ export function localizeHelpContent(basePages, baseGlossary) {
  const pages = (basePages || []).map((p) => {
  const loc = pageMap[p.id];
  if (!loc) return p;
+ const isStPage = Boolean(p.isStandalone);
  let mergedBlocks = p.blocks;
  if (Array.isArray(loc.blocks) && loc.blocks.length > 0 && Array.isArray(p.blocks)) {
- const useStandalone = Array.isArray(loc.standaloneBlocks) && loc.standaloneBlocks.length === p.blocks.length;
+ const useStandalone = isStPage && Array.isArray(loc.standaloneBlocks) && loc.standaloneBlocks.length === p.blocks.length;
  const srcBlocks = useStandalone ? loc.standaloneBlocks : loc.blocks;
  mergedBlocks = p.blocks.map((blk, idx) => {
  const lb = srcBlocks[idx];
@@ -2123,14 +2157,14 @@ export function localizeHelpContent(basePages, baseGlossary) {
  return out;
  });
  }
- const isStPage = Array.isArray(loc.standaloneBlocks) && Array.isArray(p.blocks) && loc.standaloneBlocks.length === p.blocks.length;
  const rawShort = (isStPage && loc.standaloneShortTitle) ? loc.standaloneShortTitle : loc.shortTitle;
+ const effSummary = (isStPage && loc.standaloneSummary) ? loc.standaloneSummary : (loc.summary || loc.intro || p.summary);
  return {
  ...p,
  title: (isStPage && loc.standaloneTitle) ? loc.standaloneTitle : (loc.title || p.title),
  shortTitle: (rawShort ? (Number.isFinite(p.num) ? rawShort.replace(/^\d+\.\s*/, `${p.num}. `) : rawShort) : p.shortTitle),
- summary: loc.summary || loc.intro || p.summary,
- intro: loc.intro || loc.summary || p.intro,
+ summary: effSummary,
+ intro: (isStPage && loc.standaloneSummary) ? loc.standaloneSummary : (loc.intro || loc.summary || p.intro),
  blocks: mergedBlocks
  };
  });
@@ -2195,16 +2229,26 @@ export function getCanvasFontFamily() {
  return 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 }
 
+/** Return localized star B-V color label @param {string} enLabel English label from bvToRgb @returns {string} Localized color label */
+export function localizeStarColor(enLabel) {
+ const map = { "Blue": "star.color_blue", "Blue-White": "star.color_blue_white", "White": "star.color_white", "Yellow-White": "star.color_yellow_white", "Yellow": "star.color_yellow", "Orange": "star.color_orange", "Orange-Red": "star.color_orange_red" };
+ const k = map[String(enLabel || "").trim()];
+ return k ? t(k) : (enLabel || "");
+}
+
 /** Return localized Help Credits (team roles/names/details and reference origins/usages), falling back to English @param {object} fallbackCredits Default HELP_CREDITS object @returns {object} Localized credits object */
 export function getLocalizedHelpCredits(fallbackCredits) {
  const loc = activePack?.help?.credits;
  if (!loc || !fallbackCredits) return fallbackCredits;
+ const isSt = Boolean(fallbackCredits.isStandalone);
+ const teamLoc = (isSt && Array.isArray(loc.standaloneTeam)) ? loc.standaloneTeam : loc.team;
+ const srcLoc = (isSt && Array.isArray(loc.standaloneSources)) ? loc.standaloneSources : loc.sources;
  const team = (fallbackCredits.team || []).map((item, i) => {
- const o = Array.isArray(loc.team) ? loc.team[i] : null;
+ const o = Array.isArray(teamLoc) ? teamLoc[i] : null;
  return o ? { role: o.role || item.role, name: o.name || item.name, detail: o.detail || item.detail } : item;
  });
  const sources = (fallbackCredits.sources || []).map((item, i) => {
- const o = Array.isArray(loc.sources) ? loc.sources[i] : null;
+ const o = Array.isArray(srcLoc) ? srcLoc[i] : null;
  return o ? { name: o.name || item.name, origin: o.origin || item.origin, usage: o.usage || item.usage } : item;
  });
  return { team, sources };

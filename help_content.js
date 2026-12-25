@@ -5,6 +5,7 @@ export { HELP_GLOSSARY };
 
 /** Standalone credits with zero Kindroid-only references. */
 export const HELP_CREDITS = {
+  isStandalone: true,
   team: BASE_CREDITS.team.map((t) =>
     t.role === "Code Builder"
       ? { ...t, detail: "Application architecture, 3D WebGL sky dome, ephemeris engine, Visibility Planner, and testing." }
@@ -124,4 +125,4 @@ export const HELP_PAGES = BASE_PAGES.filter((page) => page.id !== "kin_companion
     return { ...page, num: 8, shortTitle: "8. Credits" };
   }
   return page;
-});
+}).map((p) => ({ ...p, isStandalone: true }));

@@ -7,4 +7,4 @@
 .night-vision .catalog-stat{background:var(--surface);border-color:var(--border)}
 html,body,#app{overflow:clip!important}
 .app-modal{position:fixed;inset:0}
-@media (hover:hover) and (min-width:600px){.time-bar{right:52px}}
+@media (hover:hover) and (min-width:600px){.time-bar{right:52px}[dir="rtl"] .time-bar{left:52px;right:auto}}

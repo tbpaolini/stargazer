@@ -130,7 +130,7 @@ export function buildHelpDiagram(id) {
 function elNvText(tag, attrs, text) { const node = el(tag, attrs); appendTextWithNvEmojis(node, text); return node; }
 /** Render a bullet list item, bolding an optional "Lead: " prefix safely via DOM nodes and wrapping inline emojis in `.nv-emoji` @param {str} raw Bullet str @returns {HTMLLIElement} List item node */
 function buildListItem(raw) {
- const li = el("li"), idx = raw.indexOf(":");
+ const li = el("li"), ci = raw.indexOf(":"), fi = raw.indexOf("："), idx = ci >= 0 && (fi < 0 || ci < fi) ? ci : fi;
  if (idx > 0 && idx < 42) { li.appendChild(elNvText("strong", {}, raw.slice(0, idx + 1))); appendTextWithNvEmojis(li, raw.slice(idx + 1)); }
  else appendTextWithNvEmojis(li, raw);
  return li;
@@ -302,6 +302,11 @@ export function createHelpWindow(host) {
   searchClearBtn.textContent = t("debug.clear");
   head.title = t("ui.drag_to_move");
   resizeHandle.title = t("ui.drag_to_resize");
+  win.setAttribute("aria-label", t("help.title"));
+  chapterSelect.setAttribute("aria-label", t("help.select_chapter_aria"));
+  chapterMenu.setAttribute("aria-label", t("help.chapters_aria"));
+  tocNav.setAttribute("aria-label", t("help.chapters_aria"));
+  resizeHandle.setAttribute("aria-label", t("help.resize_aria"));
   pageBlobs = new Map(getLocalizedHelpPages().map((p) => [p.id, pageSearchBlob(p)]));
   renderPage();
  };

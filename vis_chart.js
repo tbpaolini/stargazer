@@ -1,6 +1,6 @@
 /** @file Annual 52x48 visibility window heatmap calculator, cache manager, hover/tap inspector and CSV/JSON exporter */
 import { equatorialToHorizontal, sunPosition, moonPosition, planetPositions, cometPosition, effectiveLimitingMag } from "./astro.js";
-import { t, getLanguage } from "./i18n.js";
+import { t, getLanguage, formatLocaleDateTime, getCanvasFontFamily } from "./i18n.js";
 const VIS_CACHE_PATH = "cache/vis_charts.json", VERSION = 3, MAX_CACHE_ENTRIES = 15, WEEKS = 52, SLOTS = 48; // 30-min steps 12:00 -> 11:30
 const DEG = Math.PI / 180, RAD = 180 / Math.PI;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -116,7 +116,7 @@ export function extractDayWindows(chartData, weekIdx) {
 	if (startSlot !== null) ranges.push(`${slotToTimeLabel(startSlot)}–${slotToTimeLabel(slots)}`);
 	return ranges;
  };
- return { dateIso: d.toISOString().slice(0, 10), dateLabel: `${getShortMonth(d.getUTCMonth())} ${d.getUTCDate()}, ${d.getUTCFullYear()}`, withLpRanges: collectRanges(3), noLpRanges: collectRanges(2) };
+ return { dateIso: d.toISOString().slice(0, 10), dateLabel: formatLocaleDateTime(d, { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }), withLpRanges: collectRanges(3), noLpRanges: collectRanges(2) };
 }
 const getStatusLabel = (code) => t(`chart.status_${code}`) || t("chart.status_0");
 /** Ret human-readable date, local time, visibility rating and score for a chart cell @param {obj} chartData Visibility chart data @param {num} weekIdx Week index [0, 51] @param {num} slotIdx 30-minute slot index [0, 47] starting at 12:00 local @returns {{dateLabel:str,timeLabel:str,score:num,rating:str}|null} Cell summary */
@@ -194,7 +194,7 @@ export function renderVisibilityChart(canvas, chartData, { currentDate = new Dat
 	if (Number.isInteger(highlightSlot) && highlightSlot >= 0 && highlightSlot < chartData.slots) { ctx.fillStyle = nightVision ? "#ff6655" : "#fff"; ctx.fillRect(hx, padT + highlightSlot * cellH, Math.max(3, cellW), Math.max(3, cellH)); }
  }
  // Y-axis ticks (12h, 18h, 00h, 06h, 12h) & X-axis month labels
- ctx.fillStyle = nightVision ? "#cc5544" : "#94a3b8"; ctx.font = "10px system-ui, sans-serif";
+ ctx.fillStyle = nightVision ? "#cc5544" : "#94a3b8"; ctx.font = `10px ${getCanvasFontFamily()}`;
  ctx.textAlign = "right"; ctx.textBaseline = "middle";
  for (const [frac, lbl] of [[0, "12h"], [0.25, "18h"], [0.5, "00h"], [0.75, "06h"], [1, "12h"]]) ctx.fillText(lbl, padL - 4, padT + frac * plotH);
  ctx.textAlign = "center"; ctx.textBaseline = "top";

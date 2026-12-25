@@ -111,7 +111,7 @@ export function createVisibilityPlanner(host) {
 		return;
 	}
 	const displayTitle = titleUserEdited || editingId ? q.title : buildAutoQueryTitle(q);
-	resultsHeader.textContent = t("planner.found_windows", { windows: scan.windows.length, days: scan.scanDays, title: `${displayTitle} (${localizeLocationString(scan.location.name)})` });
+	resultsHeader.textContent = t("planner.found_windows", { windows: t("count.windows", { count: scan.windows.length }), days: scan.scanDays, title: `${displayTitle} (${localizeLocationString(scan.location.name)})` });
 	resultsHeader.classList.remove("hidden");
 	if (q.useLightSettings && weatherMeta?.source === "unavailable") resultsBox.appendChild(el("div", { class: "planner-weather-note", text: t("planner.weather_unavail_note") }));
 	const nowMs = Date.now();
@@ -127,7 +127,7 @@ export function createVisibilityPlanner(host) {
 		if (res.ok) host.showToast?.(t("planner.ics_exported"));
 		else host.showExportFallbackModal?.({ filename: fname, content: ics });
 		});
-		appendTextWithNvEmojis(icsBtn, "📅 .ics");
+		appendTextWithNvEmojis(icsBtn, t("planner.ics_export"));
 		resultsBox.appendChild(el("div", { class: "card planner-win-card" },
 		el("div", { class: "planner-win-head" }, el("span", { class: "badge", text: `#${idx + 1}` }), el("strong", { class: "planner-win-time", text: tFmt.header })),
 		el("div", { class: "planner-win-detail", text: w.detail }),
@@ -268,6 +268,8 @@ export function createVisibilityPlanner(host) {
  });
    onI18nChange(() => {
     const tEl = win.querySelector(".planner-head-title"); if (tEl) tEl.textContent = t("planner.title");
+    head.title = t("ui.drag_to_move");
+    win.setAttribute("aria-label", t("planner.aria_label"));
     tabFinderBtn.textContent = t("planner.tab_finder");
     tabWatchBtn.textContent = t("planner.tab_watchlists", { count: watchlists.length });
     wlTitleInp.placeholder = t("planner.wl_ph");
