@@ -21,7 +21,7 @@ import { createRemindersUi, REMINDERS_PATH } from "./kin_reminders_ui.js";
 import { searchObjectsWithFuzzy, normalizeSearchText } from "./search_utils.js";
 import { checkReminderFeasibility } from "./reminder_feasibility.js";
 import { AI_ASSISTANTS, AI_ASSISTANT_IDS, isAiAssistantId, getAiAssistant, getLocalizedAiAssistant, buildAiAvatarSvg } from "./ai_assistants.js";
-import { t, tDom, onI18nChange, getLanguage } from "./i18n.js";
+import { t, tDom, onI18nChange, formatLocaleDateTime } from "./i18n.js";
 import {
 uid, mk, mkOpt, el, mkBtn, MAX_CHAT_MSGS, appendTextWithNvEmojis,
 copyTextSafe, setStatusBadge as setSharedStatusBadge, isReminderExpired, normalizeTimeWindow
@@ -109,7 +109,7 @@ return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String
 export function formatChatDateLabel(tsMs, nowMs = Date.now()) {
 const d = new Date(Number.isFinite(Number(tsMs)) ? Number(tsMs) : nowMs), now = new Date(nowMs);
 const diffDays = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / 86400000);
-return diffDays === 0 ? t("kin.today") : diffDays === 1 ? t("kin.yesterday") : d.toLocaleDateString(getLanguage() || undefined, { month: "short", day: "numeric", year: "numeric" });
+return diffDays === 0 ? t("kin.today") : diffDays === 1 ? t("kin.yesterday") : formatLocaleDateTime(d, { month: "short", day: "numeric", year: "numeric" });
 }
 export function createKinCompanion(host) {
 let mountedEl = null;
@@ -295,7 +295,7 @@ if (dk !== lastDateKey) { lastDateKey = dk; const divEl = mk("div", "kin-date-di
 }
 const card = mk("div", `kin-msg ${m.role === "user" ? "kin-msg-user" : "kin-msg-kin"}${m.synthetic ? " kin-msg-intro" : ""}${m.failed ? " kin-msg-failed" : ""}`);
 if (dateLabel) card.dataset.dateLabel = dateLabel;
-const tsLabel = m.synthetic ? (m.failed ? `${kinName} • ${t("kin.error")}` : kinName) : `${m.role === "user" ? t("kin.you") : kinName} • ${new Date(m.ts || nowMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}${m.failed ? ` • ${t("kin.failed")}` : ""}`;
+const tsLabel = m.synthetic ? (m.failed ? `${kinName} • ${t("kin.error")}` : kinName) : `${m.role === "user" ? t("kin.you") : kinName} • ${formatLocaleDateTime(m.ts || nowMs, { hour: "2-digit", minute: "2-digit" })}${m.failed ? ` • ${t("kin.failed")}` : ""}`;
 const copyBtn = mkBtn("kin-msg-copy", [buildCopyIconSvg()], async () => {
 if (await copyTextSafe(m.text)) { copyBtn.classList.add("is-copied"); copyBtn.replaceChildren(document.createTextNode("✓")); setTimeout(() => { copyBtn.classList.remove("is-copied"); copyBtn.replaceChildren(buildCopyIconSvg()); }, 1500); }
 else host.showToast(t("kin.copy_unavailable"));
@@ -460,7 +460,7 @@ cb.addEventListener("click", (ev) => ev.stopPropagation());
 cb.addEventListener("change", () => { if (cb.checked) selectedDeleteKeys.add(k); else selectedDeleteKeys.delete(k); renderSidebarList(); });
 row.appendChild(cb);
 }
-const timeTxt = meta.lastMessageAtMs ? new Date(meta.lastMessageAtMs).toLocaleDateString(getLanguage() || undefined) : t("kin.empty");
+const timeTxt = meta.lastMessageAtMs ? formatLocaleDateTime(meta.lastMessageAtMs, { dateStyle: "short" }) : t("kin.empty");
 row.append(mk("span", "kin-sb-icon", subjectBadgeIcon(meta.subjectKind)), el("div", { class: "kin-sb-info" }, mk("strong", null, meta.title || meta.chatId), mk("div", "muted-small", `${t("kin.msg_count", { count: meta.messageCount || 0 })} • ${timeTxt}${isDetached ? ` • ${t("kin.detached")}` : ""}`)));
 row.addEventListener("click", async () => {
 if (sidebarDeleting) return;

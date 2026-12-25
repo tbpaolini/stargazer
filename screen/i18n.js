@@ -661,6 +661,28 @@ other: "{count} language packs installed locally."
 "ev.well_placed": "{planet}: Well placed ({deg}° from Sun)",
 "ev.near_opposition": "{planet}: Near opposition ({deg}° from Sun)",
 "ev.bright_in_sky": "{planet}: Bright in sky",
+"ev.near_opposition_night": "{planet}: Near opposition ({deg}° from Sun — up all night!)",
+"ev.sum_moon_peak": "Lunar phase ({phase}) peaking {date} UTC.",
+"ev.sum_moon_meeus": "Lunar phase ({phase}) computed from Meeus lunar ephemeris.",
+"ev.sum_season_utc": "Astronomical {season} at {date} UTC.",
+"ev.sum_season_marker": "Solar equinox/solstice marker ({season}).",
+"ev.sum_comet_active": "Active observed comet at ~mag {mag}{dist}{perihelion}.",
+"ev.sum_comet_dist": " ({dist} AU from Earth)",
+"ev.sum_comet_perihelion": ", perihelion {date}",
+"ev.sum_comet_periodic": "Periodic comet ({desig}) computed from orbital elements (~mag {mag}, nearest perihelion {date}).",
+"ev.sum_meteor": "Annual meteor shower peaking around {date} (ZHR ~{zhr}, entry velocity {speed} km/s, parent {parent}).",
+"ev.sum_planet_hi": "{planet} highlight — {note}, mag {mag}.",
+"ev.sum_eclipse_usno": "{name} on {date} UTC (USNO ephemeris).",
+"ev.sum_eclipse_node": "{name} on {date} UTC (computed from lunar node geometry).",
+"ev.sum_solar_vis": "{name} — {pct}% {kind} from your location{src}.",
+"ev.sum_solar_hidden": "{name} — not visible from active location{src}.",
+"ev.sum_lunar_total": "{name} (total Blood Moon, umbral mag {mag}) — {vis}.",
+"ev.sum_lunar_partial": "{name} ({pct}% partial umbra) — {vis}.",
+"ev.sum_lunar_penumbral": "{name} ({pct}% penumbral) — {vis}.",
+"ev.eclipse_kind_total": "total",
+"ev.eclipse_kind_annular": "annular",
+"ev.eclipse_kind_partial": "partial",
+"ev.vis_from_loc": "visible from your location",
 "ev.total_solar_eclipse": "Total Solar Eclipse",
 "ev.annular_solar_eclipse": "Annular Solar Eclipse",
 "ev.partial_solar_eclipse": "Partial Solar Eclipse",
@@ -1452,6 +1474,16 @@ return new Intl.NumberFormat(activeLang, { numberingSystem: "latn", ...opts }).f
 return String(num);
 }
 }
+export function formatLocaleDateTime(value, opts = {}) {
+const d = value instanceof Date ? value : new Date(value);
+if (!Number.isFinite(d.getTime())) return "—";
+const loc = activeLang === "ar" || activeLang === "hi" ? `${activeLang}-u-nu-latn` : activeLang;
+try {
+return new Intl.DateTimeFormat(loc, opts).format(d);
+} catch {
+return d.toISOString().slice(0, 16).replace("T", " ");
+}
+}
 export function localizeBortleLabel(level) {
 const n = Math.max(1, Math.min(9, Math.round(Number(level) || 3)));
 return t(`bortle.${n}`);
@@ -1678,6 +1710,8 @@ const staticMap = {
 if (staticMap[s]) return t(staticMap[s]);
 const wp = s.match(/^([A-Za-z]+):\s*Well placed\s*\(([\d.]+)° from Sun\)$/i);
 if (wp) return t("ev.well_placed", { planet: localizeObjectName({ name: wp[1] }), deg: formatLocaleNumber(Number(wp[2]), { maximumFractionDigits: 1 }) });
+const opn = s.match(/^([A-Za-z]+):\s*Near opposition\s*\(([\d.]+)° from Sun\s*[—-]\s*up all night!\)$/i);
+if (opn) return t("ev.near_opposition_night", { planet: localizeObjectName({ name: opn[1] }), deg: formatLocaleNumber(Number(opn[2]), { maximumFractionDigits: 1 }) });
 const op = s.match(/^([A-Za-z]+):\s*Near opposition\s*\(([\d.]+)° from Sun\)$/i);
 if (op) return t("ev.near_opposition", { planet: localizeObjectName({ name: op[1] }), deg: formatLocaleNumber(Number(op[2]), { maximumFractionDigits: 1 }) });
 const br = s.match(/^([A-Za-z]+):\s*Bright/i);
@@ -1692,6 +1726,40 @@ const rest = s.replace(/^Comet\s+/i, "");
 const cometWord = localizeObjectType("comet");
 return `${cometWord} ${rest}`;
 }
+const mPeak = s.match(/^Lunar phase \(([^)]+)\) peaking (.+?) UTC\.$/);
+if (mPeak) return t("ev.sum_moon_peak", { phase: localizeMoonPhase(mPeak[1]), date: mPeak[2] });
+const mMeeus = s.match(/^Lunar phase \(([^)]+)\) computed from Meeus lunar ephemeris\.$/);
+if (mMeeus) return t("ev.sum_moon_meeus", { phase: localizeMoonPhase(mMeeus[1]) });
+const mSeaUtc = s.match(/^Astronomical (.+?) at (.+?) UTC\.$/);
+if (mSeaUtc) return t("ev.sum_season_utc", { season: localizeEventText(mSeaUtc[1]), date: mSeaUtc[2] });
+const mSeaMk = s.match(/^Solar equinox\/solstice marker \(([^)]+)\)\.$/);
+if (mSeaMk) return t("ev.sum_season_marker", { season: localizeEventText(mSeaMk[1]) });
+const mMet = s.match(/^Annual meteor shower peaking around ([\d-]+) \(ZHR ~([\d.]+), entry velocity ([\d.]+) km\/s, parent (.+?)\)\.$/);
+if (mMet) return t("ev.sum_meteor", { date: mMet[1], zhr: formatLocaleNumber(Number(mMet[2])), speed: formatLocaleNumber(Number(mMet[3])), parent: mMet[4] });
+const mComAct = s.match(/^Active observed comet at ~mag ([^\s(,]+)(?: \(([\d.]+) AU from Earth\))?(?:, perihelion ([\d-]+))?\.$/);
+if (mComAct) {
+const dist = mComAct[2] ? t("ev.sum_comet_dist", { dist: formatLocaleNumber(Number(mComAct[2]), { maximumFractionDigits: 3 }) }) : "";
+const perih = mComAct[3] ? t("ev.sum_comet_perihelion", { date: mComAct[3] }) : "";
+return t("ev.sum_comet_active", { mag: mComAct[1], dist, perihelion: perih });
+}
+const mComPer = s.match(/^Periodic comet \(([^)]+)\) computed from orbital elements \(~mag ([^,]+), nearest perihelion ([\d-]+)\)\.$/);
+if (mComPer) return t("ev.sum_comet_periodic", { desig: mComPer[1], mag: mComPer[2], date: mComPer[3] });
+const mPlHi = s.match(/^([A-Za-z]+) highlight\s*[—-]\s*(.+?), mag ([^\s.]+)\.$/);
+if (mPlHi) return t("ev.sum_planet_hi", { planet: localizeObjectName({ name: mPlHi[1] }), note: localizeEventText(`${mPlHi[1]}: ${mPlHi[2]}`).replace(/^[^:]+:\s*/, ""), mag: mPlHi[3] });
+const mEcUsno = s.match(/^(.+?) on ([\d-]+) UTC \(USNO ephemeris\)\.$/);
+if (mEcUsno) return t("ev.sum_eclipse_usno", { name: localizeEventText(mEcUsno[1]), date: mEcUsno[2] });
+const mEcNode = s.match(/^(.+?) on ([\d-]+) UTC \(computed from lunar node geometry\)\.$/);
+if (mEcNode) return t("ev.sum_eclipse_node", { name: localizeEventText(mEcNode[1]), date: mEcNode[2] });
+const mSolVis = s.match(/^(.+?)\s*[—-]\s*(\d+)% (total|annular|partial) from your location( \(USNO ephemeris\))?\.$/);
+if (mSolVis) return t("ev.sum_solar_vis", { name: localizeEventText(mSolVis[1]), pct: formatLocaleNumber(Number(mSolVis[2])), kind: t(`ev.eclipse_kind_${mSolVis[3]}`), src: mSolVis[4] || "" });
+const mSolHid = s.match(/^(.+?)\s*[—-]\s*not visible from active location( \(USNO ephemeris\))?\.$/);
+if (mSolHid) return t("ev.sum_solar_hidden", { name: localizeEventText(mSolHid[1]), src: mSolHid[2] || "" });
+const mLunTot = s.match(/^(.+?) \(total Blood Moon \(umbral mag ([\d.]+)\)\)\s*[—-]\s*(visible from your location|below horizon during eclipse)\.$/);
+if (mLunTot) return t("ev.sum_lunar_total", { name: localizeEventText(mLunTot[1]), mag: formatLocaleNumber(Number(mLunTot[2]), { minimumFractionDigits: 2, maximumFractionDigits: 2 }), vis: mLunTot[3] === "visible from your location" ? t("ev.vis_from_loc") : t("ev.below_horizon_eclipse") });
+const mLunPart = s.match(/^(.+?) \((\d+)% partial umbra\)\s*[—-]\s*(visible from your location|below horizon during eclipse)\.$/);
+if (mLunPart) return t("ev.sum_lunar_partial", { name: localizeEventText(mLunPart[1]), pct: formatLocaleNumber(Number(mLunPart[2])), vis: mLunPart[3] === "visible from your location" ? t("ev.vis_from_loc") : t("ev.below_horizon_eclipse") });
+const mLunPen = s.match(/^(.+?) \((\d+)% penumbral\)\s*[—-]\s*(visible from your location|below horizon during eclipse)\.$/);
+if (mLunPen) return t("ev.sum_lunar_penumbral", { name: localizeEventText(mLunPen[1]), pct: formatLocaleNumber(Number(mLunPen[2])), vis: mLunPen[3] === "visible from your location" ? t("ev.vis_from_loc") : t("ev.below_horizon_eclipse") });
 return s;
 }
 export function localizeCountryName(countryName, cc = "") {
