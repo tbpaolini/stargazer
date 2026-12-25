@@ -180,7 +180,7 @@ await test("2. Pure-Node ESM Bundler & Multi-Target Builds (kindroid, web, offli
   // offline single-file target
   const offDir = path.join(ROOT, "dist", "offline");
   const offFiles = fs.readdirSync(offDir).sort();
-  assert.deepEqual(offFiles, ["LICENSE", "README.md", "stargazer.html"], "dist/offline must contain only stargazer.html, README.md, LICENSE");
+  assert.deepEqual(offFiles, ["LICENSE", "README.md", "stargazer.html", "version.json"], "dist/offline must contain only stargazer.html, README.md, LICENSE, version.json");
   const offHtml = fs.readFileSync(path.join(offDir, "stargazer.html"), "utf8");
   const offBytes = Buffer.byteLength(offHtml);
   assert.ok(offBytes > 3 * 1024 * 1024 && offBytes < 6 * 1024 * 1024, `Expected stargazer.html between 3-6 MB, got ${(offBytes / 1024 / 1024).toFixed(2)} MB`);
@@ -573,6 +573,76 @@ await test("7. Standalone v1.13.0 Regressions: Network-First PWA SW, Sequential 
   const pbSrc = fs.readFileSync(path.join(ROOT, "standalone", "platform_bridge.js"), "utf8");
   assert.ok(pbSrc.includes("for (const url of urls)") && pbSrc.includes("Compressed size mismatch") && pbSrc.includes("SHA-256 mismatch"), "platform_bridge.js must validate language packs inside the fallback URL loop");
   assert.ok(pbSrc.includes('i18nFmtNum(catalogs.stars.length)') && pbSrc.includes('i18nFmtNum(triviaCount)'), "syncStandaloneUi must format catalog stat cards with i18nFmtNum");
+});
+
+await test("8. Offline-Only Update Check: version.json, Build Isolation, Interval & Modal Suppression", async () => {
+  const pb = await import("../standalone/platform_bridge.js");
+
+  // 1. dist/offline/version.json must exist and match embedded __SG_CONFIG__ in dist/offline/stargazer.html
+  const verPath = path.join(ROOT, "dist", "offline", "version.json");
+  assert.ok(fs.existsSync(verPath), "dist/offline/version.json must be generated");
+  const verJson = JSON.parse(fs.readFileSync(verPath, "utf8"));
+  assert.ok(Number.isFinite(Date.parse(verJson.buildTime)), "version.json must contain valid ISO buildTime");
+  assert.ok(typeof verJson.commit === "string" && verJson.commit.length >= 4, "version.json must contain commit sha");
+  assert.ok(verJson.downloadUrl.endsWith("/offline/stargazer.html"), "version.json must include raw downloadUrl");
+
+  const offHtml = fs.readFileSync(path.join(ROOT, "dist", "offline", "stargazer.html"), "utf8");
+  assert.ok(offHtml.includes('id="cfg-update-card"') && offHtml.includes('id="app-update-modal"'), "dist/offline/stargazer.html must include update Settings card and modal");
+  assert.ok(offHtml.includes(verJson.buildTime) && offHtml.includes("offline/version.json"), "dist/offline/stargazer.html must embed matching buildTime and versionUrl");
+  assert.ok(offHtml.includes('id="btn-report-bug"'), "dist/offline/stargazer.html must include Report a Bug button");
+
+  // 2. Web PWA must NOT include offline-only update UI or version.json
+  const webHtml = fs.readFileSync(path.join(ROOT, "dist", "web", "index.html"), "utf8");
+  assert.equal(webHtml.includes('id="cfg-update-card"'), false, "dist/web/index.html must NOT include offline-only #cfg-update-card");
+  assert.equal(webHtml.includes('id="app-update-modal"'), false, "dist/web/index.html must NOT include offline-only #app-update-modal");
+  assert.ok(webHtml.includes('id="btn-report-bug"'), "dist/web/index.html must include Report a Bug button");
+
+  // 3. Version comparison logic
+  const localCfg = { buildTime: "2026-12-25T00:00:00.000Z", commit: "aaaa111" };
+  assert.equal(pb.isNewerOfflineBuild(localCfg, { buildTime: "2026-12-25T00:00:00.000Z", commit: "aaaa111" }), false, "Same commit/time must not flag update");
+  assert.equal(pb.isNewerOfflineBuild(localCfg, { buildTime: "2026-12-26T00:00:00.000Z", commit: "aaaa111" }), false, "Same commit with newer timestamp must not flag update");
+  assert.equal(pb.isNewerOfflineBuild(localCfg, { buildTime: "2026-12-24T00:00:00.000Z", commit: "bbbb222" }), false, "Older buildTime must not flag update");
+  assert.equal(pb.isNewerOfflineBuild(localCfg, { buildTime: "2026-12-26T00:00:00.000Z", commit: "bbbb222" }), true, "Newer buildTime + different commit must flag update");
+
+  // 4. Interval & enabled/suppressModal persistence + mocked checkForOfflineUpdate
+  pb.__clearStandaloneStorage();
+  const def = pb.getOfflineUpdateSettings();
+  assert.equal(def.enabled, true);
+  assert.equal(def.intervalDays, 7);
+  assert.equal(def.suppressModal, false);
+  const t0 = Date.parse("2026-12-25T12:00:00Z");
+  assert.equal(pb.shouldAutoCheckOfflineUpdate(def, t0), true, "Never-checked enabled settings must be due");
+  pb.saveOfflineUpdateSettings({ enabled: false });
+  assert.equal(pb.shouldAutoCheckOfflineUpdate(pb.getOfflineUpdateSettings(), t0), false, "Disabled auto-check must never be due");
+  pb.saveOfflineUpdateSettings({ enabled: true, intervalDays: 3, suppressModal: true });
+  assert.equal(pb.getOfflineUpdateSettings().suppressModal, true);
+
+  let fetches = 0;
+  const mockFetchNewer = async () => {
+    fetches++;
+    return {
+      ok: true,
+      json: async () => ({ buildTime: "2026-12-28T00:00:00.000Z", commit: "cccc333", downloadUrl: verJson.downloadUrl })
+    };
+  };
+  const r1 = await pb.checkForOfflineUpdate({ force: false, fetchFn: mockFetchNewer, nowMs: t0, localCfg });
+  assert.equal(r1.ok, true);
+  assert.equal(r1.updateAvailable, true);
+  assert.equal(r1.remoteCommit, "cccc333");
+  assert.equal(fetches, 1);
+
+  // Within 3-day interval, non-forced check skips fetch but preserves cached updateAvailable
+  const r2 = await pb.checkForOfflineUpdate({ force: false, fetchFn: mockFetchNewer, nowMs: t0 + 2 * 86400000, localCfg });
+  assert.equal(r2.skipped, true);
+  assert.equal(r2.updateAvailable, true);
+  assert.equal(fetches, 1, "Interval check before expiry must not re-fetch");
+
+  // After 3-day interval, auto check runs again
+  const r3 = await pb.checkForOfflineUpdate({ force: false, fetchFn: mockFetchNewer, nowMs: t0 + 3 * 86400000 + 1000, localCfg });
+  assert.equal(r3.skipped, undefined);
+  assert.equal(fetches, 2, "Interval check after expiry must fetch");
+
+  pb.__clearStandaloneStorage();
 });
 
 if (!process.exitCode) {

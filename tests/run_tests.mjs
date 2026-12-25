@@ -4218,6 +4218,20 @@ await test("55. v1.13.0 i18n, RTL, Static Key Audit, Event Types, Help Chrome, D
   assert.ok(backendKinCompSrc.includes("DEFAULT_AI_PERSONALITY"), "backend/kin_companion.js must preserve English DEFAULT_AI_PERSONALITY");
 });
 
+await test("56. Bug Report Link, net:github.com Grant & Offline Update Card Isolation", async () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "kin.json"), "utf8"));
+  assert.ok(manifest.grants.includes("net:github.com"), "kin.json must include net:github.com grant for Bug Report link");
+  const idxHtml = fs.readFileSync(path.join(ROOT, "screen", "index.html"), "utf8");
+  assert.ok(idxHtml.includes('id="cfg-support-card"') && idxHtml.includes('id="btn-report-bug"'), "screen/index.html must include About & Support card with Report a Bug button");
+  assert.equal(idxHtml.includes('id="cfg-update-card"'), false, "Kindroid screen/index.html must NOT include offline-only #cfg-update-card");
+  assert.equal(idxHtml.includes('id="app-update-modal"'), false, "Kindroid screen/index.html must NOT include offline-only #app-update-modal");
+  const appSrc = fs.readFileSync(path.join(ROOT, "screen", "app.js"), "utf8");
+  assert.ok(appSrc.includes('on("btn-report-bug"') && appSrc.includes("https://github.com/tbpaolini/stargazer/issues/new"), "screen/app.js must wire #btn-report-bug to GitHub new issue page");
+  assert.ok(appSrc.includes("openExternalUrl, canOpenExternalLinks"), "uiHost must expose openExternalUrl and canOpenExternalLinks to Help window");
+  const helpUiSrc = fs.readFileSync(path.join(ROOT, "screen", "help_ui.js"), "utf8");
+  assert.ok(helpUiSrc.includes("https://github.com/tbpaolini/stargazer/issues/new") && helpUiSrc.includes('t("cfg.report_bug")'), "screen/help_ui.js Credits section must include localized Report a Bug button");
+});
+
 if (!process.exitCode) {
   console.log(`\nALL ${passed} TESTS PASSED!`);
 }

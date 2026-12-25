@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 import crypto from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { PACK_CONFIG } from "../screen/pack_config.js";
 import { bundleEsm, escapeScriptForHtml } from "./bundle_esm.mjs";
@@ -24,6 +25,16 @@ const STANDALONE_DIR = path.join(ROOT, "standalone");
 const GH_PAGES_URL = "https://tbpaolini.github.io/stargazer/";
 const GH_EVENTS_URL = "https://tbpaolini.github.io/stargazer/data/events.json";
 const GH_PACKS_URL = "https://tbpaolini.github.io/stargazer/packs";
+const GH_OFFLINE_VERSION_URL = "https://raw.githubusercontent.com/tbpaolini/stargazer/offline/version.json";
+const GH_OFFLINE_DOWNLOAD_URL = "https://raw.githubusercontent.com/tbpaolini/stargazer/offline/stargazer.html";
+
+function getGitHeadShortSha() {
+  try {
+    return execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || "local";
+  } catch {
+    return "local";
+  }
+}
 
 const EXCLUDED_WEB_SCREEN_FILES = new Set([
   "index.html",
@@ -269,7 +280,11 @@ function transformHtmlForStandalone(html, { mode, extraHead = "", extraBodyEnd =
   }
   if (extraHead) out = out.replace("</head>", `${extraHead}</head>`);
   if (mode === "offline") {
-    out = out.replace(/<script type="module" src="\.\/app\.js"><\/script>/, extraBodyEnd);
+    const updateCardHtml = `<section id="cfg-update-card" class="card"><h3 data-i18n="cfg.card_updates">Offline Edition Updates</h3><div id="update-current-info" class="muted-small mb-8"></div><div id="update-status-text" class="muted-small mb-8"></div><div class="toggle-grid mb-8"><label class="toggle"><input id="tog-update-auto" type="checkbox" checked /> <span data-i18n="cfg.update_auto">Automatically check for updates</span></label><label class="toggle"><input id="tog-update-show-modal" type="checkbox" checked /> <span data-i18n="cfg.update_show_modal">Show popup when an update is available</span></label></div><div class="coord-row mb-8"><label for="update-interval-input" class="muted-small" style="align-self:center;" data-i18n="cfg.update_interval">Check every (days):</label><input id="update-interval-input" type="number" min="1" max="90" value="7" class="input-dark" style="max-width:80px;" /><button id="btn-check-update" type="button" class="mini-btn accent" data-i18n="cfg.update_check_now">Check Now</button></div><div id="update-download-row" class="btn-row hidden"><button id="btn-download-update" type="button" class="mini-btn accent" data-i18n="cfg.update_download">Download Update</button><a id="btn-download-update-raw" class="mini-btn" href="${GH_OFFLINE_DOWNLOAD_URL}" target="_blank" rel="noopener noreferrer" data-i18n="cfg.update_download_raw">Open Raw Link ↗</a></div></section>`;
+    const updateModalHtml = `<div id="app-update-modal" class="app-modal hidden" role="dialog" aria-modal="true" aria-labelledby="update-modal-title"><div class="app-modal-card"><div class="drawer-header" style="padding:0 0 8px 0;border:none;"><h3 id="update-modal-title" style="margin:0;" data-i18n="cfg.update_modal_title">Update Available</h3><button id="btn-modal-update-close" type="button" class="icon-btn" title="Close" aria-label="Close" data-i18n-title="hud.close" data-i18n-aria="hud.close">✕</button></div><p id="update-modal-body" class="muted-small mb-8" style="line-height:1.45;"></p><label class="toggle mb-8"><input id="tog-modal-dont-show" type="checkbox" /> <span data-i18n="cfg.update_dont_show">Don't show this popup again</span></label><div class="btn-row"><button id="btn-modal-download-update" type="button" class="mini-btn accent" data-i18n="cfg.update_download">Download Update</button><a id="btn-modal-download-raw" class="mini-btn" href="${GH_OFFLINE_DOWNLOAD_URL}" target="_blank" rel="noopener noreferrer" data-i18n="cfg.update_download_raw">Open Raw Link ↗</a><button id="btn-modal-update-later" type="button" class="mini-btn" data-i18n="cfg.update_later">Later</button></div></div></div>`;
+    out = out.replace(`<section id="cfg-support-card"`, `${updateCardHtml}<section id="cfg-support-card"`);
+    out = out.replace(/<script type="module" src="\.\/app\.js"><\/script>/, `${updateModalHtml}
+${extraBodyEnd}`);
   } else if (extraBodyEnd) {
     out = out.replace("</body>", `${extraBodyEnd}</body>`);
   }
@@ -424,8 +439,19 @@ function buildOffline(packs, eventsText) {
 
   const safeEventsJson = eventsText.replace(/<\/script/gi, "<\\/script").trim();
   const baseHtml = fs.readFileSync(path.join(SCREEN_DIR, "index.html"), "utf8");
+  const buildTime = new Date().toISOString();
+  const commit = getGitHeadShortSha();
+  const offlineCfg = {
+    mode: "offline",
+    eventsUrl: GH_EVENTS_URL,
+    packsBaseUrl: GH_PACKS_URL,
+    buildTime,
+    commit,
+    versionUrl: GH_OFFLINE_VERSION_URL,
+    downloadUrl: GH_OFFLINE_DOWNLOAD_URL
+  };
   const inlineBoot = [
-    `<script>window.__SG_CONFIG__=${JSON.stringify({ mode: "offline", eventsUrl: GH_EVENTS_URL, packsBaseUrl: GH_PACKS_URL })};`,
+    `<script>window.__SG_CONFIG__=${JSON.stringify(offlineCfg)};`,
     `window.__SG_EMBEDDED_EVENTS__=${safeEventsJson};`,
     `window.__SG_EMBEDDED_PACKS__=${JSON.stringify(embeddedPacks)};</script>`,
     `<script>${escapeScriptForHtml(bundledJs)}</script>`
@@ -441,6 +467,13 @@ function buildOffline(packs, eventsText) {
   });
   const htmlPath = path.join(outDir, "stargazer.html");
   fs.writeFileSync(htmlPath, html);
+  const versionMeta = {
+    buildTime,
+    commit,
+    packVersion: PACK_CONFIG.version,
+    downloadUrl: GH_OFFLINE_DOWNLOAD_URL
+  };
+  fs.writeFileSync(path.join(outDir, "version.json"), JSON.stringify(versionMeta, null, 2) + "\n");
 
   fs.writeFileSync(path.join(outDir, "README.md"), `# Stargazer — Single-File Offline Edition\n\nDownload \`stargazer.html\` and open it directly in any modern browser (Chrome, Edge, Firefox, Safari) — no server, build step, or internet connection required.\n\n## What's Included\n- Full 3D WebGL sky dome with Night Vision Red Mode\n- All extended catalogs baked in (119,000+ HYG v4.1 stars, 4,000+ OpenNGC DSOs, 12,496+ GeoNames cities, astronomical trivia)\n- Built-in celestial events snapshot (plus optional online refresh from [GitHub Pages](${GH_PAGES_URL}) when connected)\n- Visibility Planner with feasibility checks, \`.ics\` calendar export, and saved Watchlists\n- Backup & Restore JSON in Settings\n\n## Web Version\nOnline installable PWA: ${GH_PAGES_URL}\n\n## License & Data Attribution\nSource code is licensed under MIT (see \`LICENSE\`). Bundled astronomical and geographic datasets retain their respective licenses (CC-BY-SA-4.0 / CC-BY-4.0 / BSD-3-Clause / Public Domain).\n`);
 
