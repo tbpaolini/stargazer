@@ -1,4 +1,4 @@
-import { t, localizeConstellationName, localizeObjectName, localizeEventText, getCanvasFontFamily } from "./i18n.js";
+import { t, localizeCardinal, localizeConstellationName, localizeObjectName, localizeEventText, getCanvasFontFamily } from "./i18n.js";
 /** @file WebGL2 + 2D HUD stereographic planetarium renderer for Stargazer; Renders the atmospheric sky dome, progressively baked 4K Milky Way texture, GPU-accelerated starfield, coordinate grids, constellation stick figures, procedural DSOs, Solar System bodies, celestial events and 3-segment leader-line callout labels */
 import {
  julianDate,
@@ -1160,7 +1160,8 @@ export class SkyRenderer {
 	ctx.restore();
  }
  const mCol = eclipsed && le.phase === "total" ? (nv ? "#ff7766" : "#fca5a5") : (nv ? "#ff9988" : "#f1f5f9");
- const moonLbl = eclipsed ? (le.phase === "total" ? "Blood Moon (Total Eclipse)" : le.phase === "partial" ? `Moon (${Math.round(uObs * 100)}% eclipsed)` : "Moon (Penumbral Eclipse)") : `Moon (${Math.round(illum * 100)}%)`;
+ const locMoon = localizeObjectName({ kind: "moon", name: "Moon" });
+ const moonLbl = eclipsed ? (le.phase === "total" ? t("sky.blood_moon") : le.phase === "partial" ? t("sky.moon_eclipsed", { moon: locMoon, pct: Math.round(uObs * 100) }) : t("sky.moon_penumbral", { moon: locMoon })) : `${locMoon} (${Math.round(illum * 100)}%)`;
  this._emitLabel(ctx, labelQueue, { text: moonLbl, ax: x, ay: y, x: x + r + 6, y: y + 4, color: mCol, font: `600 11px ${getCanvasFontFamily()}`, priority: 98, foreground: true, target: { ...moon, kind: "moon" } });
  ctx.restore();
  }
@@ -1203,7 +1204,8 @@ export class SkyRenderer {
 	}
  }
  const sCol = nv ? "#ff8866" : "#fde68a";
- const sunLbl = eclipsed ? `${ec.isTotal ? "Total Solar Eclipse" : ec.isAnnular ? "Annular Eclipse" : `Sun (${Math.round(obs * 100)}% eclipsed)`}${overcast ? " (overcast)" : ""}` : (overcast ? "Sun (overcast)" : "Sun");
+ const locSun = localizeObjectName({ kind: "sun", name: "Sun" });
+ const sunLbl = eclipsed ? `${ec.isTotal ? localizeEventText("Total Solar Eclipse") : ec.isAnnular ? t("sky.annular_eclipse") : t("sky.sun_eclipsed", { sun: locSun, pct: Math.round(obs * 100) })}${overcast ? ` (${t("info.overcast").toLowerCase()})` : ""}` : (overcast ? t("sky.sun_overcast", { sun: locSun }) : locSun);
  this._emitLabel(ctx, labelQueue, { text: sunLbl, ax: x, ay: y, x: x + r + 6, y: y + 4, color: sCol, font: `600 11px ${getCanvasFontFamily()}`, priority: 100, foreground: true, target: sunObj ? { ...sunObj, kind: "sun" } : null });
  ctx.restore();
  }
@@ -1320,7 +1322,8 @@ export class SkyRenderer {
  for (const [az, label] of [[0, "N"], [45, "NE"], [90, "E"], [135, "SE"], [180, "S"], [225, "SW"], [270, "W"], [315, "NW"]]) {
 	const pt = this._projectAltAz(1.8, az, camBasis, scale);
 	if (!pt || pt.x < 12 || pt.x > this.width - 12 || pt.y < 12 || pt.y > this.height - 12) continue;
-	ctx.fillStyle = label.length === 1 ? redTint(125, 211, 252, 0.9) : redTint(148, 163, 184, 0.72); ctx.fillText(label, pt.x, pt.y);
+	const locCard = localizeCardinal(label);
+	ctx.fillStyle = label.length === 1 ? redTint(125, 211, 252, 0.9) : redTint(148, 163, 184, 0.72); ctx.fillText(locCard, pt.x, pt.y);
  }
  ctx.restore();
  }

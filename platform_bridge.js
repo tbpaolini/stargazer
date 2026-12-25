@@ -1,4 +1,5 @@
 /** @file Standalone browser bridge replacing screen/kin_bridge.js in GH Pages (web) and single-file (offline) builds */
+import { t as i18nT, formatLocaleNumber as i18nFmtNum, onI18nChange as i18nOnChange } from "./i18n.js";
 import { PACK_CONFIG } from "./pack_config.js";
 
 const STORAGE_PREFIX = "stargazer_v1:";
@@ -451,8 +452,12 @@ export function syncStandaloneUi({ $, catalogs }) {
   const triviaCount = Object.keys(catalogs.trivia || {}).length;
   const statusEl = $("pack-status-text");
   if (statusEl) {
-    const modeLabel = getRuntimeMode() === "offline" ? "Embedded offline" : "Cached locally";
-    statusEl.textContent = `${catalogs.stars.length.toLocaleString()} stars • ${catalogs.dsos.length.toLocaleString()} DSOs • ${catalogs.cities.length.toLocaleString()} cities • ${triviaCount.toLocaleString()} trivia (${modeLabel})`;
+    const renderCatalogStatus = () => {
+      const modeLabel = getRuntimeMode() === "offline" ? i18nT("cfg.lang_status_bundled").replace(/\.$/, "") : i18nT("cfg.cached_locally");
+      statusEl.textContent = `${i18nT("count.stars", { count: catalogs.stars.length })} • ${i18nT("count.dsos", { count: catalogs.dsos.length })} • ${i18nT("count.cities", { count: catalogs.cities.length })} • ${i18nFmtNum(triviaCount)} ${i18nT("cfg.catalog_trivia")} (${modeLabel})`;
+    };
+    renderCatalogStatus();
+    i18nOnChange(renderCatalogStatus);
   }
   if ($("cat-sum-stars")) $("cat-sum-stars").textContent = catalogs.stars.length.toLocaleString();
   if ($("cat-sum-dsos")) $("cat-sum-dsos").textContent = catalogs.dsos.length.toLocaleString();
