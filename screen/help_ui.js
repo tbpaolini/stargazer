@@ -221,7 +221,16 @@ export function createHelpWindow(host) {
 				el("h4", { class: "help-section-h" }, "Created By"),
 				el("div", { class: "help-credits-grid" }, ...HELP_CREDITS.team.map((t) => el("div", { class: "help-credit-card help-credit-team" }, el("div", { class: "help-credit-role" }, t.role), el("div", { class: "help-credit-name" }, t.name), el("div", { class: "muted-small" }, t.detail)))),
 				el("h4", { class: "help-section-h" }, "Databases, APIs & Scientific References"),
-				el("div", { class: "help-credits-stack" }, ...HELP_CREDITS.sources.map((s) => el("div", { class: "help-credit-card" }, el("div", { class: "help-credit-name" }, s.name), el("div", { class: "help-credit-origin" }, s.origin), el("div", { class: "help-credit-usage" }, el("strong", {}, "Used for: "), document.createTextNode(s.usage)))))
+				el("div", { class: "help-credits-stack" }, ...HELP_CREDITS.sources.map((s) => el("div", { class: "help-credit-card" }, el("div", { class: "help-credit-name" }, s.name), el("div", { class: "help-credit-origin" }, s.origin), el("div", { class: "help-credit-usage" }, el("strong", {}, "Used for: "), document.createTextNode(s.usage))))),
+				...(host?.canOpenExternalLinks?.() === false ? [] : [
+					el("h4", { class: "help-section-h" }, t("cfg.card_support")),
+					el("div", { class: "help-credit-card" },
+						el("div", { class: "muted-small mb-8" }, t("cfg.support_desc")),
+						el("button", { type: "button", class: "mini-btn", onclick: async () => { if (!(await host?.openExternalUrl?.("https://github.com/tbpaolini/stargazer/issues/new"))) host?.showToast?.(t("info.wiki_cancelled")); } },
+							el("span", { class: "nv-emoji" }, "🐞"), document.createTextNode(" "), document.createTextNode(t("cfg.report_bug"))
+						)
+					)
+				])
 			);
 		}
 	}

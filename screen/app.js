@@ -2229,6 +2229,9 @@ function bindEvents() {
 	const ident = state.selectedObject.messier || (state.selectedObject.hip ? `HIP ${state.selectedObject.hip}` : objectDisplayName(state.selectedObject));
 	if (!(await openExternalUrl(`https://simbad.cfa.harvard.edu/simbad/sim-id?Ident=${encodeURIComponent(ident)}`))) { updateInfoSheet(); showToast("External links were cancelled or are unavailable in this session."); }
  });
+ on("btn-report-bug", "click", async () => {
+	if (!(await openExternalUrl("https://github.com/tbpaolini/stargazer/issues/new"))) showToast(t("info.wiki_cancelled"));
+ });
  // Location & Default Location & Presets bindings
  on("city-search-input", "input", (e) => renderCityResults(e.target.value));
  on("btn-apply-coords", "click", () => {
@@ -2602,7 +2605,7 @@ async function boot() {
  renderer = new SkyRenderer($("gl-canvas"), $("hud-canvas"), state);
  loadCoreCatalogsSync(); bindEvents(); await loadSavedOrSampleState(); backfillLocationTimezones();
  renderer.uploadStars(catalogs.stars);
- const uiHost = { makeDraggableResizable: attachDragAndResize, windowManager, setPanelOpen, isPanelOpen, showConfirmDialog, showToast };
+ const uiHost = { makeDraggableResizable: attachDragAndResize, windowManager, setPanelOpen, isPanelOpen, showConfirmDialog, showToast, openExternalUrl, canOpenExternalLinks };
  const dataHost = { ...uiHost, getState: () => state, getCatalogs: () => catalogs, ensureCitiesLoaded, getUnifiedEvents, getSnapshotDate: () => snapshot.date, captureViewSnapshot, restoreViewSnapshot, showExportFallbackModal };
  kinCompanion = createKinCompanion({ ...dataHost, getSkyContext: buildCondensedSkyContext, executeUiAction: executeKinUiAction });
  visibilityPlanner = createVisibilityPlanner({ ...dataHost, jumpToSkyWindow, getWeatherPayload: () => state.weatherPayload, pickHourlyWeather, getDisplayTzInfo });
