@@ -1,6 +1,6 @@
 /** @file Hidden in-app Debug & AI Rate Limiter UI mounted inside the Help window (7 clicks on `?` within 15s); Built strictly with DOM nodes and `textContent` (no HTML str injection) and styled for Night Vision mode */
 import { isEmbeddedInKindroid, readKinJson, writeKinFile, submitMailboxJob } from "./kin_bridge.js";
-import { t, onI18nChange } from "./i18n.js";
+import { t, onI18nChange, formatLocaleDateTime } from "./i18n.js";
 import { mk, mkOpt, el, mkBtn, mkField, setStatusBadge } from "./shared_utils.js";
 export const DEBUG_CATEGORIES = [
 	"kin_ask", "kin_tell", "kin_flash", "kin_mid", "chat_summary", "kin_avatar",
@@ -184,7 +184,7 @@ export function createDebugPane({ host, onBack }) {
 				renderLogsTab();
 			}, { disabled: logsBusy });
 			return el("div", { class: "dbg-log-card" },
-				el("div", { class: "dbg-log-top" }, cb, el("div", { class: "dbg-log-meta" }, mk("strong", null, `${entry.event || "event"}`), mk("div", "muted-small", `${catsStr} • ${entry.ts ? new Date(entry.ts).toLocaleString() : ""}${entry.status ? ` • ${entry.status}` : ""}`)), toggleBtn),
+				el("div", { class: "dbg-log-top" }, cb, el("div", { class: "dbg-log-meta" }, mk("strong", null, `${entry.event || "event"}`), mk("div", "muted-small", `${catsStr} • ${entry.ts ? formatLocaleDateTime(entry.ts, { dateStyle: "short", timeStyle: "medium" }) : ""}${entry.status ? ` • ${entry.status}` : ""}`)), toggleBtn),
 				expandedPayloads.has(fp) ? mk("pre", "dbg-pre", expandedPayloads.get(fp)) : null
 			);
 		}));

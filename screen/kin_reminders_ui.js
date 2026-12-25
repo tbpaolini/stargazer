@@ -2,7 +2,7 @@
 import { isEmbeddedInKindroid, readKinJson, writeKinFile, submitMailboxJob } from "./kin_bridge.js";
 import { checkReminderFeasibility } from "./reminder_feasibility.js";
 import { OPTICS_LABELS, getOpticsLabel, buildAutoQueryTitle, appendQueryFormRows, createQueryForm } from "./query_form_ui.js";
-import { t, tDom, onI18nChange, localizeLocationString } from "./i18n.js";
+import { t, tDom, onI18nChange, localizeLocationString, formatLocaleDateTime } from "./i18n.js";
 import { REMINDERS_PATH, EXPIRED_RETENTION_MS, parseUntilMs, isReminderExpired as isExpiredRem, formatTimeWindowLabel, uid, mk, mkOpt, el, mkBtn } from "./shared_utils.js";
 export { REMINDERS_PATH };
 const PAGE_SIZE = 10, MAX_REMINDERS = 100;
@@ -212,7 +212,7 @@ export function createRemindersUi({ container, host, getActiveKin, getKins = () 
 		if (pendingText) { card.appendChild(el("div", { class: "kin-rem-pending-row" }, mk("span", "vis-spinner"), mk("span", "muted-small", pendingText))); listBox.appendChild(card); continue; }
 		const twLbl = formatTimeWindowLabel(r.timeWindow), delivLbl = r.delivery === "now" ? t("kin.rem_deliv_exact") : r.delivery === "memory" ? t("kin.rem_deliv_mem") : t("kin.rem_deliv_1h");
 		card.append(
-		mk("div", "muted-small", `${r.detail || r.triggerType} • ${t("kin.rem_next")} ${r.nextEventIso ? new Date(r.nextEventIso).toLocaleString() : (r.enabled ? t("kin.rem_scanning") : "—")}`),
+		mk("div", "muted-small", `${r.detail || r.triggerType} • ${t("kin.rem_next")} ${r.nextEventIso ? formatLocaleDateTime(r.nextEventIso, { dateStyle: "short", timeStyle: "short" }) : (r.enabled ? t("kin.rem_scanning") : "—")}`),
 		mk("div", "muted-small", `${t("kin.rem_loc")} ${localizeLocationString(r.locationSpec?.snapshot?.name || r.location?.name || "") || t("kin.rem_active_loc")}${twLbl ? ` • ${t("kin.rem_window")} ${twLbl}` : ""} • ${getOpticsLabel(r.equipmentMode || r.locationSpec?.snapshot?.equipmentMode || "naked_eye")} • ${delivLbl} • ${r.recurrence}${r.lastStatus ? ` • ${r.lastStatus}` : ""}`)
 		);
 		if (isExp && r.expiredAtMs > 0) { const dl = Math.max(0, Math.ceil((EXPIRED_RETENTION_MS - (nowMs - Number(r.expiredAtMs))) / 86400000)); card.appendChild(mk("div", "muted-small", t("kin.rem_auto_del", { days: dl }))); }

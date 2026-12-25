@@ -1,5 +1,5 @@
 /** @file Standalone browser bridge replacing screen/kin_bridge.js in GH Pages (web) and single-file (offline) builds */
-import { t as i18nT, formatLocaleNumber as i18nFmtNum, onI18nChange as i18nOnChange } from "../screen/i18n.js";
+import { t as i18nT, formatLocaleNumber as i18nFmtNum, formatLocaleDateTime as i18nFmtDate, onI18nChange as i18nOnChange } from "../screen/i18n.js";
 import { PACK_CONFIG } from "../screen/pack_config.js";
 
 const STORAGE_PREFIX = "stargazer_v1:";
@@ -781,7 +781,7 @@ function fmtShortDate(isoOrMs) {
   const d = new Date(isoOrMs);
   if (!Number.isFinite(d.getTime())) return String(isoOrMs);
   try {
-    return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+    return i18nFmtDate(d, { year: "numeric", month: "short", day: "numeric" });
   } catch {
     return d.toISOString().slice(0, 10);
   }

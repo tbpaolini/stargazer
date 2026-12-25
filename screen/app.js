@@ -1203,7 +1203,7 @@ function updateInfoSheet() {
 			if (obj.parent) addCell(t("info.parent_body"), obj.parent);
 			if (obj.elongationDeg != null) addCell(t("info.solar_elongation"), `${obj.elongationDeg}°`);
 		}
-		const evTr = lookupTriviaForObject(obj); $("info-trivia").textContent = evTr?.t || obj.summary || t("info.upcoming_ev_fallback"); $("info-credit").textContent = t("info.source", { src: obj.source || "Stargazer Ephemeris" });
+		const evTr = lookupTriviaForObject(obj); $("info-trivia").textContent = evTr?.t || localizeEventText(obj.summary || "") || t("info.upcoming_ev_fallback"); $("info-credit").textContent = t("info.source", { src: obj.source || "Stargazer Ephemeris" });
 		$("vis-chart-details").classList.add("hidden");
 		const jumpBtn = $("btn-info-jump-event"); jumpBtn.classList.toggle("hidden", !obj.date); jumpBtn.replaceChildren(); appendTextWithNvEmojis(jumpBtn, isComet ? `⏱ ${t("info.jump_perihelion")}` : `⏱ ${t("info.jump_event_time")}`);
 		$("btn-info-jump-event-loc").classList.remove("hidden"); $("btn-info-follow").disabled = !pos; $("btn-info-pin").disabled = !pos;

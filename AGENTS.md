@@ -24,7 +24,7 @@
 - **Standalone runtime contract**: `window.__SG_CONFIG__` sets `{ mode: "web" | "offline", eventsUrl, packsBaseUrl }`. Standalone includes the shared Visibility Planner (`visibility_engine.js`, `planner_engine.js`, `query_form_ui.js`, `visibility_planner_ui.js`), JSON Backup & Restore, auto-refresh events toggle, and read-only catalog summary.
 - **GitHub Actions**:
   - `.github/workflows/deploy-standalone.yml`: On push to `dev` (ignoring `README.md`, `LICENSE`, `.github/workflows/sync-kindroid.yml`) or `workflow_dispatch`, preserves `data/events.json` from `gh-pages` (or fetches fresh via `scripts/update_events.mjs`), builds `web` & `offline`, and pushes both branches via `scripts/sync_branches.mjs`.
-  - `.github/workflows/sync-kindroid.yml`: Manual `workflow_dispatch`; checks out `tbpaolini/stargazer_dist_pack` into `dist_pack/`, runs `node tests/run_tests.mjs`, builds `kindroid`, and pushes via `scripts/sync_branches.mjs`.
+  - `.github/workflows/sync-kindroid.yml`: Automatically runs on push to `dev` (ignoring `README.md`, `LICENSE`, `.github/workflows/deploy-standalone.yml`, `.github/workflows/update-events.yml`) and on `workflow_dispatch`; checks out `tbpaolini/stargazer_dist_pack` into `dist_pack/`, runs `validate_i18n.mjs`, `run_tests.mjs`, `build_targets.mjs --target all`, and `run_standalone_tests.mjs`, syncs & pushes `kindroid`, and auto-deploys via `kin.mjs send .`.
   - `.github/workflows/update-events.yml`: Runs every 3 days (`0 6 */3 * *`) or on `workflow_dispatch` to refresh `data/events.json` on `gh-pages` from USNO & COBS via `scripts/update_events.mjs`.
 
 ## Hard Platform Invariants & Budgets (Do Not Regress)
