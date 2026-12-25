@@ -542,4 +542,4 @@ button:disabled{opacity:.55;cursor:not-allowed}
 #pl-region-mode,#rem-region-mode{min-width:175px;max-width:100%}
 
 [dir="rtl"] .help-footer{padding:8px 12px 8px 26px}
-[dir="rtl"] .ev-alt,[dir="rtl"] .spec-val{unicode-bidi:isolate;direction:ltr}
+[dir="rtl"] .ev-alt,[dir="rtl"] .spec-val,[dir="rtl"] .search-item>.muted-small,[dir="rtl"] .search-item>div:last-child{unicode-bidi:isolate;direction:ltr}
