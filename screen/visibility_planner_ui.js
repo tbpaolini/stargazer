@@ -24,7 +24,7 @@ export function createVisibilityPlanner(host) {
 let watchlists = [], activeTab = "finder", editingId = null, lastScan = null, lastQuery = null;
 let titleUserEdited = false, scanRequestId = 0, watchScanInFlight = false;
 const closeBtn = mkBtn("icon-btn", "✕", () => close(), { id: "planner-close-btn", title: t("planner.close_title"), "data-i18n-title": "planner.close_title", "aria-label": t("planner.close_title"), "data-i18n-aria": "planner.close_title" });
-const head = el("div", { id: "planner-drag-handle", class: "drawer-header sheet-header", title: "Drag to move" },
+const head = el("div", { id: "planner-drag-handle", class: "drawer-header sheet-header", title: t("ui.drag_to_move") },
 el("div", { class: "obj-title-wrap" }, el("span", { class: "drag-grip", "aria-hidden": "true", text: "⋮⋮" }), el("span", { class: "planner-head-icon", "aria-hidden": "true", text: "✦" }), el("h2", { class: "help-win-title planner-head-title", "data-i18n": "planner.title", text: t("planner.title") })),
 closeBtn
 );
@@ -69,7 +69,7 @@ const storageHint = el("span", { class: "muted-small", text: isEmbeddedInKindroi
 const wlListBox = el("div", { id: "pl-watchlists-list", class: "list-stack" });
 const watchPane = el("div", { class: "drawer-body planner-body hidden" }, el("div", { class: "kin-rem-ctrl-row" }, storageHint, el("div", { class: "btn-row" }, scanAllBtn, clearAllBtn)), wlListBox);
 const resizeHandle = el("div", { id: "planner-resize-handle", class: "resize-grip", title: t("info.resize_title"), "data-i18n-title": "info.resize_title", "aria-label": t("planner.resize_title"), "data-i18n-aria": "planner.resize_title" });
-const win = el("aside", { id: "planner-panel", class: "sheet planner-sheet anim-panel", role: "dialog", "aria-label": "Visibility Planner and Watchlists", "aria-hidden": "true", inert: true }, head, tabBar, finderPane, watchPane, resizeHandle);
+const win = el("aside", { id: "planner-panel", class: "sheet planner-sheet anim-panel", role: "dialog", "aria-label": t("planner.aria_label"), "aria-hidden": "true", inert: true }, head, tabBar, finderPane, watchPane, resizeHandle);
 (document.getElementById("app") || document.body).appendChild(win);
 host?.makeDraggableResizable?.(win, head, resizeHandle);
 host?.windowManager?.registerWindow?.(win);

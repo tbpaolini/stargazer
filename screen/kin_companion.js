@@ -140,7 +140,7 @@ let cachedReminders = [];
 const chatStore = createChatStore({
 submitMailboxJob,
 onSummaryEvent: ({ ok, error }) => {
-if (!ok && error) host.showToast(`Summary sync paused: ${error}`);
+if (!ok && error) host.showToast(t("kin.summary_paused", { err: error }));
 }
 });
 const listRenderLimits = new WeakMap();
@@ -298,15 +298,15 @@ if (dateLabel) card.dataset.dateLabel = dateLabel;
 const tsLabel = m.synthetic ? (m.failed ? `${kinName} • ${t("kin.error")}` : kinName) : `${m.role === "user" ? t("kin.you") : kinName} • ${new Date(m.ts || nowMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}${m.failed ? ` • ${t("kin.failed")}` : ""}`;
 const copyBtn = mkBtn("kin-msg-copy", [buildCopyIconSvg()], async () => {
 if (await copyTextSafe(m.text)) { copyBtn.classList.add("is-copied"); copyBtn.replaceChildren(document.createTextNode("✓")); setTimeout(() => { copyBtn.classList.remove("is-copied"); copyBtn.replaceChildren(buildCopyIconSvg()); }, 1500); }
-else host.showToast("Copy unavailable in this browser.");
+else host.showToast(t("kin.copy_unavailable"));
 }, { title: t("kin.copy_msg"), "aria-label": t("kin.copy_msg") });
 const metaActs = el("span", { class: "kin-msg-meta-actions" }, copyBtn);
 if (!m.synthetic || m.failed) {
 const del = mkBtn("kin-msg-del", "✕", async () => {
 if (!m.synthetic && !(await host.showConfirmDialog({ title: t("kin.del_msg_title"), message: t("kin.del_msg_body"), confirmLabel: t("hud.delete"), danger: true }))) return;
-del.disabled = true; if (!m.synthetic) host.showToast("Deleting message...");
-try { doc.messages = doc.messages.filter((x) => x.id !== m.id); await chatStore.saveChatDoc(doc); refreshChatViews(kinId, chatId); if (!m.synthetic) host.showToast("Message deleted."); }
-catch (err) { del.disabled = false; host.showToast(`Delete failed: ${err.message}`); }
+del.disabled = true; if (!m.synthetic) host.showToast(t("kin.deleting_msg"));
+try { doc.messages = doc.messages.filter((x) => x.id !== m.id); await chatStore.saveChatDoc(doc); refreshChatViews(kinId, chatId); if (!m.synthetic) host.showToast(t("kin.msg_deleted")); }
+catch (err) { del.disabled = false; host.showToast(t("toast.delete_failed", { err: err.message })); }
 }, { title: m.synthetic ? t("kin.dismiss_err") : t("kin.del_msg_title") });
 metaActs.appendChild(del);
 }
@@ -388,7 +388,7 @@ if (!assistant && doc.unsummarizedCount > 0) { doc.unsummarizedCount = Math.max(
 const isLen = err?.errorKind === "length_truncated" || /max_tokens/i.test(String(err?.message || ""));
 doc.messages.push({ id: uid(), role: "kin", text: err?.message || `${kinName} reply failed.`, ts: Date.now(), failed: true, synthetic: true, retryPrompt: text, retryUserMsgId: userMsg.id, retryBoost: isLen });
 if (doc.messages.length > MAX_CHAT_MSGS) doc.messages = doc.messages.slice(-MAX_CHAT_MSGS);
-await chatStore.saveChatDoc(doc).catch(() => {}); refreshChatViews(kinId, chatId); host.showToast(`${kinName} reply failed: ${err.message}`);
+await chatStore.saveChatDoc(doc).catch(() => {}); refreshChatViews(kinId, chatId); host.showToast(t("kin.reply_failed", { name: kinName, err: err.message }));
 } finally { sendingKeys.delete(key); if (sendBtn) { sendBtn.disabled = false; sendBtn.textContent = t("kin.send"); } refreshChatViews(kinId, chatId); }
 }
 async function refreshChatViews(kinId, chatId) {
@@ -577,7 +577,7 @@ if (sidebarOpen) renderSidebarList();
 async function detachChat(kinId, chatId) {
 const key = chatIndexKey(kinId, chatId);
 if (detachedChats.has(key)) { expandDetached(key); return; }
-if (detachedChats.size >= MAX_DETACHED) { host.showToast(`Maximum of ${MAX_DETACHED} detached chats reached. Reattach one first.`); return; }
+if (detachedChats.size >= MAX_DETACHED) { host.showToast(t("kin.max_detached", { max: MAX_DETACHED })); return; }
 if ((window.innerWidth || 390) < 640) for (const [k, other] of detachedChats.entries()) if (!other.minimized) minimizeDetached(k);
 const doc = await chatStore.loadChatDoc(kinId, chatId), kinName = getKinName(kinId);
 const subjectKind = doc.subjectKind || doc.subject?.kind || (chatId === "main" ? "main" : "object");
@@ -630,7 +630,7 @@ async function runExport(scope, format) {
 q("#kin-export-menu")?.classList.add("hidden");
 if (!activeKinId) return;
 try {
-host.showToast("Preparing chat export...");
+host.showToast(t("kin.export_preparing"));
 const { filename, body, count } = await chatStore.buildChatExport({
 scope,
 format,
@@ -638,15 +638,15 @@ activeKinId,
 activeChatId: activeThreadId,
 kins
 });
-if (!count) { host.showToast("No chats found to export."); return; }
+if (!count) { host.showToast(t("kin.export_none")); return; }
 const saveRes = await saveKinFile(filename, body);
 if (saveRes.ok) {
-host.showToast(`Exported ${filename}`);
+host.showToast(t("kin.export_done", { filename }));
 } else {
 host.showExportFallbackModal({ filename, content: body });
 }
 } catch (err) {
-host.showToast(`Export failed: ${err.message}`);
+host.showToast(t("kin.export_failed", { err: err.message }));
 }
 }
 const SUM_NUM_FIELDS = [["#opt-sum-flash-tokens", "flashMaxTokens", 4000], ["#opt-sum-mid-tokens", "midMaxTokens", 6000], ["#opt-sum-idle", "inactivityMinutes"], ["#opt-sum-msgs", "checkpointMessages"], ["#opt-sum-chars", "checkpointChars"], ["#opt-sum-ttl", "ttlHours"], ["#opt-sum-slots", "maxSlotsPerKin"]];
@@ -713,7 +713,7 @@ if (optionsSaveInFlight) { optionsSavePending = true; optionsPendingKinId = targ
 const statusEl = q("#kin-opt-save-status"), payload = collectOptionsFromForm(targetKinId);
 optionsDirty = false; optionsSaveInFlight = true; setStatusBadge(statusEl, "saving", "Saving...", "opt");
 try { kinSettings = await saveKinSettingsSafe(payload); setStatusBadge(statusEl, "saved", "Saved!", "opt"); }
-catch (err) { optionsDirty = true; setStatusBadge(statusEl, "error", "Save failed", "opt"); host.showToast(`Could not save options: ${err.message}`); }
+catch (err) { optionsDirty = true; setStatusBadge(statusEl, "error", "Save failed", "opt"); host.showToast(t("kin.save_opts_failed", { err: err.message })); }
 finally {
 optionsSaveInFlight = false;
 if (optionsSavePending) { const nextKinId = optionsPendingKinId || activeKinId; optionsSavePending = false; optionsPendingKinId = null; triggerAutoSaveOptions({ targetKinId: nextKinId, force: true }); }
@@ -739,7 +739,7 @@ const mkChk = (id, txt, checked = false, cls = "toggle", style = null) => el("la
 const b = (id, cls, content, attrs = {}) => mkBtn(cls, content, null, { ...(id ? { id } : {}), ...attrs });
 const expGrp = (lbl, scope, a, c, pad = "4px 6px 2px") => [el("div", { class: "muted-small", style: `padding:${pad}`, text: lbl }), b("", "", a, { "data-exp": `${scope}:txt` }), b("", "", c, { "data-exp": `${scope}:json` })];
 const panel = el("aside", { id: "kin-panel", class: "kin-sheet anim-panel", "aria-hidden": "true", inert: true },
-el("div", { id: "kin-drag-handle", class: "kin-head", title: "Drag to move" },
+el("div", { id: "kin-drag-handle", class: "kin-head", title: t("ui.drag_to_move") },
 el("div", { class: "kin-head-left" }, el("span", { class: "drag-grip", "aria-hidden": "true", text: "⋮⋮" }), el("div", { id: "kin-avatar-box", class: "kin-avatar", text: "K" }), el("select", { id: "kin-select", class: "input-dark input-compact", style: "max-width:170px" })),
 el("div", { class: "btn-row", style: "flex-wrap:nowrap" }, b("btn-kin-options", "icon-btn", "⚙", { title: t("kin.options"), "data-i18n-title": "kin.options", "aria-label": t("kin.options"), "data-i18n-aria": "kin.options" }), b("close-kin-panel", "icon-btn", "✕", { title: t("hud.close"), "data-i18n-title": "hud.close", "aria-label": t("kin.close_companion"), "data-i18n-aria": "kin.close_companion" }))
 ),
@@ -793,7 +793,7 @@ optNum("Max summary slots per Kin (1-10)", "opt-sum-slots", 1, 10)
 ),
 el("section", { class: "card" },
 el("h3", { "data-i18n": "kin.retention_title", text: t("kin.retention_title") }),
-el("div", { class: "coord-row mb-8" }, mkSel("opt-ret-age", [["30", t("kin.max_age_30")], ["90", t("kin.max_age_90")], ["180", t("kin.max_age_180")], ["365", t("kin.max_age_365")], ["custom", t("kin.custom_days")], ["unlimited", t("kin.unlimited")]]), el("input", { id: "opt-ret-age-custom", type: "number", min: 1, max: 3650, placeholder: "Days", class: "input-dark input-compact hidden w-sm" })),
+el("div", { class: "coord-row mb-8" }, mkSel("opt-ret-age", [["30", t("kin.max_age_30")], ["90", t("kin.max_age_90")], ["180", t("kin.max_age_180")], ["365", t("kin.max_age_365")], ["custom", t("kin.custom_days")], ["unlimited", t("kin.unlimited")]]), el("input", { id: "opt-ret-age-custom", type: "number", min: 1, max: 3650, placeholder: t("ui.days"), class: "input-dark input-compact hidden w-sm" })),
 el("div", { class: "coord-row mb-8" }, mkSel("opt-ret-bytes", [["1048576", t("kin.max_storage_1")], ["2097152", t("kin.max_storage_2")], ["5242880", t("kin.max_storage_5")], ["10485760", t("kin.max_storage_10")], ["custom", t("kin.custom_mb")], ["unlimited", t("kin.unlimited")]]), el("input", { id: "opt-ret-bytes-custom", type: "number", min: 1, max: 100, placeholder: "MB", class: "input-dark input-compact hidden w-sm" })),
 el("div", { id: "opt-ret-unlimited-warn", class: "kin-warn hidden", "data-i18n": "kin.unlimited_warn", text: t("kin.unlimited_warn") })
 ),
@@ -802,7 +802,7 @@ el("section", { class: "card" }, el("h3", { "data-i18n": "kin.chat_data_export",
 )
 )
 ),
-el("div", { id: "kin-resize-handle", class: "resize-grip", title: "Drag corner to resize", "aria-label": "Resize Companion" })
+el("div", { id: "kin-resize-handle", class: "resize-grip", title: t("ui.drag_to_resize"), "aria-label": t("kin.resize_aria") })
 );
 document.getElementById("app").appendChild(panel);
 mountedEl = panel;
@@ -877,7 +877,7 @@ const ai = getAiAssistant(activeKinId);
 if (!ai || !(await host.showConfirmDialog({ title: t("kin.reset_ai_title"), message: t("kin.reset_ai_body", { name: getKinName(activeKinId) }), confirmLabel: t("hud.confirm"), danger: false }))) return;
 q("#opt-ai-personality").value = ai.defaultPersonality; q("#opt-ai-temp").value = String(ai.defaultTemperature);
 q("#opt-ai-temp-val").textContent = Number(ai.defaultTemperature).toFixed(2); q("#opt-ai-max-tokens").value = String(ai.defaultMaxTokens);
-q("#opt-ai-noreason").checked = false; optionsDirty = true; triggerAutoSaveOptions(); host.showToast(`${ai.name} reset to defaults.`);
+q("#opt-ai-noreason").checked = false; optionsDirty = true; triggerAutoSaveOptions(); host.showToast(t("kin.ai_reset_done", { name: ai.name }));
 });
 on("#btn-kin-switcher", "click", () => setSidebarOpen(!sidebarOpen)); on("#btn-kin-sb-close", "click", () => setSidebarOpen(false)); on("#kin-sidebar-backdrop", "click", () => setSidebarOpen(false));
 on("#kin-sidebar-search", "input", () => { sidebarLimit = SIDEBAR_PAGE_SIZE; renderSidebarList(); });
@@ -896,7 +896,7 @@ for (const k of targets) reattachChat(k, { silent: true });
 await chatStore.deleteChats(targets); selectedDeleteKeys.clear(); bulkDeleteMode = false;
 if (activeThreadId !== "main" && targets.includes(chatIndexKey(activeKinId, activeThreadId))) activeThreadId = "main";
 setStatusBadge(q("#kin-sb-status"), "saved", "Deleted!", "sb"); host.showToast(`Deleted ${targets.length} chat${targets.length === 1 ? "" : "s"}.`); await renderMainChatArea();
-} catch (err) { setStatusBadge(q("#kin-sb-status"), "error", "Delete failed", "sb"); host.showToast(`Delete failed: ${err.message}`); }
+} catch (err) { setStatusBadge(q("#kin-sb-status"), "error", "Delete failed", "sb"); host.showToast(t("toast.delete_failed", { err: err.message })); }
 finally { sidebarDeleting = false; renderSidebarList(); }
 });
 on("#btn-kin-detach", "click", () => { if (activeKinId) detachChat(activeKinId, activeThreadId); });
@@ -925,14 +925,14 @@ if (!clearAll && !activeKinId) return;
 const kinName = getKinName(activeKinId);
 if (!(await host.showConfirmDialog(clearAll ? { title: t("kin.clear_all_title"), message: t("kin.clear_all_body"), confirmLabel: t("kin.clear_all_history"), danger: true } : { title: t("kin.clear_one_title", { name: kinName }), message: t("kin.clear_one_body", { name: kinName }), confirmLabel: t("kin.clear_kin_history"), danger: true }))) return;
 const btnOne = q("#btn-kin-clear-one"), btnAll = q("#btn-kin-clear-all"), activeBtn = clearAll ? btnAll : btnOne, prevTxt = activeBtn.textContent;
-btnOne.disabled = btnAll.disabled = true; activeBtn.textContent = "Clearing...";
+btnOne.disabled = btnAll.disabled = true; activeBtn.textContent = t("kin.clearing");
 setStatusBadge(q("#kin-opt-save-status"), "saving", "Deleting...", "opt"); host.showToast(clearAll ? "Clearing all Kins chat history..." : `Clearing ${kinName} history...`);
 try {
 for (const k of [...detachedChats.keys()]) if (clearAll || k.startsWith(`${activeKinId}::`)) reattachChat(k, { silent: true });
 if (clearAll) await chatStore.clearAllChats([...kins, ...AI_ASSISTANTS.map((a) => ({ id: a.id, name: a.name }))]); else await chatStore.clearKinChats(activeKinId);
 activeThreadId = "main"; await renderMainChatArea();
 setStatusBadge(q("#kin-opt-save-status"), "saved", "Deleted!", "opt"); host.showToast(clearAll ? "Cleared all Kins chat history." : `Cleared ${kinName} history.`);
-} catch (err) { setStatusBadge(q("#kin-opt-save-status"), "error", "Delete failed", "opt"); host.showToast(`Clear failed: ${err.message}`); }
+} catch (err) { setStatusBadge(q("#kin-opt-save-status"), "error", "Delete failed", "opt"); host.showToast(t("kin.clear_failed", { err: err.message })); }
 finally { activeBtn.textContent = prevTxt; btnOne.disabled = btnAll.disabled = false; }
 };
 on("#btn-kin-clear-one", "click", () => clearHistoryScope(false)); on("#btn-kin-clear-all", "click", () => clearHistoryScope(true));
@@ -958,13 +958,13 @@ if (act.mode === "cancel") {
 const idRaw = String(act.id || "").trim(), qNorm = normalizeSearchText(act.query || act.title || ""), inKinScope = (r) => !effKinId || !r.kinId || r.kinId === effKinId;
 let idx = idRaw ? list.findIndex((r) => r.id === idRaw && inKinScope(r)) : -1;
 if (idx < 0 && qNorm) idx = list.findIndex((r) => inKinScope(r) && [r.title, r.targetQuery, r.eventQuery, ...(r.targets || []).map((t) => t.name || t.query)].filter(Boolean).map(normalizeSearchText).some((h) => h.includes(qNorm)));
-if (idx < 0) { host.showToast("No matching reminder found to cancel."); return; }
+if (idx < 0) { host.showToast(t("kin.rem_cancel_none")); return; }
 const [removed] = list.splice(idx, 1);
 if (!(await persistReminderList(list, "Failed to save reminder cancellation."))) return;
-host.showToast(`Cancelled reminder: ${removed.title || removed.targetQuery || removed.eventQuery || removed.id}`);
+host.showToast(t("kin.rem_cancelled", { title: removed.title || removed.targetQuery || removed.eventQuery || removed.id }));
 return { reminderUndo: { mode: "restore", reminder: removed } };
 }
-if (list.length >= 100) { host.showToast("Reminder limit (100) reached."); return; }
+if (list.length >= 100) { host.showToast(t("kin.rem_limit")); return; }
 const st = host.getState(), remDefs = kinSettings.reminderDefaults || {};
 const locSnap = { name: st.location.name, lat: st.location.lat, lon: st.location.lon, tz: st.location.tz || null, bortle: st.bortle, equipmentMode: st.equipmentMode || "naked_eye" };
 const trig = act.triggerType || (act.category || act.minCount ? "visible_count" : "object_best_vis"), targets = [];
@@ -989,7 +989,7 @@ delivery: !effKinId ? "memory" : (act.delivery || remDefs.delivery || "soon"), d
 const feas = checkReminderFeasibility(rem, { loc: locSnap, bortle: locSnap.bortle, equipmentMode: rem.equipmentMode, cats: host.getCatalogs(), dynamicEvents: st.dynamicEvents, nowMs: Date.now() });
 if (!feas.ok) { host.showToast(`Reminder blocked: ${feas.hardErrors[0] || "Not observable."}`); return; }
 list.unshift(rem); if (!(await persistReminderList(list, "Failed to save new reminder."))) return;
-host.showToast(`Scheduled reminder: ${rem.title}${feas.softWarnings.length ? ` (Note: ${feas.softWarnings[0]})` : ""}`);
+host.showToast(feas.softWarnings.length ? t("kin.rem_scheduled_note", { title: rem.title, note: feas.softWarnings[0] }) : t("kin.rem_scheduled", { title: rem.title }));
 return { reminderUndo: { mode: "delete", id: rem.id } };
 }
 async function undoReminderActions(receipts = []) {

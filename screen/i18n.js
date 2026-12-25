@@ -423,6 +423,56 @@ other: "{count} language packs installed locally."
 "svg.kin.c3_3": "• Sky Reports",
 "svg.kin.c3_4": "• Map Highlights",
 "svg.kin.footer": "Optional: toggle anytime in Settings → Kin Companion",
+"info.catalog_fallback": "{name} ({meta}) plotted from offline astronomy catalogs.",
+"info.celestial_object": "celestial object",
+"ui.are_you_sure": "Are you sure?",
+"ui.drag_to_move": "Drag to move",
+"ui.drag_to_resize": "Drag corner to resize",
+"ui.loading": "Loading…",
+"ui.days": "Days",
+"modal.download_unavailable": "Download Unavailable — {filename}",
+"status.pack_sync_failed": "Pack sync failed: {err}",
+"toast.storage_restored": "Saved data restored — auto-save re-enabled.",
+"toast.settings_read_failed": "Settings read failed on load — saving paused. Tap the top warning to retry.",
+"toast.log_read_failed": "Observing log read failed on load — saving paused. Tap the top warning to retry.",
+"search.fav_page": "Page {cur} / {total} ({count} favorites)",
+"guide.unpin_aria": "Unpin {name}",
+"guide.unpinned_toast": "Unpinned {name}.",
+"events.filter_from": "Anchor / From date",
+"events.filter_to": "To date",
+"help.select_chapter_aria": "Select help chapter",
+"help.chapters_aria": "Help chapters",
+"help.resize_aria": "Resize help window",
+"planner.capture_view_title": "Capture current map view",
+"planner.aria_label": "Visibility Planner and Watchlists",
+"kin.resize_aria": "Resize Companion",
+"kin.summary_paused": "Summary sync paused: {err}",
+"kin.copy_unavailable": "Copy unavailable in this browser.",
+"kin.deleting_msg": "Deleting message...",
+"kin.msg_deleted": "Message deleted.",
+"kin.reply_failed": "{name} reply failed: {err}",
+"kin.max_detached": "Maximum of {max} detached chats reached. Reattach one first.",
+"kin.export_preparing": "Preparing chat export...",
+"kin.export_none": "No chats found to export.",
+"kin.export_done": "Exported {filename}",
+"kin.export_failed": "Export failed: {err}",
+"kin.save_opts_failed": "Could not save options: {err}",
+"kin.ai_reset_done": "{name} reset to defaults.",
+"kin.clear_failed": "Clear failed: {err}",
+"kin.rem_cancel_none": "No matching reminder found to cancel.",
+"kin.rem_cancelled": "Cancelled reminder: {title}",
+"kin.rem_limit": "Reminder limit (100) reached.",
+"kin.rem_scheduled": "Scheduled reminder: {title}",
+"kin.rem_scheduled_note": "Scheduled reminder: {title} (Note: {note})",
+"kin.rem_sort_toggle": "Toggle sort order",
+"kin.rem_failed": "Failed: {err}",
+"kin.rem_invalid_date": "Choose a valid future date.",
+"debug.reset_title": "Reset AI Rate Limiter",
+"debug.reset_msg": "Clear all sliding-window AI call counters and reset the circuit breaker?",
+"debug.reset_confirm": "Reset All",
+"debug.reset_done": "AI counters & breaker reset!",
+"debug.rate_limits": "Rate Limit Caps",
+"debug.all_categories": "All categories ({count})",
 "cfg.card_updates": "Offline Edition Updates",
 "cfg.update_auto": "Automatically check for updates",
 "cfg.update_interval": "Check every (days):",
@@ -1550,8 +1600,10 @@ const loc = pageMap[p.id];
 if (!loc) return p;
 let mergedBlocks = p.blocks;
 if (Array.isArray(loc.blocks) && loc.blocks.length > 0 && Array.isArray(p.blocks)) {
+const useStandalone = Array.isArray(loc.standaloneBlocks) && loc.standaloneBlocks.length === p.blocks.length;
+const srcBlocks = useStandalone ? loc.standaloneBlocks : loc.blocks;
 mergedBlocks = p.blocks.map((blk, idx) => {
-const lb = loc.blocks[idx];
+const lb = srcBlocks[idx];
 if (!lb || typeof lb !== "object") return blk;
 const out = { ...blk };
 if (typeof lb.text === "string" && lb.text) out.text = lb.text;
@@ -1560,10 +1612,12 @@ if (typeof lb.caption === "string" && lb.caption) out.caption = lb.caption;
 return out;
 });
 }
+const isStPage = Array.isArray(loc.standaloneBlocks) && Array.isArray(p.blocks) && loc.standaloneBlocks.length === p.blocks.length;
+const rawShort = (isStPage && loc.standaloneShortTitle) ? loc.standaloneShortTitle : loc.shortTitle;
 return {
 ...p,
-title: loc.title || p.title,
-shortTitle: (loc.shortTitle ? (Number.isFinite(p.num) ? loc.shortTitle.replace(/^\d+\.\s*/, `${p.num}. `) : loc.shortTitle) : p.shortTitle),
+title: (isStPage && loc.standaloneTitle) ? loc.standaloneTitle : (loc.title || p.title),
+shortTitle: (rawShort ? (Number.isFinite(p.num) ? rawShort.replace(/^\d+\.\s*/, `${p.num}. `) : rawShort) : p.shortTitle),
 summary: loc.summary || loc.intro || p.summary,
 intro: loc.intro || loc.summary || p.intro,
 blocks: mergedBlocks
