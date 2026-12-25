@@ -1,18 +1,17 @@
-/** @file Incremental AI chat summarizer (`kin/flash` / `kin/mid`), `finish_reason`-gated retry/fallback, backoff/circuit safety, AI shortening cascade and `kin tell` memory slot manager */
 import { kinTell, kinAiChatCompletion, filesGetJson, enqueueWrite, debugLog } from "./kin_cli.js";
 import { AiGuardError } from "./ai_guard.js";
 import { writeDebugLog } from "./debug_logger.js";
 import { isAiAssistantId } from "../screen/ai_assistants.js";
 import { MAX_AI_MAX_TOKENS } from "../screen/shared_utils.js";
 import {
- CHAT_INDEX_PATH,
- SUMMARY_SLOTS_PATH,
- chatStoragePath,
- deterministicSummaryKey,
- loadKinSettings,
- loadChatIndex,
- loadChatDoc,
- saveChatDoc
+CHAT_INDEX_PATH,
+SUMMARY_SLOTS_PATH,
+chatStoragePath,
+deterministicSummaryKey,
+loadKinSettings,
+loadChatIndex,
+loadChatDoc,
+saveChatDoc
 } from "./chat_store.js";
 export const PRIMARY_SUMMARY_MODEL = "kin/flash";
 export const FALLBACK_SUMMARY_MODEL = "kin/mid";
@@ -22,259 +21,245 @@ export const MAX_BATCH_INPUT_CHARS = 10000;
 export const MAX_TELL_CHARS = 980;
 const BACKOFF_MINS = [15, 60, 360];
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-/** Call Kindroid's OpenAI-compatible AI completion endpoint for summarization via `kinAiChatCompletion` @param {obj} opts Model request params @returns {Promise<str|{text:str,finishReason:str|null,usage:obj|null}>} Model output str or metadata envelope */
 export async function callSummaryModel({ messagesPayload, model = PRIMARY_SUMMARY_MODEL, maxTokens = model === FALLBACK_SUMMARY_MODEL ? DEFAULT_MID_SUMMARY_TOKENS : DEFAULT_FLASH_SUMMARY_TOKENS, noReasoning = model === PRIMARY_SUMMARY_MODEL, returnMeta = false, mode = "auto", kinId = null, fetchFn = fetch } = {}) {
- return kinAiChatCompletion({ model, messages: messagesPayload, temperature: 0.25, maxTokens, noReasoning: model === PRIMARY_SUMMARY_MODEL && noReasoning === true, returnMeta, mode, scope: "chat_summary", kinId, timeoutMs: 30000, fetchFn });
+return kinAiChatCompletion({ model, messages: messagesPayload, temperature: 0.25, maxTokens, noReasoning: model === PRIMARY_SUMMARY_MODEL && noReasoning === true, returnMeta, mode, scope: "chat_summary", kinId, timeoutMs: 30000, fetchFn });
 }
-/** Run a single summary completion without auto-retrying on `finish_reason:"length"` (per Kindroid guide) @param {obj} opts Opts @returns {Promise<obj>} */
 async function callSummaryOnce({ messagesPayload, model, baseMaxTokens, noReasoning, minLen = 15, mode = "auto", kinId = null, fetchFn = fetch }) {
- const maxTokens = Math.max(500, Math.min(MAX_AI_MAX_TOKENS, Math.round(Number(baseMaxTokens) || (model === FALLBACK_SUMMARY_MODEL ? DEFAULT_MID_SUMMARY_TOKENS : DEFAULT_FLASH_SUMMARY_TOKENS))));
- let res;
- try { res = await callSummaryModel({ messagesPayload, model, maxTokens, noReasoning, returnMeta: true, mode, kinId, fetchFn }); }
- catch (e) { if (e?.finishReason === "length") e.errorKind = "length_truncated"; throw e; }
- const cleaned = cleanSummaryText(res?.text), finishReason = res?.finishReason || null;
- if (finishReason === "length") { const e = new Error(`Summary hit max_tokens (${maxTokens}) on ${model}`); e.errorKind = "length_truncated"; e.finishReason = "length"; throw e; }
- if (!cleaned || cleaned.length < minLen) { const e = new Error(`Summary output too short from ${model}${finishReason ? ` (finish_reason=${finishReason})` : ""}`); e.errorKind = "empty_response"; e.finishReason = finishReason; throw e; }
- return { text: cleaned, finishReason, retries: 0 };
+const maxTokens = Math.max(500, Math.min(MAX_AI_MAX_TOKENS, Math.round(Number(baseMaxTokens) || (model === FALLBACK_SUMMARY_MODEL ? DEFAULT_MID_SUMMARY_TOKENS : DEFAULT_FLASH_SUMMARY_TOKENS))));
+let res;
+try { res = await callSummaryModel({ messagesPayload, model, maxTokens, noReasoning, returnMeta: true, mode, kinId, fetchFn }); }
+catch (e) { if (e?.finishReason === "length") e.errorKind = "length_truncated"; throw e; }
+const cleaned = cleanSummaryText(res?.text), finishReason = res?.finishReason || null;
+if (finishReason === "length") { const e = new Error(`Summary hit max_tokens (${maxTokens}) on ${model}`); e.errorKind = "length_truncated"; e.finishReason = "length"; throw e; }
+if (!cleaned || cleaned.length < minLen) { const e = new Error(`Summary output too short from ${model}${finishReason ? ` (finish_reason=${finishReason})` : ""}`); e.errorKind = "empty_response"; e.finishReason = finishReason; throw e; }
+return { text: cleaned, finishReason, retries: 0 };
 }
 function cleanSummaryText(raw) {
- return String(raw || "").trim().replace(/^```(?:text|markdown)?\s*/i, "").replace(/\s*```$/i, "").trim().replace(/^(?:updated\s+)?summary\s*:\s*/i, "").replace(/\s+/g, " ").trim();
+return String(raw || "").trim().replace(/^```(?:text|markdown)?\s*/i, "").replace(/\s*```$/i, "").trim().replace(/^(?:updated\s+)?summary\s*:\s*/i, "").replace(/\s+/g, " ").trim();
 }
 function cleanHardTruncate(text, limit = MAX_TELL_CHARS) {
- const s = cleanSummaryText(text);
- if (s.length <= limit) return s;
- const slice = s.slice(0, limit - 1), sentCut = Math.max(slice.lastIndexOf(". "), slice.lastIndexOf("! "), slice.lastIndexOf("? "));
- if (sentCut >= Math.floor(limit * 0.6)) return slice.slice(0, sentCut + 1).trim();
- const wordCut = slice.lastIndexOf(" ");
- return (wordCut > 40 ? slice.slice(0, wordCut) : slice).replace(/[,;:\s]+$/, "") + "…";
+const s = cleanSummaryText(text);
+if (s.length <= limit) return s;
+const slice = s.slice(0, limit - 1), sentCut = Math.max(slice.lastIndexOf(". "), slice.lastIndexOf("! "), slice.lastIndexOf("? "));
+if (sentCut >= Math.floor(limit * 0.6)) return slice.slice(0, sentCut + 1).trim();
+const wordCut = slice.lastIndexOf(" ");
+return (wordCut > 40 ? slice.slice(0, wordCut) : slice).replace(/[,;:\s]+$/, "") + "…";
 }
 function isNonFallbackError(err) {
- if (!err) return false;
- if (err instanceof AiGuardError) return true;
- return ["credits_exhausted", "rate_limited", "server_error", "timeout", "auth"].includes(err.errorKind || "");
+if (!err) return false;
+if (err instanceof AiGuardError) return true;
+return ["credits_exhausted", "rate_limited", "server_error", "timeout", "auth"].includes(err.errorKind || "");
 }
-/** Split unsummarized messages into bounded text batches @param {Array<obj>} messages Msgs @param {str} [kinName] Kin @param {num} [maxChars] Limit @returns {str[]} */
 export function splitUnsummarizedBatches(messages, kinName = "Kin", maxChars = MAX_BATCH_INPUT_CHARS) {
- return splitUnsummarizedBatchesWithMeta(messages, kinName, maxChars).map((b) => b.text);
+return splitUnsummarizedBatchesWithMeta(messages, kinName, maxChars).map((b) => b.text);
 }
 function splitUnsummarizedBatchesWithMeta(messages, kinName = "Kin", maxChars = MAX_BATCH_INPUT_CHARS) {
- const safeMax = Math.max(500, Number(maxChars) || MAX_BATCH_INPUT_CHARS), batches = [];
- let cur = "", lastId = null, lastTs = 0;
- for (const m of messages || []) {
-	if (!m || typeof m !== "object" || m.failed || m.synthetic) continue;
-	const tsNum = Number(m.ts || 0), d = tsNum ? new Date(tsNum) : null;
-	const tsStr = d && !Number.isNaN(d.getTime()) ? d.toISOString().slice(0, 16).replace("T", " ") : "";
-	const line = `${tsStr ? `[${tsStr}] ` : ""}${m.role === "user" ? "User" : kinName}: ${String(m.text || "").replace(/\s+/g, " ").trim()}`;
-	if (!cur) { cur = line.slice(0, safeMax); lastId = m.id || null; lastTs = tsNum; }
-	else if (cur.length + 1 + line.length <= safeMax) { cur += "\n" + line; lastId = m.id || lastId; lastTs = tsNum || lastTs; }
-	else { batches.push({ text: cur, lastMsgId: lastId, lastMsgTs: lastTs }); cur = line.slice(0, safeMax); lastId = m.id || null; lastTs = tsNum; }
- }
- if (cur) batches.push({ text: cur, lastMsgId: lastId, lastMsgTs: lastTs });
- return batches;
+const safeMax = Math.max(500, Number(maxChars) || MAX_BATCH_INPUT_CHARS), batches = [];
+let cur = "", lastId = null, lastTs = 0;
+for (const m of messages || []) {
+if (!m || typeof m !== "object" || m.failed || m.synthetic) continue;
+const tsNum = Number(m.ts || 0), d = tsNum ? new Date(tsNum) : null;
+const tsStr = d && !Number.isNaN(d.getTime()) ? d.toISOString().slice(0, 16).replace("T", " ") : "";
+const line = `${tsStr ? `[${tsStr}] ` : ""}${m.role === "user" ? "User" : kinName}: ${String(m.text || "").replace(/\s+/g, " ").trim()}`;
+if (!cur) { cur = line.slice(0, safeMax); lastId = m.id || null; lastTs = tsNum; }
+else if (cur.length + 1 + line.length <= safeMax) { cur += "\n" + line; lastId = m.id || lastId; lastTs = tsNum || lastTs; }
+else { batches.push({ text: cur, lastMsgId: lastId, lastMsgTs: lastTs }); cur = line.slice(0, safeMax); lastId = m.id || null; lastTs = tsNum; }
+}
+if (cur) batches.push({ text: cur, lastMsgId: lastId, lastMsgTs: lastTs });
+return batches;
 }
 function buildBatchPrompt({ kinName, chatTitle, previousSummary, batchText }) {
- return [
-	{ role: "system", content: "Summarize this Stargazer astronomy app conversation as ONE dense, complete plain-text paragraph (650-900 chars, strictly <=950 chars) for the Kin's working memory. Preserve celestial objects, dates/times, locations, plans, and user preferences. Merge any Previous Summary cleanly with New Messages. Output ONLY the plain paragraph—no markdown, no bullets, no title or prefix." },
-	{ role: "user", content: [`Kin: ${kinName} | Thread: ${chatTitle || "Main Chat"}`, previousSummary ? `Previous Summary: ${previousSummary}` : "Previous Summary: (none)", `New Messages:\n${batchText}`].join("\n\n") }
- ];
+return [
+{ role: "system", content: "Summarize this Stargazer astronomy app conversation as ONE dense, complete plain-text paragraph (650-900 chars, strictly <=950 chars) for the Kin's working memory. Preserve celestial objects, dates/times, locations, plans, and user preferences. Merge any Previous Summary cleanly with New Messages. Output ONLY the plain paragraph—no markdown, no bullets, no title or prefix." },
+{ role: "user", content: [`Kin: ${kinName} | Thread: ${chatTitle || "Main Chat"}`, previousSummary ? `Previous Summary: ${previousSummary}` : "Previous Summary: (none)", `New Messages:\n${batchText}`].join("\n\n") }
+];
 }
 function buildShortenPrompt(text, targetChars) {
- return [
-	{ role: "system", content: `Condense this Stargazer memory summary into ONE complete plain-text paragraph strictly under ${targetChars} characters (hard max ${MAX_TELL_CHARS}). Keep all key celestial objects, locations, plans, and preferences. Output ONLY the condensed paragraph with no prefix or markdown.` },
-	{ role: "user", content: text }
- ];
+return [
+{ role: "system", content: `Condense this Stargazer memory summary into ONE complete plain-text paragraph strictly under ${targetChars} characters (hard max ${MAX_TELL_CHARS}). Keep all key celestial objects, locations, plans, and preferences. Output ONLY the condensed paragraph with no prefix or markdown.` },
+{ role: "user", content: text }
+];
 }
 function computeTrailingCounts(messages, upToId, upToTs, minCount = 0) {
- const upIdx = upToId ? messages.findIndex((m) => m && m.id === upToId) : -1;
- const trailing = upIdx >= 0 ? messages.slice(upIdx + 1) : (upToTs > 0 ? messages.filter((m) => Number(m?.ts || 0) > upToTs) : []);
- return { count: Math.max(minCount, trailing.length), chars: trailing.reduce((s, m) => s + String(m?.text || "").length, 0) };
+const upIdx = upToId ? messages.findIndex((m) => m && m.id === upToId) : -1;
+const trailing = upIdx >= 0 ? messages.slice(upIdx + 1) : (upToTs > 0 ? messages.filter((m) => Number(m?.ts || 0) > upToTs) : []);
+return { count: Math.max(minCount, trailing.length), chars: trailing.reduce((s, m) => s + String(m?.text || "").length, 0) };
 }
-/** Shorten oversized summary (`flash` -> `mid` cascade) before hard truncation @param {str} text Summary @param {obj} [opts] Opts @returns {Promise<obj>} */
 export async function shortenSummaryCascade(text, { mode = "auto", kinId = null, fetchFn = fetch, stickyModel = PRIMARY_SUMMARY_MODEL, flashMaxTokens = DEFAULT_FLASH_SUMMARY_TOKENS, midMaxTokens = DEFAULT_MID_SUMMARY_TOKENS, flashNoReasoning = true } = {}) {
- let cur = cleanSummaryText(text);
- if (cur.length <= MAX_TELL_CHARS) return { text: cur, attempts: 0, truncated: false };
- const plan = stickyModel === FALLBACK_SUMMARY_MODEL ? [{ model: FALLBACK_SUMMARY_MODEL, target: 880 }, { model: FALLBACK_SUMMARY_MODEL, target: 820 }] : [{ model: PRIMARY_SUMMARY_MODEL, target: 900 }, { model: FALLBACK_SUMMARY_MODEL, target: 880 }, { model: FALLBACK_SUMMARY_MODEL, target: 820 }];
- let attempts = 0;
- for (const step of plan) {
-	attempts++; const isFlash = step.model === PRIMARY_SUMMARY_MODEL;
-	try {
-		const res = await callSummaryOnce({ messagesPayload: buildShortenPrompt(cur, step.target), model: step.model, baseMaxTokens: isFlash ? flashMaxTokens : midMaxTokens, noReasoning: isFlash && flashNoReasoning === true, minLen: 20, mode, kinId, fetchFn });
-		if (res?.text && res.text.length >= 20) { cur = res.text; if (cur.length <= MAX_TELL_CHARS) return { text: cur, attempts, truncated: false }; }
-	} catch (err) { if (isNonFallbackError(err)) break; }
- }
- return { text: cleanHardTruncate(cur, MAX_TELL_CHARS), attempts, truncated: true };
+let cur = cleanSummaryText(text);
+if (cur.length <= MAX_TELL_CHARS) return { text: cur, attempts: 0, truncated: false };
+const plan = stickyModel === FALLBACK_SUMMARY_MODEL ? [{ model: FALLBACK_SUMMARY_MODEL, target: 880 }, { model: FALLBACK_SUMMARY_MODEL, target: 820 }] : [{ model: PRIMARY_SUMMARY_MODEL, target: 900 }, { model: FALLBACK_SUMMARY_MODEL, target: 880 }, { model: FALLBACK_SUMMARY_MODEL, target: 820 }];
+let attempts = 0;
+for (const step of plan) {
+attempts++; const isFlash = step.model === PRIMARY_SUMMARY_MODEL;
+try {
+const res = await callSummaryOnce({ messagesPayload: buildShortenPrompt(cur, step.target), model: step.model, baseMaxTokens: isFlash ? flashMaxTokens : midMaxTokens, noReasoning: isFlash && flashNoReasoning === true, minLen: 20, mode, kinId, fetchFn });
+if (res?.text && res.text.length >= 20) { cur = res.text; if (cur.length <= MAX_TELL_CHARS) return { text: cur, attempts, truncated: false }; }
+} catch (err) { if (isNonFallbackError(err)) break; }
+}
+return { text: cleanHardTruncate(cur, MAX_TELL_CHARS), attempts, truncated: true };
 }
 async function repairIndexToUpToDate(kinId, chatId, shardPath = null, extra = {}) {
- const chatKey = `${kinId}::${chatId}`;
- await enqueueWrite(CHAT_INDEX_PATH, (prev) => {
-	if (!prev || typeof prev !== "object" || !prev.chats || !Object.hasOwn(prev.chats, chatKey)) return undefined;
-	const ex = prev.chats[chatKey];
-	if (!Number(ex.unsummarizedCount || 0) && !Number(ex.unsummarizedChars || 0) && !Object.keys(extra).length) return undefined;
-	prev.updatedAtMs = Date.now();
-	prev.chats[chatKey] = { ...ex, ...(shardPath ? { filePath: shardPath } : {}), unsummarizedCount: 0, unsummarizedChars: 0, summaryFailCount: 0, summaryNextRetryAtMs: null, summaryPaused: false, ...extra };
-	return prev;
- });
+const chatKey = `${kinId}::${chatId}`;
+await enqueueWrite(CHAT_INDEX_PATH, (prev) => {
+if (!prev || typeof prev !== "object" || !prev.chats || !Object.hasOwn(prev.chats, chatKey)) return undefined;
+const ex = prev.chats[chatKey];
+if (!Number(ex.unsummarizedCount || 0) && !Number(ex.unsummarizedChars || 0) && !Object.keys(extra).length) return undefined;
+prev.updatedAtMs = Date.now();
+prev.chats[chatKey] = { ...ex, ...(shardPath ? { filePath: shardPath } : {}), unsummarizedCount: 0, unsummarizedChars: 0, summaryFailCount: 0, summaryNextRetryAtMs: null, summaryPaused: false, ...extra };
+return prev;
+});
 }
 async function recordSummaryFailure(kinId, chatId, doc, err, nowMs, extraIndexFields = {}) {
- const chatKey = `${kinId}::${chatId}`, nextFails = Number(doc?.summaryFailCount || 0) + 1;
- const isCredits = err?.errorKind === "credits_exhausted" || err?.statusCode === 402, isGuard = err instanceof AiGuardError;
- // Escalate backoff for all failures (including AiGuardError) and pause after repeated failures
- const paused = nextFails > BACKOFF_MINS.length, backoffMs = BACKOFF_MINS[Math.min(nextFails - 1, BACKOFF_MINS.length - 1)] * 60_000;
- const delayMs = paused ? null : isGuard ? Math.max(Number(err.retryAfterMs || 0), backoffMs) : isCredits ? Math.max(60 * 60_000, backoffMs) : backoffMs;
- const failPatch = { summaryFailCount: nextFails, summaryNextRetryAtMs: paused ? null : nowMs + delayMs, summaryPaused: paused, summaryLastError: String(err?.message || "Summarization failed").slice(0, 240) };
- if (doc) {
-	try { await enqueueWrite(doc.filePath || chatStoragePath(kinId, chatId), (fresh) => (!fresh || typeof fresh !== "object" ? undefined : { ...fresh, ...failPatch })); } catch {}
- }
- try {
-	await enqueueWrite(CHAT_INDEX_PATH, (prev) => {
-		if (!prev || typeof prev !== "object" || !prev.chats || !Object.hasOwn(prev.chats, chatKey)) return undefined;
-		prev.updatedAtMs = nowMs; prev.chats[chatKey] = { ...prev.chats[chatKey], ...extraIndexFields, ...failPatch }; return prev;
-	});
- } catch {}
- await writeDebugLog(["chat_summary", "errors"], paused ? "summary_paused" : "summary_backoff", { status: "error", kin_id: kinId, params: { chatId, failCount: nextFails, paused, nextRetryAtMs: failPatch.summaryNextRetryAtMs, delayMs, errorKind: err?.errorKind || err?.code || null }, error: failPatch.summaryLastError });
+const chatKey = `${kinId}::${chatId}`, nextFails = Number(doc?.summaryFailCount || 0) + 1;
+const isCredits = err?.errorKind === "credits_exhausted" || err?.statusCode === 402, isGuard = err instanceof AiGuardError;
+const paused = nextFails > BACKOFF_MINS.length, backoffMs = BACKOFF_MINS[Math.min(nextFails - 1, BACKOFF_MINS.length - 1)] * 60_000;
+const delayMs = paused ? null : isGuard ? Math.max(Number(err.retryAfterMs || 0), backoffMs) : isCredits ? Math.max(60 * 60_000, backoffMs) : backoffMs;
+const failPatch = { summaryFailCount: nextFails, summaryNextRetryAtMs: paused ? null : nowMs + delayMs, summaryPaused: paused, summaryLastError: String(err?.message || "Summarization failed").slice(0, 240) };
+if (doc) {
+try { await enqueueWrite(doc.filePath || chatStoragePath(kinId, chatId), (fresh) => (!fresh || typeof fresh !== "object" ? undefined : { ...fresh, ...failPatch })); } catch {}
+}
+try {
+await enqueueWrite(CHAT_INDEX_PATH, (prev) => {
+if (!prev || typeof prev !== "object" || !prev.chats || !Object.hasOwn(prev.chats, chatKey)) return undefined;
+prev.updatedAtMs = nowMs; prev.chats[chatKey] = { ...prev.chats[chatKey], ...extraIndexFields, ...failPatch }; return prev;
+});
+} catch {}
+await writeDebugLog(["chat_summary", "errors"], paused ? "summary_paused" : "summary_backoff", { status: "error", kin_id: kinId, params: { chatId, failCount: nextFails, paused, nextRetryAtMs: failPatch.summaryNextRetryAtMs, delayMs, errorKind: err?.errorKind || err?.code || null }, error: failPatch.summaryLastError });
 }
 function findDeltaStartIndex(messages, doc) {
- if (!Array.isArray(messages) || !messages.length) return 0;
- if (doc.summarizedUpToMsgId) { const idx = messages.findIndex((m) => m && m.id === doc.summarizedUpToMsgId); if (idx >= 0) return idx + 1; }
- const upToTs = Number(doc.summarizedUpToTs || 0);
- if (upToTs > 0) { const idx = messages.findIndex((m) => m && Number(m.ts || 0) > upToTs); return idx >= 0 ? idx : messages.length; }
- return 0;
+if (!Array.isArray(messages) || !messages.length) return 0;
+if (doc.summarizedUpToMsgId) { const idx = messages.findIndex((m) => m && m.id === doc.summarizedUpToMsgId); if (idx >= 0) return idx + 1; }
+const upToTs = Number(doc.summarizedUpToTs || 0);
+if (upToTs > 0) { const idx = messages.findIndex((m) => m && Number(m.ts || 0) > upToTs); return idx >= 0 ? idx : messages.length; }
+return 0;
 }
-/** Incrementally summarize unsummarized messages for one chat thread with checkpointing, retry/fallback, shortening cascade, pendingSummary caching and escalating backoff @param {obj} opts Summarization job opts @returns {Promise<obj>} Summarization result metadata */
 export async function summarizeChatIncremental({ kinId, chatId, kinName = "Kin", force = false, nowMs = Date.now(), fetchFn = fetch, tellFn = kinTell } = {}) {
- if (!kinId || !chatId) return { ok: false, skipped: true, reason: "missing_ids" };
- if (isAiAssistantId(kinId)) return { ok: true, skipped: true, reason: "ai_assistant" };
- const settings = await loadKinSettings();
- if (!force && !settings.summarization.enabled) return { ok: true, skipped: true, reason: "disabled" };
- const doc = await loadChatDoc(kinId, chatId);
- if (!doc || !Array.isArray(doc.messages) || !doc.messages.length) { await repairIndexToUpToDate(kinId, chatId); return { ok: true, skipped: true, reason: "empty" }; }
- if (!force && doc.summaryPaused) return { ok: true, skipped: true, reason: "paused" };
- if (!force && Number.isFinite(Number(doc.summaryNextRetryAtMs)) && Number(doc.summaryNextRetryAtMs) > nowMs) return { ok: true, skipped: true, reason: "backoff" };
- const mode = force ? "interactive" : "auto", shardPath = doc.filePath || chatStoragePath(kinId, chatId);
- const key = deterministicSummaryKey(kinId, chatId), chatKey = `${kinId}::${chatId}`, delta = doc.messages.slice(findDeltaStartIndex(doc.messages, doc));
- const configuredModel = settings.summarization.model === FALLBACK_SUMMARY_MODEL ? FALLBACK_SUMMARY_MODEL : PRIMARY_SUMMARY_MODEL;
- const flashMaxTokens = settings.summarization.flashMaxTokens || DEFAULT_FLASH_SUMMARY_TOKENS, midMaxTokens = settings.summarization.midMaxTokens || DEFAULT_MID_SUMMARY_TOKENS;
- const flashNoReasoning = settings.summarization.flashNoReasoning !== false;
- // Reuse cached pendingSummary from a previous kinTell failure to avoid re-paying AI
- let activeModel = configuredModel, finalText = "", summarizedUpToId = null, summarizedUpToTs = Number(doc.summarizedUpToTs || 0), batchesCount = 0, reusedPending = false;
- if (doc.pendingSummary?.text && !delta.length) {
-	finalText = cleanSummaryText(doc.pendingSummary.text); summarizedUpToId = doc.pendingSummary.upToMsgId || doc.summarizedUpToMsgId || null;
-	summarizedUpToTs = Number(doc.pendingSummary.upToTs || doc.summarizedUpToTs || 0); activeModel = doc.pendingSummary.model || configuredModel; reusedPending = true;
- } else if (!delta.length) {
-	if (doc.unsummarizedCount > 0 || doc.unsummarizedChars > 0) {
-		Object.assign(doc, { unsummarizedCount: 0, unsummarizedChars: 0, summaryFailCount: 0, summaryNextRetryAtMs: null, summaryPaused: false });
-		await saveChatDoc(doc);
-	} else await repairIndexToUpToDate(kinId, chatId, shardPath);
-	return { ok: true, skipped: true, reason: "up_to_date" };
- } else {
-	const batches = splitUnsummarizedBatchesWithMeta(delta, kinName, MAX_BATCH_INPUT_CHARS); batchesCount = batches.length;
-	let runningSummary = String(doc.pendingSummary?.text || doc.summaryText || "").trim();
-	for (let bi = 0; bi < batches.length; bi++) {
-		const batch = batches[bi], messagesPayload = buildBatchPrompt({ kinName, chatTitle: doc.title || "Main Chat", previousSummary: runningSummary, batchText: batch.text });
-		let out;
-		try {
-		const isFlash = activeModel === PRIMARY_SUMMARY_MODEL;
-		out = (await callSummaryOnce({ messagesPayload, model: activeModel, baseMaxTokens: isFlash ? flashMaxTokens : midMaxTokens, noReasoning: isFlash && flashNoReasoning, minLen: 15, mode, kinId, fetchFn })).text;
-		} catch (err) {
-		// Non-length empty/failure on kin/flash falls back once to kin/mid; length exhaustion or guard/network errors go straight to backoff
-		if (activeModel === PRIMARY_SUMMARY_MODEL && !isNonFallbackError(err) && err?.finishReason !== "length") {
-			debugLog("summary_model_fallback", { kinId, chatId, finishReason: err?.finishReason || null, err: err?.message });
-			activeModel = FALLBACK_SUMMARY_MODEL;
-			try { out = (await callSummaryOnce({ messagesPayload, model: activeModel, baseMaxTokens: midMaxTokens, noReasoning: false, minLen: 15, mode, kinId, fetchFn })).text; }
-			catch (err2) { await recordSummaryFailure(kinId, chatId, doc, err2, nowMs); throw err2; }
-		} else { await recordSummaryFailure(kinId, chatId, doc, err, nowMs); throw err; }
-		}
-		runningSummary = out; summarizedUpToId = batch.lastMsgId || summarizedUpToId; summarizedUpToTs = batch.lastMsgTs || summarizedUpToTs;
-		// Persist intermediate batch checkpoint so subsequent failures never re-summarize completed batches
-		if (bi < batches.length - 1) {
-		await enqueueWrite(shardPath, (fresh) => ({ ...(fresh && typeof fresh === "object" && Array.isArray(fresh.messages) ? fresh : doc), summaryText: runningSummary, summarizedUpToMsgId: summarizedUpToId, summarizedUpToTs }));
-		}
-	}
-	finalText = (await shortenSummaryCascade(runningSummary, { mode, kinId, fetchFn, stickyModel: activeModel, flashMaxTokens, midMaxTokens, flashNoReasoning })).text;
- }
- // Guard against resurrection: if the subject chat was deleted while the AI call was in flight, retract and abort
- const latestIdx = await loadChatIndex();
- if (chatId !== "main" && !Object.hasOwn(latestIdx.chats || {}, chatKey)) {
-	try { await tellFn("", { kinId, key, ttlHours: 0 }); } catch {}
-	return { ok: true, skipped: true, reason: "deleted_during_summary" };
- }
- const ttlHours = Math.max(1, Math.min(168, Number(settings.summarization.ttlHours) || 12));
- const tellRes = await tellFn(finalText, { kinId, key, ttlHours, reachOut: null, mode });
- if (!tellRes?.ok) {
-	let pendingUnsumCount = 1, pendingUnsumChars = 0;
-	await enqueueWrite(shardPath, (fresh) => {
-		const base = fresh && typeof fresh === "object" && Array.isArray(fresh.messages) ? fresh : doc;
-		const tr = computeTrailingCounts(base.messages, summarizedUpToId, summarizedUpToTs, 1);
-		pendingUnsumCount = tr.count; pendingUnsumChars = tr.chars;
-		return { ...base, summaryText: finalText, summarizedUpToMsgId: summarizedUpToId, summarizedUpToTs, pendingSummary: { text: finalText, upToMsgId: summarizedUpToId, upToTs: summarizedUpToTs, generatedAtMs: nowMs, model: activeModel }, unsummarizedCount: pendingUnsumCount, unsummarizedChars: pendingUnsumChars };
-	});
-	const tellErr = tellRes?.blocked
-		? new AiGuardError(tellRes.errorKind || "AI_RATE_LIMITED", tellRes.stderr || "kin tell blocked by AI guard", { callType: "kin_tell", mode, retryAfterMs: tellRes.retryAfterMs ?? null })
-		: Object.assign(new Error(tellRes?.stderr || `kin tell failed (${tellRes?.code ?? "?"})`), { statusCode: tellRes?.statusCode ?? null, errorKind: tellRes?.errorKind || "tell_failed" });
-	await recordSummaryFailure(kinId, chatId, doc, tellErr, nowMs, { unsummarizedCount: pendingUnsumCount, unsummarizedChars: pendingUnsumChars });
-	throw tellErr;
- }
- // Atomically update active memory slots for this Kin and evict oldest entries beyond maxSlotsPerKin
- const maxSlots = Math.max(1, Math.min(10, Number(settings.summarization.maxSlotsPerKin) || 3)), toEvict = [];
- if (!FORBIDDEN_KEYS.has(String(kinId))) {
-	await enqueueWrite(SUMMARY_SLOTS_PATH, (prev) => {
-		const byKin = prev && typeof prev === "object" && prev.byKin && typeof prev.byKin === "object" ? { ...prev.byKin } : {};
-		const filtered = (Object.hasOwn(byKin, kinId) && Array.isArray(byKin[kinId]) ? byKin[kinId] : []).filter((s) => s && s.key !== key && s.chatKey !== chatKey);
-		filtered.push({ key, chatKey, updatedAtMs: nowMs });
-		while (filtered.length > maxSlots) { const oldest = filtered.shift(); if (oldest?.key && oldest.key !== key) toEvict.push(oldest.key); }
-		byKin[kinId] = filtered; return { version: 1, byKin };
-	});
- }
- const evictedKeys = [];
- for (const oldKey of toEvict) {
-	try { await tellFn("", { kinId, key: oldKey, ttlHours: 0 }); evictedKeys.push(oldKey); } catch (err) { debugLog("slot_evict_err", { kinId, key: oldKey, error: err?.message }); }
- }
- // Merge final checkpoint & summary record into chat shard (preserving messages sent during the AI call)
- const summaryRecord = { id: `sum_${nowMs}_${Math.random().toString(36).slice(2, 6)}`, text: finalText, generatedAtMs: nowMs, upToMsgId: summarizedUpToId, upToTs: summarizedUpToTs, model: activeModel, length: finalText.length };
- let mergedDoc = null;
- await enqueueWrite(shardPath, (fresh) => {
-	const base = fresh && typeof fresh === "object" && Array.isArray(fresh.messages) ? fresh : doc;
-	const tr = computeTrailingCounts(base.messages, summarizedUpToId, summarizedUpToTs, 0);
-	mergedDoc = { ...base, version: 2, kinId, chatId, filePath: shardPath, summaryText: finalText, summaries: [...(Array.isArray(base.summaries) ? base.summaries : []), summaryRecord].slice(-50), pendingSummary: null, summarizedUpToMsgId: summarizedUpToId, summarizedUpToTs, summarizedAtMs: nowMs, summaryFailCount: 0, summaryNextRetryAtMs: null, summaryPaused: false, summaryLastError: "", unsummarizedCount: tr.count, unsummarizedChars: tr.chars };
-	return mergedDoc;
- });
- if (mergedDoc) {
-	await enqueueWrite(CHAT_INDEX_PATH, (prev) => {
-		const cur = prev && typeof prev === "object" && prev.chats ? prev : { version: 2, updatedAtMs: Date.now(), migratedKins: [], chats: {} };
-		const existing = Object.hasOwn(cur.chats, chatKey) ? cur.chats[chatKey] : {};
-		cur.updatedAtMs = Date.now();
-		cur.chats[chatKey] = { ...existing, kinId, chatId, filePath: shardPath, kind: mergedDoc.kind || (chatId === "main" ? "main" : "subject"), title: String(mergedDoc.title || existing.title || (chatId === "main" ? "Main Chat" : chatId)), messageCount: mergedDoc.messages.length, unsummarizedCount: mergedDoc.unsummarizedCount, unsummarizedChars: mergedDoc.unsummarizedChars, summarizedAtMs: nowMs, summaryFailCount: 0, summaryNextRetryAtMs: null, summaryPaused: false };
-		return cur;
-	});
- }
- return { ok: true, skipped: false, reusedPending, modelUsed: activeModel, batches: batchesCount, key, evictedKeys, summaryLength: finalText.length };
+if (!kinId || !chatId) return { ok: false, skipped: true, reason: "missing_ids" };
+if (isAiAssistantId(kinId)) return { ok: true, skipped: true, reason: "ai_assistant" };
+const settings = await loadKinSettings();
+if (!force && !settings.summarization.enabled) return { ok: true, skipped: true, reason: "disabled" };
+const doc = await loadChatDoc(kinId, chatId);
+if (!doc || !Array.isArray(doc.messages) || !doc.messages.length) { await repairIndexToUpToDate(kinId, chatId); return { ok: true, skipped: true, reason: "empty" }; }
+if (!force && doc.summaryPaused) return { ok: true, skipped: true, reason: "paused" };
+if (!force && Number.isFinite(Number(doc.summaryNextRetryAtMs)) && Number(doc.summaryNextRetryAtMs) > nowMs) return { ok: true, skipped: true, reason: "backoff" };
+const mode = force ? "interactive" : "auto", shardPath = doc.filePath || chatStoragePath(kinId, chatId);
+const key = deterministicSummaryKey(kinId, chatId), chatKey = `${kinId}::${chatId}`, delta = doc.messages.slice(findDeltaStartIndex(doc.messages, doc));
+const configuredModel = settings.summarization.model === FALLBACK_SUMMARY_MODEL ? FALLBACK_SUMMARY_MODEL : PRIMARY_SUMMARY_MODEL;
+const flashMaxTokens = settings.summarization.flashMaxTokens || DEFAULT_FLASH_SUMMARY_TOKENS, midMaxTokens = settings.summarization.midMaxTokens || DEFAULT_MID_SUMMARY_TOKENS;
+const flashNoReasoning = settings.summarization.flashNoReasoning !== false;
+let activeModel = configuredModel, finalText = "", summarizedUpToId = null, summarizedUpToTs = Number(doc.summarizedUpToTs || 0), batchesCount = 0, reusedPending = false;
+if (doc.pendingSummary?.text && !delta.length) {
+finalText = cleanSummaryText(doc.pendingSummary.text); summarizedUpToId = doc.pendingSummary.upToMsgId || doc.summarizedUpToMsgId || null;
+summarizedUpToTs = Number(doc.pendingSummary.upToTs || doc.summarizedUpToTs || 0); activeModel = doc.pendingSummary.model || configuredModel; reusedPending = true;
+} else if (!delta.length) {
+if (doc.unsummarizedCount > 0 || doc.unsummarizedChars > 0) {
+Object.assign(doc, { unsummarizedCount: 0, unsummarizedChars: 0, summaryFailCount: 0, summaryNextRetryAtMs: null, summaryPaused: false });
+await saveChatDoc(doc);
+} else await repairIndexToUpToDate(kinId, chatId, shardPath);
+return { ok: true, skipped: true, reason: "up_to_date" };
+} else {
+const batches = splitUnsummarizedBatchesWithMeta(delta, kinName, MAX_BATCH_INPUT_CHARS); batchesCount = batches.length;
+let runningSummary = String(doc.pendingSummary?.text || doc.summaryText || "").trim();
+for (let bi = 0; bi < batches.length; bi++) {
+const batch = batches[bi], messagesPayload = buildBatchPrompt({ kinName, chatTitle: doc.title || "Main Chat", previousSummary: runningSummary, batchText: batch.text });
+let out;
+try {
+const isFlash = activeModel === PRIMARY_SUMMARY_MODEL;
+out = (await callSummaryOnce({ messagesPayload, model: activeModel, baseMaxTokens: isFlash ? flashMaxTokens : midMaxTokens, noReasoning: isFlash && flashNoReasoning, minLen: 15, mode, kinId, fetchFn })).text;
+} catch (err) {
+if (activeModel === PRIMARY_SUMMARY_MODEL && !isNonFallbackError(err) && err?.finishReason !== "length") {
+debugLog("summary_model_fallback", { kinId, chatId, finishReason: err?.finishReason || null, err: err?.message });
+activeModel = FALLBACK_SUMMARY_MODEL;
+try { out = (await callSummaryOnce({ messagesPayload, model: activeModel, baseMaxTokens: midMaxTokens, noReasoning: false, minLen: 15, mode, kinId, fetchFn })).text; }
+catch (err2) { await recordSummaryFailure(kinId, chatId, doc, err2, nowMs); throw err2; }
+} else { await recordSummaryFailure(kinId, chatId, doc, err, nowMs); throw err; }
 }
-/** Sweep idle or checkpoint-ready unsummarized chats during cron or wake runs @param {obj} [opts] Sweep config @returns {Promise<{processed:num,errors:num}>} Sweep counts */
+runningSummary = out; summarizedUpToId = batch.lastMsgId || summarizedUpToId; summarizedUpToTs = batch.lastMsgTs || summarizedUpToTs;
+if (bi < batches.length - 1) {
+await enqueueWrite(shardPath, (fresh) => ({ ...(fresh && typeof fresh === "object" && Array.isArray(fresh.messages) ? fresh : doc), summaryText: runningSummary, summarizedUpToMsgId: summarizedUpToId, summarizedUpToTs }));
+}
+}
+finalText = (await shortenSummaryCascade(runningSummary, { mode, kinId, fetchFn, stickyModel: activeModel, flashMaxTokens, midMaxTokens, flashNoReasoning })).text;
+}
+const latestIdx = await loadChatIndex();
+if (chatId !== "main" && !Object.hasOwn(latestIdx.chats || {}, chatKey)) {
+try { await tellFn("", { kinId, key, ttlHours: 0 }); } catch {}
+return { ok: true, skipped: true, reason: "deleted_during_summary" };
+}
+const ttlHours = Math.max(1, Math.min(168, Number(settings.summarization.ttlHours) || 12));
+const tellRes = await tellFn(finalText, { kinId, key, ttlHours, reachOut: null, mode });
+if (!tellRes?.ok) {
+let pendingUnsumCount = 1, pendingUnsumChars = 0;
+await enqueueWrite(shardPath, (fresh) => {
+const base = fresh && typeof fresh === "object" && Array.isArray(fresh.messages) ? fresh : doc;
+const tr = computeTrailingCounts(base.messages, summarizedUpToId, summarizedUpToTs, 1);
+pendingUnsumCount = tr.count; pendingUnsumChars = tr.chars;
+return { ...base, summaryText: finalText, summarizedUpToMsgId: summarizedUpToId, summarizedUpToTs, pendingSummary: { text: finalText, upToMsgId: summarizedUpToId, upToTs: summarizedUpToTs, generatedAtMs: nowMs, model: activeModel }, unsummarizedCount: pendingUnsumCount, unsummarizedChars: pendingUnsumChars };
+});
+const tellErr = tellRes?.blocked
+? new AiGuardError(tellRes.errorKind || "AI_RATE_LIMITED", tellRes.stderr || "kin tell blocked by AI guard", { callType: "kin_tell", mode, retryAfterMs: tellRes.retryAfterMs ?? null })
+: Object.assign(new Error(tellRes?.stderr || `kin tell failed (${tellRes?.code ?? "?"})`), { statusCode: tellRes?.statusCode ?? null, errorKind: tellRes?.errorKind || "tell_failed" });
+await recordSummaryFailure(kinId, chatId, doc, tellErr, nowMs, { unsummarizedCount: pendingUnsumCount, unsummarizedChars: pendingUnsumChars });
+throw tellErr;
+}
+const maxSlots = Math.max(1, Math.min(10, Number(settings.summarization.maxSlotsPerKin) || 3)), toEvict = [];
+if (!FORBIDDEN_KEYS.has(String(kinId))) {
+await enqueueWrite(SUMMARY_SLOTS_PATH, (prev) => {
+const byKin = prev && typeof prev === "object" && prev.byKin && typeof prev.byKin === "object" ? { ...prev.byKin } : {};
+const filtered = (Object.hasOwn(byKin, kinId) && Array.isArray(byKin[kinId]) ? byKin[kinId] : []).filter((s) => s && s.key !== key && s.chatKey !== chatKey);
+filtered.push({ key, chatKey, updatedAtMs: nowMs });
+while (filtered.length > maxSlots) { const oldest = filtered.shift(); if (oldest?.key && oldest.key !== key) toEvict.push(oldest.key); }
+byKin[kinId] = filtered; return { version: 1, byKin };
+});
+}
+const evictedKeys = [];
+for (const oldKey of toEvict) {
+try { await tellFn("", { kinId, key: oldKey, ttlHours: 0 }); evictedKeys.push(oldKey); } catch (err) { debugLog("slot_evict_err", { kinId, key: oldKey, error: err?.message }); }
+}
+const summaryRecord = { id: `sum_${nowMs}_${Math.random().toString(36).slice(2, 6)}`, text: finalText, generatedAtMs: nowMs, upToMsgId: summarizedUpToId, upToTs: summarizedUpToTs, model: activeModel, length: finalText.length };
+let mergedDoc = null;
+await enqueueWrite(shardPath, (fresh) => {
+const base = fresh && typeof fresh === "object" && Array.isArray(fresh.messages) ? fresh : doc;
+const tr = computeTrailingCounts(base.messages, summarizedUpToId, summarizedUpToTs, 0);
+mergedDoc = { ...base, version: 2, kinId, chatId, filePath: shardPath, summaryText: finalText, summaries: [...(Array.isArray(base.summaries) ? base.summaries : []), summaryRecord].slice(-50), pendingSummary: null, summarizedUpToMsgId: summarizedUpToId, summarizedUpToTs, summarizedAtMs: nowMs, summaryFailCount: 0, summaryNextRetryAtMs: null, summaryPaused: false, summaryLastError: "", unsummarizedCount: tr.count, unsummarizedChars: tr.chars };
+return mergedDoc;
+});
+if (mergedDoc) {
+await enqueueWrite(CHAT_INDEX_PATH, (prev) => {
+const cur = prev && typeof prev === "object" && prev.chats ? prev : { version: 2, updatedAtMs: Date.now(), migratedKins: [], chats: {} };
+const existing = Object.hasOwn(cur.chats, chatKey) ? cur.chats[chatKey] : {};
+cur.updatedAtMs = Date.now();
+cur.chats[chatKey] = { ...existing, kinId, chatId, filePath: shardPath, kind: mergedDoc.kind || (chatId === "main" ? "main" : "subject"), title: String(mergedDoc.title || existing.title || (chatId === "main" ? "Main Chat" : chatId)), messageCount: mergedDoc.messages.length, unsummarizedCount: mergedDoc.unsummarizedCount, unsummarizedChars: mergedDoc.unsummarizedChars, summarizedAtMs: nowMs, summaryFailCount: 0, summaryNextRetryAtMs: null, summaryPaused: false };
+return cur;
+});
+}
+return { ok: true, skipped: false, reusedPending, modelUsed: activeModel, batches: batchesCount, key, evictedKeys, summaryLength: finalText.length };
+}
 export async function sweepIdleChatsForSummary({ nowMs = Date.now(), fetchFn = fetch, tellFn = kinTell, maxPerSweep = 5 } = {}) {
- const settings = await loadKinSettings();
- if (!settings.summarization.enabled) return { processed: 0, errors: 0 };
- const idx = await loadChatIndex(), idleMs = settings.summarization.inactivityMinutes * 60000;
- const candidates = Object.values(idx.chats)
-	.filter((c) => c && !isAiAssistantId(c.kinId) && !c.summaryPaused && c.unsummarizedCount > 0 && !(Number.isFinite(Number(c.summaryNextRetryAtMs)) && Number(c.summaryNextRetryAtMs) > nowMs) && (nowMs - Number(c.lastMessageAtMs || 0) >= idleMs || c.unsummarizedCount >= settings.summarization.checkpointMessages || Number(c.unsummarizedChars || 0) >= settings.summarization.checkpointChars))
-	.sort((a, b) => Number(a.lastMessageAtMs || 0) - Number(b.lastMessageAtMs || 0)).slice(0, maxPerSweep);
- const cachedKins = await filesGetJson("cache/kins.json");
- const kinNameById = new Map((Array.isArray(cachedKins?.kins) ? cachedKins.kins : []).map((k) => [String(k.id), String(k.name || "Kin")]));
- let processed = 0, errors = 0;
- for (const c of candidates) {
-	try { const r = await summarizeChatIncremental({ kinId: c.kinId, chatId: c.chatId, kinName: kinNameById.get(String(c.kinId)) || "Kin", force: false, nowMs, fetchFn, tellFn }); if (!r.skipped) processed++; }
-	catch (err) { errors++; debugLog("sweep_summary_err", { kinId: c.kinId, chatId: c.chatId, error: err?.message }); if (err instanceof AiGuardError) break; }
- }
- return { processed, errors };
+const settings = await loadKinSettings();
+if (!settings.summarization.enabled) return { processed: 0, errors: 0 };
+const idx = await loadChatIndex(), idleMs = settings.summarization.inactivityMinutes * 60000;
+const candidates = Object.values(idx.chats)
+.filter((c) => c && !isAiAssistantId(c.kinId) && !c.summaryPaused && c.unsummarizedCount > 0 && !(Number.isFinite(Number(c.summaryNextRetryAtMs)) && Number(c.summaryNextRetryAtMs) > nowMs) && (nowMs - Number(c.lastMessageAtMs || 0) >= idleMs || c.unsummarizedCount >= settings.summarization.checkpointMessages || Number(c.unsummarizedChars || 0) >= settings.summarization.checkpointChars))
+.sort((a, b) => Number(a.lastMessageAtMs || 0) - Number(b.lastMessageAtMs || 0)).slice(0, maxPerSweep);
+const cachedKins = await filesGetJson("cache/kins.json");
+const kinNameById = new Map((Array.isArray(cachedKins?.kins) ? cachedKins.kins : []).map((k) => [String(k.id), String(k.name || "Kin")]));
+let processed = 0, errors = 0;
+for (const c of candidates) {
+try { const r = await summarizeChatIncremental({ kinId: c.kinId, chatId: c.chatId, kinName: kinNameById.get(String(c.kinId)) || "Kin", force: false, nowMs, fetchFn, tellFn }); if (!r.skipped) processed++; }
+catch (err) { errors++; debugLog("sweep_summary_err", { kinId: c.kinId, chatId: c.chatId, error: err?.message }); if (err instanceof AiGuardError) break; }
 }
-/** Compute earliest `kin end --next` wake ISO timestamp needed for unsummarized idle chats @param {obj|null} index Loaded `kin_chat/index.json` @param {obj|null} settings Normalized `kin_settings.json` @param {num} [nowMs] Now ms @returns {str|null} Earliest ISO timestamp or null */
+return { processed, errors };
+}
 export function getEarliestSummaryWakeIso(index, settings, nowMs = Date.now()) {
- if (!settings?.summarization?.enabled || !index?.chats) return null;
- const idleMs = Math.max(60000, Number(settings.summarization.inactivityMinutes || 15) * 60000);
- let minMs = Infinity;
- for (const c of Object.values(index.chats)) {
-	if (!c || isAiAssistantId(c.kinId) || c.summaryPaused || !(Number(c.unsummarizedCount) > 0) || !Number.isFinite(Number(c.lastMessageAtMs))) continue;
-	const retryMs = Number(c.summaryNextRetryAtMs), dueMs = Number.isFinite(retryMs) && retryMs > 0 ? Math.max(retryMs, Number(c.lastMessageAtMs) + idleMs) : Number(c.lastMessageAtMs) + idleMs;
-	if (dueMs < minMs) minMs = dueMs;
- }
- return Number.isFinite(minMs) ? new Date(Math.max(nowMs + 120000, minMs)).toISOString() : null;
+if (!settings?.summarization?.enabled || !index?.chats) return null;
+const idleMs = Math.max(60000, Number(settings.summarization.inactivityMinutes || 15) * 60000);
+let minMs = Infinity;
+for (const c of Object.values(index.chats)) {
+if (!c || isAiAssistantId(c.kinId) || c.summaryPaused || !(Number(c.unsummarizedCount) > 0) || !Number.isFinite(Number(c.lastMessageAtMs))) continue;
+const retryMs = Number(c.summaryNextRetryAtMs), dueMs = Number.isFinite(retryMs) && retryMs > 0 ? Math.max(retryMs, Number(c.lastMessageAtMs) + idleMs) : Number(c.lastMessageAtMs) + idleMs;
+if (dueMs < minMs) minMs = dueMs;
+}
+return Number.isFinite(minMs) ? new Date(Math.max(nowMs + 120000, minMs)).toISOString() : null;
 }
