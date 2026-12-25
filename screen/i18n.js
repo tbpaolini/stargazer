@@ -395,7 +395,122 @@ export const EN_UI = {
   "info.never_rises": "Never Rises",
   "info.parallax": "Parallax",
   "info.redshift": "Redshift (z)",
-  "search.popular_prompt": "Search stars, constellations, Messier/NGC objects, planets, or comets — or pick a popular target:"
+  "search.popular_prompt": "Search stars, constellations, Messier/NGC objects, planets, or comets — or pick a popular target:",
+  "moon.new": "New Moon",
+  "moon.waxing_crescent": "Waxing Crescent",
+  "moon.first_quarter": "First Quarter",
+  "moon.waxing_gibbous": "Waxing Gibbous",
+  "moon.full": "Full Moon",
+  "moon.waning_gibbous": "Waning Gibbous",
+  "moon.last_quarter": "Last Quarter",
+  "moon.waning_crescent": "Waning Crescent",
+  "sky.blood_moon": "Blood Moon (Total Eclipse)",
+  "sky.moon_eclipsed": "{moon} ({pct}% eclipsed)",
+  "sky.moon_penumbral": "{moon} (Penumbral Eclipse)",
+  "sky.sun_eclipsed": "{sun} ({pct}% eclipsed)",
+  "sky.sun_overcast": "{sun} (overcast)",
+  "sky.annular_eclipse": "Annular Eclipse",
+  "info.solar_system": "Solar System",
+  "info.constellation_prefix": "Constellation {con}",
+  "info.source": "Source: {src}",
+  "info.unit_au": "AU",
+  "info.unit_ly": "ly",
+  "info.closest_match": "closest match",
+  "info.aka": "aka",
+  "info.jump_perihelion": "Jump to Perihelion",
+  "info.event_time": "Event Time",
+  "info.timing": "Timing",
+  "info.sky_position": "Sky Position",
+  "info.local_obscuration": "Local Obscuration",
+  "info.eclipse_depth": "Eclipse Depth",
+  "info.peak_rate": "Peak Rate / Speed",
+  "info.parent_body": "Parent Body",
+  "info.solar_elongation": "Solar Elongation",
+  "info.earth_sun_dist": "Earth / Sun Dist",
+  "info.elong_phase": "Elong. / Phase",
+  "info.perihelion": "Perihelion",
+  "info.not_visible_here": "Not visible here",
+  "search.fav_placeholder": "Filter favorites (shows all by default)...",
+  "search.events_placeholder": "Search events (Perseids, Full Moon, Eclipse, Comet)...",
+  "search.no_fav_match": "No favorites matching \"{query}\".",
+  "search.range_summary": "Range: {start} – {end} ({basis})",
+  "search.displayed_time": "displayed time",
+  "search.matches": { "one": "{count} match", "other": "{count} matches" },
+  "search.active_now": "Active now",
+  "search.active_comet": "Active comet",
+  "search.show_hidden_btn": "Show hidden",
+  "search.hidden_hint": "{name} is currently hidden ({reason}).",
+  "search.no_visible_match": "No currently visible objects matching \"{query}\". Try enabling \"Show objects not currently visible\".",
+  "search.no_events_loc": "No events visible from your location in this range. Toggle hidden events or widen the range.",
+  "search.perihelion_date": "Perihelion {date}",
+  "search.info_btn": "Info",
+  "guide.sec_solar_system": "Moon & Solar System",
+  "guide.sec_dso": "Top Deep-Sky Targets Right Now",
+  "guide.sec_events": "Upcoming Celestial Events ({tz})",
+  "guide.pct_lit": "{pct}% lit",
+  "guide.dso_hint": "Wait for darker skies, lower Bortle, or switch to Binoculars / Scope to reveal DSOs.",
+  "guide.unpin_title": "Unpin object",
+  "guide.event_marker": "Event marker",
+  "guide.fav_badge": "★ Favorite",
+  "guide.obs_badge": "✓ Observed",
+  "guide.log_empty": "Tap any star, planet, or nebula to add Favorites or log Observations.",
+  "loc.active_prefix": "Active: {name} ({lat}°, {lon}°)",
+  "loc.no_default_hint": "No default location set yet. Select your location below and tap Set Active as Default.",
+  "loc.search_hint": "Type at least 3 characters (city, state/province, country) or an exact 2-letter ISO/city code.",
+  "loc.lp_on": "LP On",
+  "loc.lp_off": "LP Off",
+  "loc.day_on": "Day On",
+  "loc.day_off": "Day Off",
+  "loc.wx_on": "Wx On",
+  "loc.wx_off": "Wx Off",
+  "loc.mag_auto_short": "Mag Auto",
+  "loc.edit_preset_title": "Edit preset name & light settings",
+  "loc.updated_preset": "Updated preset \"{name}\"",
+  "cfg.cached_locally": "Cached locally",
+  "cfg.events_offline_full": "Offline moon/meteor/planet events active. Daily sync checks USNO & COBS.",
+  "cfg.vis_lp_note": "Note: Sky Light Pollution overlay is toggled Off, but chart models your location's Bortle {bortle} ({equip}) against Dark Sky.",
+  "planner.title": "Visibility Planner",
+  "planner.tab_finder": "Find Windows",
+  "planner.tab_watchlists": "Watchlists ({count})",
+  "planner.trig_obj": "Object(s) Best Visibility",
+  "planner.trig_count": "Visible Objects / Events Count",
+  "planner.trig_ev_peak": "Event Peak Visibility",
+  "planner.trig_ev_before": "Before Event Starts",
+  "planner.loc_current": "Location: Current",
+  "planner.loc_default": "Location: Default (Home)",
+  "planner.loc_preset": "Location: Saved preset",
+  "planner.loc_custom": "Location: Custom city / coords",
+  "planner.optics": "Optics / Exposure",
+  "planner.scan_horizon": "Scan Horizon",
+  "planner.next_days": "Next {days} days",
+  "planner.max_wins": "Max Wins",
+  "planner.sky_any": "Any Sky Direction",
+  "planner.sky_cardinal": "Cardinal Sector",
+  "planner.sky_custom": "Custom Az/Alt",
+  "planner.time_window": "Local Time Window",
+  "planner.time_any": "Any time",
+  "planner.time_custom": "Custom hours",
+  "planner.obj_ph": "Object (e.g. Saturn, M31, Sirius)",
+  "planner.wl_ph": "Optional watchlist label...",
+  "planner.respect_env": "Respect Light, Daylight & Weather",
+  "planner.add_obj": "＋ Add object",
+  "planner.find_btn": "Find Upcoming Windows",
+  "planner.save_wl": "☆ Save to Watchlist",
+  "planner.save_wl_changes": "Save Watchlist Changes",
+  "planner.cancel_edit": "Cancel Edit",
+  "planner.cur_view": "Current View",
+  "planner.scan_all": "Scan All",
+  "planner.saved_browser": "Saved in browser storage",
+  "planner.saved_app": "Saved in app storage",
+  "planner.no_watchlists": "No saved watchlists yet. Configure a query in Find Windows and click Save to Watchlist to check it anytime.",
+  "planner.jump_window": "Jump to Window",
+  "planner.jump": "Jump",
+  "planner.found_windows": "Found {windows} in next {days} days for {title}",
+  "help.close_title": "Close Help",
+  "help.page_of": "Page {cur} of {total}",
+  "help.matches_for": "Matches for \"{query}\" ({count})",
+  "help.view_all_glossary": "View all {count} glossary matches →",
+  "help.debug_title": "Debug & AI Guard"
 };
 
 /* Active runtime i18n state (defaults to English so Node/Kin backend stays strictly English). */
@@ -759,25 +874,69 @@ export function localizeConstellationLore(conObj) {
  * @param {{name?:string, id?:string, kind?:string, m?:string}|string} obj Sky object or name string
  * @returns {string} Localized object name
  */
+export function localizeCardinal(compassStr) {
+  if (!compassStr) return "";
+  const raw = String(compassStr).trim().toUpperCase();
+  const baseKeys = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+  if (baseKeys.includes(raw)) return t(`cardinal.${raw}`);
+  // 16-point compass (e.g., WSW -> W + SW, NNE -> N + NE)
+  if (raw.length === 3 && baseKeys.includes(raw[0]) && baseKeys.includes(raw.slice(1))) {
+    const p1 = t(`cardinal.${raw[0]}`), p2 = t(`cardinal.${raw.slice(1)}`);
+    return `${p1}${p2}`;
+  }
+  return compassStr;
+}
+
+/**
+ * Localize one of the 8 standard Moon phase names (e.g., "Full Moon", "Waxing Gibbous").
+ * @param {string} phaseName English Moon phase name
+ * @returns {string} Localized Moon phase name
+ */
+export function localizeMoonPhase(phaseName) {
+  if (!phaseName) return "";
+  const map = {
+    "new moon": "moon.new",
+    "waxing crescent": "moon.waxing_crescent",
+    "first quarter": "moon.first_quarter",
+    "waxing gibbous": "moon.waxing_gibbous",
+    "full moon": "moon.full",
+    "waning gibbous": "moon.waning_gibbous",
+    "last quarter": "moon.last_quarter",
+    "third quarter": "moon.last_quarter",
+    "waning crescent": "moon.waning_crescent"
+  };
+  const key = map[String(phaseName).trim().toLowerCase()];
+  return key ? t(key) : phaseName;
+}
+
 export function localizeObjectName(obj) {
   if (!obj) return "";
   if (typeof obj === "string") {
-    return activePack?.objects?.names?.[obj] || activePack?.objects?.names?.[obj.toLowerCase()] || obj;
+    const map = activePack?.objects?.names;
+    if (!map) return obj;
+    if (map[obj]) return map[obj];
+    const lower = obj.toLowerCase();
+    if (map[lower]) return map[lower];
+    if (lower === "great orion nebula" && map["Orion Nebula"]) return map["Orion Nebula"];
+    return obj;
   }
   if (obj.kind === "constellation") return localizeConstellationName(obj);
   const namesMap = activePack?.objects?.names;
   if (!namesMap) return obj.name || obj.m || obj.id || "";
-  const candidates = [obj.name, obj.id, obj.m].filter(Boolean);
-  for (const c of candidates) {
+  const candidates = [obj.name, obj.id, obj.m];
+  if (obj.kind === "sun") candidates.unshift("Sun");
+  if (obj.kind === "moon") candidates.unshift("Moon");
+  for (const c of candidates.filter(Boolean)) {
     if (typeof namesMap[c] === "string" && namesMap[c].trim()) return namesMap[c];
     const lower = String(c).toLowerCase();
     if (typeof namesMap[lower] === "string" && namesMap[lower].trim()) return namesMap[lower];
+    if (lower === "great orion nebula" && typeof namesMap["Orion Nebula"] === "string") return namesMap["Orion Nebula"];
   }
   return obj.name || obj.m || obj.id || "";
 }
 
 /**
- * Return the localized object type / category label (e.g., "Open Cluster", "Planet", "Star").
+ * Return the localized object type / category label (e.g., "Open Cluster", "Planet", "Star (G2V)").
  * @param {string} typeStr English type string
  * @returns {string} Localized type string
  */
@@ -785,7 +944,20 @@ export function localizeObjectType(typeStr) {
   if (!typeStr) return "";
   const map = activePack?.objects?.types;
   if (!map) return typeStr;
-  return map[typeStr] || map[String(typeStr).toLowerCase()] || typeStr;
+  const s = String(typeStr).trim();
+  if (map[s]) return map[s];
+  const lower = s.toLowerCase();
+  // Case-insensitive match against known keys
+  for (const [k, v] of Object.entries(map)) {
+    if (k.toLowerCase() === lower) return v;
+  }
+  // Handle "Star (G2V)" or "Star G2V"
+  const starM = /^Star(\s*\([^)]+\)|\s+[OBAFGKMLTY][^\s]*)$/i.exec(s);
+  if (starM && map["Star"]) return `${map["Star"]}${starM[1]}`;
+  if (lower === "natural satellite" && map["Moon"]) return map["Moon"];
+  if (lower === "iau constellation" && map["Constellation"]) return map["Constellation"];
+  if (lower === "dso" && map["Nebula"]) return t("cfg.catalog_dsos");
+  return typeStr;
 }
 
 /**
@@ -815,17 +987,27 @@ export function localizeObjectAliases(key, baseAlts = []) {
 /**
  * Localize an event name or event type using the active language pack's `events` table.
  * Supports exact lookup plus pattern replacement for recurring phrases (e.g. "Full Moon",
- * "Perseids Meteor Shower", "Total Lunar Eclipse", "Jupiter at Opposition").
+ * "Perseids Meteor Shower", "Total Lunar Eclipse", "Jupiter at Opposition", "Comet ...").
  * @param {string} text English event title or type
  * @returns {string} Localized event string
  */
 export function localizeEventText(text) {
   if (!text || !activePack?.events) return text || "";
   const ev = activePack.events;
-  if (ev.names?.[text]) return ev.names[text];
-  if (ev.types?.[text]) return ev.types[text];
-  // Pattern-based fallback for dynamic event titles (e.g. "Mars – Jupiter Conjunction")
-  let out = String(text);
+  const s = String(text).trim();
+  if (ev.names?.[s]) return ev.names[s];
+  if (ev.types?.[s]) return ev.types[s];
+  // Check 8 Moon phases
+  const mp = localizeMoonPhase(s);
+  if (mp !== s) return mp;
+  // Handle "<Shower> Meteor Shower" where "<Shower>" is in ev.names (e.g. "Perseids Meteor Shower")
+  const msM = /^(.+?)\s+Meteor Shower$/i.exec(s);
+  if (msM && ev.names?.[msM[1]]) return ev.names[msM[1]];
+  // Pattern-based fallback for dynamic event titles
+  let out = s;
+  if (/^Comet\s+/i.test(out) && (ev.types?.Comet || activePack.objects?.types?.Comet)) {
+    out = out.replace(/^Comet\s+/i, `${ev.types?.Comet || activePack.objects.types.Comet} `);
+  }
   if (ev.phrases && typeof ev.phrases === "object") {
     for (const [enPhrase, locPhrase] of Object.entries(ev.phrases)) {
       if (out.includes(enPhrase)) out = out.split(enPhrase).join(locPhrase);
@@ -834,8 +1016,8 @@ export function localizeEventText(text) {
   if (activePack.objects?.names) {
     for (const body of ["Sun", "Moon", "Mercury", "Venus", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune", "Pluto"]) {
       const locBody = activePack.objects.names[body];
-      if (locBody && new RegExp(`\\b${body}\\b`, "g").test(out)) {
-        out = out.replace(new RegExp(`\\b${body}\\b`, "g"), locBody);
+      if (locBody && new RegExp(`\b${body}\b`, "g").test(out)) {
+        out = out.replace(new RegExp(`\b${body}\b`, "g"), locBody);
       }
     }
   }
@@ -844,6 +1026,7 @@ export function localizeEventText(text) {
 
 /**
  * Look up localized pop-science trivia for a list of candidate object/event keys.
+ * Supports both `trivia.keys` and `trivia.byKey` index tables (case-insensitive).
  * Returns `null` when no localized entry exists so the caller falls back to English `trivia.tsv`.
  * @param {string[]} candidateKeys Candidate keys (e.g., ["sirius", "alpha canis majoris"])
  * @returns {string|null} Localized trivia text or null
@@ -851,12 +1034,14 @@ export function localizeEventText(text) {
 export function localizeTrivia(candidateKeys) {
   const tr = activePack?.trivia;
   if (!tr || !Array.isArray(candidateKeys)) return null;
+  const idxMap = tr.keys || tr.byKey;
   for (const raw of candidateKeys) {
     if (!raw) continue;
-    const k = String(raw).trim().toLowerCase();
+    const rawStr = String(raw).trim();
+    const k = rawStr.toLowerCase();
     if (!k) continue;
-    if (tr.keys && tr.entries) {
-      const eid = tr.keys[k];
+    if (idxMap && tr.entries) {
+      const eid = idxMap[k] !== undefined ? idxMap[k] : idxMap[rawStr];
       if (eid !== undefined && typeof tr.entries[eid] === "string" && tr.entries[eid].trim()) {
         return tr.entries[eid];
       }
@@ -885,7 +1070,8 @@ export function localizeHelpContent(basePages, baseGlossary) {
       ...p,
       title: loc.title || p.title,
       shortTitle: loc.shortTitle || p.shortTitle,
-      intro: loc.intro || p.intro,
+      summary: loc.summary || loc.intro || p.summary,
+      intro: loc.intro || loc.summary || p.intro,
       sections: Array.isArray(loc.sections) && loc.sections.length > 0 ? loc.sections : p.sections
     };
   });
@@ -903,13 +1089,6 @@ export function localizeHelpContent(basePages, baseGlossary) {
   return { pages, glossary };
 }
 
-/**
- * Build a Wikipedia URL targeting the active language's Wikipedia when a localized
- * title or name is available, falling back cleanly to `en.wikipedia.org`.
- * @param {string} enWikiTitle English Wikipedia article slug/title
- * @param {object|null} [obj=null] Sky object for localized name search fallback
- * @returns {string} Full HTTPS Wikipedia URL
- */
 export function getLocalizedWikiUrl(enWikiTitle, obj = null) {
   const meta = getLanguageMeta(activeLang);
   const wikiLang = meta.wikiLang || "en";

@@ -1,3 +1,4 @@
+import { t } from "./i18n.js";
 /** @file Shared pure-JS utilities consolidated across `screen/` and `backend/`: chat/settings schemas, TSV parsers, reminder expiry, URL validation and DOM micro-helpers */
 import { PACK_CONFIG } from "./pack_config.js";
 import { DEFAULT_AI_PERSONALITY } from "./ai_assistants.js";
@@ -335,8 +336,8 @@ export const TM_SPEEDS = [0, 60, 900, 3600, 21600, 86400];
 export const TM_SPEED_LABELS = ["Paused", "1m/s", "15m/s", "1h/s", "6h/s", "1d/s"];
 /** Format any simulation playback speed (preset or custom) into a concise label; Never returns `"Paused"` for a non-zero speed @param {num} speed Sim seconds per real second @param {obj} [opts] flags (`timeLive`) @returns {str} Display label (e.g., `"Live"`, `"Paused"`, `"15m/s"`, `"-2.5m/s"`, `"10x"`) */
 export function formatPlaybackSpeed(speed, { timeLive = false } = {}) {
- if (timeLive) return "Live";
- if (!Number.isFinite(speed) || speed === 0) return "Paused";
+ if (timeLive) return t("tm.live");
+ if (!Number.isFinite(speed) || speed === 0) return t("tm.speed_paused");
  const sign = speed < 0 ? "-" : "";
  const abs = Math.abs(speed);
  const idx = TM_SPEEDS.indexOf(abs);
