@@ -70,7 +70,7 @@ export function buildAiAvatarSvg(assistantId) {
 	viewBox: "0 0 40 40",
 	class: `kin-avatar-svg ${isExpert ? "kin-avatar-expert" : "kin-avatar-assistant"}`,
 	role: "img",
-	"aria-label": isExpert ? "Sky Expert avatar" : "Sky Assistant avatar"
+	"aria-label": isExpert ? t("ai.sky_expert_name") : t("ai.sky_assistant_name")
  });
  // Circular cosmic backdrop
  svg.appendChild(mkSvg("circle", { cx: 20, cy: 20, r: 20, class: "ai-av-bg" }));

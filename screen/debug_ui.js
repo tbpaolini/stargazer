@@ -55,10 +55,10 @@ export function createDebugPane({ host, onBack }) {
 		try {
 			if (isEmbeddedInKindroid()) {
 				try { await submitMailboxJob("debug_set_config", { config: cfg }); }
-				catch { if (!(await writeKinFile(DEBUG_CONFIG_PATH, cfg))) throw new Error("Write failed"); }
+				catch { if (!(await writeKinFile(DEBUG_CONFIG_PATH, cfg))) throw new Error(t("debug.write_failed")); }
 			}
 			setStatus("saved", t("debug.saved"));
-		} catch (err) { setStatus("error", t("debug.save_failed")); host?.showToast?.(`Could not save debug config: ${err.message}`); }
+		} catch (err) { setStatus("error", t("debug.save_failed")); host?.showToast?.(t("debug.save_err", { err: err.message })); }
 	}
 	const mkChk = (checked, label, cls, onChange) => {
 		const c = el("input", { type: "checkbox", checked });
@@ -75,21 +75,21 @@ export function createDebugPane({ host, onBack }) {
 		const detSel = el("select", { class: "input-dark input-compact" }, ["minimal", "standard", "full"].map((lv) => mkOpt(lv, lv)));
 		detSel.value = cfg.detail_level || "full";
 		detSel.addEventListener("change", () => { cfg.detail_level = detSel.value; persistConfig(); });
-		const mf = mkNumField("Max Files (5–200)", cfg.max_files || 40, 5, 200, null, (i) => { cfg.max_files = Math.max(5, Math.min(200, Math.round(Number(i.value) || 40))); i.value = String(cfg.max_files); persistConfig(); });
-		const mp = mkNumField("Max Payload Chars", cfg.max_payload_chars || 16000, 500, 64000, 500, (i) => { cfg.max_payload_chars = Math.max(500, Math.min(64000, Math.round(Number(i.value) || 16000))); i.value = String(cfg.max_payload_chars); persistConfig(); });
+		const mf = mkNumField(t("debug.max_files"), cfg.max_files || 40, 5, 200, null, (i) => { cfg.max_files = Math.max(5, Math.min(200, Math.round(Number(i.value) || 40))); i.value = String(cfg.max_files); persistConfig(); });
+		const mp = mkNumField(t("debug.max_payload"), cfg.max_payload_chars || 16000, 500, 64000, 500, (i) => { cfg.max_payload_chars = Math.max(500, Math.min(64000, Math.round(Number(i.value) || 16000))); i.value = String(cfg.max_payload_chars); persistConfig(); });
 		const activeSet = new Set(cfg.categories || []);
 		body.append(
 			el("section", { class: "card" },
 				mk("h3", null, t("debug.disk_logging")),
-				!isEmbeddedInKindroid() ? mk("div", "kin-warn mb-8", "Standalone mode: changes stay in memory; connect inside Kindroid to persist logs to kin files.") : null,
+				!isEmbeddedInKindroid() ? mk("div", "kin-warn mb-8", t("debug.standalone_hint")) : null,
 				mkChk(Boolean(cfg.enabled), " " + t("debug.enable_logging"), "toggle mb-8", (v) => { cfg.enabled = v; persistConfig(); }),
 				mkChk(cfg.include_raw_payloads !== false, " " + t("debug.include_raw"), "toggle mb-8", (v) => { cfg.include_raw_payloads = v; persistConfig(); }),
 				el("div", { class: "coord-row mb-8" }, mkField(t("debug.detail_level"), detSel), mf.f, mp.f)
 			),
 			el("section", { class: "card" },
 				mk("h3", null, t("debug.tracked_cats")),
-				mk("div", "muted-small mb-8", "Toggling a category off stops future writes only—existing logs remain until deleted or rotated."),
-				el("div", { class: "btn-row mb-8" }, [["All", DEBUG_CATEGORIES], ["AI + Errors", AI_ONLY_CATS], ["None", []]].map(([lbl, list]) => mkBtn("mini-btn", lbl, () => { cfg.categories = [...list]; renderConfigTab(); persistConfig(); }))),
+				mk("div", "muted-small mb-8", t("debug.cat_hint")),
+				el("div", { class: "btn-row mb-8" }, [[t("debug.all"), DEBUG_CATEGORIES], [t("debug.ai_errors"), AI_ONLY_CATS], [t("debug.none"), []]].map(([lbl, list]) => mkBtn("mini-btn", lbl, () => { cfg.categories = [...list]; renderConfigTab(); persistConfig(); }))),
 				el("div", { class: "toggle-grid" }, DEBUG_CATEGORIES.map((cat) => mkChk(activeSet.has(cat), ` ${cat}`, "toggle", (v) => { const s = new Set(cfg.categories || []); if (v) s.add(cat); else s.delete(cat); cfg.categories = [...s]; persistConfig(); })))
 			)
 		);
@@ -97,35 +97,35 @@ export function createDebugPane({ host, onBack }) {
 	function renderGuardTab() {
 		body.replaceChildren();
 		const nowMs = Date.now(), limits = mergeLimits(guardState?.limits), events = Array.isArray(guardState?.events) ? guardState.events : [], br = guardState?.breaker || {}, brs = guardState?.breakers || {};
-		const openMs = Math.max(0, Number(br.openUntilMs || 0) - nowMs), badgeRow = el("div", { class: "badge-row mb-8" }, mk("span", `badge${openMs > 0 ? "" : " muted"}`, openMs > 0 ? `Global 402: OPEN (${Math.ceil(openMs / 60000)}m)` : "Global 402: OK"));
+		const openMs = Math.max(0, Number(br.openUntilMs || 0) - nowMs), badgeRow = el("div", { class: "badge-row mb-8" }, mk("span", `badge${openMs > 0 ? "" : " muted"}`, openMs > 0 ? t("debug.global_402_open", { min: Math.ceil(openMs / 60000) }) : t("debug.global_402_ok")));
 		const activeReasons = br.reason && openMs > 0 ? [br.reason] : [];
 		for (const k of ["kin_flash", "kin_mid", "kin_tell", "kin_ask"]) {
 			const mb = brs[k] || {}, mOpen = Math.max(0, Number(mb.openUntilMs || 0) - nowMs);
-			if (mOpen > 0) { badgeRow.appendChild(mk("span", "badge", `${k}: OPEN (${Math.ceil(mOpen / 60000)}m)`)); if (mb.reason) activeReasons.push(mb.reason); }
-			else if ((mb.consecutiveFailures || 0) > 0) badgeRow.appendChild(mk("span", "badge muted", `${k}: ${mb.consecutiveFailures} fail${mb.consecutiveFailures === 1 ? "" : "s"}`));
+			if (mOpen > 0) { badgeRow.appendChild(mk("span", "badge", t("debug.model_open", { model: k, min: Math.ceil(mOpen / 60000) }))); if (mb.reason) activeReasons.push(mb.reason); }
+			else if ((mb.consecutiveFailures || 0) > 0) badgeRow.appendChild(mk("span", "badge muted", t("debug.model_fails", { model: k, count: mb.consecutiveFailures })));
 		}
 		const cw = (m, k, w, ex = false) => countWindow(events, m, k, w, nowMs, ex);
 		const rows = [
-			["Auto AI Global (1h/24h)", `${cw("auto", null, 3600000, true)}/${limits.auto.globalHour} • ${cw("auto", null, 86400000, true)}/${limits.auto.globalDay}`],
-			["Interactive (1h/24h)", `${cw("interactive", null, 3600000)}/${limits.interactive.globalHour} • ${cw("interactive", null, 86400000)}/${limits.interactive.globalDay}`],
+			[t("debug.auto_ai_global"), `${cw("auto", null, 3600000, true)}/${limits.auto.globalHour} • ${cw("auto", null, 86400000, true)}/${limits.auto.globalDay}`],
+			[t("debug.interactive_global"), `${cw("interactive", null, 3600000)}/${limits.interactive.globalHour} • ${cw("interactive", null, 86400000)}/${limits.interactive.globalDay}`],
 			...["kin_flash", "kin_mid", "kin_tell", "kin_ask"].map((k) => [`${k} (1h A/I)`, `${cw("auto", k, 3600000)} / ${cw("interactive", k, 3600000)}`])
 		];
 		const runReset = async (resetCounters, doneMsg) => {
 			if (guardBusy) return;
-			guardBusy = true; setStatus("saving", "Resetting..."); host?.showToast?.(resetCounters ? "Resetting AI counters & breaker..." : "Resetting circuit breaker...");
+			guardBusy = true; setStatus("saving", t("debug.resetting")); host?.showToast?.(resetCounters ? t("debug.resetting_all") : t("debug.resetting_breaker"));
 			resetBrBtn.disabled = resetAllBtn.disabled = true;
 			try {
 				if (isEmbeddedInKindroid()) await submitMailboxJob("debug_reset_ai_guard", { resetBreaker: true, resetCounters });
 				else if (guardState) { guardState.breaker = { openUntilMs: 0, reason: "" }; guardState.breakers = {}; if (resetCounters) guardState.events = []; }
 				await refresh(); setStatus("saved", doneMsg); host?.showToast?.(doneMsg);
-			} catch (err) { setStatus("error", "Reset failed"); host?.showToast?.(err.message); }
+			} catch (err) { setStatus("error", t("debug.reset_failed")); host?.showToast?.(err.message); }
 			finally { guardBusy = false; }
 		};
-		const resetBrBtn = mkBtn("mini-btn accent", t("debug.reset_breaker"), () => runReset(false, "Breaker reset!"), { disabled: guardBusy });
+		const resetBrBtn = mkBtn("mini-btn accent", t("debug.reset_breaker"), () => runReset(false, t("debug.breaker_reset")), { disabled: guardBusy });
 		const resetAllBtn = mkBtn("mini-btn danger", t("debug.reset_all"), async () => { if (await host?.showConfirmDialog?.({ title: t("debug.reset_title"), message: t("debug.reset_msg"), confirmLabel: t("debug.reset_confirm"), danger: true })) await runReset(true, t("debug.reset_done")); }, { disabled: guardBusy });
 		body.appendChild(el("section", { class: "card" },
-			mk("h3", null, "Circuit Breaker & Live Usage"), badgeRow,
-			activeReasons.length ? mk("div", "kin-warn mb-8", `Breaker reason: ${activeReasons.join(" | ")}`) : null,
+			mk("h3", null, t("debug.breaker_heading")), badgeRow,
+			activeReasons.length ? mk("div", "kin-warn mb-8", t("debug.breaker_reason", { reason: activeReasons.join(" | ") })) : null,
 			el("div", { class: "spec-grid mb-8" }, rows.map(([k, v]) => el("div", { class: "spec-cell" }, mk("div", "spec-label", k), mk("div", "spec-val", v)))),
 			el("div", { class: "btn-row" }, resetBrBtn, resetAllBtn)
 		));
@@ -133,8 +133,8 @@ export function createDebugPane({ host, onBack }) {
 		const addNumRow = (title, defs) => {
 			limCard.append(mk("div", "muted-small mb-8", title), el("div", { class: "coord-row mb-8" }, defs.map(([key, lbl, val, max]) => { const { f, i } = mkNumField(lbl, val, 0, max); inputs[key] = i; return f; })));
 		};
-		addNumRow("Global Caps (Automated vs Interactive)", [["autoH1", "Auto / 1h", limits.auto.globalHour, 500], ["autoH24", "Auto / 24h", limits.auto.globalDay, 2000], ["intH1", "User / 1h", limits.interactive.globalHour, 500], ["intH24", "User / 24h", limits.interactive.globalDay, 2000]]);
-		addNumRow("Circuit Breaker Thresholds", [["brFail", "Fail Streak", limits.circuitBreaker.maxConsecutiveFailures, 20], ["brCool", "Cooldown (m)", Math.round(limits.circuitBreaker.cooldownMs / 60000), 720], ["br402", "402 Cool (m)", Math.round(limits.circuitBreaker.creditsCooldownMs / 60000), 1440]]);
+		addNumRow(t("debug.caps_heading"), [["autoH1", t("debug.cap_auto_1h"), limits.auto.globalHour, 500], ["autoH24", t("debug.cap_auto_24h"), limits.auto.globalDay, 2000], ["intH1", t("debug.cap_user_1h"), limits.interactive.globalHour, 500], ["intH24", t("debug.cap_user_24h"), limits.interactive.globalDay, 2000]]);
+		addNumRow(t("debug.thresholds_heading"), [["brFail", t("debug.fail_streak"), limits.circuitBreaker.maxConsecutiveFailures, 20], ["brCool", t("debug.cooldown_m"), Math.round(limits.circuitBreaker.cooldownMs / 60000), 720], ["br402", t("debug.cool_402_m"), Math.round(limits.circuitBreaker.creditsCooldownMs / 60000), 1440]]);
 		limCard.appendChild(mkBtn("mini-btn accent", t("debug.save_limits"), async () => {
 			const next = mergeLimits(limits);
 			next.auto.globalHour = Math.max(0, Number(inputs.autoH1.value) || 0); next.auto.globalDay = Math.max(0, Number(inputs.autoH24.value) || 0);
@@ -142,11 +142,11 @@ export function createDebugPane({ host, onBack }) {
 			next.circuitBreaker.maxConsecutiveFailures = Math.max(1, Number(inputs.brFail.value) || 3);
 			next.circuitBreaker.cooldownMs = Math.max(1, Number(inputs.brCool.value) || 30) * 60000;
 			next.circuitBreaker.creditsCooldownMs = Math.max(5, Number(inputs.br402.value) || 60) * 60000;
-			setStatus("saving", "Saving...");
+			setStatus("saving", t("debug.saving"));
 			try {
 				if (isEmbeddedInKindroid()) await submitMailboxJob("debug_update_ai_limits", { limits: next }); else guardState = { ...(guardState || {}), limits: next };
-				await refresh(); setStatus("saved", "Saved!");
-			} catch (err) { setStatus("error", "Save failed"); host?.showToast?.(err.message); }
+				await refresh(); setStatus("saved", t("debug.saved"));
+			} catch (err) { setStatus("error", t("debug.save_failed")); host?.showToast?.(err.message); }
 		}));
 		body.appendChild(limCard);
 	}
@@ -158,19 +158,19 @@ export function createDebugPane({ host, onBack }) {
 		const runDelete = async (all) => {
 			if (logsBusy) return;
 			const paths = all ? [] : [...selectedLogs], count = all ? logIndex.length : paths.length;
-			if (!(await host?.showConfirmDialog?.({ title: all ? "Delete All Debug Logs" : "Delete Selected Logs", message: all ? `Permanently delete all ${count} stored debug logs?` : `Permanently delete ${count} debug log file${count === 1 ? "" : "s"}?`, confirmLabel: all ? "Delete All" : `Delete ${count}`, danger: true }))) return;
-			logsBusy = true; setStatus("saving", "Deleting..."); host?.showToast?.(all ? "Deleting all debug logs..." : `Deleting ${count} debug log${count === 1 ? "" : "s"}...`); renderLogsTab();
+			if (!(await host?.showConfirmDialog?.({ title: all ? t("debug.del_all_title") : t("debug.del_sel_title"), message: all ? t("debug.del_all_msg", { count }) : t("debug.del_sel_msg", { count }), confirmLabel: all ? t("debug.delete_all") : t("debug.del_n", { count }), danger: true }))) return;
+			logsBusy = true; setStatus("saving", t("debug.deleting")); host?.showToast?.(all ? t("debug.deleting_all") : t("debug.deleting_n", { count })); renderLogsTab();
 			try {
 				if (isEmbeddedInKindroid()) await submitMailboxJob("debug_delete_logs", all ? { all: true } : { ids: paths, all: false });
 				else logIndex = all ? [] : logIndex.filter((x) => !selectedLogs.has(x.file_path));
 				if (all) expandedPayloads.clear(); else for (const p of paths) expandedPayloads.delete(p);
-				selectedLogs.clear(); await refresh(); setStatus("saved", "Deleted!");
-				host?.showToast?.(all ? "All debug logs deleted." : `Deleted ${count} debug log${count === 1 ? "" : "s"}.`);
-			} catch (err) { setStatus("error", "Delete failed"); host?.showToast?.(err.message); }
+				selectedLogs.clear(); await refresh(); setStatus("saved", t("debug.deleted"));
+				host?.showToast?.(all ? t("debug.deleted_all") : t("debug.deleted_n", { count }));
+			} catch (err) { setStatus("error", t("debug.delete_failed")); host?.showToast?.(err.message); }
 			finally { logsBusy = false; renderLogsTab(); }
 		};
-		body.appendChild(el("div", { class: "coord-row mb-8" }, sel, mkBtn("mini-btn danger", logsBusy ? "Deleting..." : `Delete (${selectedLogs.size})`, () => runDelete(false), { disabled: logsBusy || !selectedLogs.size }), mkBtn("mini-btn danger", logsBusy ? "Deleting..." : "Delete All", () => runDelete(true), { disabled: logsBusy || !logIndex.length })));
-		if (!filtered.length) { body.appendChild(mk("div", "muted-small", "No debug logs recorded yet. Enable logging in Config to start capturing events.")); return; }
+		body.appendChild(el("div", { class: "coord-row mb-8" }, sel, mkBtn("mini-btn danger", logsBusy ? t("debug.deleting") : t("debug.del_count", { count: selectedLogs.size }), () => runDelete(false), { disabled: logsBusy || !selectedLogs.size }), mkBtn("mini-btn danger", logsBusy ? t("debug.deleting") : t("debug.delete_all"), () => runDelete(true), { disabled: logsBusy || !logIndex.length })));
+		if (!filtered.length) { body.appendChild(mk("div", "muted-small", t("debug.empty"))); return; }
 		const list = el("div", { class: "list-stack" }, filtered.map((entry) => {
 			const fp = entry.file_path, cb = el("input", { type: "checkbox", checked: selectedLogs.has(fp), disabled: logsBusy });
 			cb.addEventListener("click", (ev) => ev.stopPropagation());
@@ -179,7 +179,7 @@ export function createDebugPane({ host, onBack }) {
 			const toggleBtn = mkBtn("mini-btn", expandedPayloads.has(fp) ? t("debug.hide") : t("debug.inspect"), async () => {
 				if (expandedPayloads.has(fp)) { expandedPayloads.delete(fp); renderLogsTab(); return; }
 				toggleBtn.disabled = true; toggleBtn.textContent = t("ui.loading");
-				try { const rd = await readKinJson(fp, 6000); expandedPayloads.set(fp, rd.ok && rd.data ? JSON.stringify(rd.data, null, 2) : (rd.error || "Unable to read log file.")); }
+				try { const rd = await readKinJson(fp, 6000); expandedPayloads.set(fp, rd.ok && rd.data ? JSON.stringify(rd.data, null, 2) : (rd.error || t("debug.unable_read_log"))); }
 				catch (err) { expandedPayloads.set(fp, err.message); }
 				renderLogsTab();
 			}, { disabled: logsBusy });
@@ -188,7 +188,7 @@ export function createDebugPane({ host, onBack }) {
 				expandedPayloads.has(fp) ? mk("pre", "dbg-pre", expandedPayloads.get(fp)) : null
 			);
 		}));
-		body.appendChild(el("div", { class: "kin-rem-list-wrap" }, logsBusy ? el("div", { class: "kin-list-busy-overlay" }, mk("span", "kin-spinner"), mk("span", null, "Deleting debug logs...")) : null, list));
+		body.appendChild(el("div", { class: "kin-rem-list-wrap" }, logsBusy ? el("div", { class: "kin-list-busy-overlay" }, mk("span", "kin-spinner"), mk("span", null, t("debug.deleting_logs"))) : null, list));
 	}
 	function renderSubTab() {
 		for (const [id, b] of Object.entries(tabBtns)) b.classList.toggle("active", id === activeSubTab);
