@@ -274,7 +274,7 @@ export async function loadStandalonePacks(onProgress = null) {
   for (const key of keys) {
     const spec = PACK_CONFIG.files[key];
     const cacheKey = `${key}:${spec.rawSha256}`;
-    onProgress?.(`Loading catalogs (${++done}/${keys.length})...`);
+    onProgress?.(`${i18nT("cfg.packs_title")} (${++done}/${keys.length})...`);
     let text = await idbGet(db, cacheKey);
     if (!text) {
       const res = await fetch(`${cfg.packsBaseUrl}/${spec.gzName}`);
@@ -455,14 +455,14 @@ export function syncStandaloneUi({ $, catalogs }) {
     const renderCatalogStatus = () => {
       const modeLabel = getRuntimeMode() === "offline" ? i18nT("cfg.lang_status_bundled").replace(/\.$/, "") : i18nT("cfg.cached_locally");
       statusEl.textContent = `${i18nT("count.stars", { count: catalogs.stars.length })} • ${i18nT("count.dsos", { count: catalogs.dsos.length })} • ${i18nT("count.cities", { count: catalogs.cities.length })} • ${i18nFmtNum(triviaCount)} ${i18nT("cfg.catalog_trivia")} (${modeLabel})`;
+      if ($("cat-sum-stars")) $("cat-sum-stars").textContent = i18nFmtNum(catalogs.stars.length);
+      if ($("cat-sum-dsos")) $("cat-sum-dsos").textContent = i18nFmtNum(catalogs.dsos.length);
+      if ($("cat-sum-cities")) $("cat-sum-cities").textContent = i18nFmtNum(catalogs.cities.length);
+      if ($("cat-sum-trivia")) $("cat-sum-trivia").textContent = i18nFmtNum(triviaCount);
     };
     renderCatalogStatus();
     i18nOnChange(renderCatalogStatus);
   }
-  if ($("cat-sum-stars")) $("cat-sum-stars").textContent = catalogs.stars.length.toLocaleString();
-  if ($("cat-sum-dsos")) $("cat-sum-dsos").textContent = catalogs.dsos.length.toLocaleString();
-  if ($("cat-sum-cities")) $("cat-sum-cities").textContent = catalogs.cities.length.toLocaleString();
-  if ($("cat-sum-trivia")) $("cat-sum-trivia").textContent = triviaCount.toLocaleString();
 }
 
 /** Remove all standalone state keys (utility used by tests). */
