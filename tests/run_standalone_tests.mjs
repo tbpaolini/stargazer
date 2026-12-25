@@ -542,6 +542,39 @@ await test("6. Acyclic Screen ESM Dependency Graph & Null-Free appendQueryFormRo
   }
 });
 
+await test("7. Standalone v1.13.0 Regressions: Network-First PWA SW, Sequential Help Chapters (1-8) & Locale Catalog Stats", async () => {
+  const zlib = await import("node:zlib");
+  const i18n = await import("../screen/i18n.js");
+  const { HELP_PAGES: STANDALONE_PAGES, HELP_GLOSSARY } = await import("../standalone/help_standalone.js");
+  const distPackDir = fs.existsSync(path.join(ROOT, "dist_pack"))
+    ? path.join(ROOT, "dist_pack")
+    : path.resolve(ROOT, "..", "stargazer_dist_pack");
+
+  // 1. Standalone Help chapters must remain sequentially numbered 1..8 across localized packs
+  assert.equal(STANDALONE_PAGES.length, 8);
+  for (const code of ["pt-BR", "ja", "ar"]) {
+    const pack = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(distPackDir, `lang_${code}.json.gz`))).toString("utf8"));
+    i18n.setActiveLanguagePack(code, pack);
+    const { pages } = i18n.localizeHelpContent(STANDALONE_PAGES, HELP_GLOSSARY);
+    assert.equal(pages.length, 8, `${code} standalone help must have 8 pages`);
+    for (let i = 0; i < pages.length; i++) {
+      assert.ok(pages[i].shortTitle.startsWith(`${i + 1}. `), `${code} standalone chapter ${i + 1} shortTitle must start with "${i + 1}. ", got "${pages[i].shortTitle}"`);
+    }
+  }
+  i18n.setActiveLanguagePack("en", null);
+
+  // 2. Built dist/web/sw.js must use networkFirst for app shell, pack_manifest.json, and lang_*.json.gz
+  const swSrc = fs.readFileSync(path.join(ROOT, "dist", "web", "sw.js"), "utf8");
+  assert.ok(swSrc.includes("function networkFirst("), "dist/web/sw.js must define networkFirst()");
+  assert.ok(swSrc.includes("/pack_manifest.json") && swSrc.includes("lang_[^/]+\\.json\\.gz"), "dist/web/sw.js must route pack_manifest.json and lang_*.json.gz through networkFirst");
+  assert.ok(swSrc.includes("event.respondWith(networkFirst(req, req.mode === \"navigate\"))"), "dist/web/sw.js must use networkFirst for app shell");
+
+  // 3. standalone/platform_bridge.js must validate integrity inside fallback URL loop & format stat cards via i18nFmtNum
+  const pbSrc = fs.readFileSync(path.join(ROOT, "standalone", "platform_bridge.js"), "utf8");
+  assert.ok(pbSrc.includes("for (const url of urls)") && pbSrc.includes("Compressed size mismatch") && pbSrc.includes("SHA-256 mismatch"), "platform_bridge.js must validate language packs inside the fallback URL loop");
+  assert.ok(pbSrc.includes('i18nFmtNum(catalogs.stars.length)') && pbSrc.includes('i18nFmtNum(triviaCount)'), "syncStandaloneUi must format catalog stat cards with i18nFmtNum");
+});
+
 if (!process.exitCode) {
   console.log(`\nALL ${passed} STANDALONE TESTS PASSED!`);
 }

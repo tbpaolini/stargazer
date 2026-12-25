@@ -4112,6 +4112,112 @@ await test("54. Multi-language i18n engine, Wave 1 packs (pt-BR & ar RTL), Kindr
   assert.equal(/[\u0600-\u06FF]/.test(kinReport), false, "Kin sky_report must not contain Arabic UI strings");
 });
 
+await test("55. v1.13.0 i18n, RTL, Static Key Audit, Event Types, Help Chrome, Dual-Language Cache & Kin Isolation Regressions", async () => {
+  const i18n = await import("../screen/i18n.js");
+  const { searchCitiesWithFuzzy } = await import("../screen/search_utils.js");
+  const { HELP_PAGES, HELP_GLOSSARY } = await import("../screen/help_content.js");
+  const langCodes = Object.keys(PACK_CONFIG.languages);
+  const loadedPacks = {};
+  for (const code of langCodes) {
+    loadedPacks[code] = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(DIST_PACK_DIR, `lang_${code}.json.gz`))).toString("utf8"));
+  }
+
+  // 1. Static i18n key audit across screen/*.js, screen/index.html, and standalone/*.js
+  const enKeys = new Set(Object.keys(i18n.EN_UI));
+  const scanDirs = [path.join(ROOT, "screen"), path.join(ROOT, "standalone")];
+  const missingKeys = [];
+  for (const dir of scanDirs) {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!ent.isFile() || (!ent.name.endsWith(".js") && !ent.name.endsWith(".html"))) continue;
+      const src = fs.readFileSync(path.join(dir, ent.name), "utf8");
+      if (ent.name.endsWith(".js")) {
+        for (const m of src.matchAll(/(?:^|[^a-zA-Z0-9_$.])(?:i18nT|t)\(\s*"([a-z][a-z0-9_]*\.[a-z0-9_.]+)"/g)) {
+          if (!enKeys.has(m[1])) missingKeys.push(`${ent.name}: t("${m[1]}")`);
+        }
+      } else {
+        for (const m of src.matchAll(/data-i18n(?:-(?:title|aria|placeholder))?="([^"]+)"/g)) {
+          if (!enKeys.has(m[1])) missingKeys.push(`${ent.name}: data-i18n="${m[1]}"`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(missingKeys, [], `Found unknown i18n keys: ${missingKeys.join(", ")}`);
+
+  // 2. Event types, event text & visibility reasons across all 12 packs (zero raw dotted keys)
+  const eventTypes = ["meteor_shower", "solar_eclipse", "lunar_eclipse", "moon_phase", "planet_highlight", "season", "comet", "Lunar Phase", "Planet Highlight", "Active Comet"];
+  const rawKeyRe = /^[a-z]+\.[a-z0-9_.]+$/;
+  for (const code of langCodes) {
+    i18n.setActiveLanguagePack(code, loadedPacks[code]);
+    for (const et of eventTypes) {
+      const lbl = i18n.localizeEventType(et);
+      assert.ok(lbl && !rawKeyRe.test(lbl), `${code} localizeEventType("${et}") leaked raw key or empty: "${lbl}"`);
+    }
+    const msLbl = i18n.localizeEventText("Perseids Meteor Shower");
+    assert.ok(msLbl && !msLbl.includes("search.meteor_shower") && !rawKeyRe.test(msLbl), `${code} meteor shower text invalid: "${msLbl}"`);
+    for (const r of ["Below Horizon", "Too Faint", "Daylight Glare", "Overcast"]) {
+      const locR = i18n.localizeEventText(r);
+      assert.ok(locR && locR !== r && !rawKeyRe.test(locR), `${code} visibility reason "${r}" must localize, got "${locR}"`);
+    }
+    // 3. All 9 Help pages have full localized blocks matching English block counts
+    const locHelp = i18n.localizeHelpContent(HELP_PAGES, HELP_GLOSSARY);
+    assert.equal(locHelp.pages.length, HELP_PAGES.length);
+    for (let i = 0; i < HELP_PAGES.length; i++) {
+      assert.equal(locHelp.pages[i].blocks.length, HELP_PAGES[i].blocks.length, `${code} Help page ${HELP_PAGES[i].id} block count mismatch`);
+    }
+  }
+
+  // 4. Locale-aware {count} formatting & Western digits enforcement in ar/hi
+  i18n.setActiveLanguagePack("pt-BR", loadedPacks["pt-BR"]);
+  assert.ok(i18n.t("count.stars", { count: 119625 }).includes("119.625"), "pt-BR count.stars must format thousands with dot separator");
+  const nonWestern = /[\u0660-\u0669\u06F0-\u06F9\u0966-\u096F]/;
+  for (const code of ["ar", "hi"]) {
+    i18n.setActiveLanguagePack(code, loadedPacks[code]);
+    const cntStr = i18n.t("count.stars", { count: 119625 });
+    const dtStr = i18n.formatTzDateTime(new Date("2026-12-21T17:50:00Z"), -180, { includeYear: true });
+    assert.equal(nonWestern.test(cntStr), false, `${code} count.stars must use Western digits: ${cntStr}`);
+    assert.equal(nonWestern.test(dtStr), false, `${code} formatTzDateTime must use Western digits: ${dtStr}`);
+    assert.ok(cntStr.includes("119,625") || cntStr.includes("1,19,625"), `${code} count.stars must use formatted thousands: ${cntStr}`);
+  }
+
+  // 5. Dual-language city search cache invalidation across language switches on same array
+  const sharedCities = [
+    { n: "New York City", s: "New York", c: "US", cn: "United States", lat: 40.71, lon: -74.01, p: 8800000 },
+    { n: "Tokyo", s: "Tokyo", c: "JP", cn: "Japan", lat: 35.68, lon: 139.76, p: 13960000 },
+    { n: "Cairo", s: "Cairo", c: "EG", cn: "Egypt", lat: 30.04, lon: 31.23, p: 9500000 }
+  ];
+  i18n.setActiveLanguagePack("en", null);
+  assert.equal(searchCitiesWithFuzzy(sharedCities, "Nova York").results.length, 0, "en should not match pt-BR exonym Nova York");
+  i18n.setActiveLanguagePack("pt-BR", loadedPacks["pt-BR"]);
+  assert.ok(searchCitiesWithFuzzy(sharedCities, "Nova York").results.some((c) => c.n === "New York City"), "pt-BR must match Nova York after switching from en");
+  i18n.setActiveLanguagePack("ja", loadedPacks["ja"]);
+  assert.ok(searchCitiesWithFuzzy(sharedCities, "東京").results.some((c) => c.n === "Tokyo"), "ja must match 2-char CJK 東京 after switching from pt-BR");
+  i18n.setActiveLanguagePack("ar", loadedPacks["ar"]);
+  assert.ok(searchCitiesWithFuzzy(sharedCities, "القاهرة").results.some((c) => c.n === "Cairo"), "ar must match القاهرة after switching from ja");
+  i18n.setActiveLanguagePack("en", null);
+
+  // 6. Help modal chrome live refresh, visibility reason localization in app.js, RTL CSS & bidi isolation
+  const helpUiSrc = fs.readFileSync(path.join(ROOT, "screen", "help_ui.js"), "utf8");
+  assert.ok(helpUiSrc.includes("onI18nChange(syncHelpChrome)") && helpUiSrc.includes('titleEl.textContent') && helpUiSrc.includes('prevBtn.textContent'), "help_ui.js must refresh modal chrome on language switch");
+  const appSrc = fs.readFileSync(path.join(ROOT, "screen", "app.js"), "utf8");
+  assert.ok(appSrc.includes("localizeEventText(top.reason)") && appSrc.includes("localizeEventText(item.reason)") && appSrc.includes("localizeEventText(vis.reason)"), "screen/app.js must localize visibility reasons");
+  assert.ok(appSrc.includes('document.documentElement.dir === "rtl"') || appSrc.includes("isRtl"), "attachDragAndResize must support RTL bottom-left resize");
+  const cssSrc = fs.readFileSync(path.join(ROOT, "screen", "styles.css"), "utf8");
+  for (const rule of ['[dir="rtl"] .resize-grip', '[dir="rtl"] .help-footer', '[dir="rtl"] .help-toc', '[dir="rtl"] .kin-sidebar', '[dir="rtl"] .search-item>.muted-small', "unicode-bidi:isolate;direction:ltr"]) {
+    assert.ok(cssSrc.includes(rule), `screen/styles.css missing RTL rule: ${rule}`);
+  }
+
+  // 7. Strict English Kin isolation static guard (zero i18n imports in backend/)
+  for (const ent of fs.readdirSync(path.join(ROOT, "backend"), { withFileTypes: true })) {
+    if (!ent.isFile() || !ent.name.endsWith(".js")) continue;
+    const bSrc = fs.readFileSync(path.join(ROOT, "backend", ent.name), "utf8");
+    assert.equal(bSrc.includes("i18n.js"), false, `backend/${ent.name} must never import screen/i18n.js`);
+  }
+  const aiAssistSrc = fs.readFileSync(path.join(ROOT, "screen", "ai_assistants.js"), "utf8");
+  assert.ok(aiAssistSrc.includes('export const DEFAULT_AI_PERSONALITY =') && aiAssistSrc.includes("astronomy AI assistant"), "screen/ai_assistants.js must preserve literal English DEFAULT_AI_PERSONALITY");
+  const backendKinCompSrc = fs.readFileSync(path.join(ROOT, "backend", "kin_companion.js"), "utf8");
+  assert.ok(backendKinCompSrc.includes("DEFAULT_AI_PERSONALITY"), "backend/kin_companion.js must preserve English DEFAULT_AI_PERSONALITY");
+});
+
 if (!process.exitCode) {
   console.log(`\nALL ${passed} TESTS PASSED!`);
 }

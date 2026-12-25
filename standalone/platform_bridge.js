@@ -264,7 +264,7 @@ export async function loadStandalonePacks(onProgress = null) {
     for (const key of keys) {
       const b64 = emb[key];
       if (!b64) continue;
-      onProgress?.(`Unpacking catalogs (${++done}/${keys.length})...`);
+      onProgress?.(`${i18nT("status.loading_catalogs")} (${++done}/${keys.length})`);
       validTexts[key] = await decompressGzipBytes(base64ToBytes(b64));
     }
     return { validTexts, version: PACK_CONFIG.version, modeLabel: "offline_embedded" };
@@ -274,7 +274,7 @@ export async function loadStandalonePacks(onProgress = null) {
   for (const key of keys) {
     const spec = PACK_CONFIG.files[key];
     const cacheKey = `${key}:${spec.rawSha256}`;
-    onProgress?.(`${i18nT("cfg.packs_title")} (${++done}/${keys.length})...`);
+    onProgress?.(`${i18nT("status.loading_catalogs")} (${++done}/${keys.length})`);
     let text = await idbGet(db, cacheKey);
     if (!text) {
       const res = await fetch(`${cfg.packsBaseUrl}/${spec.gzName}`);
