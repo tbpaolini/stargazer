@@ -60,11 +60,15 @@ jobs:
           node scripts/sync_branches.mjs --target kindroid --push
 
       - name: Deploy trimmed kindroid branch to Kindroid Apps
-        if: ${{ (github.event_name == 'push' || inputs.deploy_to_kindroid != false) && secrets.KIN_TOKEN != '' }}
+        if: ${{ github.event_name == 'push' || inputs.deploy_to_kindroid != false }}
         env:
           KIN_TOKEN: ${{ secrets.KIN_TOKEN }}
           KIN_PROGRAM: stargazer
         run: |
+          if [ -z "$KIN_TOKEN" ]; then
+            echo "KIN_TOKEN secret is not configured; skipping Kindroid deploy."
+            exit 0
+          fi
           curl -fsSL https://downloads.kinusercontent.com/workshop/kin.mjs -o /tmp/kin.mjs
           git worktree add --detach /tmp/kindroid-deploy refs/heads/kindroid
           trap 'git worktree remove --force /tmp/kindroid-deploy || true' EXIT
