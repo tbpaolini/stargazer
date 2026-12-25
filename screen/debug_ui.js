@@ -1,5 +1,6 @@
 /** @file Hidden in-app Debug & AI Rate Limiter UI mounted inside the Help window (7 clicks on `?` within 15s); Built strictly with DOM nodes and `textContent` (no HTML str injection) and styled for Night Vision mode */
 import { isEmbeddedInKindroid, readKinJson, writeKinFile, submitMailboxJob } from "./kin_bridge.js";
+import { t, onI18nChange } from "./i18n.js";
 import { mk, mkOpt, el, mkBtn, mkField, setStatusBadge } from "./shared_utils.js";
 export const DEBUG_CATEGORIES = [
 	"kin_ask", "kin_tell", "kin_flash", "kin_mid", "chat_summary", "kin_avatar",
@@ -40,21 +41,22 @@ export function createDebugPane({ host, onBack }) {
 	let activeSubTab = "config", cfg = { ...DEFAULT_CFG, categories: [...DEBUG_CATEGORIES] }, guardState = null, logIndex = [], filterCat = "all", logsBusy = false, guardBusy = false;
 	const selectedLogs = new Set(), expandedPayloads = new Map(), statusTimers = new Map();
 	const statusEl = el("span", { class: "kin-opt-status", "aria-live": "polite" });
-	const refreshBtn = mkBtn("mini-btn", "↻ Refresh", () => refresh());
+	const refreshBtn = mkBtn("mini-btn", t("debug.refresh"), () => refresh());
 	const tabBtns = {};
-	const tabs = el("div", { class: "tab-bar" }, [["config", "Config"], ["guard", "AI Guard"], ["logs", "Logs"]].map(([id, label]) => (tabBtns[id] = mkBtn(`tab-btn${id === activeSubTab ? " active" : ""}`, label, () => { activeSubTab = id; renderSubTab(); }))));
+	const tabs = el("div", { class: "tab-bar" }, [["config", t("debug.tab_config")], ["guard", t("debug.tab_guard")], ["logs", t("debug.tab_logs")]].map(([id, label]) => (tabBtns[id] = mkBtn(`tab-btn${id === activeSubTab ? " active" : ""}`, label, () => { activeSubTab = id; renderSubTab(); }))));
 	const body = mk("div", "dbg-body");
-	const root = el("div", { class: "dbg-pane hidden" }, el("div", { class: "dbg-subhead" }, mkBtn("mini-btn", "← Back to Help", () => onBack?.()), statusEl, refreshBtn), tabs, body);
+	const backBtn = mkBtn("mini-btn", t("debug.back_help"), () => onBack?.());
+	const root = el("div", { class: "dbg-pane hidden" }, el("div", { class: "dbg-subhead" }, backBtn, statusEl, refreshBtn), tabs, body);
 	const setStatus = (state, text) => setStatusBadge(statusEl, state, text, statusTimers, "dbg", 2400);
 	async function persistConfig() {
-		setStatus("saving", "Saving...");
+		setStatus("saving", t("debug.saving"));
 		try {
 			if (isEmbeddedInKindroid()) {
 				try { await submitMailboxJob("debug_set_config", { config: cfg }); }
 				catch { if (!(await writeKinFile(DEBUG_CONFIG_PATH, cfg))) throw new Error("Write failed"); }
 			}
-			setStatus("saved", "Saved!");
-		} catch (err) { setStatus("error", "Save failed"); host?.showToast?.(`Could not save debug config: ${err.message}`); }
+			setStatus("saved", t("debug.saved"));
+		} catch (err) { setStatus("error", t("debug.save_failed")); host?.showToast?.(`Could not save debug config: ${err.message}`); }
 	}
 	const mkChk = (checked, label, cls, onChange) => {
 		const c = el("input", { type: "checkbox", checked });
@@ -76,14 +78,14 @@ export function createDebugPane({ host, onBack }) {
 		const activeSet = new Set(cfg.categories || []);
 		body.append(
 			el("section", { class: "card" },
-				mk("h3", null, "Disk Debug Logging"),
+				mk("h3", null, t("debug.disk_logging")),
 				!isEmbeddedInKindroid() ? mk("div", "kin-warn mb-8", "Standalone mode: changes stay in memory; connect inside Kindroid to persist logs to kin files.") : null,
-				mkChk(Boolean(cfg.enabled), " Enable disk debug logging", "toggle mb-8", (v) => { cfg.enabled = v; persistConfig(); }),
-				mkChk(cfg.include_raw_payloads !== false, " Include raw prompts & payloads", "toggle mb-8", (v) => { cfg.include_raw_payloads = v; persistConfig(); }),
-				el("div", { class: "coord-row mb-8" }, mkField("Detail Level", detSel), mf.f, mp.f)
+				mkChk(Boolean(cfg.enabled), " " + t("debug.enable_logging"), "toggle mb-8", (v) => { cfg.enabled = v; persistConfig(); }),
+				mkChk(cfg.include_raw_payloads !== false, " " + t("debug.include_raw"), "toggle mb-8", (v) => { cfg.include_raw_payloads = v; persistConfig(); }),
+				el("div", { class: "coord-row mb-8" }, mkField(t("debug.detail_level"), detSel), mf.f, mp.f)
 			),
 			el("section", { class: "card" },
-				mk("h3", null, "Tracked Categories"),
+				mk("h3", null, t("debug.tracked_cats")),
 				mk("div", "muted-small mb-8", "Toggling a category off stops future writes only—existing logs remain until deleted or rotated."),
 				el("div", { class: "btn-row mb-8" }, [["All", DEBUG_CATEGORIES], ["AI + Errors", AI_ONLY_CATS], ["None", []]].map(([lbl, list]) => mkBtn("mini-btn", lbl, () => { cfg.categories = [...list]; renderConfigTab(); persistConfig(); }))),
 				el("div", { class: "toggle-grid" }, DEBUG_CATEGORIES.map((cat) => mkChk(activeSet.has(cat), ` ${cat}`, "toggle", (v) => { const s = new Set(cfg.categories || []); if (v) s.add(cat); else s.delete(cat); cfg.categories = [...s]; persistConfig(); })))
@@ -117,8 +119,8 @@ export function createDebugPane({ host, onBack }) {
 			} catch (err) { setStatus("error", "Reset failed"); host?.showToast?.(err.message); }
 			finally { guardBusy = false; }
 		};
-		const resetBrBtn = mkBtn("mini-btn accent", "Reset Breaker", () => runReset(false, "Breaker reset!"), { disabled: guardBusy });
-		const resetAllBtn = mkBtn("mini-btn danger", "Reset Counters & Breaker", async () => { if (await host?.showConfirmDialog?.({ title: "Reset AI Rate Limiter", message: "Clear all sliding-window AI call counters and reset the circuit breaker?", confirmLabel: "Reset All", danger: true })) await runReset(true, "AI counters & breaker reset!"); }, { disabled: guardBusy });
+		const resetBrBtn = mkBtn("mini-btn accent", t("debug.reset_breaker"), () => runReset(false, "Breaker reset!"), { disabled: guardBusy });
+		const resetAllBtn = mkBtn("mini-btn danger", t("debug.reset_all"), async () => { if (await host?.showConfirmDialog?.({ title: "Reset AI Rate Limiter", message: "Clear all sliding-window AI call counters and reset the circuit breaker?", confirmLabel: "Reset All", danger: true })) await runReset(true, "AI counters & breaker reset!"); }, { disabled: guardBusy });
 		body.appendChild(el("section", { class: "card" },
 			mk("h3", null, "Circuit Breaker & Live Usage"), badgeRow,
 			activeReasons.length ? mk("div", "kin-warn mb-8", `Breaker reason: ${activeReasons.join(" | ")}`) : null,
@@ -131,7 +133,7 @@ export function createDebugPane({ host, onBack }) {
 		};
 		addNumRow("Global Caps (Automated vs Interactive)", [["autoH1", "Auto / 1h", limits.auto.globalHour, 500], ["autoH24", "Auto / 24h", limits.auto.globalDay, 2000], ["intH1", "User / 1h", limits.interactive.globalHour, 500], ["intH24", "User / 24h", limits.interactive.globalDay, 2000]]);
 		addNumRow("Circuit Breaker Thresholds", [["brFail", "Fail Streak", limits.circuitBreaker.maxConsecutiveFailures, 20], ["brCool", "Cooldown (m)", Math.round(limits.circuitBreaker.cooldownMs / 60000), 720], ["br402", "402 Cool (m)", Math.round(limits.circuitBreaker.creditsCooldownMs / 60000), 1440]]);
-		limCard.appendChild(mkBtn("mini-btn accent", "Save Limits", async () => {
+		limCard.appendChild(mkBtn("mini-btn accent", t("debug.save_limits"), async () => {
 			const next = mergeLimits(limits);
 			next.auto.globalHour = Math.max(0, Number(inputs.autoH1.value) || 0); next.auto.globalDay = Math.max(0, Number(inputs.autoH24.value) || 0);
 			next.interactive.globalHour = Math.max(0, Number(inputs.intH1.value) || 0); next.interactive.globalDay = Math.max(0, Number(inputs.intH24.value) || 0);
@@ -172,7 +174,7 @@ export function createDebugPane({ host, onBack }) {
 			cb.addEventListener("click", (ev) => ev.stopPropagation());
 			cb.addEventListener("change", () => { if (cb.checked) selectedLogs.add(fp); else selectedLogs.delete(fp); renderLogsTab(); });
 			const catsStr = (Array.isArray(entry.categories) ? entry.categories : [entry.category]).filter(Boolean).join(", ");
-			const toggleBtn = mkBtn("mini-btn", expandedPayloads.has(fp) ? "Hide" : "Inspect", async () => {
+			const toggleBtn = mkBtn("mini-btn", expandedPayloads.has(fp) ? t("debug.hide") : t("debug.inspect"), async () => {
 				if (expandedPayloads.has(fp)) { expandedPayloads.delete(fp); renderLogsTab(); return; }
 				toggleBtn.disabled = true; toggleBtn.textContent = "Loading…";
 				try { const rd = await readKinJson(fp, 6000); expandedPayloads.set(fp, rd.ok && rd.data ? JSON.stringify(rd.data, null, 2) : (rd.error || "Unable to read log file.")); }
@@ -199,5 +201,6 @@ export function createDebugPane({ host, onBack }) {
 		}
 		renderSubTab();
 	}
+	onI18nChange(() => { backBtn.textContent = t("debug.back_help"); refreshBtn.textContent = t("debug.refresh"); tabBtns.config.textContent = t("debug.tab_config"); tabBtns.guard.textContent = t("debug.tab_guard"); tabBtns.logs.textContent = t("debug.tab_logs"); renderSubTab(); });
 	return { el: root, refresh };
 }
