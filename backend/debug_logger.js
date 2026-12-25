@@ -7,6 +7,7 @@ const DEBUG_LOG_PATH_RX = /^debug_logs\/log_[A-Za-z0-9_-]+\.json$/, CONFIG_REFRE
 /** All supported Stargazer debug log categories (overlapping allowed) */
 export const ALL_DEBUG_CATEGORIES = ["kin_ask", "kin_tell", "kin_flash", "kin_mid", "chat_summary", "kin_avatar", "errors", "rate_limiter", "mailbox", "wake_scheduler", "kin_actions", "reminders", "packs", "weather", "events"];
 let cachedCfg = null, cachedAtMs = 0;
+/** Read Repo Default Config @returns {*} */
 function readRepoDefaultConfig() {
  try { return JSON.parse(fs.readFileSync(process.env.STARGAZER_DEBUG_CONFIG_PATH || path.join(ROOT_DIR, "debug_config.json"), "utf8")); }
  catch { return null; }

@@ -5,11 +5,13 @@ import { readResponseBytesBounded } from "./pack_manager.js";
 import { julianDate } from "../screen/astro.js";
 export const EVENTS_CACHE_PATH = "cache/events.json", EVENTS_SCHEMA_VERSION = 2, DEFAULT_EVENTS_MAX_AGE_DAYS = 7;
 const MAX_FEED_BYTES = 2 * 1024 * 1024;
+/** Build Fetch Opts @returns {*} */
 function buildFetchOpts() {
  const opts = { headers: { "User-Agent": "Stargazer-Kindroid/1.4" } };
  if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") opts.signal = AbortSignal.timeout(15000);
  return opts;
 }
+/** Fetch Safe @param {*} url @param {*} fetchFn @param {*} asJson @returns {Promise<*>} */
 async function fetchSafe(url, fetchFn, asJson = true) {
  const res = await fetchFn(url, buildFetchOpts());
  if (!res.ok) throw new Error(`HTTP ${res.status} from ${url}`);
@@ -19,6 +21,7 @@ async function fetchSafe(url, fetchFn, asJson = true) {
  }
  return asJson ? res.json() : res.text();
 }
+/** Parse Usno Utc Date Iso @param {*} year @param {*} month @param {*} day @param {*} timeStr @returns {*} */
 function parseUsnoUtcDateIso(year, month, day, timeStr = "12:00") {
  const [hh = "12", mm = "00"] = String(timeStr || "12:00").split(":");
  const hNum = parseInt(hh, 10), mNum = parseInt(mm, 10);

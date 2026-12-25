@@ -1134,6 +1134,7 @@ export function resolveLanguageCode(settingValue, availableCodes = getAvailableL
 
 /** @returns {string} Active language code */
 export const getLanguage = () => activeLang;
+/** Get Active Lang @returns {*} */
 export function getActiveLang() {
   return activeLang;
 }
@@ -1170,6 +1171,7 @@ export function onI18nChange(fn) {
   return () => changeListeners.delete(fn);
 }
 
+/** Notify Listeners */
 function notifyListeners() {
   for (const fn of changeListeners) {
     try { fn({ lang: activeLang, dir: getActiveDir(), constellationNameMode }); } catch {}
@@ -1201,6 +1203,7 @@ export function applyDocumentDirection() {
 
 /* Plural rules cache per locale */
 const pluralRulesCache = new Map();
+/** Select Plural Category @param {*} locale @param {*} count @returns {*} */
 function selectPluralCategory(locale, count) {
   const n = Number(count);
   if (!Number.isFinite(n)) return "other";
@@ -1389,6 +1392,7 @@ export function localizeMoonPhase(phaseName) {
   return key ? t(key) : phaseName;
 }
 
+/** Localize Object Name @param {*} obj @returns {*} */
 export function localizeObjectName(obj) {
   if (!obj) return "";
   if (typeof obj === "string") {
@@ -1695,6 +1699,7 @@ export function localizeLocationString(locStr) {
   return out.join(", ");
 }
 
+/** Localize Trivia @param {*} candidateKeys @returns {*} */
 export function localizeTrivia(candidateKeys) {
   const tr = activePack?.trivia;
   if (!tr || !Array.isArray(candidateKeys)) return null;
@@ -1765,6 +1770,7 @@ export function localizeHelpContent(basePages, baseGlossary) {
   return { pages, glossary };
 }
 
+/** Get Localized Wiki Url @param {*} enWikiTitle @param {*} obj @returns {*} */
 export function getLocalizedWikiUrl(enWikiTitle, obj = null) {
   const meta = getLanguageMeta(activeLang);
   const wikiLang = meta.wikiLang || "en";

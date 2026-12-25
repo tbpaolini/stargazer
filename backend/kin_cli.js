@@ -53,9 +53,11 @@ export function debugLog(msg, data = null) {
 }
 /* Execution & Validation Helpers */
 const writeQueues = new Map();
+/** Sleep @param {*} ms @returns {*} */
 function sleep(ms) {
  return new Promise((r) => setTimeout(r, ms));
 }
+/** Resolve Kin Exec @returns {*} */
 function resolveKinExec() {
  const localMjs = path.join(ROOT_DIR, "kin.mjs");
  if (fs.existsSync(localMjs)) {
@@ -63,16 +65,19 @@ function resolveKinExec() {
  }
  return { cmd: "kin", prefixArgs: [] };
 }
+/** Mock Files Dir @returns {*} */
 function mockFilesDir() {
  const mockPath = process.env.KIN_MOCK;
  return mockPath ? `${mockPath}.files` : null;
 }
+/** Append Mock Log @param {*} entry @returns {*} */
 function appendMockLog(entry) {
  const mockPath = process.env.KIN_MOCK;
  if (!mockPath) return;
  fs.mkdirSync(path.dirname(mockPath), { recursive: true });
  fs.appendFileSync(mockPath, JSON.stringify({ ts: Date.now(), ...entry }) + "\n", "utf8");
 }
+/** Validate Rel Path @param {*} relPath @param {*} allowEmpty @returns {*} */
 function validateRelPath(relPath, allowEmpty = false) {
  const s = String(relPath ?? "");
  if (!s) {
@@ -84,14 +89,17 @@ function validateRelPath(relPath, allowEmpty = false) {
  }
  return s;
 }
+/** Validate Id @param {*} id @param {*} label @returns {*} */
 function validateId(id, label) {
  const s = String(id ?? "");
  if (!/^[A-Za-z0-9_-]{1,128}$/.test(s)) throw new Error(`Invalid ${label}: ${s}`);
  return s;
 }
+/** Guard Positional @param {*} str @returns {*} */
 function guardPositional(str) {
  return str.startsWith("-") ? ` ${str}` : str;
 }
+/** Exec Kin Raw @param {*} args @param {*} stdinData @param {*} timeoutMs @returns {*} */
 function execKinRaw(args, stdinData = null, timeoutMs = 45000) {
  for (const a of args) {
 	if (typeof a !== "string" || a.includes("\0")) {
@@ -121,6 +129,7 @@ function execKinRaw(args, stdinData = null, timeoutMs = 45000) {
 	child.stdin.end();
  });
 }
+/** Run Kin With Mock Fallback @param {*} args @param {*} stdinData @param {*} timeoutMs @returns {Promise<*>} */
 async function runKinWithMockFallback(args, stdinData = null, timeoutMs = 45000) {
  if (process.env.KIN_MOCK && !process.env.KIN_MOCK_USE_CLI) {
 	return handleLocalMock(args, stdinData);
@@ -128,11 +137,13 @@ async function runKinWithMockFallback(args, stdinData = null, timeoutMs = 45000)
  const res = await execKinRaw(args, stdinData, timeoutMs);
  return res.enoent && process.env.KIN_MOCK ? handleLocalMock(args, stdinData) : res;
 }
+/** Safe Mock Path @param {*} relPath @returns {*} */
 function safeMockPath(relPath) {
  const base = path.resolve(mockFilesDir()), target = path.resolve(base, relPath);
  if (!target.startsWith(base + path.sep) && target !== base) throw new Error(`Invalid mock path: ${relPath}`);
  return target;
 }
+/** Handle Local Mock @param {*} args @param {*} stdinData @returns {*} */
 function handleLocalMock(args, stdinData) {
  const sub = args[0];
  appendMockLog({ cmd: "kin", args });
@@ -224,6 +235,7 @@ export async function filesGetJson(relPath) {
  const rd = await filesGetJsonSafe(relPath);
  return rd.ok && !rd.missing ? rd.data : null;
 }
+/** Enqueue Path Op @param {*} relPath @param {*} fn @returns {*} */
 function enqueuePathOp(relPath, fn) {
  const p = validateRelPath(relPath);
  const prev = writeQueues.get(p) || Promise.resolve();
@@ -305,6 +317,7 @@ export function parseFilesLsEntries(stdout) {
 export function parseFilesLsLines(stdout) {
  return parseFilesLsEntries(stdout).map((e) => e.path);
 }
+/** Run Files Ls Raw @param {*} prefix @returns {Promise<*>} */
 async function runFilesLsRaw(prefix = "") {
  const p = validateRelPath(prefix, true);
  const args = p ? ["files", "ls", p] : ["files", "ls"];
@@ -363,6 +376,7 @@ export async function kinKins() {
  const res = await runKinWithMockFallback(["kins", "--json"]);
  return res.code === 0 ? parseKinKinsJson(res.stdout) : [];
 }
+/** Fail And Log Ai Call @param {object} opts @returns {Promise<*>} */
 async function failAndLogAiCall({ callType, mode, code, msg, isRetract = false, cats, event, durationMs, kinId, params, prompt, payload, errMsg = null, extra = null }) {
  const cls = classifyError(code, msg);
  if (!isRetract) await recordAiOutcome({ callType, mode, ok: false, errorKind: cls.kind, statusCode: cls.statusCode, message: cls.message });

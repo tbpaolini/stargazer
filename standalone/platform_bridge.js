@@ -9,6 +9,7 @@ const MAX_VIS_CHARTS = 10;
 const MAX_SAVE_BYTES = 100 * 1024 * 1024;
 const memStore = new Map();
 
+/** Get Cfg @returns {*} */
 function getCfg() {
   const raw = typeof window !== "undefined" && window.__SG_CONFIG__ && typeof window.__SG_CONFIG__ === "object"
     ? window.__SG_CONFIG__
@@ -20,6 +21,7 @@ function getCfg() {
   };
 }
 
+/** Ls Get @param {*} k @returns {*} */
 function lsGet(k) {
   try {
     if (typeof localStorage !== "undefined") return localStorage.getItem(STORAGE_PREFIX + k);
@@ -27,6 +29,7 @@ function lsGet(k) {
   return memStore.has(k) ? memStore.get(k) : null;
 }
 
+/** Ls Set @param {*} k @param {*} v @returns {*} */
 function lsSet(k, v) {
   try {
     if (typeof localStorage !== "undefined") {
@@ -38,6 +41,7 @@ function lsSet(k, v) {
   return true;
 }
 
+/** Ls Del @param {*} k @returns {*} */
 function lsDel(k) {
   try {
     if (typeof localStorage !== "undefined") localStorage.removeItem(STORAGE_PREFIX + k);
@@ -53,14 +57,22 @@ export function hasPersistentStorage() { return true; }
 export function isEmbeddedInKindroid() { return false; }
 /** External HTTPS links are always permitted in standalone browsers. */
 export function canOpenExternalLinks() { return true; }
+/** Revoke All Kin Avatar Urls @returns {*} */
 export function revokeAllKinAvatarUrls() {}
+/** On Attached Kins Changed @returns {*} */
 export function onAttachedKinsChanged() { return () => {}; }
+/** Get Attached Kins @returns {Promise<*>} */
 export async function getAttachedKins() { return { ok: false, kins: [], current: null, standalone: true }; }
+/** Fetch Kin Avatar Blob @returns {Promise<*>} */
 export async function fetchKinAvatarBlob() { return null; }
+/** Get Kin Avatar Object Url @returns {Promise<*>} */
 export async function getKinAvatarObjectUrl() { return null; }
+/** Format Storage Read Hint @returns {*} */
 export function formatStorageReadHint() { return "Browser storage read unavailable."; }
+/** Submit Mailbox Job @returns {Promise<*>} */
 export async function submitMailboxJob() { throw new Error("Background runner is not used in standalone mode."); }
 
+/** Get Embedded Events @returns {*} */
 function getEmbeddedEvents() {
   const emb = typeof window !== "undefined" ? window.__SG_EMBEDDED_EVENTS__ : null;
   return emb && typeof emb === "object" && (emb.version || 1) >= 2 ? emb : null;
@@ -100,6 +112,7 @@ export async function readKinFile(path) {
   return raw !== null ? raw : null;
 }
 
+/** Prune Vis Charts Doc @param {*} obj @returns {*} */
 function pruneVisChartsDoc(obj) {
   if (!obj || typeof obj !== "object" || !obj.entries || typeof obj.entries !== "object") return obj;
   const entries = { ...obj.entries };
@@ -143,6 +156,7 @@ export async function openExternalUrl(url) {
   return true;
 }
 
+/** Guess Mime @param {*} name @returns {*} */
 function guessMime(name) {
   const low = name.toLowerCase();
   if (low.endsWith(".json")) return "application/json;charset=utf-8";
@@ -177,6 +191,7 @@ export async function saveKinFile(name, body) {
   }
 }
 
+/** Base64 To Bytes @param {*} b64 @returns {*} */
 function base64ToBytes(b64) {
   const bin = atob(b64);
   const bytes = new Uint8Array(bin.length);
@@ -193,6 +208,7 @@ export async function decompressGzipBytes(bytes) {
   return await new Response(stream).text();
 }
 
+/** Sha256 Hex If Available @param {*} bytes @returns {Promise<*>} */
 async function sha256HexIfAvailable(bytes) {
   if (typeof crypto === "undefined" || !crypto.subtle || typeof crypto.subtle.digest !== "function") return null;
   try {
@@ -203,6 +219,7 @@ async function sha256HexIfAvailable(bytes) {
   }
 }
 
+/** Open Packs Db @returns {*} */
 function openPacksDb() {
   return new Promise((resolve) => {
     if (typeof indexedDB === "undefined") { resolve(null); return; }
@@ -217,6 +234,7 @@ function openPacksDb() {
   });
 }
 
+/** Idb Get @param {*} db @param {*} key @returns {*} */
 function idbGet(db, key) {
   return new Promise((resolve) => {
     if (!db) { resolve(null); return; }
@@ -228,6 +246,7 @@ function idbGet(db, key) {
   });
 }
 
+/** Idb Put @param {*} db @param {*} key @param {*} value @returns {*} */
 function idbPut(db, key, value) {
   return new Promise((resolve) => {
     if (!db) { resolve(false); return; }
@@ -240,6 +259,7 @@ function idbPut(db, key, value) {
   });
 }
 
+/** Idb Del @param {*} db @param {*} key @returns {*} */
 function idbDel(db, key) {
   return new Promise((resolve) => {
     if (!db) { resolve(false); return; }
@@ -301,6 +321,7 @@ export async function loadStandalonePacks(onProgress = null) {
   return { validTexts, version: PACK_CONFIG.version, modeLabel: "web_pwa" };
 }
 
+/** Fetch With Timeout @param {*} url @param {*} ms @returns {Promise<*>} */
 async function fetchWithTimeout(url, ms = 10000) {
   if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
     return await fetch(url, { signal: AbortSignal.timeout(ms), cache: "no-cache" });
@@ -754,6 +775,7 @@ export async function downloadOfflineUpdate({ downloadUrl = null, fetchFn = null
   }
 }
 
+/** Fmt Short Date @param {*} isoOrMs @returns {*} */
 function fmtShortDate(isoOrMs) {
   if (!isoOrMs) return "—";
   const d = new Date(isoOrMs);

@@ -9,6 +9,7 @@ import {
 } from "./visibility_engine.js";
 export { SKY_CARDINAL_BOUNDS, isInSkyRegion, normalizeReminderTargets };
 const optNum = (val) => { const n = strictOptNum(val); return n === null ? NaN : n; };
+/** Estimate Object Max Alt @param {*} obj @param {*} latDeg @param {*} nowMs @returns {*} */
 function estimateObjectMaxAlt(obj, latDeg, nowMs) {
  const isMoving = obj.kind === "sun" || obj.kind === "moon" || obj.kind === "planet" || obj.eventType === "comet";
  if (!isMoving && Number.isFinite(obj.dec)) return 90 - Math.abs(latDeg - obj.dec);

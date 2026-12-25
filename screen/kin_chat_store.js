@@ -57,6 +57,7 @@ const SUBJECT_BADGES = {
 export function subjectBadgeIcon(subjectKind) {
  return SUBJECT_BADGES[String(subjectKind || "main").toLowerCase()] || "✦";
 }
+/** Build Chronological Timeline @param {*} chat @returns {*} */
 function buildChronologicalTimeline(chat) {
  const items = [];
  let seq = 0;

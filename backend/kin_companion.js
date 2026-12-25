@@ -312,6 +312,7 @@ function fitContextToBudget(safeCtx, maxLen) {
  }
  return { location: clone.location, timeIso: clone.timeIso };
 }
+/** Build Structured Ask Prompt @param {object} opts @returns {*} */
 export function buildStructuredAskPrompt({ kinName = "Kin", userMessage = "", threadKind = "main", threadMeta = null, history = [], skyContext = {}, searchResults = null, allowSearch = true }) {
  const safeCtx = skyContext && typeof skyContext === "object" ? skyContext : {};
  const recentHist = (Array.isArray(history) ? history : [])

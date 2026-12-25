@@ -24,6 +24,7 @@ let runCounts = { autoAi: 0, autoTell: 0, interactiveAi: 0, interactiveTell: 0 }
 export function resetRunCounters() { runCounts = { autoAi: 0, autoTell: 0, interactiveAi: 0, interactiveTell: 0 }; }
 const clampCap = (v, def, min = 0, max = 5000) => { const n = Number(v); return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.round(n))) : def; };
 const emptyBreakerSlot = () => ({ consecutiveFailures: 0, openUntilMs: 0, reason: "", lastFailureKind: "", lastFailureAtMs: 0, tripCount: 0 });
+/** Normalize Breaker Slot @param {*} raw @returns {*} */
 function normalizeBreakerSlot(raw) {
  const br = raw && typeof raw === "object" ? raw : {};
  return { consecutiveFailures: Math.max(0, Math.round(Number(br.consecutiveFailures) || 0)), openUntilMs: Number.isFinite(Number(br.openUntilMs)) ? Number(br.openUntilMs) : 0, reason: String(br.reason || "").slice(0, 240), lastFailureKind: String(br.lastFailureKind || "").slice(0, 60), lastFailureAtMs: Number.isFinite(Number(br.lastFailureAtMs)) ? Number(br.lastFailureAtMs) : 0, tripCount: Math.max(0, Math.round(Number(br.tripCount) || 0)) };
@@ -46,11 +47,13 @@ export function normalizeAiLimits(raw) {
 	circuitBreaker: { maxConsecutiveFailures: clampCap(cb.maxConsecutiveFailures, defCb.maxConsecutiveFailures, 1, 20), cooldownMs: clampCap(cb.cooldownMs, defCb.cooldownMs, 60_000, DAY_MS), creditsCooldownMs: clampCap(cb.creditsCooldownMs, defCb.creditsCooldownMs, 60_000, DAY_MS) }
  };
 }
+/** Default State @returns {*} */
 function defaultState() {
  const breakers = Object.fromEntries(CALL_TYPES.map((k) => [k, emptyBreakerSlot()]));
  // `breaker`: global credits breaker (HTTP 402); `breakers`: per-callType isolation
  return { version: 2, limits: normalizeAiLimits(DEFAULT_AI_LIMITS), events: [], breaker: emptyBreakerSlot(), breakers };
 }
+/** Normalize State @param {*} raw @param {*} nowMs @returns {*} */
 function normalizeState(raw, nowMs = Date.now()) {
  if (!raw || typeof raw !== "object") return defaultState();
  const cutoff = nowMs - DAY_MS, rawBreakers = raw.breakers && typeof raw.breakers === "object" ? raw.breakers : {};

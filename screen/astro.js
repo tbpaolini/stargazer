@@ -284,6 +284,7 @@ export function moonPosition(date = new Date()) {
 	credit: "Meeus ELP-2000/82 (60-term, TT)"
  };
 }
+/** Observer Vec Km @param {*} date @param {*} latDeg @param {*} lonDeg @returns {*} */
 function observerVecKm(date, latDeg, lonDeg) {
  const a = 6378.137, e2 = 0.00669437999014;
  const phi = latDeg * DEG, lst = lastHours(julianDate(date), lonDeg) * 15 * DEG;
@@ -523,6 +524,7 @@ const PLANET_ELEMENTS={
  }
 };
 const EARTH_EL = [1.00000018, -0.00000003, 0.01673163, -0.00003661, -0.00054346, -0.01337178, 100.46691572, 35999.37306329, 102.93005885, 0.31795260, -5.11260389, -0.24123856];
+/** Solve Kepler @param {*} Mdeg @param {*} e @returns {*} */
 function solveKepler(Mdeg, e) {
  const M = normDeg(Mdeg) * DEG;
  let E = M + e * Math.sin(M);
@@ -533,6 +535,7 @@ function solveKepler(Mdeg, e) {
  }
  return E;
 }
+/** Helio Ecliptic XYZ @param {*} el @param {*} T @param {*} extra @returns {*} */
 function helioEclipticXYZ(el, T, extra = null) {
  const a = el[0] + el[1] * T;
  const e = el[2] + el[3] * T;
@@ -686,10 +689,12 @@ const PLANET_POLES_J2000 = {
  Jupiter: [268.057, 64.495],
  Mars: [317.681, 52.887]
 };
+/** North Pole Pa Deg @param {*} raDeg @param {*} decDeg @param {*} pRaDeg @param {*} pDecDeg @returns {*} */
 function northPolePaDeg(raDeg, decDeg, pRaDeg, pDecDeg) {
  const dRa = (pRaDeg - raDeg) * DEG, dec = decDeg * DEG, pDec = pDecDeg * DEG;
  return normDeg(Math.atan2(Math.cos(pDec) * Math.sin(dRa), Math.sin(pDec) * Math.cos(dec) - Math.cos(pDec) * Math.sin(dec) * Math.cos(dRa)) * RAD);
 }
+/** Planet Positions @param {*} date */
 export function planetPositions(date = new Date()) {
  const T = (julianDateTT(date) - 2451545.0) / 36525.0;
  const earth = helioEclipticXYZ(EARTH_EL, T);
@@ -989,6 +994,7 @@ export const PERIODIC_COMETS = [
  { name: "12P/Pons-Brooks", designation: "12P/Pons-Brooks", orbit: { tpJd: 2460421.6, q: 0.781, e: 0.9545, omegaDeg: 199.0, nodeDeg: 255.9, inclDeg: 74.19, H: 5.0, k: 4.0 } },
  { name: "67P/Churyumov-Gerasimenko", designation: "67P/Churyumov-Gerasimenko", orbit: { tpJd: 2459521.0, q: 1.211, e: 0.6499, omegaDeg: 22.1, nodeDeg: 36.3, inclDeg: 3.87, H: 13.5, k: 4.0 } }
 ];
+/** Find Moon Phase Date @param {*} startDate @param {*} targetDeg @param {*} maxDays @returns {*} */
 function findMoonPhaseDate(startDate, targetDeg, maxDays = 32) {
  const stepMs = 6 * 3600000;
  let prevTime = startDate.getTime();

@@ -56,6 +56,7 @@ export function formatActionLabel(act) {
 	return t.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 }
 const INLINE_MD_RE = /(`[^`\n]+`|\*\*[^*\n]+?\*\*|\*(?!\s)[^*\n]+?(?<!\s)\*)/g;
+/** Append Inline Markdown @param {*} node @param {*} text */
 function appendInlineMarkdown(node, text) {
 	const str = String(text ?? ""); if (!str) return;
 	INLINE_MD_RE.lastIndex = 0; let last = 0, m;
@@ -100,6 +101,7 @@ export function renderMarkdownInto(container, rawText) {
 		container.appendChild(p);
 	}
 }
+/** Build Copy Icon Svg @returns {*} */
 function buildCopyIconSvg() {
 	const ns = "http://www.w3.org/2000/svg", mkNs = (t, a) => { const n = document.createElementNS(ns, t); for (const [k, v] of Object.entries(a)) n.setAttribute(k, v); return n; };
 	const svg = mkNs("svg", { viewBox: "0 0 16 16", width: "12", height: "12", fill: "none", stroke: "currentColor", "stroke-width": "1.5", "aria-hidden": "true" });

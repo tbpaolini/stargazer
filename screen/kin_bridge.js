@@ -2,6 +2,7 @@
 import { lonDeltaDeg } from "./shared_utils.js";
 let nextMsgId = 1, latestKinsMsg = null, openBlockedByHost = false, lastActionTriggerMs = 0, actionRateLimitedUntilMs = 0, wakePromise = null;
 let cachedAvatarDebugFlag = { checkedAtMs: 0, enabled: false };
+/** Is Avatar Debug Enabled @returns {Promise<*>} */
 async function isAvatarDebugEnabled() {
  if (!isIframe) return false;
  const now = Date.now();
@@ -15,6 +16,7 @@ async function isAvatarDebugEnabled() {
 }
 const pending = new Map(), kinsListeners = new Set(), pendingKins = [], avatarUrlCache = new Map(), avatarInFlight = new Map();
 const isIframe = typeof window !== "undefined" && window.parent && window.parent !== window;
+/** Normalize Kins Msg @param {*} msg @returns {*} */
 function normalizeKinsMsg(msg) {
  const raw = Array.isArray(msg?.kins) ? msg.kins : Array.isArray(msg?.body) ? msg.body : [];
  return { ok: Boolean(msg?.ok), kins: raw.filter((k) => k?.id).map((k) => ({ id: String(k.id), name: String(k.name || "Kin"), groups: Array.isArray(k.groups) ? k.groups : [] })), current: msg?.current ?? null };
@@ -47,6 +49,7 @@ if (typeof window !== "undefined") {
  window.addEventListener("pagehide", (ev) => { if (!ev?.persisted) revokeAllKinAvatarUrls(); });
  window.addEventListener("beforeunload", revokeAllKinAvatarUrls);
 }
+/** Send Kin Request @param {*} payload @param {*} timeoutMs @returns {*} */
 function sendKinRequest(payload, timeoutMs = 4000) {
  if (!isIframe) return Promise.resolve({ kin: payload.kin, ok: false, body: null, standalone: true });
  const id = nextMsgId++;
@@ -101,6 +104,7 @@ export async function getKinAvatarObjectUrl(kinId) {
 /* Storage (`files.read` / `files.write`), External Links, Save, & Mailbox */
 /** Check if `{ kin:"open" }` external navigation is still permitted by the host @returns {bool} True when opening external HTTPS links is allowed */
 export function canOpenExternalLinks() { return !openBlockedByHost; }
+/** Extract Host Err @param {*} res @returns {*} */
 function extractHostErr(res) {
  const detail = ["error", "summary", "message"].map((k) => (typeof res?.[k] === "string" ? res[k].trim() : "")).find(Boolean) || "";
  const s = res?.status ?? res?.statusCode;

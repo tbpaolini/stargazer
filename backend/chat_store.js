@@ -6,6 +6,7 @@ export { CHAT_INDEX_PATH, KIN_SETTINGS_PATH, DEFAULT_KIN_SETTINGS, normalizeKinS
 export const SUMMARY_SLOTS_PATH = "kin_chat/summary_slots.json";
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const emptyIdx = () => ({ version: 2, updatedAtMs: Date.now(), migratedKins: [], chats: {} });
+/** Assert Chat Shard Path @param {*} p @returns {*} */
 function assertChatShardPath(p) {
  const s = String(p || "");
  if (!s.startsWith("kin_chat/") || s.includes("..") || s.includes("\\") || s.includes("\0")) throw new Error(`Invalid chat shard path: ${s}`);

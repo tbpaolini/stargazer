@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+/** @file Multi-target build pipeline for Kindroid (comment-trimmed), Web PWA, and single-file Offline HTML */
 /**
  * Unified zero-dependency builder for Stargazer distribution targets:
  *   --target kindroid  -> dist/kindroid/  (clean Kindroid deployment package)
@@ -28,6 +29,7 @@ const GH_PACKS_URL = "https://tbpaolini.github.io/stargazer/packs";
 const GH_OFFLINE_VERSION_URL = "https://raw.githubusercontent.com/tbpaolini/stargazer/offline/version.json";
 const GH_OFFLINE_DOWNLOAD_URL = "https://raw.githubusercontent.com/tbpaolini/stargazer/offline/stargazer.html";
 
+/** Get Git Head Short Sha @returns {*} */
 function getGitHeadShortSha() {
   try {
     return execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || "local";
@@ -48,6 +50,7 @@ const EXCLUDED_WEB_SCREEN_FILES = new Set([
   "help_content.js"
 ]);
 
+/** Parse Args @param {*} argv @returns {*} */
 function parseArgs(argv) {
   const out = { target: "all", packsDir: null, events: null };
   for (let i = 0; i < argv.length; i++) {
@@ -60,6 +63,7 @@ function parseArgs(argv) {
 
 const sha256 = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
 
+/** Verify Gz Pack @param {*} gzBuf @param {*} spec @returns {*} */
 function verifyGzPack(gzBuf, spec) {
   if (spec.gzBytes && gzBuf.byteLength !== spec.gzBytes) {
     throw new Error(`${spec.gzName}: gzBytes mismatch (${gzBuf.byteLength} !== ${spec.gzBytes})`);
@@ -79,6 +83,7 @@ function verifyGzPack(gzBuf, spec) {
   return gzBuf;
 }
 
+/** Resolve Packs @param {*} explicitDir @returns {Promise<*>} */
 async function resolvePacks(explicitDir) {
   const candidates = [
     explicitDir,
@@ -131,6 +136,7 @@ async function resolvePacks(explicitDir) {
   return packs;
 }
 
+/** Resolve Events @param {*} explicitPath @returns {*} */
 function resolveEvents(explicitPath) {
   const candidates = [
     explicitPath,
@@ -154,12 +160,14 @@ const CRC_TABLE = (() => {
   return t;
 })();
 
+/** Crc32 @param {*} buf @returns {*} */
 function crc32(buf) {
   let c = 0xffffffff;
   for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;
 }
 
+/** Png Chunk @param {*} type @param {*} data @returns {*} */
 function pngChunk(type, data) {
   const len = Buffer.alloc(4);
   len.writeUInt32BE(data.length, 0);
@@ -169,6 +177,7 @@ function pngChunk(type, data) {
   return Buffer.concat([len, tag, data, crcBuf]);
 }
 
+/** Generate Icon Png @param {*} size */
 function generateIconPng(size) {
   const raw = Buffer.alloc((size * 4 + 1) * size);
   const cx = size / 2, cy = size / 2;
@@ -248,6 +257,7 @@ function generateIconPng(size) {
   ]);
 }
 
+/** Transform Html For Standalone @param {*} html @param {object} opts2 */
 function transformHtmlForStandalone(html, { mode, extraHead = "", extraBodyEnd = "", inlineCss = null }) {
   let out = html;
   // Title
@@ -291,6 +301,7 @@ ${extraBodyEnd}`);
   return out;
 }
 
+/** Copy Dir Clean @param {*} src @param {*} dst @returns {*} */
 function copyDirClean(src, dst) {
   fs.mkdirSync(dst, { recursive: true });
   for (const ent of fs.readdirSync(src, { withFileTypes: true })) {
@@ -301,6 +312,7 @@ function copyDirClean(src, dst) {
   }
 }
 
+/** Dir Text Char Count @param {*} dir @returns {*} */
 function dirTextCharCount(dir) {
   let total = 0;
   const walk = (d) => {
@@ -542,15 +554,18 @@ function trimKindroidJs(code) {
   return shebang + out.join("").trimEnd() + "\n";
 }
 
+/** Trim Kindroid Css @param {*} css @returns {*} */
 function trimKindroidCss(css) {
   const noComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
   return noComments.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).join("\n") + "\n";
 }
 
+/** Trim Kindroid Html @param {*} html @returns {*} */
 function trimKindroidHtml(html) {
   return html.replace(/<!--[\s\S]*?-->/g, "").trim() + "\n";
 }
 
+/** Trim Kindroid Dir @param {*} outDir */
 function trimKindroidDir(outDir) {
   const jsFiles = [];
   const walk = (dir) => {
@@ -591,6 +606,7 @@ function trimKindroidDir(outDir) {
   }
 }
 
+/** Build Kindroid */
 function buildKindroid() {
   const outDir = path.join(DIST_ROOT, "kindroid");
   fs.rmSync(outDir, { recursive: true, force: true });
@@ -609,6 +625,7 @@ function buildKindroid() {
   if (chars > 1450000) throw new Error(`Kindroid build exceeds soft budget (1,450,000): ${chars}`);
 }
 
+/** Build Web @param {*} packs @param {*} eventsText */
 function buildWeb(packs, eventsText) {
   const outDir = path.join(DIST_ROOT, "web");
   fs.rmSync(outDir, { recursive: true, force: true });
@@ -687,6 +704,7 @@ function buildWeb(packs, eventsText) {
   console.log(`[build:web] ${outDir} (${jsFiles.length} JS modules, cache ${hash})`);
 }
 
+/** Build Offline @param {*} packs @param {*} eventsText */
 function buildOffline(packs, eventsText) {
   const outDir = path.join(DIST_ROOT, "offline");
   fs.rmSync(outDir, { recursive: true, force: true });

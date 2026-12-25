@@ -8,6 +8,7 @@ import { parseHourlyTimeMs, estimateVisibilityMeters, interpolateHourlySlot } fr
 export { estimateVisibilityMeters };
 const MAX_WEATHER_JSON_BYTES = 2 * 1024 * 1024;
 const finiteNum = (val, fallback = 0) => optNum(val) ?? fallback;
+/** Read Json Bounded @param {*} res @param {*} url @returns {Promise<*>} */
 async function readJsonBounded(res, url) {
  if (typeof res.arrayBuffer === "function" || (res.body && typeof res.body.getReader === "function")) {
   const buf = await readResponseBytesBounded(res, MAX_WEATHER_JSON_BYTES, url);
@@ -17,6 +18,7 @@ async function readJsonBounded(res, url) {
  const parsed = await res.json();
  return parsed && typeof parsed === "object" ? parsed : null;
 }
+/** Weather Fetch Opts @param {*} ua @returns {*} */
 function weatherFetchOpts(ua = "Stargazer-Kindroid/1.4") {
  const opts = { headers: { "User-Agent": ua } };
  if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") opts.signal = AbortSignal.timeout(15000);
@@ -173,6 +175,7 @@ export async function getWeather(lat, lon, opts = {}) {
  const selected = selectWeatherFromPayload(payload, new Date(), Date.now()) || payload;
  return { ...selected, fromCache: payload.fromCache };
 }
+/** Select Hourly From Archive @param {*} archivePayload @param {*} targetDate @param {*} lat @param {*} lon @returns {*} */
 function selectHourlyFromArchive(archivePayload, targetDate, lat, lon) {
  const slot = interpolateHourlySlot(archivePayload?.hourly, targetDate.getTime());
  if (!slot) return null;

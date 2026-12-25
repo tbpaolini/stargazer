@@ -38,6 +38,7 @@ function replaceAllExact(source, needle, replacement, expectedCount, label) {
   return parts.join(replacement);
 }
 
+/** Transform Shared Utils @param {*} source @returns {*} */
 function transformSharedUtils(source) {
   return replaceExact(
     source,
@@ -47,6 +48,7 @@ function transformSharedUtils(source) {
   );
 }
 
+/** Transform Help Ui @param {*} source @param {*} mode @returns {*} */
 function transformHelpUi(source, mode) {
   let output = replaceExact(
     source,
@@ -112,6 +114,7 @@ function transformHelpUi(source, mode) {
   return output;
 }
 
+/** Transform App @param {*} source @param {*} mode */
 function transformApp(source, mode) {
   let output = source;
 

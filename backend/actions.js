@@ -95,6 +95,7 @@ function resolveWallClockUtc(wallMs, tzMode, settings, loc, weather) {
 	tzFallbackUtc: Boolean(pass2.fallbackToUtc)
  };
 }
+/** Assert Valid Calendar Date @param {*} yr @param {*} mo @param {*} dy @param {*} hr @param {*} mn @param {*} sc @returns {*} */
 function assertValidCalendarDate(yr, mo, dy, hr, mn, sc = 0) {
  if (yr < 1000 || yr > 3000 || mo < 1 || mo > 12 || dy < 1 || dy > 31 || hr < 0 || hr > 23 || mn < 0 || mn > 59 || sc < 0 || sc > 59) {
 	throw new Error(`Out-of-range date fields: year=${yr}, month=${mo}, day=${dy}, hour=${hr}, minute=${mn}.`);
@@ -167,14 +168,17 @@ export function resolveActionDateTime(input = {}, settings = null, loc = null, n
  }
  return { date: nowDate, tzLabel: tzInfo.label, tzFallbackUtc: Boolean(tzInfo.fallbackToUtc) };
 }
+/** Fmt Utc Time @param {*} d @returns {*} */
 function fmtUtcTime(d) {
  if (!(d instanceof Date) || Number.isNaN(d.getTime())) return "—";
  return d.toISOString().slice(11, 16) + " UTC";
 }
+/** Fmt Date Short @param {*} d @returns {*} */
 function fmtDateShort(d) {
  if (!(d instanceof Date) || Number.isNaN(d.getTime())) return "—";
  return d.toISOString().slice(0, 16).replace("T", " ") + " UTC";
 }
+/** Load Context @param {*} input @param {*} deps @param {*} opts @returns {Promise<*>} */
 async function loadContext(input, deps = {}, opts = {}) {
  const settings = (await filesGetJson("state/settings.json")) || {};
  const needCities = opts.includeCities !== undefined
@@ -222,6 +226,7 @@ async function loadContext(input, deps = {}, opts = {}) {
  attachDynamicComets(catalogs, dynamicEvents, date);
  return { settings, catalogs, dynamicEvents, date, tzLabel, tzFallbackUtc, loc, equipmentMode, useLightPollution, useDaylight, useWeather, weather };
 }
+/** Compute Sky Conditions @param {*} date @param {*} loc @param {*} equipmentMode @param {*} useLightPollution @param {*} useDaylight @param {*} weather @returns {*} */
 function computeSkyConditions(date, loc, equipmentMode, useLightPollution, useDaylight, weather) {
  const sun = sunPosition(date), sunH = equatorialToHorizontal(sun.ra, sun.dec, loc.lat, loc.lon, date, true, { ofDate: true });
  const moon = topocentricMoonPosition(date, loc.lat, loc.lon), moonH = equatorialToHorizontal(moon.ra, moon.dec, loc.lat, loc.lon, date, true, { ofDate: true });

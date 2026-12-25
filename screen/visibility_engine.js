@@ -89,6 +89,7 @@ export function resolveEclipsePeakMs(ev, loc, fallbackMs) {
  }
  return fallbackMs;
 }
+/** Clamp End To Time Window @param {*} lastValidMs @param {*} proposedEndMs @param {*} loc @param {*} tw @returns {*} */
 function clampEndToTimeWindow(lastValidMs, proposedEndMs, loc, tw) {
  if (!tw?.enabled || proposedEndMs <= lastValidMs) return proposedEndMs;
  if (isDateInTimeWindow(new Date(proposedEndMs), loc, tw)) return proposedEndMs;
@@ -99,6 +100,7 @@ function clampEndToTimeWindow(lastValidMs, proposedEndMs, loc, tw) {
  }
  return Math.max(lastValidMs + 60000, clamped);
 }
+/** Expand Window Bounds @param {*} peakMs @param {*} minMs @param {*} maxBackMs @param {*} maxFwdMs @param {*} maxEndMs @param {*} stepMs @param {*} evalFn @param {*} loc @param {*} tw @returns {*} */
 function expandWindowBounds(peakMs, minMs, maxBackMs, maxFwdMs, maxEndMs, stepMs, evalFn, loc, tw) {
  let winStartMs = peakMs, winEndMs = peakMs, staysAllDay = maxEndMs === Infinity;
  for (let t = peakMs - stepMs; t >= minMs && peakMs - t <= maxBackMs; t -= stepMs) {

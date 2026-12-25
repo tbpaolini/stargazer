@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+/** @file Utility script for syncing built release artifacts across repository branches */
 /**
  * Safe git worktree branch sync utility for Stargazer target branches.
  * Usage:
@@ -13,6 +14,7 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
 
+/** Parse Args @param {*} argv @returns {*} */
 function parseArgs(argv) {
   const out = { target: null, orphan: false, base: null, push: false, force: false };
   for (let i = 0; i < argv.length; i++) {
@@ -27,6 +29,7 @@ function parseArgs(argv) {
 
 const git = (cwd, ...a) => execFileSync("git", a, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
+/** Copy Tree @param {*} src @param {*} dst */
 function copyTree(src, dst) {
   fs.mkdirSync(dst, { recursive: true });
   for (const ent of fs.readdirSync(src, { withFileTypes: true })) {
@@ -37,6 +40,7 @@ function copyTree(src, dst) {
   }
 }
 
+/** Empty Worktree @param {*} dir */
 function emptyWorktree(dir) {
   for (const ent of fs.readdirSync(dir)) {
     if (ent === ".git") continue;
@@ -61,6 +65,7 @@ const devSha = git(ROOT, "rev-parse", "--short", "HEAD");
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `sg-sync-${args.target}-`));
 const branch = args.target;
 
+/** Ref Exists @param {*} ref @returns {*} */
 function refExists(ref) {
   try { git(ROOT, "show-ref", "--verify", "--quiet", ref); return true; } catch { return false; }
 }

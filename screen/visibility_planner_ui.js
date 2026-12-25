@@ -9,6 +9,7 @@ import { OPTICS_LABELS, getOpticsLabel, formatFeasibilityMessage, buildAutoQuery
 import { appendTextWithNvEmojis, formatTimeWindowLabel, uid, mkOpt, el, mkBtn, mkField } from "./shared_utils.js";
 const WATCHLISTS_PATH = "state/planner_watchlists.json", MAX_WATCHLISTS = 50;
 const getTriggerBadge = (type) => ({ object_best_vis: t("planner.trig_badge_obj"), visible_count: t("planner.trig_badge_count"), event_best_vis: t("planner.trig_badge_ev_peak"), event_before: t("planner.trig_badge_ev_before") })[type] || type;
+/** Format Win Range @param {*} win @param {*} loc @param {*} host @returns {*} */
 function formatWinRange(win, loc, host) {
  const sDt = new Date(win.startMs), pDt = new Date(win.peakMs ?? win.startMs), eDt = new Date(win.endMs);
  const locOff = loc?.tz ? resolveIanaOffsetMinutes(loc.tz, pDt) : null;

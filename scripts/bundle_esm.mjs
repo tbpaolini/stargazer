@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+/** @file Pure-Node ESM module graph bundler for standalone offline HTML packaging */
 /**
  * Zero-dependency pure Node 22 ESM-to-IIFE bundler for Stargazer offline builds.
  * Uses a state-machine JS lexer that respects strings, nested template literals
@@ -9,10 +10,12 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 
+/** Is Ident Start @param {*} ch @returns {*} */
 function isIdentStart(ch) {
   return /[A-Za-z_$]/.test(ch);
 }
 
+/** Is Ident Char @param {*} ch @returns {*} */
 function isIdentChar(ch) {
   return /[A-Za-z0-9_$]/.test(ch);
 }
@@ -168,10 +171,12 @@ function tokenizeJs(src) {
   return tokens;
 }
 
+/** Unquote @param {*} strTokVal @returns {*} */
 function unquote(strTokVal) {
   return strTokVal.slice(1, -1).replace(/\\(['"\\])/g, "$1");
 }
 
+/** Parse Import Specifiers @param {*} sigTokens @returns {*} */
 function parseImportSpecifiers(sigTokens) {
   // sigTokens: slice between `import` and `from`
   const specs = [];
@@ -204,6 +209,7 @@ function parseImportSpecifiers(sigTokens) {
   return { ns: null, defaultName, named };
 }
 
+/** Parse Named List @param {*} innerTokens @returns {*} */
 function parseNamedList(innerTokens) {
   const list = [];
   let idx = 0;

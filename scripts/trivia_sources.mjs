@@ -171,10 +171,12 @@ const CURATED_CONSTELLATIONS = {
   "Virgo": { t: "The Maiden — the second-largest constellation, anchored by brilliant blue-white Spica and encompassing the massive Virgo Cluster of galaxies (including M87 and M104).", w: "Virgo_(constellation)" }
 };
 
+/** Sanitize Tsv @param {*} val @returns {*} */
 function sanitizeTsv(val) {
   return String(val ?? "").replace(/[\t\r\n]+/g, " ").replace(/\s+/g, " ").trim();
 }
 
+/** Split Sentences @param {*} text @returns {*} */
 function splitSentences(text) {
   const out = [];
   let start = 0;
@@ -264,6 +266,7 @@ export function cleanWikiExtract(extract) {
   return sanitizeTsv(out);
 }
 
+/** Fetch Wiki Batch @param {*} titles @param {*} cache @returns {Promise<*>} */
 async function fetchWikiBatch(titles, cache) {
   const missing = titles.filter((t) => t && !Object.prototype.hasOwnProperty.call(cache, t));
   if (!missing.length) return;
@@ -309,6 +312,7 @@ async function fetchWikiBatch(titles, cache) {
   }
 }
 
+/** Spectral Class Desc @param {*} spect @returns {*} */
 function spectralClassDesc(spect) {
   const s = String(spect || "").trim();
   if (!s) return "star";
@@ -318,6 +322,7 @@ function spectralClassDesc(spect) {
   return `${color ? color + " " : ""}${lum} (spectral type ${s})`.trim();
 }
 
+/** Format Star Fallback @param {*} row @returns {*} */
 function formatStarFallback(row) {
   const [hip, , , , mag, , dist, spect, con, bf, name] = row;
   const distLy = dist && Number.isFinite(Number(dist)) && Number(dist) > 0 && Number(dist) < 90000
@@ -328,6 +333,7 @@ function formatStarFallback(row) {
   return `${name}${bfStr} is a ${spectralClassDesc(spect)} in ${con || "the night sky"}${magStr}${distLy}.`;
 }
 
+/** Format Dso Fallback @param {*} row @returns {*} */
 function formatDsoFallback(row) {
   const [id, m, name, type, , , mag, size, con, , , , hubble, , , , distLy] = row;
   const label = name ? `${name} (${m || id})` : (m ? `${m} (${id})` : id);
@@ -342,6 +348,7 @@ function formatDsoFallback(row) {
   return parts.join(", ") + ".";
 }
 
+/** Expand Ngc Id @param {*} id @returns {*} */
 function expandNgcId(id) {
   const m = String(id || "").match(/^(NGC|IC)\s*0*(\d+[A-Z]?)$/i);
   return m ? `${m[1].toUpperCase()} ${m[2]}` : id;

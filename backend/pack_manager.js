@@ -20,6 +20,7 @@ const MAX_TAR_ENTRIES = 64;
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const SAFE_KEY_RX = /^[a-zA-Z0-9_-]{1,64}$/;
 const SAFE_NAME_RX = /^[a-zA-Z0-9._-]{1,128}$/;
+/** Is Safe File Name @param {*} s @returns {*} */
 function isSafeFileName(s) {
  return typeof s === "string" && SAFE_NAME_RX.test(s) && s !== "." && s !== ".." && !s.includes("..");
 }
@@ -34,9 +35,11 @@ export function sha256Hex(bufOrStr) {
  const buf = Buffer.isBuffer(bufOrStr) ? bufOrStr : Buffer.from(String(bufOrStr), "utf8");
  return crypto.createHash("sha256").update(buf).digest("hex");
 }
+/** Is Hex64 @param {*} val @returns {*} */
 function isHex64(val) {
  return typeof val === "string" && /^[0-9a-f]{64}$/i.test(val);
 }
+/** Validate Pack Part Paths @param {*} targetPath @param {*} parts @returns {*} */
 function validatePackPartPaths(targetPath, parts) {
  if (!Array.isArray(parts) || parts.length === 0 || parts.length > MAX_CHUNK_PARTS) return null;
  const prefix = `${targetPath}.part`;
@@ -47,6 +50,7 @@ function validatePackPartPaths(targetPath, parts) {
  }
  return parts;
 }
+/** Fetch With Timeout @param {*} fetchFn @param {*} url @param {*} opts @param {*} timeoutMs @returns {*} */
 function fetchWithTimeout(fetchFn, url, opts = {}, timeoutMs = 30000) {
  const merged = { redirect: "error", ...opts };
  if (!merged.signal && typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
@@ -91,6 +95,7 @@ export async function readResponseBytesBounded(res, maxBytes, label = "response"
  }
  return buf;
 }
+/** Read Response Json Bounded @param {*} res @param {*} maxBytes @param {*} label @returns {Promise<*>} */
 async function readResponseJsonBounded(res, maxBytes, label = "JSON") {
  if (typeof res?.arrayBuffer === "function" || (res?.body && typeof res.body.getReader === "function")) {
 	const buf = await readResponseBytesBounded(res, maxBytes, label);
@@ -102,6 +107,7 @@ async function readResponseJsonBounded(res, maxBytes, label = "JSON") {
  }
  return parsed;
 }
+/** Split Utf8 Chunks @param {*} text @param {*} maxChunkBytes @returns {*} */
 function splitUtf8Chunks(text, maxChunkBytes) {
  if (!Number.isFinite(maxChunkBytes) || maxChunkBytes < 64) {
 	throw new Error(`Invalid maxChunkBytes: ${maxChunkBytes}`);
@@ -417,6 +423,7 @@ export function verifyLocalFile(text, spec) {
  const buf = Buffer.from(text, "utf8");
  return buf.byteLength === spec.rawBytes && sha256Hex(buf) === spec.rawSha256;
 }
+/** Verify Gz Payload4 Point @param {*} gzBuffer @param {*} spec @param {*} kindLabel @param {*} expectedBufLabel @returns {*} */
 function verifyGzPayload4Point(gzBuffer, spec, kindLabel, expectedBufLabel) {
  if (!Buffer.isBuffer(gzBuffer)) throw new Error(`Expected Buffer for ${expectedBufLabel}`);
  if (!spec || !spec.gzBytes || !spec.gzSha256 || !spec.rawBytes || !spec.rawSha256) throw new Error(`Incomplete ${kindLabel} 4-point integrity spec`);
@@ -492,6 +499,7 @@ export async function inspectLocalPackFiles(keys = Object.keys(PACK_CONFIG.files
  }));
  return { valid, invalidKeys, readErrors };
 }
+/** Download Bounded Gz @param {*} fetchFn @param {*} baseUrl @param {*} spec @param {*} debugTag @param {*} meta @returns {Promise<*>} */
 async function downloadBoundedGz(fetchFn, baseUrl, spec, debugTag, meta) {
  const url = `${baseUrl}/${spec.gzName}`;
  debugLog(debugTag, { ...meta, url });

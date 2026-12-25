@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+/** @file Offline catalog generator fetching and compressing HYG, OpenNGC, cities, and trivia packs */
 /**
  * Build script for Stargazer offline astronomy catalogs.
  * Downloads public-domain / CC-BY-SA-4.0 catalogs (HYG, OpenNGC, d3-celestial),
@@ -23,6 +24,7 @@ const CACHE_DIR = path.join(ROOT, "tmp", "catalog_sources");
 fs.mkdirSync(DIST_PACK, { recursive: true });
 fs.mkdirSync(CACHE_DIR, { recursive: true });
 
+/** Escape Template Literal @param {*} s @returns {*} */
 function escapeTemplateLiteral(s) {
   return s.replace(/\\/g, "\\\\").replace(/`/g, "\\`").replace(/\$\{/g, "\\${");
 }
@@ -53,6 +55,7 @@ const SOURCES = {
   ]
 };
 
+/** Fetch With Fallback @param {*} urls @param {*} cacheFile @returns {Promise<*>} */
 async function fetchWithFallback(urls, cacheFile) {
   const cached = path.join(CACHE_DIR, cacheFile);
   if (fs.existsSync(cached) && fs.statSync(cached).size > 1024) {
@@ -82,6 +85,7 @@ async function fetchWithFallback(urls, cacheFile) {
   throw new Error(`All sources failed for ${cacheFile}: ${lastErr?.message}`);
 }
 
+/** Parse Delimited Line @param {*} line @param {*} sep */
 function parseDelimitedLine(line, sep = ",") {
   const out = [];
   let cur = "";
@@ -112,17 +116,20 @@ function parseDelimitedLine(line, sep = ",") {
   return out;
 }
 
+/** Sanitize Field @param {*} val @returns {*} */
 function sanitizeField(val) {
   return String(val ?? "")
     .replace(/[\t\r\n]+/g, " ")
     .trim();
 }
 
+/** Round Str @param {*} num @param {*} decimals @returns {*} */
 function roundStr(num, decimals) {
   if (!Number.isFinite(num)) return "";
   return Number(num.toFixed(decimals)).toString();
 }
 
+/** Parse Hms To Hours @param {*} str @returns {*} */
 function parseHmsToHours(str) {
   if (!str) return NaN;
   const parts = str.trim().split(":").map(Number);
@@ -131,6 +138,7 @@ function parseHmsToHours(str) {
   return h + m / 60 + s / 3600;
 }
 
+/** Parse Dms To Deg @param {*} str @returns {*} */
 function parseDmsToDeg(str) {
   if (!str) return NaN;
   const s = str.trim();
@@ -142,11 +150,13 @@ function parseDmsToDeg(str) {
   return sign * (d + m / 60 + sec / 3600);
 }
 
+/** Deg Lon To Ra Hours @param {*} lonDeg @returns {*} */
 function degLonToRaHours(lonDeg) {
   let d = ((lonDeg % 360) + 360) % 360;
   return d / 15;
 }
 
+/** Collect Constellation Vertices @param {*} constellations @returns {*} */
 function collectConstellationVertices(constellations) {
   const verts = [];
   for (const c of constellations || []) {
@@ -159,6 +169,7 @@ function collectConstellationVertices(constellations) {
   return verts;
 }
 
+/** Is Near Constellation Vertex @param {*} raHours @param {*} decDeg @param {*} verts @returns {*} */
 function isNearConstellationVertex(raHours, decDeg, verts) {
   const cosDec = Math.max(0.05, Math.cos((decDeg * Math.PI) / 180));
   for (let i = 0; i < verts.length; i++) {
@@ -171,6 +182,7 @@ function isNearConstellationVertex(raHours, decDeg, verts) {
   return false;
 }
 
+/** Build Stars @param {*} hygBuf @param {*} constellations */
 function buildStars(hygBuf, constellations = []) {
   console.log("[build] Parsing HYG stars...");
   const constVerts = collectConstellationVertices(constellations);
@@ -296,6 +308,7 @@ const CURATED_DSO_DIST_LY = {
   "IC 434": 1375, "NGC 2024": 1350, "NGC 1499": 1000
 };
 
+/** Build Dsos @param {*} ngcBuf */
 function buildDsos(ngcBuf) {
   console.log("[build] Parsing OpenNGC DSOs...");
   const text = ngcBuf.toString("utf8");
@@ -480,6 +493,7 @@ const CONSTELLATION_ALTS = {
   Vir: ["Virgin", "Maiden"]
 };
 
+/** Build Constellations @param {*} linesBuf @param {*} metaBuf */
 function buildConstellations(linesBuf, metaBuf) {
   console.log("[build] Parsing 88 IAU constellations...");
   const linesGeo = JSON.parse(linesBuf.toString("utf8"));
@@ -536,6 +550,7 @@ function buildConstellations(linesBuf, metaBuf) {
   return out;
 }
 
+/** Build Cities @param {*} citiesZipBuf @param {*} admin1Buf @param {*} countryInfoBuf */
 function buildCities(citiesZipBuf, admin1Buf, countryInfoBuf) {
   console.log("[build] Parsing GeoNames global cities (pop >= 50,000 + capitals + dark-sky reserves)...");
 
@@ -726,6 +741,7 @@ function buildCities(citiesZipBuf, admin1Buf, countryInfoBuf) {
   return citiesTsv;
 }
 
+/** Build Trivia */
 function buildTrivia() {
   const trivia = {
     Sun: {
@@ -1001,10 +1017,12 @@ function buildTrivia() {
   return trivia;
 }
 
+/** Sha256 Hex @param {*} buf @returns {*} */
 function sha256Hex(buf) {
   return crypto.createHash("sha256").update(buf).digest("hex");
 }
 
+/** Create Ustar Tar @param {*} entries */
 function createUstarTar(entries) {
   const chunks = [];
   for (const { name, data } of entries) {
@@ -1033,6 +1051,7 @@ function createUstarTar(entries) {
   return Buffer.concat(chunks);
 }
 
+/** Write Amateur Pack @param {*} amateurStarsTsv @param {*} amateurDsoTsv @param {*} citiesTsv @param {*} triviaTsv */
 function writeAmateurPack(amateurStarsTsv, amateurDsoTsv, citiesTsv, triviaTsv) {
   const files = [
     {
@@ -1150,6 +1169,7 @@ export const PACK_CONFIG = {
   console.log("[ok] Updated dist_pack/pack_manifest.json and screen/pack_config.js");
 }
 
+/** Report Char Budget */
 function reportCharBudget() {
   let totalChars = 0;
   function walk(dir) {
@@ -1166,6 +1186,7 @@ function reportCharBudget() {
   console.log(`[budget] Current committed-equivalent text size (excluding tests/dist_pack): ${totalChars.toLocaleString()} / 600,000 chars`);
 }
 
+/** Main @returns {Promise<*>} */
 async function main() {
   const [hygBuf, ngcBuf, linesBuf, metaBuf, citiesZipBuf, admin1Buf, countryInfoBuf] = await Promise.all([
     fetchWithFallback(SOURCES.hyg, "hyg.csv.gz"),

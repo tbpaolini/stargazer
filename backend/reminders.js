@@ -44,10 +44,12 @@ export function pruneExpiredReminders(reminders = [], nowMs = Date.now()) {
  }
  return { kept, removedCount };
 }
+/** Build No Window Patch @param {*} reminder @param {*} startMs @param {*} prefix @returns {*} */
 function buildNoWindowPatch(reminder, startMs, prefix = "") {
  const msg = formatNoWindowStatus(reminder, startMs);
  return { nextWakeIso: null, nextEventIso: null, nextEventEndIso: null, detail: null, lastStatus: prefix ? `${prefix}; ${msg}` : msg };
 }
+/** Backend Search Object @param {*} query @param {*} catalogs @param {*} refDate @param {*} loc @returns {*} */
 function backendSearchObject(query, catalogs, refDate, loc) {
  return searchCelestialObjects(query, catalogs, refDate, 1, { lat: loc.lat, lon: loc.lon })[0] || null;
 }
@@ -84,6 +86,7 @@ export function getEarliestNextWakeIso(reminders = [], nowMs = Date.now()) {
  }
  return Number.isFinite(minMs) ? new Date(Math.max(nowMs + 120000, minMs)).toISOString() : null;
 }
+/** Format Event Time For Location @param {*} evMs @param {*} loc @returns {*} */
 function formatEventTimeForLocation(evMs, loc) {
  const dt = new Date(evMs), off = loc?.tz ? resolveIanaOffsetMinutes(loc.tz, dt) : null;
  if (off !== null) return `${formatDateTimeInTz(dt, off, { includeDate: true, includeTime: true, includeYear: true })} ${formatUtcOffset(off)}`;

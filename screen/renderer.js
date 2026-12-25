@@ -280,6 +280,7 @@ export class SkyRenderer {
  this._initWebGL();
  this.resize();
  }
+ /** Init Web GL @returns {*} */
  _initWebGL() {
  try {
 	const gl = this.glCanvas.getContext("webgl2", { antialias: false, alpha: false, powerPreference: "high-performance" });
@@ -450,6 +451,7 @@ export class SkyRenderer {
  const fovRad = Math.max(5, Math.min(115, this.state.camera.fov)) * DEG;
  return (minDim * 0.5) / Math.tan(fovRad * 0.25);
  }
+ /** Project Vec Enu @param {*} enuVec @param {*} camBasis @param {*} scale @returns {*} */
  _projectVecEnu(enuVec, camBasis, scale) {
  const cx = enuVec[0] * camBasis.R[0] + enuVec[1] * camBasis.R[1] + enuVec[2] * camBasis.R[2];
  const cy = enuVec[0] * camBasis.U[0] + enuVec[1] * camBasis.U[1] + enuVec[2] * camBasis.U[2];
@@ -461,18 +463,21 @@ export class SkyRenderer {
  const sy = this.height * 0.5 - (cy / denom) * scale;
  return { x: sx, y: sy, cz };
  }
+ /** Project Alt Az @param {*} altDeg @param {*} azDeg @param {*} camBasis @param {*} scale @returns {*} */
  _projectAltAz(altDeg, azDeg, camBasis, scale) {
  const alt = altDeg * DEG;
  const az = azDeg * DEG;
  const ca = Math.cos(alt);
  return this._projectVecEnu([ca * Math.sin(az), ca * Math.cos(az), Math.sin(alt)], camBasis, scale);
  }
+ /** Vec To Enu @param {*} x @param {*} y @param {*} z @param {*} eqToEnu @param {*} out @returns {*} */
  _vecToEnu(x, y, z, eqToEnu, out) {
  out[0] = eqToEnu[0] * x + eqToEnu[3] * y + eqToEnu[6] * z;
  out[1] = eqToEnu[1] * x + eqToEnu[4] * y + eqToEnu[7] * z;
  out[2] = eqToEnu[2] * x + eqToEnu[5] * y + eqToEnu[8] * z;
  return out;
  }
+ /** Eq To Enu Vec @param {*} raHours @param {*} decDeg @param {*} eqToEnu @returns {*} */
  _eqToEnuVec(raHours, decDeg, eqToEnu) {
  const [x, y, z] = eqToVec3(raHours, decDeg);
  return [
@@ -481,6 +486,7 @@ export class SkyRenderer {
 	eqToEnu[2] * x + eqToEnu[5] * y + eqToEnu[8] * z
  ];
  }
+ /** Sun Eq J2000 @param {*} snapshot @returns {*} */
  _sunEqJ2000(snapshot) {
  const ec = snapshot?.solarEclipse;
  if (ec?.isEclipsed && Number.isFinite(ec.sunRaJ2000) && Number.isFinite(ec.sunDecJ2000)) {
@@ -489,14 +495,17 @@ export class SkyRenderer {
  const s = snapshot?.sun;
  return s ? { ra: s.raJ2000 ?? s.ra, dec: s.decJ2000 ?? s.dec } : null;
  }
+ /** Sun Radius Px @param {*} sun @param {*} scale @returns {*} */
  _sunRadiusPx(sun, scale) {
  const trueR = (((sun?.angDiamArcsec || 1920) / 3600) * 0.5 * DEG * 0.5) * scale;
  return Math.max(12, Math.min(Math.min(84, this.height * 0.16), trueR));
  }
+ /** Moon Radius Px @param {*} moon @param {*} scale @returns {*} */
  _moonRadiusPx(moon, scale) {
  const trueR = (((moon?.angDiamArcsec || 1860) / 3600) * 0.5 * DEG * 0.5) * scale;
  return Math.max(9, Math.min(Math.min(84, this.height * 0.16), trueR));
  }
+ /** Dir To Screen Rad @param {*} bodyEnu @param {*} targetEnu @param {*} camBasis @param {*} scale @param {*} basePt @returns {*} */
  _dirToScreenRad(bodyEnu, targetEnu, camBasis, scale, basePt) {
  if (!bodyEnu || !targetEnu || !basePt) return 0;
  const dot = targetEnu[0] * bodyEnu[0] + targetEnu[1] * bodyEnu[1] + targetEnu[2] * bodyEnu[2];
@@ -509,6 +518,7 @@ export class SkyRenderer {
  const p1 = this._projectVecEnu([sx / sLen, sy / sLen, sz / sLen], camBasis, scale);
  return p1 ? Math.atan2(p1.y - basePt.y, p1.x - basePt.x) : 0;
  }
+ /** Resolve Obj Eq @param {*} obj @param {*} snapshot @returns {*} */
  _resolveObjEq(obj, snapshot) {
  if (!obj) return null;
  if (obj.kind === "sun" && snapshot?.sun) {
@@ -821,6 +831,7 @@ export class SkyRenderer {
  }
  ctx.restore();
  }
+ /** Render2 DFallback @param {*} ctx @param {*} eqToEnu @param {*} camBasis @param {*} scale @param {*} lim @param {*} daylightNorm @param {*} bortleNorm @param {*} cloudNorm @param {*} nv @param {*} mwVis @param {*} isLongExp */
  _render2DFallback(ctx, eqToEnu, camBasis, scale, lim, daylightNorm, bortleNorm, cloudNorm, nv, mwVis = 0, isLongExp = false) {
  const grad = ctx.createLinearGradient(0, 0, 0, this.height);
  if (nv) {
@@ -881,6 +892,7 @@ export class SkyRenderer {
 	ctx.fillRect(0, 0, this.width, this.height);
  }
  }
+ /** Sky Pa To Screen Rad @param {*} raHours @param {*} decDeg @param {*} paDeg @param {*} eqToEnu @param {*} camBasis @param {*} scale @param {*} basePt @returns {*} */
  _skyPaToScreenRad(raHours, decDeg, paDeg, eqToEnu, camBasis, scale, basePt = null) {
  const p0 = basePt || this._projectVecEnu(this._eqToEnuVec(raHours, decDeg, eqToEnu), camBasis, scale);
  if (!p0) return 0;
@@ -893,6 +905,7 @@ export class SkyRenderer {
  if (!p1) return 0;
  return Math.atan2(p1.y - p0.y, p1.x - p0.x);
  }
+ /** Draw Procedural Dso @param {*} ctx @param {*} d @param {*} pt @param {*} rMaj @param {*} axisRatio @param {*} angleRad @param {*} dsoAlpha @param {*} isLongExp @param {*} redTint */
  _drawProceduralDso(ctx, d, pt, rMaj, axisRatio, angleRad, dsoAlpha, isLongExp, redTint) {
  const t = d.type || "";
  const r = Math.max(4, rMaj);
@@ -1064,6 +1077,7 @@ export class SkyRenderer {
  }
  ctx.restore();
  }
+ /** Push Label @param {*} ctx @param {*} queue @param {*} spec */
  _pushLabel(ctx, queue, spec) {
  if (!spec.foreground && queue.length >= 80) return;
  const font = spec.font || `500 11px ${getCanvasFontFamily()}`;
@@ -1079,6 +1093,7 @@ export class SkyRenderer {
  }
  queue.push({ ...spec, w, h: 11 });
  }
+ /** Emit Label @param {*} ctx @param {*} labelQueue @param {*} spec */
  _emitLabel(ctx, labelQueue, spec) {
  if (labelQueue) { this._pushLabel(ctx, labelQueue, spec); return; }
  ctx.font = spec.font || `600 10px ${getCanvasFontFamily()}`;
@@ -1086,6 +1101,7 @@ export class SkyRenderer {
  ctx.textAlign = "left";
  ctx.fillText(spec.text, spec.x, spec.y);
  }
+ /** Flush Labels @param {*} ctx @param {*} queue */
  _flushLabels(ctx, queue) {
  if (!queue.length) return;
  const placed = layoutSkyLabels(queue, this.width, this.height);
@@ -1110,6 +1126,7 @@ export class SkyRenderer {
  }
  ctx.restore();
  }
+ /** Draw Moon Disc @param {*} ctx @param {*} x @param {*} y @param {*} moon @param {*} scale @param {*} nv @param {*} cloudNorm @param {*} le @param {*} eqToEnu @param {*} camBasis @param {*} labelQueue @param {*} moonEnu @param {*} sunEnu */
  _drawMoonDisc(ctx, x, y, moon, scale, nv, cloudNorm = 0, le = null, eqToEnu = null, camBasis = null, labelQueue = null, moonEnu = null, sunEnu = null) {
  const mFade = (1 - smoothstep(0.80, 0.98, cloudNorm)) * (1 - Math.pow(cloudNorm, 1.5) * 0.55);
  if (mFade < 0.01) return;
@@ -1165,6 +1182,7 @@ export class SkyRenderer {
  this._emitLabel(ctx, labelQueue, { text: moonLbl, ax: x, ay: y, x: x + r + 6, y: y + 4, color: mCol, font: `600 11px ${getCanvasFontFamily()}`, priority: 98, foreground: true, target: { ...moon, kind: "moon" } });
  ctx.restore();
  }
+ /** Draw Sun Disc @param {*} ctx @param {*} x @param {*} y @param {*} scale @param {*} nv @param {*} cloudNorm @param {*} ec @param {*} eqToEnu @param {*} camBasis @param {*} nowMs @param {*} labelQueue @param {*} sunObj @param {*} sunEnu @param {*} moonObj */
  _drawSunDisc(ctx, x, y, scale, nv, cloudNorm = 0, ec = null, eqToEnu = null, camBasis = null, nowMs = 0, labelQueue = null, sunObj = null, sunEnu = null, moonObj = null) {
  const overcast = cloudNorm > 0.85, r = this._sunRadiusPx(sunObj, scale), eclipsed = Boolean(ec?.isEclipsed && ec.obscuration > 0.001), obs = eclipsed ? ec.obscuration : 0;
  const isTotal = Boolean(eclipsed && ec.isTotal), isAnnular = Boolean(eclipsed && ec.isAnnular);
@@ -1209,6 +1227,7 @@ export class SkyRenderer {
  this._emitLabel(ctx, labelQueue, { text: sunLbl, ax: x, ay: y, x: x + r + 6, y: y + 4, color: sCol, font: `600 11px ${getCanvasFontFamily()}`, priority: 100, foreground: true, target: sunObj ? { ...sunObj, kind: "sun" } : null });
  ctx.restore();
  }
+ /** Draw Planet @param {*} ctx @param {*} p @param {*} pt @param {*} planetEnu @param {*} scale @param {*} lim @param {*} daylightNorm @param {*} cloudNorm @param {*} isLongExp @param {*} nv @param {*} jd @param {*} sunEnu @param {*} eqToEnu @param {*} camBasis @param {*} redTint @param {*} labelQueue */
  _drawPlanet(ctx, p, pt, planetEnu, scale, lim, daylightNorm, cloudNorm, isLongExp, nv, jd, sunEnu, eqToEnu, camBasis, redTint, labelQueue = null) {
  const n = parseInt((p.color || "#ffffff").slice(1), 16), pr = (n >> 16) & 255, pg = (n >> 8) & 255, pb = n & 255, col = (a = 1) => redTint(pr, pg, pb, a);
  const vis = smoothstep(-0.4, 0.8, (lim?.nelm ?? 6.2) + 0.4 - p.mag) * (1 - smoothstep(0.80, 0.98, cloudNorm)) * (1 - Math.pow(cloudNorm, 1.5) * 0.58) * (1 - smoothstep(0.25, 0.95, daylightNorm) * 0.65);
@@ -1301,6 +1320,7 @@ export class SkyRenderer {
  this._emitLabel(ctx, labelQueue, { text: localizeObjectName(p), ax: pt.x, ay: pt.y, x: pt.x + lblOff, y: pt.y + 4, color: pCol, font: `600 11px ${getCanvasFontFamily()}`, priority: 86 - Math.max(-4, p.mag), foreground: true, target: { ...p, kind: "planet" } });
  ctx.restore();
  }
+ /** Stroke Curve @param {*} ctx @param {*} start @param {*} end @param {*} step @param {*} ptFn @param {*} maxJumpRatio */
  _strokeCurve(ctx, start, end, step, ptFn, maxJumpRatio = 0.4) {
  ctx.beginPath();
  let prev = null;
@@ -1314,6 +1334,7 @@ export class SkyRenderer {
  }
  ctx.stroke();
  }
+ /** Draw Horizon @param {*} ctx @param {*} camBasis @param {*} scale @param {*} horizonOn @param {*} redTint */
  _drawHorizon(ctx, camBasis, scale, horizonOn, redTint) {
  ctx.save(); ctx.strokeStyle = horizonOn ? redTint(90, 165, 255, 0.55) : redTint(120, 160, 210, 0.25); ctx.lineWidth = horizonOn ? 1.5 : 1.0;
  if (!horizonOn) ctx.setLineDash([5, 6]);
@@ -1327,12 +1348,14 @@ export class SkyRenderer {
  }
  ctx.restore();
  }
+ /** Draw Alt Az Grid @param {*} ctx @param {*} camBasis @param {*} scale @param {*} redTint @returns {*} */
  _drawAltAzGrid(ctx, camBasis, scale, redTint) {
  ctx.save(); ctx.strokeStyle = redTint(100, 190, 255, 0.16); ctx.lineWidth = 0.8;
  for (let alt = -60; alt <= 75; alt += 15) this._strokeCurve(ctx, 0, 360, 5, (az) => this._projectAltAz(alt, az, camBasis, scale));
  for (let az = 0; az < 360; az += 30) this._strokeCurve(ctx, -75, 90, 5, (alt) => this._projectAltAz(alt, az, camBasis, scale));
  ctx.restore();
  }
+ /** Draw Eq Grid @param {*} ctx @param {*} eqToEnu @param {*} camBasis @param {*} scale @param {*} redTint @returns {*} */
  _drawEqGrid(ctx, eqToEnu, camBasis, scale, redTint) {
  ctx.save(); ctx.strokeStyle = redTint(180, 140, 255, 0.14); ctx.lineWidth = 0.8;
  const pEq = (ra, dec) => this._projectVecEnu(this._eqToEnuVec(ra, dec, eqToEnu), camBasis, scale);
@@ -1340,11 +1363,13 @@ export class SkyRenderer {
  for (let ra = 0; ra < 24; ra += 2) this._strokeCurve(ctx, -80, 80, 5, (dec) => pEq(ra, dec));
  ctx.restore();
  }
+ /** Draw Great Circle @param {*} ctx @param {*} eqToEnu @param {*} camBasis @param {*} scale @param {*} fn @param {*} strokeStyle @param {*} dash @returns {*} */
  _drawGreatCircle(ctx, eqToEnu, camBasis, scale, fn, strokeStyle, dash) {
  ctx.save(); ctx.strokeStyle = strokeStyle; ctx.lineWidth = 1.1; ctx.setLineDash(dash);
  this._strokeCurve(ctx, 0, 90, 1, (i) => { const { ra, dec } = fn(i / 90); return this._projectVecEnu(this._eqToEnuVec(ra, dec, eqToEnu), camBasis, scale); });
  ctx.restore();
  }
+ /** Draw Pinned Markers @param {*} ctx @param {*} snapshot @param {*} eqToEnu @param {*} camBasis @param {*} scale @param {*} redTint @param {*} labelQueue */
  _drawPinnedMarkers(ctx, snapshot, eqToEnu, camBasis, scale, redTint, labelQueue = null) {
  const pins = this.state.pinnedObjects || [];
  ctx.save(); ctx.font = `600 10px ${getCanvasFontFamily()}`; ctx.textAlign = "left";
@@ -1361,6 +1386,7 @@ export class SkyRenderer {
  }
  ctx.restore();
  }
+ /** Draw Map Events @param {*} ctx @param {*} snapshot @param {*} eqToEnu @param {*} camBasis @param {*} scale @param {*} lim @param {*} daylightNorm @param {*} bortleNorm @param {*} cloudNorm @param {*} nowMs @param {*} redTint @param {*} labelQueue */
  _drawMapEvents(ctx, snapshot, eqToEnu, camBasis, scale, lim, daylightNorm, bortleNorm, cloudNorm, nowMs, redTint, labelQueue = null) {
  const events = snapshot.mapEvents || [], animate = Boolean(this.state.toggles.eventAnimations), nv = Boolean(this.state.toggles.nightVision);
  const selectedId = this.state.selectedObject?.kind === "event" ? this.state.selectedObject.id : null;
@@ -1447,6 +1473,7 @@ export class SkyRenderer {
  }
  ctx.restore();
  }
+ /** Draw Bracket @param {*} ctx @param {*} obj @param {*} eqToEnu @param {*} camBasis @param {*} scale @param {*} color @param {*} pulse @param {*} nowMs @returns {*} */
  _drawBracket(ctx, obj, eqToEnu, camBasis, scale, color, pulse, nowMs = 0) {
  const pt = this._projectVecEnu(this._eqToEnuVec(obj.ra, obj.dec, eqToEnu), camBasis, scale);
  if (!pt) return;
@@ -1457,12 +1484,14 @@ export class SkyRenderer {
  }
  ctx.restore();
  }
+ /** Point To Seg Dist @param {*} px @param {*} py @param {*} x1 @param {*} y1 @param {*} x2 @param {*} y2 @returns {*} */
  _pointToSegDist(px, py, x1, y1, x2, y2) {
  const dx = x2 - x1, dy = y2 - y1, len2 = dx * dx + dy * dy;
  if (len2 < 1e-6) return Math.hypot(px - x1, py - y1);
  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / len2));
  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
  }
+ /** Hit Test @param {*} px @param {*} py @param {*} snapshot */
  hitTest(px, py, snapshot) {
  const st = this.state, jd = julianDate(snapshot.date), eqToEnu = buildEqToEnuMatrix(lastHours(jd, st.location.lon), st.location.lat, undefined, snapshot.date);
  const camBasis = buildEnuToCamMatrix(st.camera.az, st.camera.alt), scale = this._stereographicScale();

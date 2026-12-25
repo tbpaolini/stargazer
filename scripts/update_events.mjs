@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+/** @file Standalone celestial events updater fetching USNO eclipses/phases and COBS comet data */
 /**
  * Standalone CLI to fetch and merge upcoming celestial events (USNO + COBS comets + MPC elements)
  * into a static CORS-friendly JSON file for GH Pages and offline builds.
@@ -7,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fetchDynamicEvents } from "../backend/events_updater.js";
 
+/** Parse Args @param {*} argv @returns {*} */
 function parseArgs(argv) {
   const out = { existing: null, out: path.resolve("tmp/events_latest.json") };
   for (let i = 0; i < argv.length; i++) {

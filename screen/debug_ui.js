@@ -16,6 +16,7 @@ const DEFAULT_LIMITS = {
 	interactive: { globalHour: 30, globalDay: 150, kin_flash: { hour: 25, day: 120 }, kin_mid: { hour: 12, day: 60 }, kin_ask: { hour: 15, day: 75 }, kin_tell: { hour: 15, day: 75 } },
 	circuitBreaker: { maxConsecutiveFailures: 3, cooldownMs: 30 * 60000, creditsCooldownMs: 60 * 60000 }
 };
+/** Merge Limits @param {*} raw @returns {*} */
 function mergeLimits(raw) {
 	const r = raw && typeof raw === "object" ? raw : {}, out = JSON.parse(JSON.stringify(DEFAULT_LIMITS));
 	if (r.perRun) Object.assign(out.perRun, r.perRun);
@@ -28,6 +29,7 @@ function mergeLimits(raw) {
 	if (r.circuitBreaker) Object.assign(out.circuitBreaker, r.circuitBreaker);
 	return out;
 }
+/** Count Window @param {*} events @param {*} mode @param {*} type @param {*} windowMs @param {*} nowMs @param {*} excludeTell @returns {*} */
 function countWindow(events, mode, type, windowMs, nowMs, excludeTell = false) {
 	let n = 0;
 	for (const e of events || []) {

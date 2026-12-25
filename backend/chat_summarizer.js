@@ -37,9 +37,11 @@ async function callSummaryOnce({ messagesPayload, model, baseMaxTokens, noReason
  if (!cleaned || cleaned.length < minLen) { const e = new Error(`Summary output too short from ${model}${finishReason ? ` (finish_reason=${finishReason})` : ""}`); e.errorKind = "empty_response"; e.finishReason = finishReason; throw e; }
  return { text: cleaned, finishReason, retries: 0 };
 }
+/** Clean Summary Text @param {*} raw @returns {*} */
 function cleanSummaryText(raw) {
  return String(raw || "").trim().replace(/^```(?:text|markdown)?\s*/i, "").replace(/\s*```$/i, "").trim().replace(/^(?:updated\s+)?summary\s*:\s*/i, "").replace(/\s+/g, " ").trim();
 }
+/** Clean Hard Truncate @param {*} text @param {*} limit @returns {*} */
 function cleanHardTruncate(text, limit = MAX_TELL_CHARS) {
  const s = cleanSummaryText(text);
  if (s.length <= limit) return s;
@@ -48,6 +50,7 @@ function cleanHardTruncate(text, limit = MAX_TELL_CHARS) {
  const wordCut = slice.lastIndexOf(" ");
  return (wordCut > 40 ? slice.slice(0, wordCut) : slice).replace(/[,;:\s]+$/, "") + "…";
 }
+/** Is Non Fallback Error @param {*} err @returns {*} */
 function isNonFallbackError(err) {
  if (!err) return false;
  if (err instanceof AiGuardError) return true;
@@ -57,6 +60,7 @@ function isNonFallbackError(err) {
 export function splitUnsummarizedBatches(messages, kinName = "Kin", maxChars = MAX_BATCH_INPUT_CHARS) {
  return splitUnsummarizedBatchesWithMeta(messages, kinName, maxChars).map((b) => b.text);
 }
+/** Split Unsummarized Batches With Meta @param {*} messages @param {*} kinName @param {*} maxChars @returns {*} */
 function splitUnsummarizedBatchesWithMeta(messages, kinName = "Kin", maxChars = MAX_BATCH_INPUT_CHARS) {
  const safeMax = Math.max(500, Number(maxChars) || MAX_BATCH_INPUT_CHARS), batches = [];
  let cur = "", lastId = null, lastTs = 0;
@@ -72,18 +76,21 @@ function splitUnsummarizedBatchesWithMeta(messages, kinName = "Kin", maxChars = 
  if (cur) batches.push({ text: cur, lastMsgId: lastId, lastMsgTs: lastTs });
  return batches;
 }
+/** Build Batch Prompt @param {object} opts @returns {*} */
 function buildBatchPrompt({ kinName, chatTitle, previousSummary, batchText }) {
  return [
 	{ role: "system", content: "Summarize this Stargazer astronomy app conversation as ONE dense, complete plain-text paragraph (650-900 chars, strictly <=950 chars) for the Kin's working memory. Preserve celestial objects, dates/times, locations, plans, and user preferences. Merge any Previous Summary cleanly with New Messages. Output ONLY the plain paragraph—no markdown, no bullets, no title or prefix." },
 	{ role: "user", content: [`Kin: ${kinName} | Thread: ${chatTitle || "Main Chat"}`, previousSummary ? `Previous Summary: ${previousSummary}` : "Previous Summary: (none)", `New Messages:\n${batchText}`].join("\n\n") }
  ];
 }
+/** Build Shorten Prompt @param {*} text @param {*} targetChars @returns {*} */
 function buildShortenPrompt(text, targetChars) {
  return [
 	{ role: "system", content: `Condense this Stargazer memory summary into ONE complete plain-text paragraph strictly under ${targetChars} characters (hard max ${MAX_TELL_CHARS}). Keep all key celestial objects, locations, plans, and preferences. Output ONLY the condensed paragraph with no prefix or markdown.` },
 	{ role: "user", content: text }
  ];
 }
+/** Compute Trailing Counts @param {*} messages @param {*} upToId @param {*} upToTs @param {*} minCount @returns {*} */
 function computeTrailingCounts(messages, upToId, upToTs, minCount = 0) {
  const upIdx = upToId ? messages.findIndex((m) => m && m.id === upToId) : -1;
  const trailing = upIdx >= 0 ? messages.slice(upIdx + 1) : (upToTs > 0 ? messages.filter((m) => Number(m?.ts || 0) > upToTs) : []);
@@ -104,6 +111,7 @@ export async function shortenSummaryCascade(text, { mode = "auto", kinId = null,
  }
  return { text: cleanHardTruncate(cur, MAX_TELL_CHARS), attempts, truncated: true };
 }
+/** Repair Index To Up To Date @param {*} kinId @param {*} chatId @param {*} shardPath @param {*} extra @returns {Promise<*>} */
 async function repairIndexToUpToDate(kinId, chatId, shardPath = null, extra = {}) {
  const chatKey = `${kinId}::${chatId}`;
  await enqueueWrite(CHAT_INDEX_PATH, (prev) => {
@@ -115,6 +123,7 @@ async function repairIndexToUpToDate(kinId, chatId, shardPath = null, extra = {}
 	return prev;
  });
 }
+/** Record Summary Failure @param {*} kinId @param {*} chatId @param {*} doc @param {*} err @param {*} nowMs @param {*} extraIndexFields @returns {Promise<*>} */
 async function recordSummaryFailure(kinId, chatId, doc, err, nowMs, extraIndexFields = {}) {
  const chatKey = `${kinId}::${chatId}`, nextFails = Number(doc?.summaryFailCount || 0) + 1;
  const isCredits = err?.errorKind === "credits_exhausted" || err?.statusCode === 402, isGuard = err instanceof AiGuardError;
@@ -133,6 +142,7 @@ async function recordSummaryFailure(kinId, chatId, doc, err, nowMs, extraIndexFi
  } catch {}
  await writeDebugLog(["chat_summary", "errors"], paused ? "summary_paused" : "summary_backoff", { status: "error", kin_id: kinId, params: { chatId, failCount: nextFails, paused, nextRetryAtMs: failPatch.summaryNextRetryAtMs, delayMs, errorKind: err?.errorKind || err?.code || null }, error: failPatch.summaryLastError });
 }
+/** Find Delta Start Index @param {*} messages @param {*} doc @returns {*} */
 function findDeltaStartIndex(messages, doc) {
  if (!Array.isArray(messages) || !messages.length) return 0;
  if (doc.summarizedUpToMsgId) { const idx = messages.findIndex((m) => m && m.id === doc.summarizedUpToMsgId); if (idx >= 0) return idx + 1; }

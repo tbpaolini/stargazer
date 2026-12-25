@@ -1,3 +1,4 @@
+/** @file Common star, deep-sky, and catalog alias table for multi-name object search */
 /**
  * Curated popular, historical, and astronomical alternate names for celestial objects
  * and solar system bodies, indexed by both search and the Object Info Box.

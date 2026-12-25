@@ -20,6 +20,7 @@ function sanitizeJobId(rawId, reqPath) {
  const stem = String(reqPath || "").replace(/^jobs\/req_\d+_/, "").replace(/\.json$/, "").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
  return stem && SAFE_JOB_ID_RX.test(stem) ? stem : `job_${Date.now()}`;
 }
+/** Write Progress @param {*} jobId @param {*} stage @param {*} detail @returns {Promise<*>} */
 async function writeProgress(jobId, stage, detail = "") {
  try {
  await filesPut(`jobs/prog_${jobId}.json`, { jobId, stage, detail, updatedAtMs: Date.now() });
@@ -51,6 +52,7 @@ export function classifyJobPriority(reqType, payload = null) {
 	if (reqType === "kin_summarize_chat") return { lane: "default", basePriority: 70, agingRate: 3, keys: [payload?.kinId ? `kin_sum_${payload.kinId}` : "kin_sum", "kin_chat_meta"] };
 	return { lane: "default", basePriority: 50, agingRate: 2, keys: ["pack_io"] };
 }
+/** Process Job Request @param {*} reqPath @param {*} preloadedReq @param {*} deps @returns {Promise<*>} */
 async function processJobRequest(reqPath, preloadedReq = null, deps = {}) {
 	const req = preloadedReq || (await filesGetJson(reqPath));
 	if (!req) { try { await filesRm(reqPath); } catch {} return; }
@@ -105,11 +107,13 @@ async function processJobRequest(reqPath, preloadedReq = null, deps = {}) {
 	try { await filesRm(`jobs/prog_${jobId}.json`); } catch {}
 }
 const parseReqPaths = (allFiles) => allFiles.filter((p) => /^jobs\/req_.*\.json$/.test(p)).sort();
+/** Parse Answered Job Ids @param {*} allFiles @returns {*} */
 function parseAnsweredJobIds(allFiles) {
 	const ids = new Set();
 	for (const p of allFiles || []) { const m = p.match(/^jobs\/res_([a-zA-Z0-9_-]{1,64})\.json$/); if (m) ids.add(m[1]); }
 	return ids;
 }
+/** Filter Unanswered Reqs @param {*} allFiles @param {*} dispatchedReqs @returns {*} */
 function filterUnansweredReqs(allFiles, dispatchedReqs = null) {
 	const answeredIds = parseAnsweredJobIds(allFiles);
 	return parseReqPaths(allFiles).filter((p) => !(dispatchedReqs && dispatchedReqs.has(p)) && !answeredIds.has(sanitizeJobId(null, p)));

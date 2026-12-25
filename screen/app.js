@@ -216,18 +216,22 @@ let renderer, toastTimer, telemetryTimer, zoomHoverTimer, zoomFadeTimer, histFet
 let packSyncInFlight = false, editingPresetIndex = -1, editingDefaultLights = false, lastVisChartData = null;
 let popoverPinned = false, activeHighlightCell = null, unifiedEventsCache = [], unifiedEventsKey = "";
 let lastHudCloudPct = null, lastHudTimeText = "", kinCompanion = null, visibilityPlanner = null, helpWindow = null;
+/** Sync Hud Location Label @returns {*} */
 function syncHudLocationLabel() {
  const pct = state.toggles.weather && state.weather ? Math.round(state.weather.cloudCoverPct) : null;
  lastHudCloudPct = pct;
  $("hud-loc-text").textContent = `${localizeLocationString(state.location.name)} • B${state.bortle}${pct !== null ? ` • ${t("weather.clouds_pct", { pct })}` : ""}`;
 }
+/** Compass From Az @param {*} az @returns {*} */
 function compassFromAz(az) { return ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(((az % 360) + 360) % 360 / 45) % 8]; }
+/** Get Display Tz Info @param {*} refDate @returns {*} */
 function getDisplayTzInfo(refDate = snapshot.date) { return resolveTzInfo(state.timezoneMode, state.customTzOffsetMin, state.location?.tz, refDate); }
 const getDisplayTzOffsetMinutes = (refDate = snapshot.date) => getDisplayTzInfo(refDate).offsetMin;
 const TZ_FALLBACK_MSG = "Location timezone unavailable — showing UTC";
 let tzLookupKey = "", tzLookupInFlight = false;
 const lonDiffDeg = lonDeltaDeg;
 const nearLoc = (a, lat, lon, eps) => a && Number.isFinite(a.lat) && Number.isFinite(a.lon) && Math.abs(a.lat - lat) < eps && lonDiffDeg(a.lon, lon) < eps;
+/** Find Nearest City Tz @param {*} lat @param {*} lon @returns {*} */
 function findNearestCityTz(lat, lon) {
  if (!Number.isFinite(lat) || !Number.isFinite(lon) || !catalogs.cities?.length) return null;
  let best = null, bestD = Infinity;
@@ -239,6 +243,7 @@ function findNearestCityTz(lat, lon) {
  return best;
 }
 const formatBortleLabel = (b) => `${b} — ${BORTLE_LABELS[Math.max(1, Math.min(9, Math.round(b || 3)))] || ""}`;
+/** Backfill Location Timezones */
 function backfillLocationTimezones() {
  let changed = false;
  for (const loc of [state.location, state.defaultLocation, ...(state.presets || []), ...(state.recentLocations || [])]) {
@@ -246,10 +251,12 @@ function backfillLocationTimezones() {
  }
  if (changed) scheduleSaveSettings();
 }
+/** Apply Resolved Tz @param {*} lat @param {*} lon @param {*} tz */
 function applyResolvedTz(lat, lon, tz) {
  for (const x of [state.location, state.defaultLocation, ...(state.presets || []), ...(state.recentLocations || [])]) if (nearLoc(x, lat, lon, 0.01)) x.tz = tz;
  scheduleSaveSettings(); syncUiControls(); if (state.selectedObject) updateInfoSheet();
 }
+/** Ensure Location Timezone @param {*} force @returns {Promise<*>} */
 async function ensureLocationTimezone(force = false) {
  const loc = state.location;
  if (!loc || !Number.isFinite(loc.lat) || !Number.isFinite(loc.lon) || isReliableIanaTz(loc.tz)) return;
@@ -265,22 +272,26 @@ async function ensureLocationTimezone(force = false) {
   if (tz && nearLoc(state.location, loc.lat, loc.lon, 0.01)) applyResolvedTz(loc.lat, loc.lon, tz);
  } catch {} finally { tzLookupInFlight = false; }
 }
+/** Record Recent Location */
 function recordRecentLocation() {
  const loc = state.location;
  if (!loc || !Number.isFinite(loc.lat) || !Number.isFinite(loc.lon)) return;
  const entry = { name: loc.name, lat: Number(loc.lat.toFixed(4)), lon: Number(loc.lon.toFixed(4)), tz: loc.tz || null, bortle: state.bortle, lightSettings: currentLightSettingsSnapshot() };
  state.recentLocations = [entry, ...(state.recentLocations || []).filter((r) => !(r.name === entry.name || (Math.abs(r.lat - entry.lat) < 0.02 && Math.abs(r.lon - entry.lon) < 0.02)))].slice(0, 5);
 }
+/** On Location Changed */
 function onLocationChanged() {
  recordRecentLocation(); state.weatherPayload = null; state.weather = null; tzLookupKey = "";
  scheduleSaveSettings(); syncUiControls(); refreshWeatherDirect(); ensureLocationTimezone();
 }
+/** Make Keyboard Activatable @param {*} node */
 function makeKeyboardActivatable(node) {
  node.tabIndex = 0; node.setAttribute("role", "button");
  node.addEventListener("keydown", (ev) => {
   if ((ev.key === "Enter" || ev.key === " ") && !(ev.target !== node && ev.target.closest("button, input, select"))) { ev.preventDefault(); node.click(); }
  });
 }
+/** Set Status Strip @param {*} text @returns {*} */
 function setStatusStrip(text) {
  const node = $("hud-status-strip"), effective = text || (state.tzFallbackWarn ? TZ_FALLBACK_MSG : "");
  node.textContent = effective; node.classList.toggle("hidden", !effective);
@@ -323,7 +334,9 @@ function showExportFallbackModal({ filename = "export.txt", content = "" } = {})
  modal.classList.remove("hidden"); modal.setAttribute("aria-hidden", "false"); ta.focus();
 }
 const PANEL_TRIGGER_MAP = { "search-panel": "btn-search", "location-popover": "btn-location", "time-machine": "btn-time", "config-panel": "btn-settings", "tonight-panel": "btn-tonight", "kin-panel": "btn-kin-companion", "planner-panel": "btn-planner" };
+/** Is Panel Open @param {*} node @returns {*} */
 function isPanelOpen(node) { return Boolean(node && node.classList.contains("is-open")); }
+/** Set Panel Open @param {*} node @param {*} open @returns {*} */
 function setPanelOpen(node, open) {
  if (!node) return;
  const isPassive = node.id === "toast" || node.id === "nav-telemetry";
@@ -332,21 +345,28 @@ function setPanelOpen(node, open) {
  if (!isPassive) node.inert = !open;
  const trigId = PANEL_TRIGGER_MAP[node.id]; if (trigId && $(trigId)) $(trigId).setAttribute("aria-expanded", open ? "true" : "false");
 }
+/** Show Toast @param {*} msg @returns {*} */
 function showToast(msg) {
  const node = $("toast"); node.textContent = msg; setPanelOpen(node, true);
  clearTimeout(toastTimer); toastTimer = setTimeout(() => setPanelOpen(node, false), 3200);
 }
+/** Show Nav Telemetry @returns {*} */
 function showNavTelemetry() {
  const node = $("nav-telemetry"); if (!node) return;
  const az = ((state.camera.az % 360) + 360) % 360, alt = state.camera.alt;
  node.textContent = `${t("ui.az_short")} ${formatLocaleNumber(az, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}° (${localizeCardinal(compassFromAz(az))}) • ${t("ui.alt_short")} ${alt >= 0 ? "+" : ""}${formatLocaleNumber(alt, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}° • ${t("ui.fov_short")} ${formatLocaleNumber(state.camera.fov, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}°`;
  setPanelOpen(node, true); clearTimeout(telemetryTimer); telemetryTimer = setTimeout(() => setPanelOpen(node, false), 1800);
 }
+/** Fov To Slider @param {*} fov @returns {*} */
 function fovToSlider(fov) { return Math.round((Math.log(Math.max(5, Math.min(115, fov)) / 115) / Math.log(5 / 115)) * 100); }
+/** Slider To Fov @param {*} val @returns {*} */
 function sliderToFov(val) { return 115 * Math.pow(5 / 115, Math.max(0, Math.min(100, Number(val))) / 100); }
+/** Sync Zoom Slider */
 function syncZoomSlider() { const sl = $("zoom-slider"); if (sl && document.activeElement !== sl) sl.value = String(fovToSlider(state.camera.fov)); }
+/** Set Camera Fov @param {*} nextFov @param {object} opts2 */
 function setCameraFov(nextFov, { showHud = true } = {}) { state.camera.fov = Math.max(5, Math.min(115, nextFov)); syncZoomSlider(); if (showHud) showNavTelemetry(); }
 let marqueeRafPending = false;
+/** Refresh Marquees */
 function refreshMarquees() {
  if (marqueeRafPending) return; marqueeRafPending = true;
  requestAnimationFrame(() => {
@@ -369,8 +389,11 @@ function refreshMarquees() {
   }
  });
 }
+/** Close Popovers @param {*} exceptId @returns {*} */
 function closePopovers(exceptId = null) { for (const id of ["time-machine", "location-popover"]) if (id !== exceptId) setPanelOpen($(id), false); }
+/** Close All Drawers @param {*} exceptId @returns {*} */
 function closeAllDrawers(exceptId = null) { for (const id of ["search-panel", "config-panel", "tonight-panel"]) if (id !== exceptId) setPanelOpen($(id), false); }
+/** Open Config Panel @param {*} tab @returns {*} */
 function openConfigPanel(tab = "settings") {
  state.configTab = tab === "location" ? "location" : "settings"; closePopovers(); closeAllDrawers("config-panel");
  if ((window.innerWidth || 390) < 860 && isPanelOpen($("info-sheet"))) setPanelOpen($("info-sheet"), false);
@@ -381,7 +404,9 @@ function openConfigPanel(tab = "settings") {
  if (isLoc) { ensureCitiesLoaded(); renderCityResults($("city-search-input").value); renderPresets(); }
  syncUiControls(); setPanelOpen($("config-panel"), true); refreshMarquees();
 }
+/** Current Light Settings Snapshot @returns {*} */
 function currentLightSettingsSnapshot() { return { bortle: state.bortle, lightPollution: Boolean(state.toggles.lightPollution), daylight: Boolean(state.toggles.daylight), weather: Boolean(state.toggles.weather), manualMagLimit: state.manualMagLimit }; }
+/** Apply Light Settings @param {*} ls @returns {*} */
 function applyLightSettings(ls) {
  if (!ls || typeof ls !== "object") return;
  if (Number.isFinite(ls.bortle)) state.bortle = Math.max(1, Math.min(9, ls.bortle));
@@ -390,7 +415,9 @@ function applyLightSettings(ls) {
  if (typeof ls.weather === "boolean") state.toggles.weather = ls.weather;
  if (ls.manualMagLimit !== undefined) state.manualMagLimit = ls.manualMagLimit;
 }
+/** Format Light Summary @param {*} ls @param {*} fallbackBortle @returns {*} */
 function formatLightSummary(ls, fallbackBortle = 4) { return `B${ls?.bortle ?? fallbackBortle} • ${ls?.lightPollution === false ? t("loc.lp_off") : t("loc.lp_on")} • ${ls?.daylight === false ? t("loc.day_off") : t("loc.day_on")} • ${ls?.weather === false ? t("loc.wx_off") : t("loc.wx_on")} • ${ls?.manualMagLimit != null && ls.manualMagLimit < 14 ? `${t("info.mag")} ≤${Number(ls.manualMagLimit).toFixed(1)}` : t("loc.mag_auto_short")}`; }
+/** Load Core Catalogs Sync @returns {*} */
 function loadCoreCatalogsSync() {
  catalogs.stars = parseStarsTsv(STARS_CORE_TSV, "core"); catalogs.dsos = parseDsoTsv(DSO_CORE_TSV, "core");
  catalogs.constellations = CONSTELLATIONS.map((c) => ({ ...c, lore: c.lore || `${c.en || c.name} (${c.name}) — one of the 88 official IAU constellations.`, kind: "constellation", type: "IAU Constellation", credit: PACK_CONFIG.credits.constellations }));
@@ -398,6 +425,7 @@ function loadCoreCatalogsSync() {
  coreCache.stars = [...catalogs.stars]; coreCache.dsos = [...catalogs.dsos]; coreCache.cities = [...catalogs.cities];
  snapshot.dsos = catalogs.dsos; snapshot.constellations = catalogs.constellations; updateCitiesHeading();
 }
+/** Update Cities Heading @returns {*} */
 function updateCitiesHeading() { const h = $("loc-search-heading"); if (h) h.textContent = t("cfg.cities_heading", { count: formatLocaleNumber(catalogs.cities.length) }); }
 /** Return the localized user-facing display name for any sky object, constellation, or event. */
 function localizedDisplayName(obj) {
@@ -407,6 +435,7 @@ function localizedDisplayName(obj) {
  const loc = localizeObjectName(obj);
  return loc || objectDisplayName(obj);
 }
+/** Lookup Trivia For Object @param {*} obj @returns {*} */
 function lookupTriviaForObject(obj) {
  if (!obj) return null;
  const name = objectDisplayName(obj), idSpaced = typeof obj.id === "string" ? obj.id.replace(/^(NGC|IC)0*(\d)/i, "$1 $2") : "";
@@ -416,12 +445,16 @@ function lookupTriviaForObject(obj) {
  return base;
 }
 let citiesPackLoaded = false, citiesLoadPromise = null, lastResolvedPack = null;
+/** Build Manifest Files Hash @param {*} manifest @returns {*} */
 function buildManifestFilesHash(manifest) { const f = manifest?.files || {}; return Object.keys(f).sort().map((k) => `${k}:${f[k].rawBytes}:${f[k].rawSha256}`).join("|"); }
+/** Matches Verified Stamp @param {*} stamp @param {*} resolved @param {*} manifest @returns {*} */
 function matchesVerifiedStamp(stamp, resolved, manifest) { return Boolean(stamp && resolved && manifest && stamp.manifestSource === resolved.manifestSource && stamp.baseUrl === resolved.baseUrl && stamp.version === (manifest.version || PACK_CONFIG.version) && stamp.filesSpecHash === buildManifestFilesHash(manifest)); }
+/** Write Verified Stamp @param {*} resolved @param {*} manifest @returns {Promise<*>} */
 async function writeVerifiedStamp(resolved, manifest) {
  if (!isEmbeddedInKindroid() || !resolved || !manifest) return;
  await writeKinFile("packs/verified_stamp.json", { version: manifest.version || PACK_CONFIG.version, manifestSource: resolved.manifestSource, baseUrl: resolved.baseUrl, filesSpecHash: buildManifestFilesHash(manifest), verifiedAtMs: Date.now() }).catch(() => {});
 }
+/** Apply Verified Pack Texts @param {*} validTexts @param {object} opts2 @returns {*} */
 function applyVerifiedPackTexts(validTexts, { preserveCities = false } = {}) {
  catalogs.stars = [...coreCache.stars]; catalogs.dsos = [...coreCache.dsos];
  if (!preserveCities) { catalogs.cities = [...coreCache.cities]; citiesPackLoaded = false; }
@@ -434,6 +467,7 @@ function applyVerifiedPackTexts(validTexts, { preserveCities = false } = {}) {
  if (renderer) renderer.uploadStars(catalogs.stars);
  if (state.selectedObject && isPanelOpen($("info-sheet"))) updateInfoSheet();
 }
+/** Ensure Cities Loaded @returns {Promise<*>} */
 async function ensureCitiesLoaded() {
 	if (!isEmbeddedInKindroid() || citiesPackLoaded) return catalogs.cities;
  if (citiesLoadPromise) return citiesLoadPromise;
@@ -455,17 +489,21 @@ async function ensureCitiesLoaded() {
  })();
  return citiesLoadPromise;
 }
+/** Verify Text Integrity Browser @param {*} text @param {*} spec @returns {Promise<*>} */
 async function verifyTextIntegrityBrowser(text, spec) {
  if (typeof text !== "string" || !spec || !spec.rawBytes || !spec.rawSha256) return false;
  const bytes = new TextEncoder().encode(text);
  if (bytes.byteLength !== spec.rawBytes || typeof crypto === "undefined" || !crypto.subtle) return false;
  try { const hex = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((b) => b.toString(16).padStart(2, "0")).join(""); return hex === String(spec.rawSha256).toLowerCase(); } catch { return false; }
 }
+/** Read Kin Text With Retry @param {*} path @param {*} timeoutMs @returns {Promise<*>} */
 async function readKinTextWithRetry(path, timeoutMs = 25000) { let res = await readKinText(path, timeoutMs); if (!res.ok) res = await readKinText(path, timeoutMs); return res; }
+/** Is Valid Screen Pack Parts @param {*} targetPath @param {*} parts @returns {*} */
 function isValidScreenPackParts(targetPath, parts) {
  if (!Array.isArray(parts) || !parts.length || parts.length > 32) return false;
  const prefix = `${targetPath}.part`; return parts.every((p) => typeof p === "string" && p.startsWith(prefix) && /^\d+$/.test(p.slice(prefix.length)));
 }
+/** Read Pack Text Browser @param {*} targetPath @returns {Promise<*>} */
 async function readPackTextBrowser(targetPath) {
  const metaRes = await readKinTextWithRetry(`${targetPath}.chunks.json`, 6000);
  if (!metaRes.ok) return { status: "error", timeout: metaRes.timeout };
@@ -488,6 +526,7 @@ async function readPackTextBrowser(targetPath) {
  if (!singleRes.ok) return { status: "error", timeout: singleRes.timeout };
  return singleRes.missing ? { status: "missing" } : { status: "ok", text: singleRes.body };
 }
+/** Resolve Screen Manifest @returns {Promise<*>} */
 async function resolveScreenManifest() {
  const useCustom = Boolean(state.packSource?.useCustomBaseUrl), customUrl = String(state.packSource?.customBaseUrl || "").trim().replace(/\/+$/, "");
  if (useCustom && customUrl && isAllowedCustomPackUrl(customUrl)) {
@@ -498,6 +537,7 @@ async function resolveScreenManifest() {
  }
  return { manifestSource: "local", baseUrl: PACK_CONFIG.baseUrl, manifest: { version: PACK_CONFIG.version, bundle: PACK_CONFIG.bundle, files: PACK_CONFIG.files }, needsRemoteFetch: false };
 }
+/** Read And Verify All Sequentially @param {*} manifest @param {object} opts2 @returns {Promise<*>} */
 async function readAndVerifyAllSequentially(manifest, { keys = null, skipSha = false } = {}) {
  const validTexts = {}, invalidKeys = [], readErrors = [];
  for (const [key, spec] of Object.entries(manifest?.files || PACK_CONFIG.files)) {
@@ -510,6 +550,7 @@ async function readAndVerifyAllSequentially(manifest, { keys = null, skipSha = f
  }
  return { validTexts, invalidKeys, readErrors };
 }
+/** Verify And Sync Pack Files @param {object} opts @returns {Promise<*>} */
 async function verifyAndSyncPackFiles({ autoDownload = false, refreshRemoteManifest = false, silent = false } = {}) {
  if (!isEmbeddedInKindroid() || packSyncInFlight) return;
  packSyncInFlight = true;
@@ -604,6 +645,7 @@ async function verifyAndSyncPackFiles({ autoDownload = false, refreshRemoteManif
  }
 }
 const storageGuard = { settingsReadFailed: false, logReadFailed: false };
+/** Apply Loaded Settings Doc @param {*} savedSettings */
 function applyLoadedSettingsDoc(savedSettings) {
  if (!savedSettings || typeof savedSettings !== "object") return;
  const isLoc = (l) => l && typeof l === "object" && Number.isFinite(l.lat) && Number.isFinite(l.lon);
@@ -670,6 +712,7 @@ function applyLoadedSettingsDoc(savedSettings) {
 	}
  }
 }
+/** Apply Loaded Log Doc @param {*} savedLog */
 function applyLoadedLogDoc(savedLog) {
  if (!savedLog || typeof savedLog !== "object") return;
  state.log = {
@@ -678,6 +721,7 @@ function applyLoadedLogDoc(savedLog) {
  };
  state.pinnedObjects = Array.isArray(savedLog.pinned) ? savedLog.pinned : (Array.isArray(savedLog.pinnedObjects) ? savedLog.pinnedObjects : []);
 }
+/** Update Storage Guard Banner */
 function updateStorageGuardBanner() {
  const failed = [];
  if (storageGuard.settingsReadFailed) failed.push("settings");
@@ -806,6 +850,7 @@ function saveObservingLog() {
 	});
  }, 450);
 }
+/** Pick Hourly Weather @param {*} hourly @param {*} targetMs @param {*} isHistorical @param {*} isForecast @returns {*} */
 function pickHourlyWeather(hourly, targetMs, isHistorical, isForecast) {
  const slot = interpolateHourlySlot(hourly, targetMs);
  if (!slot) return null;
@@ -822,6 +867,7 @@ function pickHourlyWeather(hourly, targetMs, isHistorical, isForecast) {
 let histPendingKey = "";
 const histFailedAt = new Map();
 const applyWeatherPayload = () => { selectWeatherForScreenDate(snapshot.date); syncUiControls(); };
+/** Schedule Historical Weather Fetch @param {*} targetDate */
 function scheduleHistoricalWeatherFetch(targetDate) {
  const { lat, lon } = state.location, targetMs = targetDate.getTime(), maxArchiveMs = Date.now() - 4 * 86400000;
  const startMs = Math.max(HISTORY_MIN_MS, targetMs - 3 * 86400000), endMs = Math.min(maxArchiveMs, startMs + 6 * 86400000);
@@ -857,6 +903,7 @@ function scheduleHistoricalWeatherFetch(targetDate) {
 	} finally { if (histPendingKey === key) histPendingKey = ""; }
  }, 450);
 }
+/** Select Weather For Screen Date @param {*} targetDate */
 function selectWeatherForScreenDate(targetDate) {
  if (!state.toggles.weather) { state.weather = null; state.weatherHistStatus = ""; return; }
  const targetMs = targetDate.getTime(), deltaMs = targetMs - Date.now();
@@ -881,6 +928,7 @@ function selectWeatherForScreenDate(targetDate) {
  if (hitSlot) { state.weatherHistStatus = ""; state.weather = hitSlot; }
  else { state.weather = null; state.weatherHistStatus = `Loading ERA5 historical weather for ${dayIso}...`; scheduleHistoricalWeatherFetch(targetDate); }
 }
+/** Sync Weather Summary Only @returns {*} */
 function syncWeatherSummaryOnly() {
  const el = $("weather-summary");
  if (!el) return;
@@ -889,6 +937,7 @@ function syncWeatherSummaryOnly() {
 	? `Open-Meteo${state.weather.isHistorical ? " Historical (ERA5)" : state.weather.isForecast ? " Forecast" : ""}: ${state.weather.cloudCoverPct}% clouds, ${state.weather.visibilityKm} km vis, ${state.weather.tempC}°C`
 	: state.weatherHistStatus || "Fetching weather & 16-day forecast...";
 }
+/** Fetch With Timeout @param {*} url @param {*} ms @param {*} ctrl @returns {Promise<*>} */
 async function fetchWithTimeout(url, ms = 12000, ctrl = null) {
  const ac = ctrl || new AbortController();
  const timer = setTimeout(() => ac.abort(), ms);
@@ -896,6 +945,7 @@ async function fetchWithTimeout(url, ms = 12000, ctrl = null) {
  finally { clearTimeout(timer); }
 }
 let weatherRefreshSeq = 0, weatherAbortCtrl = null;
+/** Refresh Weather Direct @returns {Promise<*>} */
 async function refreshWeatherDirect() {
  if (!state.toggles.weather) { weatherRefreshSeq++; if (weatherAbortCtrl) { weatherAbortCtrl.abort(); weatherAbortCtrl = null; } state.weather = null; syncWeatherSummaryOnly(); return; }
  const seq = ++weatherRefreshSeq;
@@ -925,6 +975,7 @@ async function refreshWeatherDirect() {
  } catch (err) { if (seq === weatherRefreshSeq && err?.name !== "AbortError") showToast(t("toast.weather_unavailable", { err: err.message })); }
  finally { if (weatherAbortCtrl === ctrl) weatherAbortCtrl = null; }
 }
+/** Get Unified Events @param {*} refDate @returns {*} */
 function getUnifiedEvents(refDate = snapshot.date) {
  const key = `${refDate.toISOString().slice(0, 10)}|${state.location.lat.toFixed(1)}|${state.location.lon.toFixed(1)}|${state.dynamicEvents?.updatedAtIso || ""}`;
  if (key !== unifiedEventsKey) {
@@ -939,6 +990,7 @@ function getUnifiedEvents(refDate = snapshot.date) {
  }
  return unifiedEventsCache;
 }
+/** Clamp Floating Panel @param {*} el */
 function clampFloatingPanel(el) {
  if (!el || !isPanelOpen(el)) return;
  const vw = window.innerWidth || 390;
@@ -959,6 +1011,7 @@ function clampFloatingPanel(el) {
 	el.style.top = `${Math.round(Math.max(8, Math.min(vh - h - 8, curT)))}px`;
  }
 }
+/** Clamp Info Sheet To Viewport */
 function clampInfoSheetToViewport() {
  clampFloatingPanel($("info-sheet"));
  clampFloatingPanel($("planner-panel"));
@@ -966,6 +1019,7 @@ function clampInfoSheetToViewport() {
  clampFloatingPanel($("help-window"));
  kinCompanion?.onViewportResize?.();
 }
+/** Position Info Sheet For Object @param {*} obj @param {object} opts2 */
 function positionInfoSheetForObject(obj, { targetAz = null, targetAlt = null } = {}) {
  const sheet = $("info-sheet");
  const vw = window.innerWidth || 390;
@@ -1039,6 +1093,7 @@ function positionInfoSheetForObject(obj, { targetAz = null, targetAlt = null } =
  sheet.style.left = `${Math.round(Math.max(8, Math.min(vw - w - 8, left)))}px`;
  sheet.style.top = `${Math.round(Math.max(8, Math.min(vh - h - 8, top)))}px`;
 }
+/** Open Info Sheet @param {*} obj @param {*} placementOpts @returns {*} */
 function openInfoSheet(obj, placementOpts = {}) {
  state.selectedObject = obj;
  lastVisChartData = null;
@@ -1059,6 +1114,7 @@ function openInfoSheet(obj, placementOpts = {}) {
  positionInfoSheetForObject(obj, placementOpts);
  refreshMarquees();
 }
+/** Format Countdown @param {*} targetDate @param {*} refDate @returns {*} */
 function formatCountdown(targetDate, refDate) {
  if (!targetDate) return "Active";
  const diffMs = targetDate.getTime() - refDate.getTime();
@@ -1068,6 +1124,7 @@ function formatCountdown(targetDate, refDate) {
  if (absH < 48) return `${absH.toFixed(1)}h ${suffix}`;
  return `${Math.round(absH / 24)}d ${suffix}`;
 }
+/** Format Dso Distance @param {*} obj @returns {*} */
 function formatDsoDistance(obj) {
  const fmtLy = (ly, suffix = "") => {
 	if (ly >= 1e6) return `${(ly / 1e6).toFixed(2)} Mly${suffix}`;
@@ -1082,19 +1139,23 @@ function formatDsoDistance(obj) {
  }
  return null;
 }
+/** Get Display Tz Meta @param {*} dt @returns {*} */
 function getDisplayTzMeta(dt = snapshot.date) {
 	const info = getDisplayTzInfo(dt), tzOff = info.offsetMin;
 	const tzLbl = formatTzLabel(tzOff, info.fallbackToUtc ? "utc" : state.timezoneMode);
 	state.tzFallbackWarn = state.timezoneMode === "location" && info.fallbackToUtc;
 	return { info, tzOff, tzLbl };
 }
+/** Ev Vis Opts @param {*} lim @returns {*} */
 function evVisOpts(lim = snapshot.limiting || { nelm: 6.2, daylightFactor: 0 }) {
 	return { lat: state.location.lat, lon: state.location.lon, lim, horizonOn: state.toggles.horizon, weatherOn: state.toggles.weather, cloudCoverPct: state.weather?.cloudCoverPct ?? 0 };
 }
+/** Render Vis Chart Now @param {*} extra */
 function renderVisChartNow(extra = {}) {
 	if (!lastVisChartData) return;
 	renderVisibilityChart($("vis-chart-canvas"), lastVisChartData, { currentDate: snapshot.date, nightVision: state.toggles.nightVision, ...extra });
 }
+/** Update Info Sheet */
 function updateInfoSheet() {
 	const obj = state.selectedObject; if (!obj || !isPanelOpen($("info-sheet"))) return;
 	const date = snapshot.date, { tzOff, tzLbl } = getDisplayTzMeta(date);
@@ -1193,6 +1254,7 @@ function updateInfoSheet() {
 		if (visSig !== updateInfoSheet._lastVisSig) { updateInfoSheet._lastVisSig = visSig; renderVisChartNow({ highlightWeek: activeHighlightCell?.week ?? null, highlightSlot: activeHighlightCell?.slot ?? null }); }
 	}
 }
+/** Update Vis Chart Legend And Note */
 function updateVisChartLegendAndNote() {
 	const equipTxt = state.equipmentMode === "long_exposure" ? t("tier.long_exposure") : state.equipmentMode === "amateur" ? t("tier.amateur") : t("tier.naked_eye");
 	$("vis-legend-lp-label").textContent = t("chart.legend_visible_lp", { bortle: state.bortle, equip: equipTxt, mag: state.manualMagLimit != null ? ` • ≤${state.manualMagLimit.toFixed(1)}m` : "" });
@@ -1201,6 +1263,7 @@ function updateVisChartLegendAndNote() {
 	else lpNote.classList.add("hidden");
 }
 let visChartReqId = 0;
+/** Load Or Render Visibility Chart @returns {Promise<*>} */
 async function loadOrRenderVisibilityChart() {
 	const obj = state.selectedObject; if (!obj || obj.kind === "event" || !$("vis-chart-details").open) return;
 	const reqId = ++visChartReqId;
@@ -1219,6 +1282,7 @@ async function loadOrRenderVisibilityChart() {
 		renderVisChartNow({ highlightWeek: activeHighlightCell?.week ?? null, highlightSlot: activeHighlightCell?.slot ?? null });
 	} catch (err) { if (reqId === visChartReqId) { statusWrap.classList.add("hidden"); showToast(t("chart.error", { err: err.message })); } }
 }
+/** Show Vis Popover At @param {*} week @param {*} slot */
 function showVisPopoverAt(week, slot) {
 	if (!lastVisChartData) return;
 	const info = inspectChartPoint(lastVisChartData, week, slot); if (!info) return;
@@ -1228,16 +1292,19 @@ function showVisPopoverAt(week, slot) {
 	$("vis-pop-body").replaceChildren(el("div", null, mk("strong", null, `${info.dateLabel} • ${info.slotTimeLabel} (${tzLbl})`)), mk("div", "muted-small", info.statusLabel), mk("div", null, t("chart.pop_with_bortle", { bortle: state.bortle, ranges: info.withLpRanges.length ? info.withLpRanges.join(", ") : t("chart.not_visible") })), mk("div", null, t("chart.pop_dark_sky", { ranges: info.noLpRanges.length ? info.noLpRanges.join(", ") : t("chart.not_visible") })));
 	renderVisChartNow({ highlightWeek: week, highlightSlot: slot });
 }
+/** Hide Vis Popover */
 function hideVisPopover() {
 	popoverPinned = false; activeHighlightCell = null; $("vis-chart-popover").classList.add("hidden");
 	if ($("vis-chart-details").open) renderVisChartNow();
 }
+/** Slew And Inspect @param {*} obj @param {*} az @param {*} alt @param {*} closeId */
 function slewAndInspect(obj, az, alt, closeId = null) {
  if (closeId) setPanelOpen($(closeId), false);
  const cAlt = Math.max(-80, alt);
  renderer.slewTo(az, cAlt);
  openInfoSheet(obj, { targetAz: az, targetAlt: cAlt });
 }
+/** Select Event @param {*} ev @param {object} opts2 */
 function selectEvent(ev, { fromPanelId = null } = {}) {
  if (fromPanelId) setPanelOpen($(fromPanelId), false);
  const pos = resolveEventPosition(ev, snapshot.date, state.location);
@@ -1248,6 +1315,7 @@ function selectEvent(ev, { fromPanelId = null } = {}) {
 	openInfoSheet(ev);
  }
 }
+/** Render Search Panel */
 function renderSearchPanel() {
  const tab = state.searchTab;
  $("tab-search-objects").classList.toggle("active", tab === "objects");
@@ -1275,6 +1343,7 @@ function renderSearchPanel() {
 	renderEventSearchResults(q);
  }
 }
+/** Render Object Search Results @param {*} q @returns {*} */
 function renderObjectSearchResults(q) {
  const box = $("search-results");
  if (!q) {
@@ -1332,6 +1401,7 @@ function renderObjectSearchResults(q) {
 	box.appendChild(mkItem(item.fuzzy ? `${nameStr} (${t("info.closest_match")})` : nameStr, `${localizeObjectType(o.type || o.kind)}${magStr}${aliasHint}${visTag}`, () => slewAndInspect(o, item.az, item.alt, "search-panel"), `${item.alt.toFixed(0)}° ${localizeCardinal(item.compass)}`, cls));
  }
 }
+/** Find Full Object For Entry @param {*} ent @returns {*} */
 function findFullObjectForEntry(ent) {
  const key = ent.key || "";
  if (key.startsWith("star:")) { const id = key.slice(5); const m = catalogs.stars.find((s) => s.hip === id || s.hr === id || s.name === ent.name); if (m) return m; }
@@ -1343,6 +1413,7 @@ function findFullObjectForEntry(ent) {
  else if (key.startsWith("event:")) { const ev = getUnifiedEvents().find((x) => x.id === key); if (ev) return ev; }
  return { kind: ent.kind || "star", name: ent.name, ra: ent.ra, dec: ent.dec, mag: ent.mag };
 }
+/** Render Favorites Search Results @param {*} q */
 function renderFavoritesSearchResults(q) {
  const box = $("search-results"), pag = $("favorites-pagination"), qNorm = q.toLowerCase(), allFavs = state.log.favorites || [];
  const filtered = qNorm ? allFavs.filter((f) => String(f.name || "").toLowerCase().includes(qNorm)) : allFavs;
@@ -1366,6 +1437,7 @@ function renderFavoritesSearchResults(q) {
 	);
  }
 }
+/** Get Events Search Window @param {*} tzOff */
 function getEventsSearchWindow(tzOff) {
  const isoDay = (d) => toDatetimeInputInTz(d, tzOff).slice(0, 10);
  const parseDay = (s) => parseDatetimeInputInTz(`${s}T12:00`, tzOff);
@@ -1399,6 +1471,7 @@ function getEventsSearchWindow(tzOff) {
  const fmt = (d) => formatTzDateTime(d, tzOff, { includeDate: true, includeTime: false, includeYear: true });
  return { refDate, startDate, endDate, days, summary: t("search.range_summary", { start: fmt(startDate), end: fmt(endDate), basis: basisLabel }) };
 }
+/** Render Event Search Results @param {*} q */
 function renderEventSearchResults(q) {
  const box = $("search-results");
  const tzInfo = getDisplayTzInfo(snapshot.date);
@@ -1455,6 +1528,7 @@ const formatCityLabel = (c) => {
  const reg = [c.s, c.cn || c.c].filter(Boolean).join(", "), iso = c.c ? ` (${c.c})` : "";
  const lc = localizeCityRecord(c); const lreg = lc.state || lc.country; return (lreg ? `${lc.name}, ${lreg}${iso}` : `${lc.name}${iso}`) + (c.fuzzy ? ` (${t("info.closest_match")})` : "");
 };
+/** Render City Results @param {*} query */
 function renderCityResults(query = "") {
  const list = $("city-results");
  list.replaceChildren();
@@ -1474,6 +1548,7 @@ function renderCityResults(query = "") {
 	list.appendChild(item);
  }
 }
+/** Apply Location Entry @param {*} entry @param {*} toastPrefix */
 function applyLocationEntry(entry, toastPrefix = t("ui.location_prefix")) {
  state.location = { name: entry.name, lat: entry.lat, lon: entry.lon, tz: entry.tz || null };
  if (entry.lightSettings) applyLightSettings(entry.lightSettings);
@@ -1482,6 +1557,7 @@ function applyLocationEntry(entry, toastPrefix = t("ui.location_prefix")) {
  onLocationChanged();
  showToast(`${toastPrefix}: ${localizeLocationString(state.location.name)}`);
 }
+/** Render Location Popover */
 function renderLocationPopover() {
  const q = ($("loc-pop-input")?.value || "").trim(), resBox = $("loc-pop-results"), quickBox = $("loc-pop-quick");
  resBox.replaceChildren();
@@ -1519,6 +1595,7 @@ function renderLocationPopover() {
 	const pDisp = localizeLocationString(p.name); presBox.appendChild(mkItem(home ? `🏠 ${pDisp}` : pDisp, formatLightSummary(p.lightSettings, p.bortle ?? 4), () => applyLocationEntry(p, t("ui.switched_to")), home ? t("ui.home") : `B${p.bortle ?? 4}`));
  }
 }
+/** Render Default Location Ui */
 function renderDefaultLocationUi() {
  const sum = $("default-loc-summary"), editBtn = $("btn-edit-default-light"), clearBtn = $("btn-clear-default-loc"), editor = $("default-light-editor");
  if (!state.defaultLocation) {
@@ -1541,6 +1618,7 @@ function renderDefaultLocationUi() {
 	$("def-tog-weather").checked = Boolean(ls.weather);
  } else editor.classList.add("hidden");
 }
+/** Render Presets @returns {*} */
 function renderPresets() {
  const list = $("presets-list");
  list.replaceChildren();
@@ -1592,6 +1670,7 @@ function renderPresets() {
 	list.appendChild(el("div", { class: "preset-row" }, selectBtn, el("div", { style: "display:flex;gap:4px;flex-shrink:0;" }, editBtn, delBtn)));
  }
 }
+/** Render Pinned Tab */
 function renderPinnedTab() {
  $("guide-max-pinned").value = String(state.maxPinnedObjects);
  const list = $("pinned-list");
@@ -1614,6 +1693,7 @@ function renderPinnedTab() {
 	list.appendChild(el("div", { class: "preset-row" }, selectBtn, rmBtn));
  }
 }
+/** Render Tonight And Log */
 function renderTonightAndLog() {
 	const tc = $("tonight-content"); tc.replaceChildren();
 	const { tzOff, tzLbl } = getDisplayTzMeta(snapshot.date);
@@ -1642,10 +1722,12 @@ function renderTonightAndLog() {
 	if (!entries.length) { lc.appendChild(mk("div", "muted-small", t("guide.log_empty"))); return; }
 	for (const ent of entries) lc.appendChild(mkItem(ent.name, `${ent.badge}${ent.date ? " • " + ent.date.slice(0, 10) : ""}`, () => { const full = findFullObjectForEntry(ent), h = equatorialToHorizontal(full.ra, full.dec, state.location.lat, state.location.lon, snapshot.date); slewAndInspect(full, h.az, h.alt, "tonight-panel"); }));
 }
+/** Sync Time Machine Speed Ui */
 function syncTimeMachineSpeedUi() {
 	$("tm-play").textContent = !state.timeLive && state.playbackSpeed !== 0 ? t("tm.pause") : t("tm.play");
 	$("tm-speed-label").textContent = formatPlaybackSpeed(state.playbackSpeed, { timeLive: state.timeLive });
 }
+/** Sync Ui Controls */
 function syncUiControls() {
 	const nv = Boolean(state.toggles.nightVision);
 	document.documentElement.classList.toggle("night-vision", nv);
@@ -1720,6 +1802,7 @@ function syncUiControls() {
  updateVisChartLegendAndNote();
  refreshMarquees();
 }
+/** Attach Drag And Resize @param {*} sheet @param {*} handle @param {*} resizer @returns {*} */
 function attachDragAndResize(sheet, handle, resizer) {
  let dragging = false, resizing = false, startX = 0, startY = 0, origLeft = 0, origTop = 0, origW = 0, origH = 0;
  const lockBox = () => {
@@ -1756,6 +1839,7 @@ function attachDragAndResize(sheet, handle, resizer) {
  const endResize = () => { resizing = false; };
  resizer.addEventListener("pointerup", endResize); resizer.addEventListener("pointercancel", endResize);
 }
+/** Update Ephemeris At @param {*} dt */
 function updateEphemerisAt(dt) {
 	snapshot.sun = sunPosition(dt);
 	snapshot.sunHoriz = equatorialToHorizontal(snapshot.sun.ra, snapshot.sun.dec, state.location.lat, state.location.lon, dt, true, { ofDate: true });
@@ -1765,13 +1849,16 @@ function updateEphemerisAt(dt) {
 	snapshot.solarEclipse = solarEclipseState(dt, state.location.lat, state.location.lon);
 	snapshot.lunarEclipse = lunarEclipseState(dt, state.location.lat, state.location.lon);
 }
+/** Update Map Events At @param {*} dt */
 function updateMapEventsAt(dt) {
 	const opts = evVisOpts();
 	snapshot.mapEvents = state.toggles.events ? getUnifiedEvents(dt).map((ev) => ({ ...ev, ...evaluateEventVisibility(ev, dt, opts) })) : [];
 }
+/** Refresh Sky Snapshot At @param {*} dt */
 function refreshSkySnapshotAt(dt) {
 	updateEphemerisAt(dt); unifiedEventsKey = ""; updateMapEventsAt(dt); lastMapEventsMs = performance.now();
 }
+/** Apply Time Jump @param {*} date */
 function applyTimeJump(date) {
 	if (!(date instanceof Date) || Number.isNaN(date.getTime())) return;
 	state.timeLive = false; state.playbackSpeed = 0; state.fixedTimeMs = date.getTime(); state.sliderBaseMs = date.getTime();
@@ -1782,6 +1869,7 @@ function applyTimeJump(date) {
 	if ($("hud-time-text")) $("hud-time-text").textContent = txt;
 	lastHudTimeText = txt;
 }
+/** Jump To Event State @param {*} ev @param {*} targetDate @param {*} bestLoc */
 function jumpToEventState(ev, targetDate, bestLoc = null) {
 	if (bestLoc) { state.location = { name: bestLoc.label, lat: bestLoc.lat, lon: bestLoc.lon, tz: bestLoc.tz || null }; onLocationChanged(); }
 	if (targetDate) applyTimeJump(targetDate);
@@ -1791,6 +1879,7 @@ function jumpToEventState(ev, targetDate, bestLoc = null) {
 	if (pos) { const h = equatorialToHorizontal(pos.ra, pos.dec, state.location.lat, state.location.lon, dt); renderer.slewTo(h.az, Math.max(-80, h.alt)); }
 	syncUiControls(); updateInfoSheet();
 }
+/** Jump To Sky Window @param {object} opts */
 function jumpToSkyWindow({ date, location, targets } = {}) {
 	if (location && Number.isFinite(location.lat) && Number.isFinite(location.lon)) {
 		state.location = { name: location.name || `Custom (${location.lat.toFixed(2)}, ${location.lon.toFixed(2)})`, lat: location.lat, lon: location.lon, tz: location.tz || null };
@@ -1837,6 +1926,7 @@ function buildCondensedSkyContext() {
 		topObjects, topEvents: (snapshot.mapEvents || []).filter((e) => e.visible).slice(0, 5).map((e) => ({ name: String(e.name || "").slice(0, 60), type: e.eventType }))
 	};
 }
+/** Capture View Snapshot @param {*} actions @returns {*} */
 function captureViewSnapshot(actions = null) {
 	const list = Array.isArray(actions) ? actions : (actions ? [actions] : null);
 	const needsPin = !list || list.some((a) => String(a?.type || "").toLowerCase() === "pin");
@@ -1850,11 +1940,13 @@ function captureViewSnapshot(actions = null) {
 		...(needsLog ? { log: { observed: state.log.observed.map((o) => ({ ...o })), favorites: state.log.favorites.map((f) => ({ ...f })) } } : {})
 	};
 }
+/** Resolve Snapshot Object @param {*} key @param {*} name @returns {*} */
 function resolveSnapshotObject(key, name) {
 	if (!key && !name) return null;
 	if (key && key.startsWith("event:")) return getUnifiedEvents(snapshot.date).find((e) => e.id === key) || null;
 	return name ? (searchObjectsWithFuzzy(name, catalogs, snapshot.date, { lat: state.location.lat, lon: state.location.lon, showHidden: true, limit: 1 })[0]?.obj || null) : null;
 }
+/** Restore View Snapshot @param {*} snap @returns {Promise<*>} */
 async function restoreViewSnapshot(snap) {
 	if (!snap) return;
 	const selObj = snap.selectedObject || resolveSnapshotObject(snap.selectedKey, snap.selectedName);
@@ -1872,10 +1964,12 @@ async function restoreViewSnapshot(snap) {
 	lastEphemerisMs = 0; lastMapEventsMs = 0; scheduleSaveSettings(); syncUiControls();
 	if (selObj) updateInfoSheet(); else setPanelOpen($("info-sheet"), false);
 }
+/** Build Pinned Record @param {*} obj @param {*} pos @returns {*} */
 function buildPinnedRecord(obj, pos = null) {
 	const p = pos || renderer._resolveObjEq(obj, snapshot) || obj;
 	return { key: objectKey(obj), kind: obj.kind, id: obj.id, hip: obj.hip, hr: obj.hr, name: objectDisplayName(obj), planetName: obj.planetName, eventType: obj.eventType, dateIso: obj.dateIso, ...(obj.orbit ? { orbit: obj.orbit } : {}), ra: p.ra, dec: p.dec };
 }
+/** Mutate Observing List @param {*} listName @param {*} obj @param {*} forceState @returns {*} */
 function mutateObservingList(listName, obj, forceState = null) {
 	if (!obj || obj.kind === "event") return null;
 	const isFav = listName === "favorites", arr = state.log[listName], cap = isFav ? MAX_FAVORITES_LOG : MAX_OBSERVED_LOG;
@@ -1936,6 +2030,7 @@ async function executeKinUiAction(act) {
 		}
 	} else if (t === "manage_reminder") return await kinCompanion?.applyReminderAction?.(act);
 }
+/** Bind Events */
 function bindEvents() {
  const on = (id, ev, fn) => $(id).addEventListener(ev, fn);
  const onViewportResize = () => { renderer.resize(); clampInfoSheetToViewport(); refreshMarquees(); };
@@ -2345,6 +2440,7 @@ let lastFrameMs = performance.now();
 let lastEphemerisMs = 0;
 let lastMapEventsMs = 0;
 let lastInfoTickMs = 0;
+/** Tick @param {*} nowMs */
 function tick(nowMs) {
  if (document.hidden) { lastFrameMs = nowMs; requestAnimationFrame(tick); return; }
  try {
@@ -2391,6 +2487,7 @@ function tick(nowMs) {
 	requestAnimationFrame(tick);
  }
 }
+/** Ensure Events Up To Date On Boot @returns {Promise<*>} */
 async function ensureEventsUpToDateOnBoot() {
  if (!isEmbeddedInKindroid()) return;
  const ver = Number(state.dynamicEvents?.version || 0), ageMs = Date.now() - Number(state.dynamicEvents?.updatedAtMs || 0);
@@ -2405,12 +2502,14 @@ async function ensureEventsUpToDateOnBoot() {
 let langSyncInFlight = false;
 let cachedLangCodes = new Set();
 
+/** Format Bytes Short @param {*} bytes @returns {*} */
 function formatBytesShort(bytes) {
  const n = Number(bytes) || 0;
  if (n >= 1048576) return `${(n / 1048576).toFixed(1)} MB`;
  return `${Math.max(1, Math.round(n / 1024))} KB`;
 }
 
+/** Populate Language Select */
 function populateLanguageSelect() {
  const sel = $("lang-select");
  if (!sel) return;
@@ -2432,6 +2531,7 @@ function populateLanguageSelect() {
  sel.value = avail.includes(state.language) ? state.language : "auto";
 }
 
+/** Sync Language Ui */
 function syncLanguageUi() {
  populateLanguageSelect();
  const modeSel = $("const-name-mode-select");
@@ -2460,6 +2560,7 @@ function syncLanguageUi() {
  }
 }
 
+/** Refresh Cached Language List @returns {Promise<*>} */
 async function refreshCachedLanguageList() {
  const packCodes = Object.keys(PACK_CONFIG?.languages || {});
  if (packCodes.length === 0) { cachedLangCodes = new Set(); return; }
@@ -2475,6 +2576,7 @@ async function refreshCachedLanguageList() {
  }
 }
 
+/** Load Kindroid Language Pack @param {*} code @param {object} opts2 @returns {Promise<*>} */
 async function loadKindroidLanguagePack(code, { autoDownload = true } = {}) {
  const spec = PACK_CONFIG?.languages?.[code];
  if (!spec) return { ok: false, error: "Unsupported language" };
@@ -2499,6 +2601,7 @@ async function loadKindroidLanguagePack(code, { autoDownload = true } = {}) {
  return { ok: false, error: "Verification failed after download" };
 }
 
+/** Apply Language Selection @param {*} settingVal @param {object} opts2 @returns {Promise<*>} */
 async function applyLanguageSelection(settingVal, { silent = false, autoDownload = true } = {}) {
  const avail = getAvailableLanguageCodes();
  const target = resolveLanguageCode(settingVal, avail);
@@ -2547,6 +2650,7 @@ async function applyLanguageSelection(settingVal, { silent = false, autoDownload
  }
 }
 
+/** Download All Language Packs Ui @returns {Promise<*>} */
 async function downloadAllLanguagePacksUi() {
  const packCodes = Object.keys(PACK_CONFIG?.languages || {});
  if (packCodes.length === 0 || langSyncInFlight) return;
@@ -2575,6 +2679,7 @@ async function downloadAllLanguagePacksUi() {
  }
 }
 
+/** Clear Downloaded Language Packs Ui @returns {Promise<*>} */
 async function clearDownloadedLanguagePacksUi() {
  if (langSyncInFlight) return;
  langSyncInFlight = true;
@@ -2601,6 +2706,7 @@ async function clearDownloadedLanguagePacksUi() {
  }
 }
 
+/** Init Language On Boot @returns {Promise<*>} */
 async function initLanguageOnBoot() {
  setConstellationNameMode(state.constellationNames === "latin" ? "latin" : "local");
  await refreshCachedLanguageList();
@@ -2614,6 +2720,7 @@ async function initLanguageOnBoot() {
  }
 }
 
+/** Boot @returns {Promise<*>} */
 async function boot() {
  renderer = new SkyRenderer($("gl-canvas"), $("hud-canvas"), state);
  loadCoreCatalogsSync(); bindEvents(); await loadSavedOrSampleState(); backfillLocationTimezones();
