@@ -8875,34 +8875,32 @@ async function loadStandaloneLanguagePack(code, { force = false, fetchFn = null 
     const urls = [];
     if (cfg.packsBaseUrl) urls.push(`${cfg.packsBaseUrl.replace(/\/+$/, "")}/${spec.gzName}`);
     if (PACK_CONFIG.baseUrl) urls.push(`${PACK_CONFIG.baseUrl.replace(/\/+$/, "")}/${spec.gzName}`);
-    let gzBytes = null;
     let lastErr = null;
     for (const url of urls) {
       try {
         const res = typeof fetchFn === "function" ? await fetchFn(url) : await fetchWithTimeout(url, 20000);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        gzBytes = new Uint8Array(await res.arrayBuffer());
-        break;
+        const gzBytes = new Uint8Array(await res.arrayBuffer());
+        if (spec.gzBytes && gzBytes.byteLength !== spec.gzBytes) {
+          throw new Error(`Compressed size mismatch for ${spec.gzName}`);
+        }
+        const text = await decompressGzipBytes(gzBytes);
+        const rawBytes = new TextEncoder().encode(text);
+        if (spec.rawBytes && rawBytes.byteLength !== spec.rawBytes) {
+          throw new Error(`Uncompressed size mismatch for ${spec.name}`);
+        }
+        const rawSha = await sha256HexIfAvailable(rawBytes);
+        if (rawSha && spec.rawSha256 && rawSha !== String(spec.rawSha256).toLowerCase()) {
+          throw new Error(`SHA-256 mismatch for ${spec.name}`);
+        }
+        const parsed = JSON.parse(text);
+        if (db) await idbPut(db, cacheKey, text);
+        return { ok: true, data: parsed, cached: false };
       } catch (err) {
         lastErr = err;
       }
     }
-    if (!gzBytes) return { ok: false, error: lastErr?.message || "Offline or unreachable" };
-    if (spec.gzBytes && gzBytes.byteLength !== spec.gzBytes) {
-      throw new Error(`Compressed size mismatch for ${spec.gzName}`);
-    }
-    const text = await decompressGzipBytes(gzBytes);
-    const rawBytes = new TextEncoder().encode(text);
-    if (spec.rawBytes && rawBytes.byteLength !== spec.rawBytes) {
-      throw new Error(`Uncompressed size mismatch for ${spec.name}`);
-    }
-    const rawSha = await sha256HexIfAvailable(rawBytes);
-    if (rawSha && spec.rawSha256 && rawSha !== String(spec.rawSha256).toLowerCase()) {
-      throw new Error(`SHA-256 mismatch for ${spec.name}`);
-    }
-    const parsed = JSON.parse(text);
-    if (db) await idbPut(db, cacheKey, text);
-    return { ok: true, data: parsed, cached: false };
+    return { ok: false, error: lastErr?.message || "Offline or unreachable" };
   } catch (err) {
     return { ok: false, error: err?.message || "Language pack load failed" };
   } finally {
