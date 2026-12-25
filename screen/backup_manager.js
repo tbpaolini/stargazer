@@ -3,6 +3,13 @@ import { t } from "./i18n.js";
 import { CHAT_INDEX_PATH, KIN_SETTINGS_PATH, REMINDERS_PATH, normalizeKinSettings, chatStoragePath, chatIndexKey, buildChatMetaRow } from "./shared_utils.js";
 const SETTINGS_PATH = "state/settings.json", LOG_PATH = "state/observing_log.json", WATCHLISTS_PATH = "state/planner_watchlists.json";
 const isObj = (v) => Boolean(v && typeof v === "object" && !Array.isArray(v));
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const stripForbiddenKeys = (obj) => {
+if (!isObj(obj)) return {};
+const clean = {};
+for (const [k, v] of Object.entries(obj)) if (!FORBIDDEN_KEYS.has(k)) clean[k] = v;
+return clean;
+};
 const isSafeChat = (p) => { const s = String(p || ""); return s.startsWith("kin_chat/") && !s.includes("..") && !s.includes("\\") && !s.includes("\0"); };
 const labelFor = (k) => ({ settings: t("backup.settings"), observingLog: t("backup.log"), watchlists: t("backup.watchlists"), kinSettings: t("backup.kin_opts"), kinReminders: t("backup.reminders"), kinChats: t("backup.chats") })[k] || k;
 const remList = (v) => (Array.isArray(v) ? v : Array.isArray(v?.reminders) ? v.reminders : null);
@@ -47,8 +54,8 @@ const info = summarizeBackupPayload(raw, { isStandalone });
 if (!info.ok) return { ok: false, error: info.error };
 const restored = []; let kinChanged = false;
 if (isObj(raw.settings)) {
-const prev = (await readOpt(SETTINGS_PATH)) || {}, next = { ...raw.settings };
-if (isObj(raw.settings.toggles)) next.toggles = { ...raw.settings.toggles };
+const prev = (await readOpt(SETTINGS_PATH)) || {}, next = stripForbiddenKeys(raw.settings);
+if (isObj(raw.settings.toggles)) next.toggles = stripForbiddenKeys(raw.settings.toggles);
 if (isStandalone) { if (typeof next.eventsAutoRefresh !== "boolean" && typeof prev.eventsAutoRefresh === "boolean") next.eventsAutoRefresh = prev.eventsAutoRefresh; }
 else {
 if (!isObj(next.packSource) && isObj(prev.packSource)) next.packSource = { ...prev.packSource };
@@ -72,7 +79,9 @@ if (isEmbeddedInKindroid()) submitMailboxJob("kin_reminders_sync", {}).catch(() 
 restored.push(labelFor("kinReminders")); kinChanged = true;
 }
 if (!isStandalone && Array.isArray(raw.kinChats?.chats)) {
-const prevIdx = await readOpt(CHAT_INDEX_PATH);
+const prevIdxRes = await readKinJson(CHAT_INDEX_PATH);
+if (prevIdxRes && !prevIdxRes.ok && !prevIdxRes.missing) return { ok: false, error: "Could not read existing chat index; aborting chat restore to prevent data loss." };
+const prevIdx = prevIdxRes?.ok && !prevIdxRes.missing ? prevIdxRes.data : null;
 const idx = isObj(prevIdx?.chats) ? { version: 2, updatedAtMs: Date.now(), migratedKins: Array.isArray(prevIdx.migratedKins) ? prevIdx.migratedKins : [], chats: { ...prevIdx.chats } } : { version: 2, updatedAtMs: Date.now(), migratedKins: [], chats: {} };
 let merged = 0;
 for (const rDoc of raw.kinChats.chats) {
@@ -115,9 +124,12 @@ byId("btn-backup-import")?.addEventListener("click", () => { if (!modal) return;
 byId("btn-import-cancel")?.addEventListener("click", close);
 byId("btn-import-choose-file")?.addEventListener("click", () => fileInp?.click());
 fileInp?.addEventListener("change", async (e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f && ta) try { ta.value = await f.text(); } catch (err) { showToast(t("backup.file_read_failed", { msg: err.message })); } });
+let importInFlight = false;
 byId("btn-import-apply")?.addEventListener("click", async () => {
+if (importInFlight) return;
 const txt = String(ta?.value || "").trim();
 if (!txt) { showToast(t("backup.choose_or_paste")); return; }
+importInFlight = true;
 try {
 const parsed = JSON.parse(txt), info = summarizeBackupPayload(parsed, { isStandalone });
 if (!info.ok) throw new Error(info.error);
@@ -133,5 +145,6 @@ if (res.kinChanged) await getCompanion?.()?.reloadFromStorage?.();
 backfillLocationTimezones(); syncUiControls();
 showToast(res.ignored.length ? t("backup.restored_skipped", { count: res.ignored.length }) : t("backup.restored"));
 } catch (err) { showToast(t("backup.restore_failed", { msg: err.message })); }
+finally { importInFlight = false; }
 });
 }

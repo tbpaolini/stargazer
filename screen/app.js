@@ -261,7 +261,7 @@ tzLookupKey = key; tzLookupInFlight = true;
 try {
 let tz = null;
 if (isEmbeddedInKindroid()) { const res = await submitMailboxJob("lookup_timezone", { lat: loc.lat, lon: loc.lon }); tz = isReliableIanaTz(res?.timezone) ? res.timezone.trim() : null; }
-else { const res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${loc.lat.toFixed(3)}&longitude=${loc.lon.toFixed(3)}&timezone=auto&forecast_days=1`); if (res.ok) { const json = await res.json(); tz = isReliableIanaTz(json?.timezone) ? json.timezone.trim() : null; } }
+else { const res = await fetchWithTimeout(`https://api.open-meteo.com/v1/forecast?latitude=${loc.lat.toFixed(3)}&longitude=${loc.lon.toFixed(3)}&timezone=auto&forecast_days=1`, 10000); if (res.ok) { const json = await res.json(); tz = isReliableIanaTz(json?.timezone) ? json.timezone.trim() : null; } }
 if (tz && nearLoc(state.location, loc.lat, loc.lon, 0.01)) applyResolvedTz(loc.lat, loc.lon, tz);
 } catch {} finally { tzLookupInFlight = false; }
 }
@@ -708,7 +708,7 @@ syncUiControls();
 if (!storageGuard.settingsReadFailed && !storageGuard.logReadFailed) {
 showToast("Saved data restored — auto-save re-enabled.");
 } else {
-showToast("Storage read still unavailable. Try again shortly.");
+showToast(t("toast.storage_read_unavailable"));
 }
 }
 async function loadSavedOrSampleState() {
@@ -829,7 +829,7 @@ if (seq !== histFetchSeq) return;
 const histStore = await readKinFile("cache/weather_history.json");
 if (histStore?.entries && typeof histStore.entries === "object") state.weatherHistoryCache = histStore.entries;
 } else {
-const res = await fetch(`https://archive-api.open-meteo.com/v1/archive?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}&start_date=${startDateStr}&end_date=${endDateStr}&hourly=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,relative_humidity_2m,temperature_2m,precipitation&timezone=UTC`);
+const res = await fetchWithTimeout(`https://archive-api.open-meteo.com/v1/archive?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}&start_date=${startDateStr}&end_date=${endDateStr}&hourly=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,relative_humidity_2m,temperature_2m,precipitation&timezone=UTC`, 12000);
 if (!res.ok) throw new Error(`HTTP ${res.status}`);
 const json = await res.json();
 if (seq !== histFetchSeq) return;
@@ -877,30 +877,41 @@ el.textContent = state.weather
 ? `Open-Meteo${state.weather.isHistorical ? " Historical (ERA5)" : state.weather.isForecast ? " Forecast" : ""}: ${state.weather.cloudCoverPct}% clouds, ${state.weather.visibilityKm} km vis, ${state.weather.tempC}°C`
 : state.weatherHistStatus || "Fetching weather & 16-day forecast...";
 }
-let weatherRefreshInFlight = false;
+async function fetchWithTimeout(url, ms = 12000, ctrl = null) {
+const ac = ctrl || new AbortController();
+const timer = setTimeout(() => ac.abort(), ms);
+try { return await fetch(url, { signal: ac.signal }); }
+finally { clearTimeout(timer); }
+}
+let weatherRefreshSeq = 0, weatherAbortCtrl = null;
 async function refreshWeatherDirect() {
-if (!state.toggles.weather) { state.weather = null; syncWeatherSummaryOnly(); return; }
-if (weatherRefreshInFlight) return;
-weatherRefreshInFlight = true;
+if (!state.toggles.weather) { weatherRefreshSeq++; if (weatherAbortCtrl) { weatherAbortCtrl.abort(); weatherAbortCtrl = null; } state.weather = null; syncWeatherSummaryOnly(); return; }
+const seq = ++weatherRefreshSeq;
+if (weatherAbortCtrl) { weatherAbortCtrl.abort(); weatherAbortCtrl = null; }
+const ctrl = new AbortController();
+weatherAbortCtrl = ctrl;
 try {
 const { lat, lon } = state.location;
 if (isEmbeddedInKindroid()) {
 await submitMailboxJob("refresh_weather", { lat, lon });
+if (seq !== weatherRefreshSeq || !state.toggles.weather || !nearLoc(state.location, lat, lon, 0.05)) return;
 const cached = await readKinFile("cache/weather.json");
+if (seq !== weatherRefreshSeq || !state.toggles.weather || !nearLoc(state.location, lat, lon, 0.05)) return;
 if (cached && nearLoc(cached, lat, lon, 0.2)) {
 if (isReliableIanaTz(cached.timezone) && !isReliableIanaTz(state.location?.tz)) applyResolvedTz(lat, lon, cached.timezone);
 state.weatherPayload = cached; applyWeatherPayload();
 }
 return;
 }
-const res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}&current=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,visibility,relative_humidity_2m,temperature_2m,precipitation&hourly=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,visibility,relative_humidity_2m,temperature_2m,precipitation&forecast_days=16&past_days=7&timezone=auto&timeformat=unixtime`);
+const res = await fetchWithTimeout(`https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}&current=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,visibility,relative_humidity_2m,temperature_2m,precipitation&hourly=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,visibility,relative_humidity_2m,temperature_2m,precipitation&forecast_days=16&past_days=7&timezone=auto&timeformat=unixtime`, 12000, ctrl);
 if (!res.ok) throw new Error(`HTTP ${res.status}`);
 const json = await res.json(), cur = json.current || {}, resolvedTz = isReliableIanaTz(json.timezone) ? json.timezone.trim() : null;
+if (seq !== weatherRefreshSeq || !state.toggles.weather || !nearLoc(state.location, lat, lon, 0.05)) return;
 if (resolvedTz && !isReliableIanaTz(state.location?.tz)) applyResolvedTz(lat, lon, resolvedTz);
 state.weatherPayload = { lat, lon, timezone: resolvedTz, utcOffsetSeconds: json.utc_offset_seconds ?? null, cloudCoverPct: Number(cur.cloud_cover ?? 0), visibilityKm: Number(((cur.visibility ?? 24000) / 1000).toFixed(1)), humidityPct: Number(cur.relative_humidity_2m ?? 0), tempC: Number(cur.temperature_2m ?? 0), hourly: json.hourly || null, fetchedAtMs: Date.now() };
 writeKinFile("cache/weather.json", state.weatherPayload); applyWeatherPayload();
-} catch (err) { showToast(`Weather fetch unavailable: ${err.message}`); }
-finally { weatherRefreshInFlight = false; }
+} catch (err) { if (seq === weatherRefreshSeq && err?.name !== "AbortError") showToast(t("toast.weather_unavailable", { err: err.message })); }
+finally { if (weatherAbortCtrl === ctrl) weatherAbortCtrl = null; }
 }
 function getUnifiedEvents(refDate = snapshot.date) {
 const key = `${refDate.toISOString().slice(0, 10)}|${state.location.lat.toFixed(1)}|${state.location.lon.toFixed(1)}|${state.dynamicEvents?.updatedAtIso || ""}`;
@@ -1166,13 +1177,15 @@ if (visSig !== updateInfoSheet._lastVisSig) { updateInfoSheet._lastVisSig = visS
 }
 function updateVisChartLegendAndNote() {
 const equipTxt = state.equipmentMode === "long_exposure" ? t("tier.long_exposure") : state.equipmentMode === "amateur" ? t("tier.amateur") : t("tier.naked_eye");
-$("vis-legend-lp-label").textContent = `Visible (B${state.bortle} • ${equipTxt}${state.manualMagLimit != null ? ` • ≤${state.manualMagLimit.toFixed(1)}m` : ""})`;
+$("vis-legend-lp-label").textContent = t("chart.legend_visible_lp", { bortle: state.bortle, equip: equipTxt, mag: state.manualMagLimit != null ? ` • ≤${state.manualMagLimit.toFixed(1)}m` : "" });
 const lpNote = $("vis-chart-lp-note");
 if (!state.toggles.lightPollution) { lpNote.textContent = t("cfg.vis_lp_note", { bortle: state.bortle, equip: equipTxt }); lpNote.classList.remove("hidden"); }
 else lpNote.classList.add("hidden");
 }
+let visChartReqId = 0;
 async function loadOrRenderVisibilityChart() {
 const obj = state.selectedObject; if (!obj || obj.kind === "event" || !$("vis-chart-details").open) return;
+const reqId = ++visChartReqId;
 const statusWrap = $("vis-chart-status"), statusText = $("vis-chart-status-text"), canvas = $("vis-chart-canvas"), expRow = $("vis-chart-export-row");
 updateVisChartLegendAndNote(); statusWrap.classList.remove("hidden"); canvas.classList.add("hidden"); expRow.classList.add("hidden");
 try {
@@ -1181,12 +1194,12 @@ readKinFile,
 readKinJson,
 writeKinFile,
 isEmbedded: isEmbeddedInKindroid(),
-onStatus: (_stage, msg) => { if (msg) statusText.textContent = msg; }
+onStatus: (_stage, msg) => { if (reqId === visChartReqId && msg) statusText.textContent = msg; }
 });
-if (state.selectedObject !== obj || !$("vis-chart-details").open) return;
+if (reqId !== visChartReqId || state.selectedObject !== obj || !$("vis-chart-details").open) return;
 lastVisChartData = chartData; statusWrap.classList.add("hidden"); canvas.classList.remove("hidden"); expRow.classList.remove("hidden");
 renderVisChartNow({ highlightWeek: activeHighlightCell?.week ?? null, highlightSlot: activeHighlightCell?.slot ?? null });
-} catch (err) { statusWrap.classList.add("hidden"); showToast(`Visibility chart error: ${err.message}`); }
+} catch (err) { if (reqId === visChartReqId) { statusWrap.classList.add("hidden"); showToast(t("chart.error", { err: err.message })); } }
 }
 function showVisPopoverAt(week, slot) {
 if (!lastVisChartData) return;
@@ -1194,7 +1207,7 @@ const info = inspectChartPoint(lastVisChartData, week, slot); if (!info) return;
 activeHighlightCell = { week, slot };
 const tzLbl = formatTzLabel(getDisplayTzOffsetMinutes(), state.timezoneMode);
 $("vis-chart-popover").classList.remove("hidden");
-$("vis-pop-body").replaceChildren(el("div", null, mk("strong", null, `${info.dateLabel} • ${info.slotTimeLabel} (${tzLbl})`)), mk("div", "muted-small", info.statusLabel), mk("div", null, `With B${state.bortle}: ${info.withLpRanges.length ? info.withLpRanges.join(", ") : "Not visible"}`), mk("div", null, `Dark Sky (No LP): ${info.noLpRanges.length ? info.noLpRanges.join(", ") : "Not visible"}`));
+$("vis-pop-body").replaceChildren(el("div", null, mk("strong", null, `${info.dateLabel} • ${info.slotTimeLabel} (${tzLbl})`)), mk("div", "muted-small", info.statusLabel), mk("div", null, t("chart.pop_with_bortle", { bortle: state.bortle, ranges: info.withLpRanges.length ? info.withLpRanges.join(", ") : t("chart.not_visible") })), mk("div", null, t("chart.pop_dark_sky", { ranges: info.noLpRanges.length ? info.noLpRanges.join(", ") : t("chart.not_visible") })));
 renderVisChartNow({ highlightWeek: week, highlightSlot: slot });
 }
 function hideVisPopover() {
@@ -1912,7 +1925,7 @@ windowManager.registerWindow($("info-sheet"));
 on("btn-confirm-ok", "click", () => { const m = $("app-confirm-modal"); m?.classList.add("hidden"); m?.setAttribute("aria-hidden", "true"); if (activeConfirmResolve) { const r = activeConfirmResolve; activeConfirmResolve = null; r(true); } });
 on("btn-confirm-cancel", "click", () => { const m = $("app-confirm-modal"); m?.classList.add("hidden"); m?.setAttribute("aria-hidden", "true"); if (activeConfirmResolve) { const r = activeConfirmResolve; activeConfirmResolve = null; r(false); } });
 on("hud-status-strip", "click", () => { if (storageGuard.settingsReadFailed || storageGuard.logReadFailed) retryFailedStateReads(); });
-on("btn-export-copy", "click", async () => { const ta = $("export-modal-text"); if (await copyTextSafe(ta.value)) showToast("Copied export to clipboard!"); else { ta.select(); showToast("Select text and press Ctrl/Cmd+C to copy."); } });
+on("btn-export-copy", "click", async () => { const ta = $("export-modal-text"); if (await copyTextSafe(ta.value)) showToast(t("toast.export_copied")); else { ta.select(); showToast(t("toast.export_copy_manual")); } });
 on("btn-export-close", "click", () => { const m = $("app-export-modal"); m?.classList.add("hidden"); m?.setAttribute("aria-hidden", "true"); });
 const canvas = $("hud-canvas"), pointers = new Map();
 let lastPinchDist = null, dragMoved = false, downPos = null;
@@ -2025,7 +2038,7 @@ on("btn-open-help", "click", () => { if (window.innerWidth < 600) setPanelOpen($
 on("close-config", "click", () => setPanelOpen($("config-panel"), false));
 on("tab-cfg-settings", "click", () => openConfigPanel("settings"));
 on("tab-cfg-location", "click", () => openConfigPanel("location"));
-on("btn-home", "click", () => { if (!state.defaultLocation) { showToast("No Default Location set. Open Location & Presets to set one."); return; } applyLocationEntry(state.defaultLocation, "Snapped to Home"); });
+on("btn-home", "click", () => { if (!state.defaultLocation) { showToast(t("toast.no_default_loc")); return; } applyLocationEntry(state.defaultLocation, t("toast.snapped_home")); });
 on("btn-night-vision", "click", () => { state.toggles.nightVision = !state.toggles.nightVision; scheduleSaveSettings(); syncUiControls(); });
 const setFixedTime = (ms, resetSlider = true) => {
 state.timeLive = false; state.playbackSpeed = 0; state.fixedTimeMs = ms; lastEphemerisMs = 0;
@@ -2063,15 +2076,15 @@ on("tz-mode-select", "change", (e) => handleTzModeChange(e.target.value));
 on("tm-tz-select", "change", (e) => { if (e.target.value === "custom") { handleTzModeChange("custom"); openConfigPanel("settings"); $("tz-custom-input").focus(); } else handleTzModeChange(e.target.value); });
 on("tz-custom-apply", "click", () => {
 const mins = parseCustomTzString($("tz-custom-input").value);
-if (mins === null) { showToast("Invalid offset. Use e.g. UTC-03:00, +05:30, or UTC."); return; }
+if (mins === null) { showToast(t("toast.tz_invalid")); return; }
 state.timezoneMode = "custom"; state.customTzOffsetMin = mins; scheduleSaveSettings(); syncUiControls();
 if (state.selectedObject) updateInfoSheet();
-showToast(`Timezone set to ${formatTzLabel(mins, "custom")}`);
+showToast(t("toast.tz_set", { tz: formatTzLabel(mins, "custom") }));
 });
 const setOpticsMode = (mode) => {
 state.equipmentMode = mode; scheduleSaveSettings(); syncUiControls();
 if (state.selectedObject) updateInfoSheet();
-showToast(mode === "long_exposure" ? "Long Exposure Mode (+5.2 mag)" : mode === "amateur" ? "Binoculars / Scope Mode (+3.2 mag)" : "Naked Eye Mode");
+showToast(mode === "long_exposure" ? t("toast.optics_long_exposure") : mode === "amateur" ? t("toast.optics_amateur") : t("toast.optics_naked_eye"));
 };
 on("btn-tier", "click", () => { const order = ["naked_eye", "amateur", "long_exposure"]; setOpticsMode(order[(order.indexOf(state.equipmentMode) + 1) % order.length]); });
 on("optics-mode-select", "change", (e) => setOpticsMode(e.target.value));
@@ -2082,7 +2095,7 @@ const nextVal = !Boolean(state.toggles.weather || state.toggles.daylight || stat
 state.toggles.weather = state.toggles.daylight = state.toggles.lightPollution = nextVal;
 if (nextVal) refreshWeatherDirect(); else state.weather = null;
 scheduleSaveSettings(); syncUiControls();
-showToast(nextVal ? "Sky filters enabled (Weather, Daylight, Light Pollution)" : "Sky filters disabled (Clear Dark Sky)");
+showToast(nextVal ? t("toast.filters_enabled") : t("toast.filters_disabled"));
 });
 on("btn-tonight", "click", () => { closePopovers(); closeAllDrawers("tonight-panel"); renderTonightAndLog(); setPanelOpen($("tonight-panel"), true); });
 on("btn-planner", "click", () => { closePopovers(); closeAllDrawers(); visibilityPlanner?.open("finder"); });
@@ -2102,9 +2115,9 @@ const updateMaxPinned = (rawVal) => { state.maxPinnedObjects = Math.max(1, Math.
 on("settings-max-pinned", "change", (e) => updateMaxPinned(e.target.value));
 on("guide-max-pinned", "change", (e) => updateMaxPinned(e.target.value));
 on("btn-clear-all-pinned", "click", async () => {
-if (!state.pinnedObjects.length) { showToast("No pinned markers to clear."); return; }
-if (!(await showConfirmDialog({ title: "Clear All Pinned Markers", message: `Remove all ${state.pinnedObjects.length} pinned marker${state.pinnedObjects.length === 1 ? "" : "s"}?`, confirmLabel: "Clear All", danger: true }))) return;
-state.pinnedObjects = []; saveObservingLog(); renderPinnedTab(); updateInfoSheet(); showToast("Cleared all pinned markers.");
+if (!state.pinnedObjects.length) { showToast(t("toast.no_pins_clear")); return; }
+if (!(await showConfirmDialog({ title: t("toast.clear_pins_title"), message: t("toast.clear_pins_msg", { count: state.pinnedObjects.length }), confirmLabel: t("toast.clear_pins_btn"), danger: true }))) return;
+state.pinnedObjects = []; saveObservingLog(); renderPinnedTab(); updateInfoSheet(); showToast(t("toast.cleared_pins"));
 });
 on("btn-kin-slew", "click", () => {
 const hl = state.kinHighlight;
@@ -2135,11 +2148,11 @@ document.addEventListener("click", (ev) => { if (!$("vis-chart-popover").classLi
 const downloadVisExport = async (ext, getBody) => {
 if (!lastVisChartData || !state.selectedObject) return;
 const slug = objectDisplayName(state.selectedObject).toLowerCase().replace(/[^a-z0-9]+/g, "_"), body = await getBody();
-if (!body) { showToast("Could not export chart image."); return; }
+if (!body) { showToast(t("chart.export_error")); return; }
 const filename = `stargazer_${slug}_${lastVisChartData.year}.${ext}`, res = await saveKinFile(filename, body);
-if (res.ok) showToast(`Visibility ${ext.toUpperCase()} saved!`);
+if (res.ok) showToast(t("chart.export_saved", { ext: ext.toUpperCase() }));
 else if (typeof body === "string") showExportFallbackModal({ filename, content: body });
-else showToast("File save was cancelled or unavailable on this device.");
+else showToast(t("chart.export_unavailable"));
 };
 const visExportOpts = () => ({ locationName: state.location.name, tzLabel: formatTzLabel(getDisplayTzOffsetMinutes(), state.timezoneMode) });
 on("btn-vis-csv", "click", () => downloadVisExport("csv", () => buildVisibilityChartCsv(state.selectedObject, lastVisChartData, visExportOpts())));
@@ -2152,38 +2165,38 @@ octx.fillStyle = nv ? "#1a0404" : "#0b1224"; octx.fillRect(0, 0, out.width, out.
 octx.fillStyle = nv ? "#ff9988" : "#f1f5f9"; octx.font = "600 13px system-ui, sans-serif";
 octx.fillText(`${objectDisplayName(state.selectedObject)} — ${state.location.name} (${lastVisChartData.year})`, 14, 22);
 octx.drawImage(src, 0, 30, out.width, src.height * 2); octx.font = "11px system-ui, sans-serif";
-const legCols = nv ? [["#dc2626", "Visible (Current LP)"], ["#991b1b", "No LP (Dark Sky)"], ["#3f1212", "Horizon / Daylight"]] : [["#facc15", "Visible (Current LP)"], ["#3b82f6", "No LP (Dark Sky)"], ["#475569", "Horizon / Daylight"]];
+const legCols = nv ? [["#dc2626", t("chart.png_visible_lp")], ["#991b1b", t("chart.png_no_lp")], ["#3f1212", t("chart.png_horizon")]] : [["#facc15", t("chart.png_visible_lp")], ["#3b82f6", t("chart.png_no_lp")], ["#475569", t("chart.png_horizon")]];
 legCols.forEach(([col, lbl], i) => { const lx = 14 + i * 205; octx.fillStyle = col; octx.fillRect(lx, out.height - 18, 10, 10); octx.fillStyle = nv ? "#c87a7a" : "#94a3b8"; octx.fillText(lbl, lx + 15, out.height - 9); });
 out.toBlob((blob) => resolve(blob), "image/png");
 })));
-on("btn-info-jump-event", "click", () => { const ev = state.selectedObject; if (!ev || ev.kind !== "event" || !ev.date) return; jumpToEventState(ev, ev.date); showToast(`Jumped to ${ev.name}`); });
-on("btn-info-jump-event-loc", "click", () => { const ev = state.selectedObject; if (!ev || ev.kind !== "event") return; const best = findBestViewingLocationAndTime(ev, catalogs.cities); jumpToEventState(ev, best.date, best); showToast(`Jumped to ${best.label}`); });
+on("btn-info-jump-event", "click", () => { const ev = state.selectedObject; if (!ev || ev.kind !== "event" || !ev.date) return; jumpToEventState(ev, ev.date); showToast(t("toast.jumped_to", { name: localizeEventText(ev.name) })); });
+on("btn-info-jump-event-loc", "click", () => { const ev = state.selectedObject; if (!ev || ev.kind !== "event") return; const best = findBestViewingLocationAndTime(ev, catalogs.cities); jumpToEventState(ev, best.date, best); showToast(t("toast.jumped_to", { name: localizeLocationString(best.label) })); });
 on("btn-info-follow", "click", () => {
 if (!state.selectedObject) return;
 if (state.followObject && objectKey(state.followObject) === objectKey(state.selectedObject)) state.followObject = null;
-else { state.followObject = state.selectedObject; showToast(`Following ${objectDisplayName(state.selectedObject)}`); }
+else { state.followObject = state.selectedObject; showToast(t("toast.following", { name: objectDisplayName(state.selectedObject) })); }
 updateInfoSheet();
 });
 on("btn-info-pin", "click", () => {
 if (!state.selectedObject) return;
 const obj = state.selectedObject, key = objectKey(obj), idx = state.pinnedObjects.findIndex((p) => objectKey(p) === key);
-if (idx >= 0) { state.pinnedObjects.splice(idx, 1); showToast(`Unpinned ${objectDisplayName(obj)}`); }
+if (idx >= 0) { state.pinnedObjects.splice(idx, 1); showToast(t("toast.unpinned", { name: objectDisplayName(obj) })); }
 else {
-if (state.pinnedObjects.length >= state.maxPinnedObjects) { showToast(`Pinned limit (${state.maxPinnedObjects}) reached. Unpin an item or raise the limit.`); return; }
-state.pinnedObjects.push(buildPinnedRecord(obj)); showToast(`Pinned ${objectDisplayName(obj)}`);
+if (state.pinnedObjects.length >= state.maxPinnedObjects) { showToast(t("toast.pin_limit", { max: state.maxPinnedObjects })); return; }
+state.pinnedObjects.push(buildPinnedRecord(obj)); showToast(t("toast.pinned", { name: objectDisplayName(obj) }));
 }
 saveObservingLog(); renderPinnedTab(); updateInfoSheet();
 });
-const toggleLogBtn = (listName, addFmt, rmFmt) => {
+const toggleLogBtn = (listName, addKey, rmKey) => {
 const res = mutateObservingList(listName, state.selectedObject);
 if (!res) return;
-showToast((res.added ? addFmt : rmFmt).replace("%s", res.name));
+showToast(t(res.added ? addKey : rmKey, { name: res.name }));
 saveObservingLog(); updateInfoSheet();
 if (isPanelOpen($("tonight-panel"))) renderTonightAndLog();
 if (isPanelOpen($("search-panel")) && state.searchTab === "favorites") renderSearchPanel();
 };
-on("btn-info-fav", "click", () => toggleLogBtn("favorites", "Added %s to favorites.", "Removed %s from favorites."));
-on("btn-info-obs", "click", () => toggleLogBtn("observed", "Logged %s as observed.", "Removed %s from observed log."));
+on("btn-info-fav", "click", () => toggleLogBtn("favorites", "toast.fav_added", "toast.fav_removed"));
+on("btn-info-obs", "click", () => toggleLogBtn("observed", "toast.obs_added", "toast.obs_removed"));
 on("btn-info-wiki", "click", async () => {
 if (!state.selectedObject) return;
 const name = objectDisplayName(state.selectedObject), tr = lookupTriviaForObject(state.selectedObject);
@@ -2195,7 +2208,7 @@ if (!(await openExternalUrl(getLocalizedWikiUrl(safeSlug, state.selectedObject))
 on("btn-info-simbad", "click", async () => {
 if (!state.selectedObject) return;
 const ident = state.selectedObject.messier || (state.selectedObject.hip ? `HIP ${state.selectedObject.hip}` : objectDisplayName(state.selectedObject));
-if (!(await openExternalUrl(`https://simbad.cfa.harvard.edu/simbad/sim-id?Ident=${encodeURIComponent(ident)}`))) { updateInfoSheet(); showToast("External links were cancelled or are unavailable in this session."); }
+if (!(await openExternalUrl(`https://simbad.cfa.harvard.edu/simbad/sim-id?Ident=${encodeURIComponent(ident)}`))) { updateInfoSheet(); showToast(t("info.wiki_cancelled")); }
 });
 on("btn-report-bug", "click", async () => {
 if (!(await openExternalUrl("https://github.com/tbpaolini/stargazer/issues/new"))) showToast(t("info.wiki_cancelled"));
@@ -2204,7 +2217,7 @@ on("city-search-input", "input", (e) => renderCityResults(e.target.value));
 on("btn-apply-coords", "click", () => {
 const lat = parseFloat($("manual-lat").value), lon = parseFloat($("manual-lon").value);
 if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
-showToast("Enter valid Lat (-90..90) and Lon (-180..180)"); return;
+showToast(t("toast.invalid_coords")); return;
 }
 state.location = { name: `Custom (${lat.toFixed(2)}, ${lon.toFixed(2)})`, lat, lon, tz: null };
 onLocationChanged(); showToast(`${t("ui.location_prefix")}: ${localizeLocationString(state.location.name)}`);
@@ -2213,29 +2226,29 @@ const mkLocSnapshot = (name) => ({ name, lat: state.location.lat, lon: state.loc
 on("btn-set-default-loc", "click", () => { state.defaultLocation = mkLocSnapshot(state.location.name); scheduleSaveSettings(); syncUiControls(); showToast(t("status.default_loc_set", { name: localizeLocationString(state.location.name) })); });
 on("btn-clear-default-loc", "click", async () => {
 if (!state.defaultLocation) return;
-const ok = await showConfirmDialog({ title: "Clear Default Location", message: `Clear "${state.defaultLocation.name}" as your Default Location?`, confirmLabel: "Clear", danger: true });
+const ok = await showConfirmDialog({ title: t("toast.clear_default_title"), message: t("toast.clear_default_msg", { name: localizeLocationString(state.defaultLocation.name) }), confirmLabel: t("toast.clear_default_btn"), danger: true });
 if (!ok) return;
-state.defaultLocation = null; state.alwaysOpenDefaultLocation = false; editingDefaultLights = false; scheduleSaveSettings(); syncUiControls(); showToast("Default location cleared.");
+state.defaultLocation = null; state.alwaysOpenDefaultLocation = false; editingDefaultLights = false; scheduleSaveSettings(); syncUiControls(); showToast(t("toast.default_cleared"));
 });
 on("tog-always-default", "change", (e) => { state.alwaysOpenDefaultLocation = e.target.checked; scheduleSaveSettings(); });
 on("btn-edit-default-light", "click", () => { editingDefaultLights = !editingDefaultLights; renderDefaultLocationUi(); });
 on("def-bortle-slider", "input", (e) => { $("def-bortle-val").textContent = formatBortleLabel(e.target.value); });
-on("def-mag-slider", "input", (e) => { const v = Number(e.target.value); $("def-mag-val").textContent = v >= 14 ? "Auto" : `${v.toFixed(1)}m`; });
+on("def-mag-slider", "input", (e) => { const v = Number(e.target.value); $("def-mag-val").textContent = v >= 14 ? t("loc.mag_auto_short") : `${v.toFixed(1)}m`; });
 on("btn-save-default-light", "click", () => {
 if (!state.defaultLocation) return;
 const b = Number($("def-bortle-slider").value), m = Number($("def-mag-slider").value);
 state.defaultLocation.bortle = b;
 state.defaultLocation.lightSettings = { bortle: b, lightPollution: $("def-tog-lp").checked, daylight: $("def-tog-daylight").checked, weather: $("def-tog-weather").checked, manualMagLimit: m >= 14 ? null : m };
-editingDefaultLights = false; scheduleSaveSettings(); syncUiControls(); showToast("Saved Default Location light settings.");
+editingDefaultLights = false; scheduleSaveSettings(); syncUiControls(); showToast(t("toast.default_lights_saved"));
 });
 on("btn-cancel-default-light", "click", () => { editingDefaultLights = false; renderDefaultLocationUi(); });
 on("btn-save-preset", "click", () => {
 const customName = ($("preset-name-input").value.trim() || state.location.name).slice(0, 60);
 const idx = state.presets.findIndex((p) => p.name.toLowerCase() === customName.toLowerCase()), entry = mkLocSnapshot(customName);
-if (idx >= 0) { state.presets[idx] = entry; showToast(`Updated preset "${customName}"`); }
+if (idx >= 0) { state.presets[idx] = entry; showToast(t("preset.updated", { name: customName })); }
 else {
-if (state.presets.length >= MAX_PRESETS) { showToast(`Preset limit (${MAX_PRESETS}) reached. Delete one first.`); return; }
-state.presets.push(entry); showToast(`Saved preset "${customName}"`);
+if (state.presets.length >= MAX_PRESETS) { showToast(t("toast.preset_limit", { max: MAX_PRESETS })); return; }
+state.presets.push(entry); showToast(t("toast.preset_saved", { name: customName }));
 }
 state.location.name = customName; $("preset-name-input").value = ""; scheduleSaveSettings(); syncUiControls(); renderPresets();
 });
@@ -2270,27 +2283,27 @@ eventsRefreshInFlight = true;
 const btn = $("btn-refresh-events");
 if (btn) btn.disabled = true;
 try {
-$("events-status-text").textContent = "Updating events from USNO & COBS...";
+$("events-status-text").textContent = t("toast.events_updating");
 state.dynamicEvents = await submitMailboxJob("refresh_events", { force: true, maxAgeDays: state.eventsMaxAgeDays }, (p) => { $("events-status-text").textContent = p.detail; });
-unifiedEventsKey = ""; lastMapEventsMs = 0; syncUiControls(); showToast("Celestial events database updated!");
-} catch (err) { $("events-status-text").textContent = `Events update failed: ${err.message}`; showToast(err.message); }
+unifiedEventsKey = ""; lastMapEventsMs = 0; syncUiControls(); showToast(t("toast.events_updated"));
+} catch (err) { $("events-status-text").textContent = t("toast.events_failed", { err: err.message }); showToast(err.message); }
 finally { eventsRefreshInFlight = false; if (btn) btn.disabled = false; }
 });
 on("tog-custom-pack-url", "change", (e) => { state.packSource.useCustomBaseUrl = e.target.checked; scheduleSaveSettings(); syncUiControls(); });
 on("pack-url-input", "input", (e) => { state.packSource.customBaseUrl = e.target.value.trim(); scheduleSaveSettings(); });
 on("btn-download-pack", "click", () => verifyAndSyncPackFiles({ autoDownload: true, refreshRemoteManifest: Boolean(state.packSource?.useCustomBaseUrl && state.packSource?.customBaseUrl), silent: false }));
 on("btn-remove-pack", "click", async () => {
-const ok = await showConfirmDialog({ title: "Delete Offline Data Packs", message: "Delete downloaded star, DSO, city, and trivia packs? Core offline data stays available and you can re-download anytime.", confirmLabel: "Delete Packs", danger: true });
+const ok = await showConfirmDialog({ title: t("toast.packs_delete_title"), message: t("toast.packs_delete_msg"), confirmLabel: t("toast.packs_delete_btn"), danger: true });
 if (!ok) return;
 $("pack-delete-confirm")?.classList.add("hidden");
 $("btn-remove-pack").disabled = $("btn-download-pack").disabled = true;
-$("pack-status-text").textContent = "Deleting offline data packs..."; setStatusStrip("Deleting offline data packs...");
-showToast("Deleting offline data packs...");
+$("pack-status-text").textContent = t("toast.packs_deleting"); setStatusStrip(t("toast.packs_deleting"));
+showToast(t("toast.packs_deleting"));
 try {
 await submitMailboxJob("remove_amateur_pack", {});
 state.packStatus = { installed: false }; applyVerifiedPackTexts({}); syncUiControls(); renderCityResults($("city-search-input").value);
-$("pack-status-text").textContent = "Offline data packs deleted."; showToast("Offline data packs deleted.");
-} catch (err) { $("pack-status-text").textContent = `Delete failed: ${err.message}`; showToast(`Delete failed: ${err.message}`); }
+$("pack-status-text").textContent = t("toast.packs_deleted"); showToast(t("toast.packs_deleted"));
+} catch (err) { $("pack-status-text").textContent = t("toast.delete_failed", { err: err.message }); showToast(t("toast.delete_failed", { err: err.message })); }
 finally { $("btn-remove-pack").disabled = $("btn-download-pack").disabled = false; setStatusStrip(""); }
 });
 }
@@ -2536,7 +2549,7 @@ syncUiControls();
 }
 showToast(t("cfg.lang_toast_applied", { lang: "English" }));
 } catch (err) {
-showToast(err?.message || "Could not clear language packs");
+showToast(err?.message || t("toast.lang_clear_failed"));
 } finally {
 langSyncInFlight = false;
 syncLanguageUi();
