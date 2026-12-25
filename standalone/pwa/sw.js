@@ -1,4 +1,4 @@
-/* Stargazer PWA Service Worker: offline app shell, cache-first packs, network-first events */
+/* Stargazer PWA Service Worker: network-first app shell & language packs, cache-first static data packs */
 const CACHE_NAME = "__SG_CACHE_VERSION__";
 const APP_SHELL = __SG_APP_SHELL__;
 
@@ -16,27 +16,35 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+function networkFirst(req, fallbackToIndex = false) {
+  return fetch(req)
+    .then((res) => {
+      if (res.ok) {
+        const copy = res.clone();
+        caches.open(CACHE_NAME).then((c) => c.put(req, copy)).catch(() => {});
+      }
+      return res;
+    })
+    .catch(() => caches.match(req).then((hit) => hit || (fallbackToIndex ? caches.match("./index.html") : undefined)));
+}
+
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  if (url.pathname.endsWith("/data/events.json")) {
-    event.respondWith(
-      fetch(req)
-        .then((res) => {
-          if (res.ok) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((c) => c.put(req, copy)).catch(() => {});
-          }
-          return res;
-        })
-        .catch(() => caches.match(req))
-    );
+  // Dynamic data, language packs & manifest: always network-first so manifest hashes stay in sync
+  if (
+    url.pathname.endsWith("/data/events.json") ||
+    url.pathname.endsWith("/pack_manifest.json") ||
+    /\/packs\/lang_[^/]+\.json\.gz$/.test(url.pathname)
+  ) {
+    event.respondWith(networkFirst(req, false));
     return;
   }
 
+  // Heavy immutable astronomy/city/trivia .tsv.gz packs: cache-first
   if (url.pathname.includes("/packs/")) {
     event.respondWith(
       caches.match(req).then((hit) => hit || fetch(req).then((res) => {
@@ -50,13 +58,6 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  event.respondWith(
-    caches.match(req).then((hit) => hit || fetch(req).then((res) => {
-      if (res.ok) {
-        const copy = res.clone();
-        caches.open(CACHE_NAME).then((c) => c.put(req, copy)).catch(() => {});
-      }
-      return res;
-    }).catch(() => (req.mode === "navigate" ? caches.match("./index.html") : undefined)))
-  );
+  // App shell (HTML, JS, CSS): network-first so newly deployed builds take effect immediately
+  event.respondWith(networkFirst(req, req.mode === "navigate"));
 });

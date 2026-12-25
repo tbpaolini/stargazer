@@ -1061,13 +1061,13 @@ function formatDsoDistance(obj) {
  const fmtLy = (ly, suffix = "") => {
 	if (ly >= 1e6) return `${(ly / 1e6).toFixed(2)} Mly${suffix}`;
 	if (ly >= 1e3) return `${(ly / 1e3).toFixed(1)} kly${suffix}`;
-	return `${Math.round(ly).toLocaleString()} ly${suffix}`;
+	return `${formatLocaleNumber(Math.round(ly))} ${t("info.unit_ly")}${suffix}`;
  };
  if (Number.isFinite(obj.distLy) && obj.distLy > 0) return fmtLy(obj.distLy);
  if (Number.isFinite(obj.paxMas) && obj.paxMas > 0) return fmtLy(3261.56 / obj.paxMas, " (via Pax)");
  if (Number.isFinite(obj.redshift) && obj.redshift >= 0.003) {
 	const mly = (299792.458 * obj.redshift / 70) * 3.26156;
-	return `~${mly >= 100 ? Math.round(mly).toLocaleString() : mly.toFixed(1)} Mly (H₀=70)`;
+	return `~${formatLocaleNumber(mly >= 100 ? Math.round(mly) : mly, { maximumFractionDigits: mly >= 100 ? 0 : 1 })} Mly (H₀=70)`;
  }
  return null;
 }
@@ -1101,7 +1101,7 @@ function updateInfoSheet() {
 		const vis = evaluateEventVisibility(obj, date, evVisOpts()), isComet = obj.eventType === "comet", pos = vis.pos;
 		$("info-swatch").style.background = isComet ? "#5eead4" : obj.eventType === "solar_eclipse" ? "#fb923c" : obj.eventType === "lunar_eclipse" ? "#ef4444" : obj.eventType === "meteor_shower" ? "#facc15" : "#60a5fa";
 		$("info-codes").textContent = isComet ? `${obj.designation || t("ev.active_comet")}${obj.date ? " • " + t("search.perihelion_date", { date: formatTzDateTime(obj.date, tzOff, { includeDate: true, includeTime: false, includeYear: true }) }) : ""}` : `${localizeEventType(obj.eventType)}${obj.date ? " • " + formatTzDateTime(obj.date, tzOff, { includeYear: true }) + " " + tzLbl : ""}`;
-		$("info-alts").classList.add("hidden"); $("info-vis-badge").textContent = vis.visible ? (vis.activeNow ? "Active & Visible" : "Visible Position") : vis.reason; $("info-type-badge").textContent = eventTypeLabel(obj.eventType);
+		$("info-alts").classList.add("hidden"); $("info-vis-badge").textContent = vis.visible ? t("info.visible_now") : localizeEventText(vis.reason); $("info-type-badge").textContent = localizeEventType(obj.eventType);
 		if (isComet) {
 			addCell(t("info.alt_az"), vis.alt != null ? `${vis.alt.toFixed(1)}° / ${vis.az.toFixed(1)}° (${localizeCardinal(vis.compass)})` : "—");
 			const effMag = Number.isFinite(obj.mag) ? obj.mag : pos?.mag; addCell(t("info.mag"), Number.isFinite(effMag) ? effMag.toFixed(1) : "—");
@@ -1140,7 +1140,7 @@ function updateInfoSheet() {
 	const aliases = getObjectAliases(obj, { includeCodes: false }), altsEl = $("info-alts");
 	if (aliases.length > 0) { altsEl.textContent = t("info.also_known_as", { names: aliases.slice(0, 8).join(", ") }); altsEl.classList.remove("hidden"); } else { altsEl.textContent = ""; altsEl.classList.add("hidden"); }
 	const swatch = $("info-swatch"); let colorLabel = "Neutral", tempText = "—";
-	if (obj.kind === "star") { const rgb = bvToRgb(obj.bv); colorLabel = rgb.label; tempText = `${bvToKelvin(obj.bv).toLocaleString("en-US")} K`; swatch.style.background = rgb.hex; }
+	if (obj.kind === "star") { const rgb = bvToRgb(obj.bv); colorLabel = rgb.label; tempText = `${formatLocaleNumber(bvToKelvin(obj.bv))} K`; swatch.style.background = rgb.hex; }
 	else swatch.style.background = obj.color || (obj.kind === "dso" ? "#5eead4" : "#7dd3fc");
 	const lim = snapshot.limiting?.nelm ?? 6.2, objMag = Number.isFinite(obj.mag) ? obj.mag : 4.5; let visText = t("info.visible_now");
 	if (obj.kind !== "sun" && state.toggles.weather && (state.weather?.cloudCoverPct ?? 0) > 85) visText = t("info.overcast");
@@ -1150,13 +1150,13 @@ function updateInfoSheet() {
 	$("info-vis-badge").textContent = visText; $("info-type-badge").textContent = localizeObjectType(obj.type || (obj.kind === "star" ? `Star ${obj.spect || ""}`.trim() : obj.kind));
 	const fmtT = (d) => (d ? formatTzDateTime(d, tzOff, { includeDate: false, includeTime: true }) : "—");
 	addCell(t("info.alt_az"), `${formatLocaleNumber(h.alt, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}° / ${formatLocaleNumber(h.az, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}° (${localizeCardinal(h.compass)})`);
-	if (obj.kind !== "constellation") addCell(t("info.mag"), Number.isFinite(obj.mag) ? obj.mag.toFixed(2) : "—");
+	if (obj.kind !== "constellation") addCell(t("info.mag"), Number.isFinite(obj.mag) ? formatLocaleNumber(obj.mag, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "—");
 	addCell(`${t("info.rise_set")} (${tzLbl})`, rts.circumpolar ? t("info.circumpolar") : rts.neverRises ? t("info.never_rises") : `${fmtT(rts.rise)} / ${fmtT(rts.set)}`);
 	addCell(`${t("info.transit")} (${tzLbl})`, fmtT(rts.transit));
 	if (obj.kind === "star") {
 		addCell(t("info.spectral"), `${colorLabel}${obj.spect ? " (" + obj.spect + ")" : ""}`);
 		addCell(t("info.distance"), `${tempText} • ${Number.isFinite(obj.distPc) ? `${formatLocaleNumber(obj.distPc * 3.26156, { maximumFractionDigits: 1 })} ${t("info.unit_ly")}` : "—"}`);
-		if (Number.isFinite(obj.distPc) && obj.distPc > 0 && obj.distPc < 10000) addCell(t("info.parallax"), `${(1000 / obj.distPc).toFixed(2)} mas`);
+		if (Number.isFinite(obj.distPc) && obj.distPc > 0 && obj.distPc < 10000) addCell(t("info.parallax"), `${formatLocaleNumber(1000 / obj.distPc, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} mas`);
 	} else if (obj.kind === "dso") {
 		addCell(t("info.type"), `${localizeObjectType(obj.type)}${obj.hubble ? ` (${obj.hubble})` : ""}${obj.con ? ` • ${obj.con}` : ""}`);
 		const sz = obj.sizeArcmin ? (obj.minAxArcmin ? `${obj.sizeArcmin.toFixed(1)}′ × ${obj.minAxArcmin.toFixed(1)}′` : `${obj.sizeArcmin.toFixed(1)}′`) : "—";
@@ -1295,7 +1295,7 @@ function renderObjectSearchResults(q) {
 	if (hiddenExact.length > 0) {
 	 const top = hiddenExact[0];
 	 const hint = mk("div", "search-hidden-hint");
-	 hint.appendChild(mk("span", null, t("search.hidden_hint", { name: localizedDisplayName(top.obj), reason: top.reason })));
+	 hint.appendChild(mk("span", null, t("search.hidden_hint", { name: localizedDisplayName(top.obj), reason: localizeEventText(top.reason) })));
 	 	const btn = mkBtn("mini-btn accent", t("search.show_hidden_btn"), () => {
 		state.showHiddenInSearch = true;
 		const chk = $("tog-search-hidden");
@@ -1314,7 +1314,7 @@ function renderObjectSearchResults(q) {
 	const o = item.obj, nameStr = localizedDisplayName(o);
 	const aliasHint = item.aliases?.length ? ` • ${t("info.aka")} ${item.aliases.slice(0, 2).join(", ")}` : "";
 	const magStr = Number.isFinite(o.mag) ? ` • mag ${o.mag.toFixed(1)}` : "";
-	const visTag = item.visible ? "" : ` • ${item.reason}`;
+	const visTag = item.visible ? "" : ` • ${localizeEventText(item.reason)}`;
 	const cls = `list-item${!item.visible ? " search-item-hidden" : item.intense ? " search-item-intense" : ""}`;
 	box.appendChild(mkItem(item.fuzzy ? `${nameStr} (${t("info.closest_match")})` : nameStr, `${localizeObjectType(o.type || o.kind)}${magStr}${aliasHint}${visTag}`, () => slewAndInspect(o, item.az, item.alt, "search-panel"), `${item.alt.toFixed(0)}° ${localizeCardinal(item.compass)}`, cls));
  }
@@ -1427,7 +1427,7 @@ function renderEventSearchResults(q) {
 	 ? (ev.date ? t("search.perihelion_date", { date: formatTzDateTime(ev.date, tzOff, { includeDate: true, includeTime: false, includeYear: true }) }) : t("search.active_now"))
 	 : (ev.date ? `${formatTzDateTime(ev.date, tzOff, { includeYear: true })} ${tzLbl}` : t("search.active_now"));
 	const typeLbl = isComet ? t("search.active_comet") : localizeEventType(ev.eventType);
-	const statusTxt = (ev.eventType === "solar_eclipse" || ev.eventType === "lunar_eclipse") ? vis.reason : (vis.visible ? "" : vis.reason);
+	const statusTxt = (ev.eventType === "solar_eclipse" || ev.eventType === "lunar_eclipse") ? localizeEventText(vis.reason) : (vis.visible ? "" : localizeEventText(vis.reason));
 	const cls = `list-item${!vis.visible ? " search-item-hidden" : " search-item-intense"}`;
 	box.appendChild(mkItem(
 	 ev.fuzzy ? `${localizeEventText(ev.name)} (${t("info.closest_match")})` : localizeEventText(ev.name),

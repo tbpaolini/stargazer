@@ -538,3 +538,5 @@ button:disabled{opacity:.55;cursor:not-allowed}
 [dir="rtl"] .help-list{padding-left:0;padding-right:18px}
 [dir="rtl"] .vis-pop-close{right:auto;left:4px}
 [dir="rtl"] .spec-val,[dir="rtl"] .coord-mono{direction:ltr;unicode-bidi:isolate}
+
+#pl-region-mode,#rem-region-mode{min-width:175px;max-width:100%}
