@@ -55,6 +55,7 @@ export function getObjectAliases(obj, { includeCodes = true } = {}) {
  return out;
 }
 const cityNormCache = new WeakMap(), objNormCache = new WeakMap();
+/** Get City Norm @param {*} c @returns {*} */
 function getCityNorm(c) {
  const lang = getLanguage();
  let cached = cityNormCache.get(c);
@@ -67,6 +68,7 @@ function getCityNorm(c) {
  cityNormCache.set(c, (cached = { lang, n, a, s, cn, cc, ln, ls, lcn, hay, fuzzyTerms }));
  return cached;
 }
+/** Get Obj Norm @param {*} obj @returns {*} */
 function getObjNorm(obj) {
  const lang = getLanguage();
  let cached = objNormCache.get(obj);
@@ -102,6 +104,7 @@ export function damerauLevenshtein(a, b, maxDist = 2) {
  }
  return prev1[len2];
 }
+/** Min Fuzzy Distance @param {*} q @param {*} termNorms @param {*} maxDist @returns {*} */
 function minFuzzyDistance(q, termNorms, maxDist) {
  let best = maxDist + 1;
  for (const term of termNorms) {
@@ -114,6 +117,7 @@ function minFuzzyDistance(q, termNorms, maxDist) {
  }
  return best;
 }
+/** Append Fuzzy @param {*} list @param {*} fuzzyList @param {*} limit @returns {*} */
 function appendFuzzy(list, fuzzyList, limit) {
  if (!fuzzyList.length) return list.slice(0, limit);
  if (list.length < limit) return list.concat(fuzzyList.slice(0, limit - list.length));

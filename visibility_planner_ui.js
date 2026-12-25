@@ -9,6 +9,7 @@ import { OPTICS_LABELS, getOpticsLabel, formatFeasibilityMessage, buildAutoQuery
 import { appendTextWithNvEmojis, formatTimeWindowLabel, uid, mkOpt, el, mkBtn, mkField } from "./shared_utils.js";
 const WATCHLISTS_PATH = "state/planner_watchlists.json", MAX_WATCHLISTS = 50;
 const getTriggerBadge = (type) => ({ object_best_vis: t("planner.trig_badge_obj"), visible_count: t("planner.trig_badge_count"), event_best_vis: t("planner.trig_badge_ev_peak"), event_before: t("planner.trig_badge_ev_before") })[type] || type;
+/** Format Win Range @param {*} win @param {*} loc @param {*} host @returns {*} */
 function formatWinRange(win, loc, host) {
  const sDt = new Date(win.startMs), pDt = new Date(win.peakMs ?? win.startMs), eDt = new Date(win.endMs);
  const locOff = loc?.tz ? resolveIanaOffsetMinutes(loc.tz, pDt) : null;
@@ -246,11 +247,11 @@ export function createVisibilityPlanner(host) {
 	watchScanInFlight = true; scanAllBtn.disabled = true;
 	try {
 		const st = host.getState(), cats = host.getCatalogs(), existingW = host.getWeatherPayload?.() || null, wMap = new Map();
-		wlListBox.prepend(scanningCard(`Scanning ${watchlists.length} saved watchlist${watchlists.length === 1 ? "" : "s"}...`, "Fetching 16-day forecasts per location"));
+		wlListBox.prepend(scanningCard(t("planner.scanning_watchlists", { count: watchlists.length }), t("planner.fetching_forecasts")));
 		await waitNextFrame();
 		for (let i = 0; i < watchlists.length; i++) {
 		const item = watchlists[i], sub = wlListBox.querySelector(".planner-scanning-sub");
-		if (sub) sub.textContent = `Checking ${i + 1}/${watchlists.length}: ${item.title || buildAutoQueryTitle(item)}`;
+		if (sub) sub.textContent = t("planner.checking_item", { idx: i + 1, total: watchlists.length, title: item.title || buildAutoQueryTitle(item) });
 		const loc = resolveReminderLocation(item, st);
 		let wp = null;
 		if (item.useLightSettings !== false && loc) { const k = `${loc.lat.toFixed(2)},${loc.lon.toFixed(2)}`; if (!wMap.has(k)) wMap.set(k, (await fetchPlannerWeather(loc.lat, loc.lon, { existingPayload: existingW })).payload); wp = wMap.get(k) || null; }

@@ -7,6 +7,7 @@ import { parseTimeMinutes, formatTimeMinutes, normalizeTimeWindow, appendTextWit
 export { el };
 /** User-facing optics mode labels shared across forms, cards, and feasibility warnings. */
 export const OPTICS_LABELS = { naked_eye: "Naked Eye", amateur: "Binoculars / Scope", long_exposure: "Long Exposure" };
+/** Get Optics Label @param {*} mode @returns {*} */
 export function getOpticsLabel(mode) { return t(`planner.optics_${mode}`) || OPTICS_LABELS[mode] || mode; }
 const mkSelect = (id, opts, cls = "input-dark input-compact") => el("select", { id, class: cls }, opts.map(([v, t]) => mkOpt(v, t)));
 /** Format a feasibility message with human-readable optics names. */

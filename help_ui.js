@@ -233,17 +233,17 @@ export function createHelpWindow(host) {
 		if (b.type === "heading") article.appendChild(elNvText("h4", { class: "help-section-h" }, b.text));
 		else if (b.type === "p") article.appendChild(elNvText("p", { class: "help-p" }, b.text));
 		else if (b.type === "list") article.appendChild(el("ul", { class: "help-list" }, ...(b.items || []).map(buildListItem)));
-		else if (b.type === "tip") { const tip = el("div", { class: "help-tip" }, el("strong", {}, "Tip: ")); appendTextWithNvEmojis(tip, b.text || ""); article.appendChild(tip); }
+		else if (b.type === "tip") { const tip = el("div", { class: "help-tip" }, el("strong", {}, t("help.tip_prefix"))); appendTextWithNvEmojis(tip, b.text || ""); article.appendChild(tip); }
 		else if (b.type === "diagram") article.appendChild(el("figure", { class: "help-diagram-card" }, buildHelpDiagram(b.id), b.caption ? elNvText("figcaption", { class: "help-diagram-cap" }, b.caption) : null));
 		else if (b.type === "glossary") {
 			const filtered = qLower ? getLocalizedHelpGlossary().filter((g) => g.term.toLowerCase().includes(qLower) || g.def.toLowerCase().includes(qLower)) : getLocalizedHelpGlossary();
-			article.appendChild(filtered.length ? el("dl", { class: "help-glossary" }, ...filtered.map((g) => el("div", { class: "help-glossary-item" }, elNvText("dt", {}, g.term), elNvText("dd", {}, g.def)))) : el("div", { class: "muted-small" }, "No glossary terms match your search."));
+			article.appendChild(filtered.length ? el("dl", { class: "help-glossary" }, ...filtered.map((g) => el("div", { class: "help-glossary-item" }, elNvText("dt", {}, g.term), elNvText("dd", {}, g.def)))) : el("div", { class: "muted-small" }, t("help.no_glossary_matches")));
 		} else if (b.type === "credits") {
 			article.append(
-				el("h4", { class: "help-section-h" }, "Created By"),
+				el("h4", { class: "help-section-h" }, t("help.created_by")),
 				el("div", { class: "help-credits-grid" }, ...HELP_CREDITS.team.map((t) => el("div", { class: "help-credit-card help-credit-team" }, el("div", { class: "help-credit-role" }, t.role), el("div", { class: "help-credit-name" }, t.name), el("div", { class: "muted-small" }, t.detail)))),
-				el("h4", { class: "help-section-h" }, "Databases, APIs & Scientific References"),
-				el("div", { class: "help-credits-stack" }, ...HELP_CREDITS.sources.map((s) => el("div", { class: "help-credit-card" }, el("div", { class: "help-credit-name" }, s.name), el("div", { class: "help-credit-origin" }, s.origin), el("div", { class: "help-credit-usage" }, el("strong", {}, "Used for: "), document.createTextNode(s.usage))))),
+				el("h4", { class: "help-section-h" }, t("help.references_title")),
+				el("div", { class: "help-credits-stack" }, ...HELP_CREDITS.sources.map((s) => el("div", { class: "help-credit-card" }, el("div", { class: "help-credit-name" }, s.name), el("div", { class: "help-credit-origin" }, s.origin), el("div", { class: "help-credit-usage" }, el("strong", {}, t("help.used_for")), document.createTextNode(s.usage))))),
 				...(host?.canOpenExternalLinks?.() === false ? [] : [
 					el("h4", { class: "help-section-h" }, t("cfg.card_support")),
 					el("div", { class: "help-credit-card" },

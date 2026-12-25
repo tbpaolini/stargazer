@@ -1,3 +1,4 @@
+/** @file Core offline deep-sky object (Messier/NGC/IC) catalog TSV dataset */
 export const DSO_CORE_TSV = `id	m	name	type	ra	dec	mag	size	con	alts	minAx	pa	hubble	surfBr	pax	z	distLy
 Mel 25		Hyades	Open Cluster	4.45	15.867	0.5	330	Tau		330						153
 LMC		Large Magellanic Cloud	Galaxy	5.3928	-69.756	0.9	645	Dor		550	170	SB(s)m				163000

@@ -4,6 +4,7 @@ import { t, getLanguage } from "./i18n.js";
 const VIS_CACHE_PATH = "cache/vis_charts.json", VERSION = 3, MAX_CACHE_ENTRIES = 15, WEEKS = 52, SLOTS = 48; // 30-min steps 12:00 -> 11:30
 const DEG = Math.PI / 180, RAD = 180 / Math.PI;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** Get Short Month @param {*} mIdx @returns {*} */
 function getShortMonth(mIdx) { try { return new Intl.DateTimeFormat(getLanguage() || "en", { month: "short", timeZone: "UTC" }).format(new Date(Date.UTC(2026, mIdx, 15))); } catch { return MONTHS[mIdx] || ""; } }
 export const CHART_PAD = { l: 36, r: 8, t: 8, b: 20 };
 const memCache = new Map();
@@ -17,6 +18,7 @@ export function chartCacheKey(obj, { lat, lon, bortle, equipmentMode, manualMagL
  const id = obj.kind === "star" ? `star:${obj.hip || obj.hr || obj.name}` : `${obj.kind}:${obj.id || obj.name}`;
  return `v${VERSION}|${id}|${lat.toFixed(1)}|${lon.toFixed(1)}|B${Math.round(bortle)}|${equipmentMode}|M${manualMagLimit == null ? "auto" : Number(manualMagLimit).toFixed(1)}|TZ${Math.round(tzOffsetMin || 0)}|${year}`;
 }
+/** Get Solar Body Position At @param {*} obj @param {*} date @returns {*} */
 function getSolarBodyPositionAt(obj, date) {
  if (obj.kind === "sun") return sunPosition(date);
  if (obj.kind === "moon") return moonPosition(date);
@@ -95,6 +97,7 @@ export async function getOrComputeVisibilityChart(obj, opts, { readKinFile = nul
  onStatus?.("ready", "");
  return { ...entry, fromCache: false };
 }
+/** Slot To Time Label @param {*} slotIdx @returns {*} */
 function slotToTimeLabel(slotIdx) {
  const totalMin = (12 * 60 + slotIdx * 30) % 1440;
  return `${String(Math.floor(totalMin / 60)).padStart(2, "0")}:${String(totalMin % 60).padStart(2, "0")}`;

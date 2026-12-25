@@ -1,3 +1,4 @@
+/** @file Core offline bright stars (HYG) catalog TSV dataset */
 export const STARS_CORE_TSV = `hip	hr	ra	dec	mag	bv	dist	spect	con	bf	name
 32349	2491	6.752	-16.72	-1.44	0.01	2.6	A0m..	CMa	9Alp CMa	Sirius
 30438	2326	6.399	-52.7	-0.62	0.16	95	F0Ib	Car	Alp Car	Canopus

@@ -24,6 +24,7 @@ export function isReliableIanaTz(tz) {
  if (/^(?:etc\/gmt|etc\/utc|etc\/uct|etc\/greenwich|etc\/universal|etc\/zulu)/i.test(s)) return false;
  return true;
 }
+/** Clamp Ref Date For Intl @param {*} refDate @returns {*} */
 function clampRefDateForIntl(refDate) {
  const d = refDate instanceof Date && !Number.isNaN(refDate.getTime()) ? refDate : new Date();
  const yr = d.getUTCFullYear();
@@ -106,6 +107,7 @@ export function parseCustomTzString(str) {
  if (total < -720 || total > 840) return null;
  return total;
 }
+/** Shifted Utc Parts @param {*} date @param {*} offsetMin @returns {*} */
 function shiftedUtcParts(date, offsetMin) {
  const d = new Date(date.getTime() + (Number(offsetMin) || 0) * 60000);
  return {
@@ -154,9 +156,11 @@ export function parseDatetimeInputInTz(valStr, offsetMin = 0) {
  const d = new Date(utcMs);
  return Number.isNaN(d.getTime()) ? null : d;
 }
+/** Slugify @param {*} str @returns {*} */
 function slugify(str) {
  return normalizeSearchText(str).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "item";
 }
+/** Lunar Eclipse Reason @param {*} ev @param {*} fallback @returns {*} */
 function lunarEclipseReason(ev, fallback = "Moon Above Horizon") {
  return ev.lunarPhase === "total"
  ? "Total (Blood Moon)"

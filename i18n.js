@@ -320,6 +320,70 @@ export const EN_UI = {
   "cfg.card_support": "About & Support",
   "cfg.support_desc": "Found a bug or have a suggestion? Report it on GitHub.",
   "cfg.report_bug": "Report a Bug ↗",
+	"chart.legend_visible_lp": "Visible (B{bortle} • {equip}{mag})",
+	"chart.pop_with_bortle": "With B{bortle}: {ranges}",
+	"chart.pop_dark_sky": "Dark Sky (No LP): {ranges}",
+	"chart.not_visible": "Not visible",
+	"chart.png_visible_lp": "Visible (Current LP)",
+	"chart.png_no_lp": "No LP (Dark Sky)",
+	"chart.png_horizon": "Horizon / Daylight",
+	"chart.export_saved": "Visibility {ext} saved!",
+	"chart.export_error": "Could not export chart image.",
+	"chart.export_unavailable": "File save was cancelled or unavailable on this device.",
+	"chart.error": "Visibility chart error: {err}",
+	"help.tip_prefix": "Tip: ",
+	"help.no_glossary_matches": "No glossary terms match your search.",
+	"help.created_by": "Created By",
+	"help.references_title": "Databases, APIs & Scientific References",
+	"help.used_for": "Used for: ",
+	"planner.scanning_watchlists": "Scanning {count} saved watchlists...",
+	"planner.fetching_forecasts": "Fetching 16-day forecasts per location",
+	"planner.checking_item": "Checking {idx}/{total}: {title}",
+	"toast.filters_enabled": "Sky filters enabled (Weather, Daylight, Light Pollution)",
+	"toast.filters_disabled": "Sky filters disabled (Clear Dark Sky)",
+	"toast.optics_long_exposure": "Long Exposure Mode (+5.2 mag)",
+	"toast.optics_amateur": "Binoculars / Scope Mode (+3.2 mag)",
+	"toast.optics_naked_eye": "Naked Eye Mode",
+	"toast.no_default_loc": "No Default Location set. Open Location & Presets to set one.",
+	"toast.snapped_home": "Snapped to Home",
+	"toast.tz_set": "Timezone set to {tz}",
+	"toast.tz_invalid": "Invalid offset. Use e.g. UTC-03:00, +05:30, or UTC.",
+	"toast.following": "Following {name}",
+	"toast.pinned": "Pinned {name}",
+	"toast.unpinned": "Unpinned {name}",
+	"toast.pin_limit": "Pinned limit ({max}) reached. Unpin an item or raise the limit.",
+	"toast.no_pins_clear": "No pinned markers to clear.",
+	"toast.clear_pins_title": "Clear All Pinned Markers",
+	"toast.clear_pins_msg": "Remove all {count} pinned markers?",
+	"toast.clear_pins_btn": "Clear All",
+	"toast.cleared_pins": "Cleared all pinned markers.",
+	"toast.fav_added": "Added {name} to favorites.",
+	"toast.fav_removed": "Removed {name} from favorites.",
+	"toast.obs_added": "Logged {name} as observed.",
+	"toast.obs_removed": "Removed {name} from observed log.",
+	"toast.jumped_to": "Jumped to {name}",
+	"toast.invalid_coords": "Enter valid Lat (-90..90) and Lon (-180..180)",
+	"toast.clear_default_title": "Clear Default Location",
+	"toast.clear_default_msg": "Clear \"{name}\" as your Default Location?",
+	"toast.clear_default_btn": "Clear",
+	"toast.default_cleared": "Default location cleared.",
+	"toast.default_lights_saved": "Saved Default Location light settings.",
+	"toast.preset_limit": "Preset limit ({max}) reached. Delete one first.",
+	"toast.preset_saved": "Saved preset \"{name}\"",
+	"toast.export_copied": "Copied export to clipboard!",
+	"toast.export_copy_manual": "Select text and press Ctrl/Cmd+C to copy.",
+	"toast.events_updating": "Updating events from USNO & COBS...",
+	"toast.events_updated": "Celestial events database updated!",
+	"toast.events_failed": "Events update failed: {err}",
+	"toast.packs_delete_title": "Delete Offline Data Packs",
+	"toast.packs_delete_msg": "Delete downloaded star, DSO, city, and trivia packs? Core offline data stays available and you can re-download anytime.",
+	"toast.packs_delete_btn": "Delete Packs",
+	"toast.packs_deleting": "Deleting offline data packs...",
+	"toast.packs_deleted": "Offline data packs deleted.",
+	"toast.delete_failed": "Delete failed: {err}",
+	"toast.weather_unavailable": "Weather fetch unavailable: {err}",
+	"toast.storage_read_unavailable": "Storage read still unavailable. Try again shortly.",
+	"toast.lang_clear_failed": "Could not clear language packs",
   "cfg.card_updates": "Offline Edition Updates",
   "cfg.update_auto": "Automatically check for updates",
   "cfg.update_interval": "Check every (days):",
@@ -1070,6 +1134,7 @@ export function resolveLanguageCode(settingValue, availableCodes = getAvailableL
 
 /** @returns {string} Active language code */
 export const getLanguage = () => activeLang;
+/** Get Active Lang @returns {*} */
 export function getActiveLang() {
   return activeLang;
 }
@@ -1106,6 +1171,7 @@ export function onI18nChange(fn) {
   return () => changeListeners.delete(fn);
 }
 
+/** Notify Listeners */
 function notifyListeners() {
   for (const fn of changeListeners) {
     try { fn({ lang: activeLang, dir: getActiveDir(), constellationNameMode }); } catch {}
@@ -1137,6 +1203,7 @@ export function applyDocumentDirection() {
 
 /* Plural rules cache per locale */
 const pluralRulesCache = new Map();
+/** Select Plural Category @param {*} locale @param {*} count @returns {*} */
 function selectPluralCategory(locale, count) {
   const n = Number(count);
   if (!Number.isFinite(n)) return "other";
@@ -1325,6 +1392,7 @@ export function localizeMoonPhase(phaseName) {
   return key ? t(key) : phaseName;
 }
 
+/** Localize Object Name @param {*} obj @returns {*} */
 export function localizeObjectName(obj) {
   if (!obj) return "";
   if (typeof obj === "string") {
@@ -1631,6 +1699,7 @@ export function localizeLocationString(locStr) {
   return out.join(", ");
 }
 
+/** Localize Trivia @param {*} candidateKeys @returns {*} */
 export function localizeTrivia(candidateKeys) {
   const tr = activePack?.trivia;
   if (!tr || !Array.isArray(candidateKeys)) return null;
@@ -1701,6 +1770,7 @@ export function localizeHelpContent(basePages, baseGlossary) {
   return { pages, glossary };
 }
 
+/** Get Localized Wiki Url @param {*} enWikiTitle @param {*} obj @returns {*} */
 export function getLocalizedWikiUrl(enWikiTitle, obj = null) {
   const meta = getLanguageMeta(activeLang);
   const wikiLang = meta.wikiLang || "en";

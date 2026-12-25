@@ -60,6 +60,7 @@ export function interpolateHourlySlot(hourly, targetMs) {
 	forecastTimeIso: typeof rawT === "number" && Number.isFinite(rawT) ? new Date(rawT * 1000).toISOString() : (rawT ?? null)
  };
 }
+/** Is Weather Matching Location @param {*} payload @param {*} loc @param {*} maxDeg @returns {*} */
 function isWeatherMatchingLocation(payload, loc, maxDeg = 0.35) {
  if (!payload || !loc) return false;
  if (payload.lat == null || payload.lon == null) return true;
