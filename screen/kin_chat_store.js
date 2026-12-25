@@ -226,7 +226,7 @@ chatCache.set(key, doc); index.chats[key] = buildChatMetaRow(doc);
 if (isEmbeddedInKindroid()) { await enqueuePathWrite(doc.filePath, () => writeKinFile(doc.filePath, doc)); if (!skipIndexWrite) await persistIndex(); }
 }
 function listChatsForKin(kinId, { search = "", offset = 0, limit = 15 } = {}) {
-if (!index || !kinId) return { items: [], total: 0, hasMore: false };
+if (!index || !kinId) return { items: [], total: 0, hasMore: false, allFilteredKeys: [] };
 const q = String(search || "").trim().toLowerCase(), all = Object.values(index.chats).filter((c) => c && c.kinId === kinId);
 const main = all.find((c) => c.chatId === "main") || { kinId, chatId: "main", kind: "main", subjectKind: "main", title: tr("kin.main_chat"), lastMessageAtMs: 0, messageCount: 0 };
 const ordered = [main, ...all.filter((c) => c.chatId !== "main").sort((a, b) => Number(b.lastMessageAtMs || 0) - Number(a.lastMessageAtMs || 0))];

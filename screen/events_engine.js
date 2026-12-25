@@ -1,4 +1,4 @@
-import { t } from "./i18n.js";
+import { t, localizeEventText, localizeEventType } from "./i18n.js";
 import {
 equatorialToHorizontal,
 sunPosition,
@@ -348,23 +348,23 @@ if (equatorialToHorizontal(p2.ra, p2.dec, lat, lon, dtStep).alt > 0) return res(
 }
 return res(false, t("ev.reason_below_horizon"));
 }
-return res(true, "Visible");
+return res(true, t("ev.reason_visible"));
 }
 export function findBestViewingLocationAndTime(ev, cities = []) {
 const normLon = (l) => (((l % 360) + 540) % 360) - 180;
-let lat = 0, lon = 0, date = ev.date || new Date(), fallback = "Optimal Sky";
+let lat = 0, lon = 0, date = ev.date || new Date(), fallback = t("ev.loc_optimal");
 if (ev.eventType === "solar_eclipse") {
 const g = findGreatestSolarEclipsePoint(ev.geocentricDate || date), loc = findLocalSolarEclipse(g.date, g.lat, g.lon);
-lat = g.lat; lon = g.lon; date = loc.localPeakDate; fallback = `Greatest Eclipse (${lat.toFixed(1)}°, ${lon.toFixed(1)}°)`;
+lat = g.lat; lon = g.lon; date = loc.localPeakDate; fallback = `${t("ev.loc_greatest_solar")} (${lat.toFixed(1)}°, ${lon.toFixed(1)}°)`;
 } else if (ev.eventType === "lunar_eclipse" || ev.eventType === "moon_phase") {
 date = ev.geocentricDate || date;
 const m = moonPosition(date);
 lat = Math.max(-75, Math.min(75, m.dec)); lon = normLon(m.ra * 15 - gmst(julianDate(date)) * 15);
-fallback = `${ev.eventType === "lunar_eclipse" ? "Greatest Lunar Eclipse" : "Sub-Lunar Zenith"} (${lat.toFixed(1)}°, ${lon.toFixed(1)}°)`;
+fallback = `${ev.eventType === "lunar_eclipse" ? t("ev.loc_greatest_lunar") : t("ev.loc_sub_lunar")} (${lat.toFixed(1)}°, ${lon.toFixed(1)}°)`;
 } else if (ev.eventType === "meteor_shower") {
 lat = Math.max(-60, Math.min(60, Number.isFinite(ev.dec) ? ev.dec : 30));
 lon = normLon((3 - (date.getUTCHours() + date.getUTCMinutes() / 60)) * 15);
-fallback = `Pre-Dawn Radiant Zenith (${lat.toFixed(1)}°, ${lon.toFixed(1)}°)`;
+fallback = `${t("ev.loc_radiant_zenith")} (${lat.toFixed(1)}°, ${lon.toFixed(1)}°)`;
 } else {
 const sun = sunPosition(date), pos = resolveEventPosition(ev, date) || sun, gDeg = gmst(julianDate(date)) * 15;
 lat = Math.max(-65, Math.min(65, Number.isFinite(pos.dec) ? pos.dec : 20));
@@ -380,7 +380,7 @@ if (tAlt > 2 && sAlt < -2) { const sc = tAlt - Math.abs(sAlt + 10) * 1.5; if (sc
 }
 lon = bestLon;
 }
-fallback = `Optimal Sky (${lat.toFixed(1)}°, ${lon.toFixed(1)}°)`;
+fallback = `${t("ev.loc_optimal")} (${lat.toFixed(1)}°, ${lon.toFixed(1)}°)`;
 }
 lat = Number(lat.toFixed(2)); lon = Number(lon.toFixed(2));
 let bestCity = null, bestD = Infinity;
@@ -395,7 +395,7 @@ const qNorm = normalizeSearchText(query);
 if (!qNorm) return events.slice(0, limit);
 const exactMatches = [], fuzzyMatches = [], maxD = qNorm.length >= 6 ? 2 : 1;
 for (const ev of events) {
-const hay = normalizeSearchText([ev.name, eventTypeLabel(ev.eventType), ev.parent || "", ev.summary || "", ev.dateIso || ""].join(" "));
+const hay = normalizeSearchText([ev.name, localizeEventText(ev.name), eventTypeLabel(ev.eventType), localizeEventType(ev.eventType), ev.parent || "", ev.summary || "", ev.dateIso || ""].join(" "));
 if (hay.includes(qNorm)) {
 const nameNorm = normalizeSearchText(ev.name);
 exactMatches.push({ ev, score: nameNorm.startsWith(qNorm) ? 0 : nameNorm.includes(qNorm) ? 1 : 2, fuzzy: false });

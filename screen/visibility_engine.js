@@ -1,4 +1,4 @@
-import { t } from "./i18n.js";
+import { t, localizeCardinal, localizeObjectName, localizeEventText } from "./i18n.js";
 import {
 equatorialToHorizontal, sunPosition, moonPosition, topocentricMoonPosition,
 planetPositions, cometPosition, effectiveLimitingMag, extinctionMag,
@@ -241,8 +241,8 @@ if (cand && (!best || cand.score > best.score)) best = { timeMs, ...cand };
 if (!best) return null;
 const b = expandWindowBounds(best.timeMs, startMs, 12 * 3600000, 24 * 3600000, Infinity, stepMs, evaluateAt, loc, tw);
 const detail = resolvedTargets.length === 1
-? t("vis.peaks_at", { name: best.matched[0].target.name || reminder.targetQuery, alt: best.matched[0].horiz.alt.toFixed(0), dir: best.matched[0].horiz.compass })
-: t("vis.multi_visible", { names: `${best.matched.map((it) => it.target.name).slice(0, 3).join(", ")}${best.matched.length > 3 ? "…" : ""}`, matched: best.matched.length, total: resolvedTargets.length, minAlt: best.minAlt.toFixed(0) });
+? t("vis.peaks_at", { name: localizeObjectName(best.matched[0].target) || reminder.targetQuery, alt: best.matched[0].horiz.alt.toFixed(0), dir: localizeCardinal(best.matched[0].horiz.compass) })
+: t("vis.multi_visible", { names: `${best.matched.map((it) => localizeObjectName(it.target) || it.target.name).slice(0, 3).join(", ")}${best.matched.length > 3 ? "…" : ""}`, matched: best.matched.length, total: resolvedTargets.length, minAlt: best.minAlt.toFixed(0) });
 return {
 windowStartMs: b.winStartMs, peakMs: best.timeMs, eventStartMs: best.timeMs, eventEndMs: b.eventEndMs, durationHours: b.durationHours,
 detail, weatherUncertain: best.env.weatherUncertain, cloudPct: best.env.slot ? best.env.cloudPct : null,
@@ -328,7 +328,7 @@ if (!best) continue;
 const b = expandWindowBounds(best.timeMs, scanStart, 12 * 3600000, 12 * 3600000, Math.min(scanEnd, eventEndMs), stepMs, evalSample, loc, tw);
 return {
 windowStartMs: b.winStartMs, peakMs: best.timeMs, eventStartMs: best.timeMs, notifyAtMs: b.winStartMs, eventEndMs: b.eventEndMs, durationHours: b.durationHours,
-detail: t("vis.peaks_at", { name: ev.name, alt: best.h.alt.toFixed(0), dir: best.h.compass }), weatherUncertain: best.env.weatherUncertain, cloudPct: best.env.slot ? best.env.cloudPct : null,
+detail: t("vis.peaks_at", { name: localizeEventText(ev.name), alt: best.h.alt.toFixed(0), dir: localizeCardinal(best.h.compass) }), weatherUncertain: best.env.weatherUncertain, cloudPct: best.env.slot ? best.env.cloudPct : null,
 matchedTargets: [{ name: ev.name, kind: "event", id: ev.id || null, ra: best.pos.ra, dec: best.pos.dec, alt: best.h.alt, az: best.h.az, compass: best.h.compass }], location: loc
 };
 }
@@ -349,7 +349,7 @@ const env = getLimForDate(checkDt, loc, bortle, reminder.useLightSettings, weath
 if (reminder.useLightSettings && env.slot && env.cloudPct >= OVERCAST_CLOUD_PCT) continue;
 return {
 windowStartMs: eventStartMs, peakMs: eventStartMs, eventStartMs, notifyAtMs, eventEndMs, durationHours: remHours,
-detail: `${ev.name} (${locVis.compass || "visible"})`, weatherUncertain: env.weatherUncertain, cloudPct: env.slot ? env.cloudPct : null,
+detail: `${localizeEventText(ev.name)} (${locVis.compass ? localizeCardinal(locVis.compass) : t("ev.reason_visible").toLowerCase()})`, weatherUncertain: env.weatherUncertain, cloudPct: env.slot ? env.cloudPct : null,
 matchedTargets: pos && h ? [{ name: ev.name, kind: "event", id: ev.id || null, ra: pos.ra, dec: pos.dec, alt: h.alt, az: h.az, compass: h.compass }] : [], location: loc
 };
 }

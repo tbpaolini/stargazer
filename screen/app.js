@@ -10,8 +10,7 @@ riseTransitSet,
 sunTimes,
 moonRiseTransitSet,
 bvToKelvin,
-bvToRgb,
-BORTLE_LABELS
+bvToRgb
 } from "./astro.js";
 import { PACK_CONFIG } from "./pack_config.js";
 import {
@@ -31,11 +30,13 @@ localizeMoonPhase,
 localizeConstellationName,
 localizeObjectName,
 localizeObjectType,
+localizeStarColor,
 localizeEventText,
 localizeEventType,
 localizeTrivia,
 formatLocaleNumber,
 formatTzDateTime,
+getCanvasFontFamily,
 getLocalizedWikiUrl,
 localizeCityRecord,
 localizeLocationString
@@ -213,7 +214,7 @@ const TOGGLE_UI_MAP = [
 ["tog-altaz", "altAzGrid"], ["tog-eq", "eqGrid"], ["tog-ecliptic", "ecliptic"]
 ];
 let renderer, toastTimer, telemetryTimer, zoomHoverTimer, zoomFadeTimer, histFetchTimer, histFetchSeq = 0;
-let packSyncInFlight = false, editingPresetIndex = -1, editingDefaultLights = false, lastVisChartData = null;
+let packSyncInFlight = false, packOpState = null, langOpState = null, editingPresetIndex = -1, editingDefaultLights = false, lastVisChartData = null;
 let popoverPinned = false, activeHighlightCell = null, unifiedEventsCache = [], unifiedEventsKey = "";
 let lastHudCloudPct = null, lastHudTimeText = "", kinCompanion = null, visibilityPlanner = null, helpWindow = null;
 function syncHudLocationLabel() {
@@ -238,7 +239,7 @@ if (d < bestD) { bestD = d; best = c.tz; }
 }
 return best;
 }
-const formatBortleLabel = (b) => `${b} — ${BORTLE_LABELS[Math.max(1, Math.min(9, Math.round(b || 3)))] || ""}`;
+const formatBortleLabel = (b) => { const n = Math.max(1, Math.min(9, Math.round(Number(b) || 3))); return `${n} — ${localizeBortleLabel(n)}`; };
 function backfillLocationTimezones() {
 let changed = false;
 for (const loc of [state.location, state.defaultLocation, ...(state.presets || []), ...(state.recentLocations || [])]) {
@@ -385,6 +386,7 @@ const isLoc = state.configTab === "location";
 $("tab-cfg-settings").classList.toggle("active", !isLoc); $("tab-cfg-location").classList.toggle("active", isLoc);
 $("cfg-settings-body").classList.toggle("hidden", isLoc); $("cfg-location-body").classList.toggle("hidden", !isLoc);
 $("config-panel-title").textContent = isLoc ? t("cfg.tab_location") : t("cfg.title");
+if (state.packStatus?.installed && !citiesPackLoaded) ensureCitiesLoaded();
 if (isLoc) { ensureCitiesLoaded(); renderCityResults($("city-search-input").value); renderPresets(); }
 syncUiControls(); setPanelOpen($("config-panel"), true); refreshMarquees();
 }
@@ -451,7 +453,7 @@ const rd = await readPackTextBrowser(spec.targetPath);
 if (rd.status === "ok" && (await verifyTextIntegrityBrowser(rd.text, spec))) {
 const parsed = parseCitiesTsv(rd.text);
 if (parsed.length > 0) {
-catalogs.cities = parsed; citiesPackLoaded = true; updateCitiesHeading(); backfillLocationTimezones();
+catalogs.cities = parsed; citiesPackLoaded = true; updateCitiesHeading(); backfillLocationTimezones(); syncUiControls();
 if (isPanelOpen($("location-popover"))) renderLocationPopover();
 if (isPanelOpen($("config-panel")) && state.configTab === "location") renderCityResults($("city-search-input").value);
 }
@@ -516,9 +518,40 @@ if (ok) validTexts[key] = res.text; else invalidKeys.push(key);
 }
 return { validTexts, invalidKeys, readErrors };
 }
+function syncPackActionButtons() {
+const dlPack = $("btn-download-pack"), rmPack = $("btn-remove-pack");
+const packBusy = Boolean(packSyncInFlight || packOpState);
+if (dlPack) {
+dlPack.disabled = packBusy;
+dlPack.textContent = packOpState === "verifying" ? t("cfg.packs_verifying_btn")
+: packOpState === "downloading" ? t("cfg.packs_downloading_btn")
+: t("cfg.packs_verify_btn");
+}
+if (rmPack) {
+rmPack.disabled = packBusy;
+rmPack.textContent = packOpState === "deleting" ? t("cfg.packs_deleting_btn") : t("cfg.pack_delete_btn");
+}
+const langSel = $("lang-select"), dlLangs = $("btn-download-all-langs"), clrLangs = $("btn-clear-langs");
+const langBusy = Boolean(langSyncInFlight || langOpState);
+if (langSel) langSel.disabled = langBusy;
+if (dlLangs) {
+dlLangs.disabled = langBusy;
+dlLangs.textContent = langOpState?.kind === "downloading_all"
+? (langOpState.total > 0 ? t("cfg.lang_downloading_prog_btn", { done: langOpState.done, total: langOpState.total }) : t("cfg.lang_downloading_btn"))
+: t("cfg.lang_download_all");
+}
+if (clrLangs) {
+clrLangs.disabled = langBusy;
+clrLangs.textContent = langOpState?.kind === "removing" ? t("cfg.lang_removing_btn") : t("cfg.lang_clear_cache");
+}
+}
 async function verifyAndSyncPackFiles({ autoDownload = false, refreshRemoteManifest = false, silent = false } = {}) {
 if (!isEmbeddedInKindroid() || packSyncInFlight) return;
+if (packOpState) return;
 packSyncInFlight = true;
+packOpState = "verifying";
+syncPackActionButtons();
+if (!silent) showToast(t("cfg.packs_syncing_toast"));
 try {
 let resolved = await resolveScreenManifest();
 lastResolvedPack = resolved;
@@ -551,6 +584,8 @@ manifestSource: resolved.manifestSource
 };
 syncUiControls();
 renderCityResults($("city-search-input").value);
+if (!citiesPackLoaded) ensureCitiesLoaded();
+if (!silent) showToast(t("pack.verified_manifest", { source: resolved.manifestSource }));
 return;
 }
 }
@@ -559,6 +594,8 @@ state.packStatus = { installed: false, missing: invalidKeys };
 syncUiControls();
 return;
 }
+packOpState = "downloading";
+syncPackActionButtons();
 const useCustom = resolved.manifestSource === "remote";
 const jobType =
 !useCustom && !refreshRemoteManifest && invalidKeys.length > 0 && activeManifest && invalidKeys.length < Object.keys(activeManifest.files).length
@@ -607,6 +644,8 @@ $("pack-status-text").textContent = t("status.pack_sync_failed", { err: err.mess
 if (!silent) showToast(err.message);
 } finally {
 packSyncInFlight = false;
+packOpState = null;
+syncPackActionButtons();
 }
 }
 const storageGuard = { settingsReadFailed: false, logReadFailed: false };
@@ -685,8 +724,8 @@ state.pinnedObjects = Array.isArray(savedLog.pinned) ? savedLog.pinned : (Array.
 }
 function updateStorageGuardBanner() {
 const failed = [];
-if (storageGuard.settingsReadFailed) failed.push("settings");
-if (storageGuard.logReadFailed) failed.push("observing log");
+if (storageGuard.settingsReadFailed) failed.push(t("storage.item_settings"));
+if (storageGuard.logReadFailed) failed.push(t("storage.item_log"));
 if (failed.length) {
 const hint = storageGuard.lastReadHint ? ` ${storageGuard.lastReadHint}` : t("storage.check_conn_hint");
 setStatusStrip(t("storage.paused_banner", { items: failed.join(" & "), hint }));
@@ -1143,7 +1182,7 @@ $("info-codes").textContent = codes || (obj.con ? t("info.constellation_prefix",
 const aliases = getObjectAliases(obj, { includeCodes: false }), altsEl = $("info-alts");
 if (aliases.length > 0) { altsEl.textContent = t("info.also_known_as", { names: aliases.slice(0, 8).join(", ") }); altsEl.classList.remove("hidden"); } else { altsEl.textContent = ""; altsEl.classList.add("hidden"); }
 const swatch = $("info-swatch"); let colorLabel = t("info.color_neutral"), tempText = "—";
-if (obj.kind === "star") { const rgb = bvToRgb(obj.bv); colorLabel = rgb.label; tempText = `${formatLocaleNumber(bvToKelvin(obj.bv))} K`; swatch.style.background = rgb.hex; }
+if (obj.kind === "star") { const rgb = bvToRgb(obj.bv); colorLabel = localizeStarColor(rgb.label); tempText = `${formatLocaleNumber(bvToKelvin(obj.bv))} K`; swatch.style.background = rgb.hex; }
 else swatch.style.background = obj.color || (obj.kind === "dso" ? "#5eead4" : "#7dd3fc");
 const lim = snapshot.limiting?.nelm ?? 6.2, objMag = Number.isFinite(obj.mag) ? obj.mag : 4.5; let visText = t("info.visible_now");
 if (obj.kind !== "sun" && state.toggles.weather && (state.weather?.cloudCoverPct ?? 0) > 85) visText = t("info.overcast");
@@ -1280,7 +1319,7 @@ catalogs.dsos.find((d) => d.messier === "M31"), catalogs.dsos.find((d) => d.mess
 for (const o of quick) {
 const r = renderer._resolveObjEq(o, snapshot) || o, h = equatorialToHorizontal(r.ra, r.dec, state.location.lat, state.location.lon, snapshot.date);
 const vis = h.alt > 0 || !state.toggles.horizon;
-box.appendChild(mkItem(localizedDisplayName(o), `${localizeObjectType(o.type || o.kind)}${Number.isFinite(o.mag) ? ` • mag ${o.mag.toFixed(1)}` : ""}${vis ? "" : ` • ${t("info.below_horizon")}`}`, () => slewAndInspect(o, h.az, h.alt, "search-panel"), `${h.alt.toFixed(0)}° ${localizeCardinal(h.compass)}`, `list-item${vis ? "" : " search-item-hidden"}`));
+box.appendChild(mkItem(localizedDisplayName(o), `${localizeObjectType(o.type || o.kind)}${Number.isFinite(o.mag) ? ` • ${t("ui.mag_short")} ${o.mag.toFixed(1)}` : ""}${vis ? "" : ` • ${t("info.below_horizon")}`}`, () => slewAndInspect(o, h.az, h.alt, "search-panel"), `${h.alt.toFixed(0)}° ${localizeCardinal(h.compass)}`, `list-item${vis ? "" : " search-item-hidden"}`));
 }
 return;
 }
@@ -1317,7 +1356,7 @@ return;
 for (const item of matches) {
 const o = item.obj, nameStr = localizedDisplayName(o);
 const aliasHint = item.aliases?.length ? ` • ${t("info.aka")} ${item.aliases.slice(0, 2).join(", ")}` : "";
-const magStr = Number.isFinite(o.mag) ? ` • mag ${o.mag.toFixed(1)}` : "";
+const magStr = Number.isFinite(o.mag) ? ` • ${t("ui.mag_short")} ${o.mag.toFixed(1)}` : "";
 const visTag = item.visible ? "" : ` • ${localizeEventText(item.reason)}`;
 const cls = `list-item${!item.visible ? " search-item-hidden" : item.intense ? " search-item-intense" : ""}`;
 box.appendChild(mkItem(item.fuzzy ? `${nameStr} (${t("info.closest_match")})` : nameStr, `${localizeObjectType(o.type || o.kind)}${magStr}${aliasHint}${visTag}`, () => slewAndInspect(o, item.az, item.alt, "search-panel"), `${item.alt.toFixed(0)}° ${localizeCardinal(item.compass)}`, cls));
@@ -1346,7 +1385,7 @@ state.favoritesPage = Math.max(1, Math.min(totalPages, state.favoritesPage));
 const startIdx = (state.favoritesPage - 1) * FAVORITES_PAGE_SIZE;
 for (const fav of filtered.slice(startIdx, startIdx + FAVORITES_PAGE_SIZE)) {
 const full = findFullObjectForEntry(fav), h = equatorialToHorizontal(full.ra, full.dec, state.location.lat, state.location.lon, snapshot.date);
-box.appendChild(mkItem(`★ ${localizedDisplayName(full) || fav.name}`, `${localizeObjectType(full.type || full.kind) || t("search.tab_favorites")} • Alt ${h.alt.toFixed(0)}° ${localizeCardinal(h.compass)}`, () => slewAndInspect(full, h.az, h.alt, "search-panel")));
+box.appendChild(mkItem(`★ ${localizedDisplayName(full) || fav.name}`, `${localizeObjectType(full.type || full.kind) || t("search.tab_favorites")} • ${t("ui.alt_short")} ${h.alt.toFixed(0)}° ${localizeCardinal(h.compass)}`, () => slewAndInspect(full, h.az, h.alt, "search-panel")));
 }
 if (totalPages > 1) {
 pag.classList.remove("hidden");
@@ -1375,7 +1414,7 @@ startDate = new Date(sMs - 43200000);
 endDate = new Date(eMs - 43200000);
 refDate = snapshot.date.getTime() >= startDate.getTime() && snapshot.date.getTime() <= endDate.getTime()
 ? snapshot.date : new Date((startDate.getTime() + endDate.getTime()) / 2);
-basisLabel = "custom range";
+basisLabel = t("search.span_custom");
 } else {
 const anchor = parseDay($("events-filter-date").value || state.eventsFilterDate) || snapshot.date;
 refDate = anchor;
@@ -1543,12 +1582,12 @@ const row = el("div", { class: "list-item", style: "flex-direction:column;align-
 row.addEventListener("click", (ev) => ev.stopPropagation());
 const ls = p.lightSettings || defLight(p.bortle ?? 4), curMag = ls.manualMagLimit == null ? 14 : Math.min(14, ls.manualMagLimit);
 const nameIn = el("input", { class: "input-dark", type: "text", value: p.name });
-const bortleWrap = mk("label", "muted-small", `${t("cfg.bortle_scale")}: ${formatBortleLabel(ls.bortle ?? 4)}`);
+const bortleWrap = mk("label", "muted-small", `${t("cfg.bortle_scale")} ${formatBortleLabel(ls.bortle ?? 4)}`);
 const bortleIn = el("input", { class: "slider", type: "range", min: "1", max: "9", step: "1", value: String(ls.bortle ?? p.bortle ?? 4) });
-bortleIn.addEventListener("input", () => { bortleWrap.textContent = `${t("cfg.bortle_scale")}: ${formatBortleLabel(bortleIn.value)}`; });
-const magWrap = mk("label", "muted-small", `${t("cfg.mag_filter")}: ${curMag >= 14 ? t("loc.mag_auto_short") : curMag.toFixed(1) + "m"}`);
+bortleIn.addEventListener("input", () => { bortleWrap.textContent = `${t("cfg.bortle_scale")} ${formatBortleLabel(bortleIn.value)}`; });
+const magWrap = mk("label", "muted-small", `${t("cfg.mag_filter")} ${curMag >= 14 ? t("loc.mag_auto_short") : curMag.toFixed(1) + "m"}`);
 const magIn = el("input", { class: "slider", type: "range", min: "1", max: "14", step: "0.5", value: String(curMag) });
-magIn.addEventListener("input", () => { const v = Number(magIn.value); magWrap.textContent = `${t("cfg.mag_filter")}: ${v >= 14 ? t("loc.mag_auto_short") : v.toFixed(1) + "m"}`; });
+magIn.addEventListener("input", () => { const v = Number(magIn.value); magWrap.textContent = `${t("cfg.mag_filter")} ${v >= 14 ? t("loc.mag_auto_short") : v.toFixed(1) + "m"}`; });
 const mkChk = (txt, checked) => { const cb = el("input", { type: "checkbox", checked }); return { lbl: el("label", { class: "toggle" }, cb, document.createTextNode(" " + txt)), cb }; };
 const lpCb = mkChk(t("cfg.tog_lp"), ls.lightPollution !== false), dlCb = mkChk(t("cfg.tog_daylight"), ls.daylight !== false), wxCb = mkChk(t("cfg.tog_weather"), Boolean(ls.weather));
 const saveBtn = mkBtn("mini-btn accent", t("loc.save_preset"), (ev) => {
@@ -1595,13 +1634,14 @@ list.appendChild(empty); return;
 for (let i = 0; i < state.pinnedObjects.length; i++) {
 const pin = state.pinnedObjects[i], resolved = renderer._resolveObjEq(pin, snapshot) || pin;
 const h = Number.isFinite(resolved.ra) ? equatorialToHorizontal(resolved.ra, resolved.dec, state.location.lat, state.location.lon, snapshot.date) : null;
-const nameEl = mk("strong"); appendTextWithNvEmojis(nameEl, `📌 ${pin.name}`);
+const pinDisp = localizedDisplayName(pin) || pin.name;
+const nameEl = mk("strong"); appendTextWithNvEmojis(nameEl, `📌 ${pinDisp}`);
 const selectBtn = mkBtn("preset-select-btn", [nameEl, mk("div", "muted-small", h ? `${t("ui.alt_short")} ${h.alt.toFixed(0)}° ${localizeCardinal(h.compass)}${h.alt <= 0 ? ` (${t("info.below_horizon")})` : ""}` : t("guide.event_marker"))], () => {
 const full = findFullObjectForEntry({ key: pin.key || objectKey(pin), ...pin });
 if (h) slewAndInspect(full, h.az, h.alt, "tonight-panel");
 else { setPanelOpen($("tonight-panel"), false); openInfoSheet(full); }
 });
-const rmBtn = mkBtn("mini-btn danger", "✕", (ev) => { ev.stopPropagation(); state.pinnedObjects.splice(i, 1); saveObservingLog(); renderPinnedTab(); updateInfoSheet(); showToast(t("guide.unpinned_toast", { name: localizeObjectName(pin) })); }, { title: t("guide.unpin_title"), "aria-label": t("guide.unpin_aria", { name: localizeObjectName(pin) }) });
+const rmBtn = mkBtn("mini-btn danger", "✕", (ev) => { ev.stopPropagation(); state.pinnedObjects.splice(i, 1); saveObservingLog(); renderPinnedTab(); updateInfoSheet(); showToast(t("guide.unpinned_toast", { name: pinDisp })); }, { title: t("guide.unpin_title"), "aria-label": t("guide.unpin_aria", { name: pinDisp }) });
 list.appendChild(el("div", { class: "preset-row" }, selectBtn, rmBtn));
 }
 }
@@ -1612,16 +1652,16 @@ if (!packSyncInFlight) setStatusStrip("");
 const addSection = (title) => { const h = mk("h3", null, title); h.style.cssText = "margin:8px 0 2px 0;font-size:12px;color:var(--accent);"; tc.appendChild(h); };
 if (snapshot.moon && snapshot.moonHoriz) {
 addSection(t("guide.sec_solar_system"));
-tc.appendChild(mkItem(`${localizeObjectName({ kind: "moon", name: "Moon" })} (${localizeMoonPhase(snapshot.moon.phaseName)})`, `${t("guide.pct_lit", { pct: Math.round(snapshot.moon.illumination * 100) })} • Alt ${snapshot.moonHoriz.alt.toFixed(0)}° ${localizeCardinal(snapshot.moonHoriz.compass)}`, () => slewAndInspect({ ...snapshot.moon, kind: "moon" }, snapshot.moonHoriz.az, snapshot.moonHoriz.alt, "tonight-panel")));
+tc.appendChild(mkItem(`${localizeObjectName({ kind: "moon", name: "Moon" })} (${localizeMoonPhase(snapshot.moon.phaseName)})`, `${t("guide.pct_lit", { pct: Math.round(snapshot.moon.illumination * 100) })} • ${t("ui.alt_short")} ${snapshot.moonHoriz.alt.toFixed(0)}° ${localizeCardinal(snapshot.moonHoriz.compass)}`, () => slewAndInspect({ ...snapshot.moon, kind: "moon" }, snapshot.moonHoriz.az, snapshot.moonHoriz.alt, "tonight-panel")));
 }
 for (const { p, h } of snapshot.planets.map((p) => ({ p, h: equatorialToHorizontal(p.ra, p.dec, state.location.lat, state.location.lon, snapshot.date) })).filter((x) => x.h.alt > 2).sort((a, b) => a.p.mag - b.p.mag)) {
-tc.appendChild(mkItem(`${localizeObjectName(p)} (mag ${p.mag})`, `${localizeObjectType("Planet")} • Alt ${h.alt.toFixed(0)}° ${localizeCardinal(h.compass)}`, () => slewAndInspect({ ...p, kind: "planet" }, h.az, h.alt, "tonight-panel")));
+tc.appendChild(mkItem(`${localizeObjectName(p)} (${t("ui.mag_short")} ${p.mag})`, `${localizeObjectType("Planet")} • ${t("ui.alt_short")} ${h.alt.toFixed(0)}° ${localizeCardinal(h.compass)}`, () => slewAndInspect({ ...p, kind: "planet" }, h.az, h.alt, "tonight-panel")));
 }
 addSection(t("guide.sec_dso"));
 const limMag = snapshot.limiting?.nelm ?? 6.2;
 const topDsos = catalogs.dsos.map((d) => ({ d, h: equatorialToHorizontal(d.ra, d.dec, state.location.lat, state.location.lon, snapshot.date) })).filter((x) => x.h.alt > 12 && (x.d.mag ?? 9) <= limMag + 0.5).sort((a, b) => (a.d.mag ?? 9) - (b.d.mag ?? 9)).slice(0, 8);
 if (!topDsos.length) tc.appendChild(mk("div", "muted-small", t("guide.dso_hint")));
-for (const { d, h } of topDsos) tc.appendChild(mkItem(`${d.messier || d.id}${d.name ? " — " + localizeObjectName(d) : ""}`, `${localizeObjectType(d.type)} • mag ${d.mag ?? "?"} • Alt ${h.alt.toFixed(0)}° ${localizeCardinal(h.compass)}`, () => slewAndInspect(d, h.az, h.alt, "tonight-panel")));
+for (const { d, h } of topDsos) tc.appendChild(mkItem(`${d.messier || d.id}${d.name ? " — " + localizeObjectName(d) : ""}`, `${localizeObjectType(d.type)} • ${t("ui.mag_short")} ${d.mag ?? "?"} • ${t("ui.alt_short")} ${h.alt.toFixed(0)}° ${localizeCardinal(h.compass)}`, () => slewAndInspect(d, h.az, h.alt, "tonight-panel")));
 addSection(t("guide.sec_events", { tz: tzLbl }));
 const nowMs = snapshot.date.getTime(), endMs = nowMs + 45 * 86400000;
 for (const ev of getUnifiedEvents(snapshot.date).filter((ev) => !ev.date || (ev.date.getTime() >= nowMs - 3600000 && ev.date.getTime() <= endMs)).slice(0, 20)) {
@@ -1631,7 +1671,7 @@ renderPinnedTab();
 const lc = $("log-content"); lc.replaceChildren();
 const entries = [...state.log.favorites.map((f) => ({ ...f, badge: t("guide.fav_badge") })), ...state.log.observed.map((o) => ({ ...o, badge: t("guide.obs_badge") }))];
 if (!entries.length) { lc.appendChild(mk("div", "muted-small", t("guide.log_empty"))); return; }
-for (const ent of entries) lc.appendChild(mkItem(ent.name, `${ent.badge}${ent.date ? " • " + ent.date.slice(0, 10) : ""}`, () => { const full = findFullObjectForEntry(ent), h = equatorialToHorizontal(full.ra, full.dec, state.location.lat, state.location.lon, snapshot.date); slewAndInspect(full, h.az, h.alt, "tonight-panel"); }));
+for (const ent of entries) lc.appendChild(mkItem(localizedDisplayName(findFullObjectForEntry(ent)) || ent.name, `${ent.badge}${ent.date ? " • " + ent.date.slice(0, 10) : ""}`, () => { const full = findFullObjectForEntry(ent), h = equatorialToHorizontal(full.ra, full.dec, state.location.lat, state.location.lon, snapshot.date); slewAndInspect(full, h.az, h.alt, "tonight-panel"); }));
 }
 function syncTimeMachineSpeedUi() {
 $("tm-play").textContent = !state.timeLive && state.playbackSpeed !== 0 ? t("tm.pause") : t("tm.play");
@@ -1644,6 +1684,7 @@ $("app").classList.toggle("night-vision", nv);
 $("app").classList.toggle("no-animations", state.toggles.uiAnimations === false);
 syncHudLocationLabel();
 $("loc-current-label").textContent = t("loc.active_prefix", { name: localizeLocationString(state.location.name), lat: state.location.lat.toFixed(2), lon: state.location.lon.toFixed(2) });
+updateCitiesHeading();
 const tierEl = $("tier-label");
 if (tierEl) {
 tierEl.replaceChildren();
@@ -1668,7 +1709,7 @@ $("tz-mode-select").value = state.timezoneMode; $("tm-tz-select").value = state.
 $("tz-custom-row").classList.toggle("hidden", state.timezoneMode !== "custom");
 if ($("tz-custom-input") && document.activeElement !== $("tz-custom-input") && !$("tz-custom-input").value) $("tz-custom-input").value = formatTzLabel(state.customTzOffsetMin, "custom");
 $("tz-active-summary").textContent = `${t("cfg.tz_interface")}: ${tzLbl}`;
-$("bortle-slider").value = String(state.bortle); $("bortle-val").textContent = localizeBortleLabel(state.bortle);
+$("bortle-slider").value = String(state.bortle); $("bortle-val").textContent = formatBortleLabel(state.bortle);
 const magDisp = state.manualMagLimit === null || state.manualMagLimit >= 14 ? 14 : state.manualMagLimit;
 $("mag-slider").value = String(magDisp); $("mag-val").textContent = magDisp >= 14 ? t("cfg.mag_auto") : `${magDisp.toFixed(1)}m`;
 $("reticle-select").value = String(state.fovReticleDeg);
@@ -1688,8 +1729,8 @@ $("pack-manifest-mode").textContent = useCustomSource
 ? t("status.manifest_remote", { url: state.packSource.customBaseUrl })
 : t("status.manifest_local");
 const packCountTxt = state.packStatus?.installed
-? t("status.pack_installed", { stars: formatLocaleNumber(catalogs.stars.length), dsos: formatLocaleNumber(catalogs.dsos.length), cities: formatLocaleNumber(catalogs.cities.length) })
-: t("status.pack_core", { stars: formatLocaleNumber(catalogs.stars.length), dsos: formatLocaleNumber(catalogs.dsos.length), cities: formatLocaleNumber(catalogs.cities.length) });
+? t("status.pack_installed", { stars: t("count.stars", { count: catalogs.stars.length }), dsos: t("count.dsos", { count: catalogs.dsos.length }), cities: t("count.cities", { count: catalogs.cities.length }) })
+: t("status.pack_core", { stars: t("count.stars", { count: catalogs.stars.length }), dsos: t("count.dsos", { count: catalogs.dsos.length }), cities: t("count.cities", { count: catalogs.cities.length }) });
 $("pack-status-text").textContent = packCountTxt;
 $("btn-remove-pack").classList.toggle("hidden", !state.packStatus?.installed);
 $("tog-custom-pack-url").checked = Boolean(state.packSource?.useCustomBaseUrl);
@@ -1698,13 +1739,14 @@ $("pack-url-input").disabled = !state.packSource?.useCustomBaseUrl;
 if (state.kinHighlight) {
 $("kin-highlight-bar").classList.remove("hidden");
 const hlMeta = [
-state.kinHighlight.location?.name || "",
+state.kinHighlight.location?.name ? localizeLocationString(state.kinHighlight.location.name) : "",
 state.kinHighlight.datetimeIso ? state.kinHighlight.datetimeIso.slice(0, 16).replace("T", " ") + " UTC" : ""
 ].filter(Boolean).join(" • ");
-$("kin-highlight-label").textContent = `${t("status.kin_highlight")}: ${state.kinHighlight.name}${hlMeta ? ` (${hlMeta})` : ""}`;
+$("kin-highlight-label").textContent = `${t("status.kin_highlight", { name: localizedDisplayName(state.kinHighlight) || state.kinHighlight.name })}${hlMeta ? ` (${hlMeta})` : ""}`;
 } else {
 $("kin-highlight-bar").classList.add("hidden");
 }
+syncPackActionButtons();
 $("manual-lat").value = state.location.lat.toFixed(2);
 $("manual-lon").value = state.location.lon.toFixed(2);
 kinCompanion?.syncVisibility();
@@ -2172,9 +2214,10 @@ const src = $("vis-chart-canvas"), out = mk("canvas");
 out.width = src.width * 2; out.height = src.height * 2 + 56;
 const octx = out.getContext("2d"), nv = Boolean(state.toggles.nightVision);
 octx.fillStyle = nv ? "#1a0404" : "#0b1224"; octx.fillRect(0, 0, out.width, out.height);
-octx.fillStyle = nv ? "#ff9988" : "#f1f5f9"; octx.font = "600 13px system-ui, sans-serif";
-octx.fillText(`${objectDisplayName(state.selectedObject)} — ${state.location.name} (${lastVisChartData.year})`, 14, 22);
-octx.drawImage(src, 0, 30, out.width, src.height * 2); octx.font = "11px system-ui, sans-serif";
+const fontFam = getCanvasFontFamily();
+octx.fillStyle = nv ? "#ff9988" : "#f1f5f9"; octx.font = `600 13px ${fontFam}`;
+octx.fillText(`${localizedDisplayName(state.selectedObject)} — ${localizeLocationString(state.location.name)} (${lastVisChartData.year})`, 14, 22);
+octx.drawImage(src, 0, 30, out.width, src.height * 2); octx.font = `11px ${fontFam}`;
 const legCols = nv ? [["#dc2626", t("chart.png_visible_lp")], ["#991b1b", t("chart.png_no_lp")], ["#3f1212", t("chart.png_horizon")]] : [["#facc15", t("chart.png_visible_lp")], ["#3b82f6", t("chart.png_no_lp")], ["#475569", t("chart.png_horizon")]];
 legCols.forEach(([col, lbl], i) => { const lx = 14 + i * 205; octx.fillStyle = col; octx.fillRect(lx, out.height - 18, 10, 10); octx.fillStyle = nv ? "#c87a7a" : "#94a3b8"; octx.fillText(lbl, lx + 15, out.height - 9); });
 out.toBlob((blob) => resolve(blob), "image/png");
@@ -2184,23 +2227,23 @@ on("btn-info-jump-event-loc", "click", () => { const ev = state.selectedObject; 
 on("btn-info-follow", "click", () => {
 if (!state.selectedObject) return;
 if (state.followObject && objectKey(state.followObject) === objectKey(state.selectedObject)) state.followObject = null;
-else { state.followObject = state.selectedObject; showToast(t("toast.following", { name: objectDisplayName(state.selectedObject) })); }
+else { state.followObject = state.selectedObject; showToast(t("toast.following", { name: localizedDisplayName(state.selectedObject) })); }
 updateInfoSheet();
 });
 on("btn-info-pin", "click", () => {
 if (!state.selectedObject) return;
 const obj = state.selectedObject, key = objectKey(obj), idx = state.pinnedObjects.findIndex((p) => objectKey(p) === key);
-if (idx >= 0) { state.pinnedObjects.splice(idx, 1); showToast(t("toast.unpinned", { name: objectDisplayName(obj) })); }
+if (idx >= 0) { state.pinnedObjects.splice(idx, 1); showToast(t("toast.unpinned", { name: localizedDisplayName(obj) })); }
 else {
 if (state.pinnedObjects.length >= state.maxPinnedObjects) { showToast(t("toast.pin_limit", { max: state.maxPinnedObjects })); return; }
-state.pinnedObjects.push(buildPinnedRecord(obj)); showToast(t("toast.pinned", { name: objectDisplayName(obj) }));
+state.pinnedObjects.push(buildPinnedRecord(obj)); showToast(t("toast.pinned", { name: localizedDisplayName(obj) }));
 }
 saveObservingLog(); renderPinnedTab(); updateInfoSheet();
 });
 const toggleLogBtn = (listName, addKey, rmKey) => {
 const res = mutateObservingList(listName, state.selectedObject);
 if (!res) return;
-showToast(t(res.added ? addKey : rmKey, { name: res.name }));
+showToast(t(res.added ? addKey : rmKey, { name: localizedDisplayName(state.selectedObject) || res.name }));
 saveObservingLog(); updateInfoSheet();
 if (isPanelOpen($("tonight-panel"))) renderTonightAndLog();
 if (isPanelOpen($("search-panel")) && state.searchTab === "favorites") renderSearchPanel();
@@ -2303,18 +2346,20 @@ on("tog-custom-pack-url", "change", (e) => { state.packSource.useCustomBaseUrl =
 on("pack-url-input", "input", (e) => { state.packSource.customBaseUrl = e.target.value.trim(); scheduleSaveSettings(); });
 on("btn-download-pack", "click", () => verifyAndSyncPackFiles({ autoDownload: true, refreshRemoteManifest: Boolean(state.packSource?.useCustomBaseUrl && state.packSource?.customBaseUrl), silent: false }));
 on("btn-remove-pack", "click", async () => {
+if (packSyncInFlight || packOpState) return;
 const ok = await showConfirmDialog({ title: t("toast.packs_delete_title"), message: t("toast.packs_delete_msg"), confirmLabel: t("toast.packs_delete_btn"), danger: true });
-if (!ok) return;
+if (!ok || packSyncInFlight || packOpState) return;
 $("pack-delete-confirm")?.classList.add("hidden");
-$("btn-remove-pack").disabled = $("btn-download-pack").disabled = true;
+packOpState = "deleting";
+syncPackActionButtons();
 $("pack-status-text").textContent = t("toast.packs_deleting"); setStatusStrip(t("toast.packs_deleting"));
 showToast(t("toast.packs_deleting"));
 try {
 await submitMailboxJob("remove_amateur_pack", {});
 state.packStatus = { installed: false }; applyVerifiedPackTexts({}); syncUiControls(); renderCityResults($("city-search-input").value);
-$("pack-status-text").textContent = t("toast.packs_deleted"); showToast(t("toast.packs_deleted"));
+showToast(t("toast.packs_deleted"));
 } catch (err) { $("pack-status-text").textContent = t("toast.delete_failed", { err: err.message }); showToast(t("toast.delete_failed", { err: err.message })); }
-finally { $("btn-remove-pack").disabled = $("btn-download-pack").disabled = false; setStatusStrip(""); }
+finally { packOpState = null; syncPackActionButtons(); setStatusStrip(""); }
 });
 }
 let lastFrameMs = performance.now();
@@ -2428,6 +2473,7 @@ statusEl.textContent = cachedLangCodes.size >= packCodes.length
 : `${t("cfg.lang_status_cached", { size: sz })} (${cachedLangCodes.size}/${packCodes.length})`;
 }
 }
+syncPackActionButtons();
 }
 async function refreshCachedLanguageList() {
 const packCodes = Object.keys(PACK_CONFIG?.languages || {});
@@ -2467,6 +2513,7 @@ return { ok: true, data: JSON.parse(rd2.text), cached: false };
 return { ok: false, error: t("cfg.lang_verify_failed") };
 }
 async function applyLanguageSelection(settingVal, { silent = false, autoDownload = true } = {}) {
+if (langSyncInFlight || langOpState) return false;
 const avail = getAvailableLanguageCodes();
 const target = resolveLanguageCode(settingVal, avail);
 if (target === DEFAULT_LANG) {
@@ -2480,10 +2527,12 @@ refreshMarquees();
 if (!silent) showToast(t("cfg.lang_toast_applied", { lang: "English" }));
 return true;
 }
-if (langSyncInFlight) return false;
 langSyncInFlight = true;
+langOpState = { kind: "switching" };
+syncPackActionButtons();
 const meta = getLanguageMeta(target);
 try {
+if (!silent && !cachedLangCodes.has(target)) showToast(t("cfg.lang_switching_toast", { lang: meta.nativeName }));
 setStatusStrip(t("status.loading_language", { lang: meta.nativeName }));
 let res;
 if (typeof loadStandaloneLanguagePack === "function") {
@@ -2502,47 +2551,71 @@ refreshMarquees();
 if (!silent) showToast(res.cached ? t("cfg.lang_toast_applied", { lang: meta.nativeName }) : t("cfg.lang_toast_downloaded", { lang: meta.nativeName }));
 return true;
 }
-if (!silent) showToast(t("cfg.lang_toast_failed", { lang: meta.nativeName, error: res?.error || "offline" }));
+if (!silent) showToast(t("cfg.lang_toast_failed", { lang: meta.nativeName, error: res?.error || t("bridge.offline_unreach") }));
 return false;
 } catch (err) {
-if (!silent) showToast(t("cfg.lang_toast_failed", { lang: meta.nativeName, error: err?.message || "error" }));
+if (!silent) showToast(t("cfg.lang_toast_failed", { lang: meta.nativeName, error: err?.message || t("bridge.unknown_err") }));
 return false;
 } finally {
 setStatusStrip("");
 langSyncInFlight = false;
+langOpState = null;
 syncLanguageUi();
 }
 }
 async function downloadAllLanguagePacksUi() {
 const packCodes = Object.keys(PACK_CONFIG?.languages || {});
-if (packCodes.length === 0 || langSyncInFlight) return;
+if (packCodes.length === 0 || langSyncInFlight || langOpState) return;
 langSyncInFlight = true;
+langOpState = { kind: "downloading_all", done: 0, total: packCodes.length };
+syncPackActionButtons();
+showToast(t("cfg.lang_download_start_toast"));
 try {
 if (typeof downloadAllStandaloneLanguages === "function") {
 const res = await downloadAllStandaloneLanguages((done, total) => {
+langOpState = { kind: "downloading_all", done, total };
+syncPackActionButtons();
 setStatusStrip(t("cfg.lang_downloading_all", { done, total }));
 });
-for (const c of res.downloaded) cachedLangCodes.add(c);
-showToast(t("cfg.lang_all_installed", { count: cachedLangCodes.size }));
+for (const c of res.downloaded || []) cachedLangCodes.add(c);
+const failed = Array.isArray(res.failed) ? res.failed.length : 0;
+const doneCnt = Array.isArray(res.downloaded) ? res.downloaded.length : cachedLangCodes.size;
+if (failed > 0) showToast(t("cfg.lang_download_partial_toast", { done: doneCnt, total: packCodes.length, failed }));
+else showToast(t("cfg.lang_all_installed", { count: cachedLangCodes.size }));
 } else if (isEmbeddedInKindroid()) {
 const res = await submitMailboxJob("download_all_languages", {
 useCustomBaseUrl: Boolean(state.packSource?.useCustomBaseUrl && state.packSource?.customBaseUrl),
 baseUrl: state.packSource?.customBaseUrl || ""
-}, (p) => { if (p?.detail) setStatusStrip(p.detail); });
+}, (p) => {
+if (p?.detail) {
+setStatusStrip(p.detail);
+const m = String(p.detail).match(/(\d+)\s*\/\s*(\d+)/);
+if (m) { langOpState = { kind: "downloading_all", done: Number(m[1]), total: Number(m[2]) }; syncPackActionButtons(); }
+}
+});
 for (const c of res?.installed || []) cachedLangCodes.add(c);
-showToast(t("cfg.lang_all_installed", { count: cachedLangCodes.size }));
+const failed = Array.isArray(res?.failed) ? res.failed.length : (Number(res?.failedCount) || 0);
+const doneCnt = Array.isArray(res?.installed) ? res.installed.length : cachedLangCodes.size;
+if (failed > 0) showToast(t("cfg.lang_download_partial_toast", { done: doneCnt, total: packCodes.length, failed }));
+else showToast(t("cfg.lang_all_installed", { count: cachedLangCodes.size }));
 }
 } catch (err) {
-showToast(t("cfg.lang_toast_failed", { lang: "all", error: err?.message || "error" }));
+showToast(t("cfg.lang_toast_failed", { lang: t("debug.all"), error: err?.message || t("bridge.unknown_err") }));
 } finally {
 setStatusStrip("");
 langSyncInFlight = false;
+langOpState = null;
 syncLanguageUi();
 }
 }
 async function clearDownloadedLanguagePacksUi() {
-if (langSyncInFlight) return;
+if (langSyncInFlight || langOpState) return;
+const ok = await showConfirmDialog({ title: t("cfg.lang_clear_title"), message: t("cfg.lang_clear_msg"), confirmLabel: t("cfg.lang_clear_btn"), danger: true });
+if (!ok || langSyncInFlight || langOpState) return;
 langSyncInFlight = true;
+langOpState = { kind: "removing" };
+syncPackActionButtons();
+showToast(t("cfg.lang_clearing_toast"));
 try {
 if (typeof clearCachedStandaloneLanguages === "function") {
 await clearCachedStandaloneLanguages();
@@ -2557,11 +2630,12 @@ setActiveLanguagePack(DEFAULT_LANG, null);
 tDom(document);
 syncUiControls();
 }
-showToast(t("cfg.lang_toast_applied", { lang: "English" }));
+showToast(t("cfg.lang_cleared_toast"));
 } catch (err) {
 showToast(err?.message || t("toast.lang_clear_failed"));
 } finally {
 langSyncInFlight = false;
+langOpState = null;
 syncLanguageUi();
 }
 }

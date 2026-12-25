@@ -1,4 +1,4 @@
-import { t, tDom, onI18nChange, localizeCardinal, localizeCityRecord, localizeLocationString, localizeObjectName, localizeObjectType, localizeEventText } from "./i18n.js";
+import { t, tDom, onI18nChange, localizeCardinal, localizeCityRecord, localizeLocationString, localizeConstellationName, localizeObjectName, localizeObjectType, localizeEventText, localizeEventType } from "./i18n.js";
 import { searchObjectsWithFuzzy, searchCitiesWithFuzzy } from "./search_utils.js";
 import { searchEvents } from "./events_engine.js";
 import { normalizeReminderTargets } from "./reminder_feasibility.js";
@@ -139,7 +139,7 @@ return first ? formatCityEntry(first, host.getState().bortle).item : null;
 };
 const syncLocPresets = () => {
 const st = host.getState(), prev = locPresetSel.value;
-locPresetSel.replaceChildren(...(st.presets || []).map((p, i) => mkOpt(String(i), `${p.name} (B${p.lightSettings?.bortle ?? p.bortle ?? 4})`)));
+locPresetSel.replaceChildren(...(st.presets || []).map((p, i) => mkOpt(String(i), `${localizeLocationString(p.name)} (B${p.lightSettings?.bortle ?? p.bortle ?? 4})`)));
 if (prev && [...locPresetSel.options].some((o) => o.value === prev)) locPresetSel.value = prev;
 };
 const getLocationSpec = ({ strict = false } = {}) => {
@@ -175,7 +175,7 @@ inp.value = entry.query || "";
 inp.addEventListener("input", () => { entry.query = inp.value.trim(); entry.resolved = null; onClearError?.(); });
 const ac = mk("div", "kin-ac-list hidden");
 attachAutocomplete(inp, ac,
-(term) => searchObjectsWithFuzzy(term, cats, refDate, { lat: loc.lat, lon: loc.lon, showHidden: true, limit: 8 }).map(({ obj: o, visible, reason }) => ({ label: o.name || o.messier || o.id || o.bf || `HIP ${o.hip}`, sub: `${o.type || o.kind}${Number.isFinite(o.mag) ? ` • mag ${o.mag.toFixed(1)}` : ""}${visible ? "" : ` • ${reason}`}`, item: o })),
+(term) => searchObjectsWithFuzzy(term, cats, refDate, { lat: loc.lat, lon: loc.lon, showHidden: true, limit: 8 }).map(({ obj: o, visible, reason }) => ({ label: o.kind === "constellation" ? localizeConstellationName(o) : (localizeObjectName(o) || o.name || o.messier || o.id || o.bf || `HIP ${o.hip}`), sub: `${localizeObjectType(o.type || o.kind)}${Number.isFinite(o.mag) ? ` • ${t("ui.mag_short")} ${o.mag.toFixed(1)}` : ""}${visible ? "" : ` • ${localizeEventText(reason)}`}`, item: o })),
 (sel) => { inp.value = sel.label; entry.query = sel.label; entry.resolved = sel.item; onClearError?.(); }
 );
 const rm = draftTargets.length > 1 ? mkBtn("mini-btn danger", "✕", () => { draftTargets.splice(idx, 1); renderObjectRows(); sync(); }, { title: t("planner.remove_obj") }) : null;
@@ -259,7 +259,7 @@ draftTargets = [{ query: "", resolved: null }]; draftCustomLoc = null; locModeSe
 renderObjectRows(); sync();
 };
 attachAutocomplete(eventInp, eventAc,
-(term) => searchEvents(host.getUnifiedEvents?.(host.getSnapshotDate()) || [], term, { limit: 8 }).map((ev) => ({ label: localizeEventText(ev.name), sub: ev.dateIso ? ev.dateIso.slice(0, 10) : (ev.eventType || t("ev.celestial_event")), item: ev })),
+(term) => searchEvents(host.getUnifiedEvents?.(host.getSnapshotDate()) || [], term, { limit: 8 }).map((ev) => ({ label: localizeEventText(ev.name), sub: ev.dateIso ? ev.dateIso.slice(0, 10) : (ev.eventType ? localizeEventType(ev.eventType) : t("ev.celestial_event")), item: ev })),
 (sel) => { eventInp.value = sel.label; onClearError?.(); }
 );
 attachAutocomplete(locCustomInp, locCustomAc,
@@ -298,6 +298,7 @@ eventInp.placeholder = t("planner.ev_placeholder");
 locCustomInp.placeholder = t("planner.loc_placeholder");
 for (const box of [leadRow, regionBox, twBox]) tDom(box);
 addObjBtn.textContent = t("planner.add_obj");
+curViewBtn.title = t("planner.capture_view_title");
 curViewBtn.replaceChildren();
 appendTextWithNvEmojis(curViewBtn, `🎯 ${t("planner.cur_view")}`);
 renderObjectRows();

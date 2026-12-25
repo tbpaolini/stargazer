@@ -1,6 +1,6 @@
 import { isEmbeddedInKindroid, readKinJson, writeKinFile, submitMailboxJob } from "./kin_bridge.js";
 import { checkReminderFeasibility } from "./reminder_feasibility.js";
-import { OPTICS_LABELS, getOpticsLabel, buildAutoQueryTitle, appendQueryFormRows, createQueryForm } from "./query_form_ui.js";
+import { OPTICS_LABELS, getOpticsLabel, formatFeasibilityMessage, buildAutoQueryTitle, appendQueryFormRows, createQueryForm } from "./query_form_ui.js";
 import { t, tDom, onI18nChange, localizeLocationString, formatLocaleDateTime } from "./i18n.js";
 import { REMINDERS_PATH, EXPIRED_RETENTION_MS, parseUntilMs, isReminderExpired as isExpiredRem, formatTimeWindowLabel, uid, mk, mkOpt, el, mkBtn } from "./shared_utils.js";
 export { REMINDERS_PATH };
@@ -143,9 +143,9 @@ delivery: isGroup && delivSel.value === "now" ? "soon" : delivSel.value,
 destination: isGroup ? { type: "group", groupId: destVal.slice(6) } : { type: "main" }, nextWakeIso: null
 };
 const feas = checkReminderFeasibility(rem, { loc: fields.locationSpec.snapshot, bortle: fields.bortle, equipmentMode: rem.equipmentMode, cats: host.getCatalogs(), dynamicEvents: host.getState().dynamicEvents, nowMs: Date.now() });
-if (!feas.ok) { feasErr.textContent = feas.hardErrors.join(" "); feasErr.classList.remove("hidden"); return; }
+if (!feas.ok) { feasErr.textContent = feas.hardErrors.map(formatFeasibilityMessage).join(" "); feasErr.classList.remove("hidden"); return; }
 feasErr.classList.add("hidden");
-if (feas.softWarnings.length && !(await host.showConfirmDialog({ title: t("kin.rem_feas_title"), message: `${feas.softWarnings.join(" ")}`, confirmLabel: t("kin.rem_feas_save"), cancelLabel: t("planner.edit") }))) return;
+if (feas.softWarnings.length && !(await host.showConfirmDialog({ title: t("kin.rem_feas_title"), message: `${feas.softWarnings.map(formatFeasibilityMessage).join(" ")}`, confirmLabel: t("kin.rem_feas_save"), cancelLabel: t("planner.edit") }))) return;
 if (feas.resolvedTargets?.length && fields.triggerType === "object_best_vis") {
 rem.targets = feas.resolvedTargets.map((rt, i) => ({ query: fields.targets[i]?.query || rt.name, name: rt.name, kind: rt.kind, id: rt.id || rt.messier || rt.hip || null, ra: Number.isFinite(rt.ra) ? rt.ra : null, dec: Number.isFinite(rt.dec) ? rt.dec : null, mag: Number.isFinite(rt.mag) ? rt.mag : null, eventType: rt.eventType || null, orbit: rt.orbit || null }));
 rem.ra = rem.targets[0]?.ra ?? null; rem.dec = rem.targets[0]?.dec ?? null; rem.mag = rem.targets[0]?.mag ?? null; rem.objectKind = rem.targets[0]?.kind ?? null;
@@ -208,9 +208,10 @@ el("div", { class: "coord-row row-between" }, mk("strong", null, `${r.title || r
 );
 if (pendingText) { card.appendChild(el("div", { class: "kin-rem-pending-row" }, mk("span", "vis-spinner"), mk("span", "muted-small", pendingText))); listBox.appendChild(card); continue; }
 const twLbl = formatTimeWindowLabel(r.timeWindow), delivLbl = r.delivery === "now" ? t("kin.rem_deliv_exact") : r.delivery === "memory" ? t("kin.rem_deliv_mem") : t("kin.rem_deliv_1h");
+const recKey = r.recurrence === "until_date" ? "kin.rem_rec_until" : `kin.rem_rec_${r.recurrence}`, recLbl = t(recKey) !== recKey ? t(recKey) : r.recurrence;
 card.append(
 mk("div", "muted-small", `${r.detail || r.triggerType} • ${t("kin.rem_next")} ${r.nextEventIso ? formatLocaleDateTime(r.nextEventIso, { dateStyle: "short", timeStyle: "short" }) : (r.enabled ? t("kin.rem_scanning") : "—")}`),
-mk("div", "muted-small", `${t("kin.rem_loc")} ${localizeLocationString(r.locationSpec?.snapshot?.name || r.location?.name || "") || t("kin.rem_active_loc")}${twLbl ? ` • ${t("kin.rem_window")} ${twLbl}` : ""} • ${getOpticsLabel(r.equipmentMode || r.locationSpec?.snapshot?.equipmentMode || "naked_eye")} • ${delivLbl} • ${r.recurrence}${r.lastStatus ? ` • ${r.lastStatus}` : ""}`)
+mk("div", "muted-small", `${t("kin.rem_loc")} ${localizeLocationString(r.locationSpec?.snapshot?.name || r.location?.name || "") || t("kin.rem_active_loc")}${twLbl ? ` • ${t("kin.rem_window")} ${twLbl}` : ""} • ${getOpticsLabel(r.equipmentMode || r.locationSpec?.snapshot?.equipmentMode || "naked_eye")} • ${delivLbl} • ${recLbl}${r.lastStatus ? ` • ${r.lastStatus}` : ""}`)
 );
 if (isExp && r.expiredAtMs > 0) { const dl = Math.max(0, Math.ceil((EXPIRED_RETENTION_MS - (nowMs - Number(r.expiredAtMs))) / 86400000)); card.appendChild(mk("div", "muted-small", t("kin.rem_auto_del", { days: dl }))); }
 const delBtn = mkBtn("mini-btn danger", t("hud.delete"), async () => {
@@ -276,6 +277,7 @@ saveBtn.textContent = editingId ? t("kin.rem_update") : t("kin.rem_save");
 const setOpts = (sel, pairs) => { const c = sel.value; for (let i = 0; i < pairs.length && i < sel.options.length; i++) sel.options[i].textContent = pairs[i][1]; sel.value = c; };
 setOpts(delivSel, [["soon", t("kin.rem_deliv_soon")], ["now", t("kin.rem_deliv_now")], ["memory", t("kin.rem_deliv_memory")]]);
 setOpts(recSel, [["once", t("kin.rem_rec_once")], ["count", t("kin.rem_rec_count")], ["until_date", t("kin.rem_rec_until")], ["forever", t("kin.rem_rec_forever")]]);
+sortDirBtn.title = t("kin.rem_sort_toggle");
 syncDestinations(); syncFormExtras(); renderList();
 });
 return {

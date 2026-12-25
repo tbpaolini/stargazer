@@ -1280,7 +1280,7 @@ _drawHorizon(ctx, camBasis, scale, horizonOn, redTint) {
 ctx.save(); ctx.strokeStyle = horizonOn ? redTint(90, 165, 255, 0.55) : redTint(120, 160, 210, 0.25); ctx.lineWidth = horizonOn ? 1.5 : 1.0;
 if (!horizonOn) ctx.setLineDash([5, 6]);
 this._strokeCurve(ctx, 0, 360, 3, (az) => this._projectAltAz(0, az, camBasis, scale), 0.5);
-ctx.setLineDash([]); ctx.font = "700 11px system-ui, sans-serif"; ctx.textAlign = "center";
+ctx.setLineDash([]); ctx.font = `700 11px ${getCanvasFontFamily()}`; ctx.textAlign = "center";
 for (const [az, label] of [[0, "N"], [45, "NE"], [90, "E"], [135, "SE"], [180, "S"], [225, "SW"], [270, "W"], [315, "NW"]]) {
 const pt = this._projectAltAz(1.8, az, camBasis, scale);
 if (!pt || pt.x < 12 || pt.x > this.width - 12 || pt.y < 12 || pt.y > this.height - 12) continue;
@@ -1319,7 +1319,8 @@ const below = this.state.toggles.horizon && enu[2] < 0, col = redTint(34, 211, 2
 ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 1.6; ctx.setLineDash(below ? [3, 3] : []);
 ctx.beginPath(); ctx.moveTo(pt.x, pt.y - r); ctx.lineTo(pt.x + r, pt.y); ctx.lineTo(pt.x, pt.y + r); ctx.lineTo(pt.x - r, pt.y); ctx.closePath(); ctx.stroke();
 ctx.setLineDash([]); fillArc(ctx, pt.x, pt.y, 2);
-this._emitLabel(ctx, labelQueue, { text: below ? `${pin.name} (below)` : pin.name, ax: pt.x, ay: pt.y, x: pt.x + r + 5, y: pt.y + 3, color: col, font: `600 10px ${getCanvasFontFamily()}`, priority: 89, foreground: true, target: pin });
+const pName = pin.kind === "constellation" ? localizeConstellationName(pin) : pin.kind === "event" ? localizeEventText(pin.name || "") : (localizeObjectName(pin) || pin.name);
+this._emitLabel(ctx, labelQueue, { text: below ? `${pName} (${t("ui.below_short")})` : pName, ax: pt.x, ay: pt.y, x: pt.x + r + 5, y: pt.y + 3, color: col, font: `600 10px ${getCanvasFontFamily()}`, priority: 89, foreground: true, target: pin });
 }
 ctx.restore();
 }
@@ -1346,7 +1347,7 @@ for (let a = 0; a < 8; a++) {
 const ang = (a * Math.PI) / 4, r2 = a % 2 === 0 ? 11 : 7;
 ctx.beginPath(); ctx.moveTo(pt.x + Math.cos(ang) * 4, pt.y + Math.sin(ang) * 4); ctx.lineTo(pt.x + Math.cos(ang) * r2, pt.y + Math.sin(ang) * r2); ctx.stroke();
 }
-this._emitLabel(ctx, labelQueue, { text: `${nv ? "✦" : "☄"} ${ev.shortName || ev.name} (ZHR ${ev.zhr || "?"})`, ax: pt.x, ay: pt.y, x: pt.x + 14, y: pt.y + 3, color: redTint(253, 224, 71, 0.92 * fade), font: `600 10px ${getCanvasFontFamily()}`, priority: 91, foreground: true, target: ev });
+this._emitLabel(ctx, labelQueue, { text: `${nv ? "✦" : "☄"} ${localizeEventText(ev.shortName || ev.name)} (ZHR ${ev.zhr || "?"})`, ax: pt.x, ay: pt.y, x: pt.x + 14, y: pt.y + 3, color: redTint(253, 224, 71, 0.92 * fade), font: `600 10px ${getCanvasFontFamily()}`, priority: 91, foreground: true, target: ev });
 if (animate && daylightNorm < 0.55 && cloudNorm < 0.96) {
 const pProx = ev.peakProximity ?? 1, streakCount = Math.max(2, Math.min(12, Math.round(((ev.zhr || 30) / 10) * pProx))), tSec = nowMs * 0.001;
 for (let i = 0; i < streakCount; i++) {
@@ -1361,19 +1362,19 @@ ctx.beginPath(); ctx.moveTo(pt.x + Math.cos(ang) * tailR, pt.y + Math.sin(ang) *
 if (ev.visibleLocally) {
 const sunR = Math.max(14, this._sunRadiusPx(snapshot.sun, scale) * 1.15);
 ctx.strokeStyle = redTint(251, 146, 60, animate ? 0.5 + 0.25 * Math.sin(nowMs * 0.004) : 0.65); ctx.lineWidth = 1.6; strokeArc(ctx, pt.x, pt.y, sunR * 1.35);
-this._emitLabel(ctx, labelQueue, { text: `${nv ? "●" : "🌑"} ${ev.name}`, ax: pt.x, ay: pt.y, x: pt.x + sunR + 10, y: pt.y - 10, color: redTint(253, 186, 116, 0.95), font: `600 10px ${getCanvasFontFamily()}`, priority: 95, foreground: true, target: ev });
+this._emitLabel(ctx, labelQueue, { text: `${nv ? "●" : "🌑"} ${localizeEventText(ev.name)}`, ax: pt.x, ay: pt.y, x: pt.x + sunR + 10, y: pt.y - 10, color: redTint(253, 186, 116, 0.95), font: `600 10px ${getCanvasFontFamily()}`, priority: 95, foreground: true, target: ev });
 }
 } else if (ev.eventType === "lunar_eclipse") {
 if (ev.visibleLocally !== false) {
 const moonR = Math.max(12, this._moonRadiusPx(snapshot.moon, scale)), isPen = ev.lunarPhase === "penumbral";
 ctx.strokeStyle = isPen ? redTint(203, 213, 225, animate ? 0.45 + 0.2 * Math.sin(nowMs * 0.004) : 0.55) : redTint(239, 68, 68, animate ? 0.55 + 0.25 * Math.sin(nowMs * 0.004) : 0.72);
 ctx.lineWidth = 1.6; strokeArc(ctx, pt.x, pt.y, moonR * 1.4);
-this._emitLabel(ctx, labelQueue, { text: `${nv ? (isPen ? "○" : "◉") : (isPen ? "🌕" : "🩸")} ${ev.name}`, ax: pt.x, ay: pt.y, x: pt.x + moonR * 1.4 + 6, y: pt.y - 10, color: isPen ? redTint(226, 232, 240, 0.92) : redTint(252, 165, 165, 0.95), font: `600 10px ${getCanvasFontFamily()}`, priority: 95, foreground: true, target: ev });
+this._emitLabel(ctx, labelQueue, { text: `${nv ? (isPen ? "○" : "◉") : (isPen ? "🌕" : "🩸")} ${localizeEventText(ev.name)}`, ax: pt.x, ay: pt.y, x: pt.x + moonR * 1.4 + 6, y: pt.y - 10, color: isPen ? redTint(226, 232, 240, 0.92) : redTint(252, 165, 165, 0.95), font: `600 10px ${getCanvasFontFamily()}`, priority: 95, foreground: true, target: ev });
 }
 } else if (ev.eventType === "moon_phase") {
 const pulseR = animate ? 19 + Math.sin(nowMs * 0.004) * 3 : 19;
 ctx.strokeStyle = redTint(147, 197, 253, 0.72); ctx.lineWidth = 1.4; strokeArc(ctx, pt.x, pt.y, pulseR);
-this._emitLabel(ctx, labelQueue, { text: ev.name, ax: pt.x, ay: pt.y, x: pt.x + pulseR + 4, y: pt.y - 8, color: redTint(191, 219, 254, 0.92), font: `600 10px ${getCanvasFontFamily()}`, priority: 90, foreground: true, target: ev });
+this._emitLabel(ctx, labelQueue, { text: localizeEventText(ev.name), ax: pt.x, ay: pt.y, x: pt.x + pulseR + 4, y: pt.y - 8, color: redTint(191, 219, 254, 0.92), font: `600 10px ${getCanvasFontFamily()}`, priority: 90, foreground: true, target: ev });
 } else if (ev.eventType === "comet") {
 const isLE = this.state.equipmentMode === "long_exposure", eqScale = isLE ? 1.7 : this.state.equipmentMode === "amateur" ? 1 : 0.55;
 const cMag = Number.isFinite(ev.mag) ? ev.mag : pos.mag ?? 10, contrast = Math.max(0.28, Math.min(1.2, 0.35 + ((lim?.nelm ?? 8) + 0.4 - cMag) * 0.18));
@@ -1400,11 +1401,11 @@ ctx.restore();
 const comaR = Math.max(5, 7.5 * eqScale);
 ctx.fillStyle = radGrad(ctx, pt.x, pt.y, 1, pt.x, pt.y, comaR, [[0, redTint(235, 255, 250, Math.min(1, 0.95 * fade))], [0.45, redTint(95, 240, 200, Math.min(0.75, 0.52 * fade))], [1, redTint(70, 210, 190, 0)]]);
 fillArc(ctx, pt.x, pt.y, comaR);
-this._emitLabel(ctx, labelQueue, { text: `${nv ? "✦" : "☄"} ${ev.designation || ev.name}`, ax: pt.x, ay: pt.y, x: pt.x + markR + 4, y: pt.y - 6, color: redTint(165, 243, 252, Math.max(0.45, Math.min(0.95, 0.75 * fade))), font: `600 10px ${getCanvasFontFamily()}`, priority: 93, foreground: true, target: ev });
+this._emitLabel(ctx, labelQueue, { text: `${nv ? "✦" : "☄"} ${ev.designation || localizeEventText(ev.name)}`, ax: pt.x, ay: pt.y, x: pt.x + markR + 4, y: pt.y - 6, color: redTint(165, 243, 252, Math.max(0.45, Math.min(0.95, 0.75 * fade))), font: `600 10px ${getCanvasFontFamily()}`, priority: 93, foreground: true, target: ev });
 } else {
 const pulseR = animate ? 15 + Math.sin(nowMs * 0.0035) * 2.5 : 15;
 ctx.strokeStyle = redTint(250, 204, 21, 0.72); ctx.lineWidth = 1.3; strokeArc(ctx, pt.x, pt.y, pulseR);
-this._emitLabel(ctx, labelQueue, { text: ev.name, ax: pt.x, ay: pt.y, x: pt.x + pulseR + 4, y: pt.y - 6, color: redTint(253, 224, 71, 0.92), font: `600 10px ${getCanvasFontFamily()}`, priority: 92, foreground: true, target: ev });
+this._emitLabel(ctx, labelQueue, { text: localizeEventText(ev.name), ax: pt.x, ay: pt.y, x: pt.x + pulseR + 4, y: pt.y - 6, color: redTint(253, 224, 71, 0.92), font: `600 10px ${getCanvasFontFamily()}`, priority: 92, foreground: true, target: ev });
 }
 }
 ctx.restore();
