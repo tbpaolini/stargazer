@@ -1765,7 +1765,7 @@ await test("38. IANA Timezones in Actions, Chat Search CSS, Reminder Optics, Sca
   assert.ok(css.includes("#kin-sidebar-search") && css.includes("flex:0 0 auto"));
   assert.ok(css.includes(".kin-rem-card.is-pending") && css.includes(".vis-spinner"));
   assert.ok(remUiSrc.includes('prefix: "rem"') && queryFormUiSrc.includes('id("optics-mode")') && queryFormUiSrc.includes("Binoculars / Scope") && queryFormUiSrc.includes("Long Exposure"));
-  assert.ok(remUiSrc.includes("pendingOps") && remUiSrc.includes("Creating & scheduling reminder…") && remUiSrc.includes("Updating reminder…") && remUiSrc.includes("Deleting reminder…"));
+  assert.ok(remUiSrc.includes("pendingOps") && remUiSrc.includes('t("kin.rem_creating")') && remUiSrc.includes('t("kin.rem_updating")') && remUiSrc.includes('t("kin.rem_deleting")'));
 
   // 3. Reminder equipmentMode precedence over settings.equipmentMode when locationSpec.mode === 'default'
   const defEquipSettings = {
@@ -2454,7 +2454,7 @@ await test("43. QoL Updates: Trivia Pack, Soft Spirals, AI Assistants (Sky Assis
   assert.ok(css.includes("color-scheme:dark") && css.includes(".night-vision *::-webkit-scrollbar-thumb"), "Night Vision dark/red scrollbars must be styled");
   assert.ok(kinUiSrc.includes("kin-content-shell") && kinUiSrc.includes("CHAT_RENDER_BATCH"), "kin_companion.js must use .kin-content-shell and lazy chat paging");
   assert.ok(!kinUiSrc.includes("btn-kin-opt-save") && kinUiSrc.includes("kin-opt-save-status") && kinUiSrc.includes("kin-sb-status"), "Options Save button must be replaced by auto-save status badge alongside sidebar delete status badge");
-  assert.ok(kinUiSrc.includes("Saving...") && kinUiSrc.includes("Saved!") && kinUiSrc.includes("Deleting...") && kinUiSrc.includes("Deleted!"), "Auto-save and delete status labels must be wired");
+  assert.ok(kinUiSrc.includes('t("debug.saving")') && kinUiSrc.includes('t("debug.saved")') && kinUiSrc.includes('t("debug.deleting")') && kinUiSrc.includes('t("debug.deleted")'), "Auto-save and delete status labels must be wired");
   assert.ok(kinUiSrc.includes("flushPendingOptionsSave") && kinUiSrc.includes("pagehide") && kinUiSrc.includes("visibilitychange"), "Pending option edits must flush on blur, close, and app hide");
   assert.ok(kinUiSrc.includes("kin-opt-head") && kinUiSrc.includes("kin-options-body") && css.includes(".kin-opt-body"), "Options header bar must be pinned above a dedicated scrollable .kin-opt-body");
   assert.ok(remUiSrc.includes('prefix: "rem"') && queryFormUiSrc.includes("planner.direction") && queryFormUiSrc.includes("planner.az_min") && queryFormUiSrc.includes("planner.min_alt"), "Reminders sky region inputs must have visible labels");
@@ -4241,7 +4241,7 @@ await test("57. Hardening Regressions: Async Race Guards, Timeouts, Backup Safet
 
   const bmSrc = fs.readFileSync(path.join(ROOT, "screen", "backup_manager.js"), "utf8");
   assert.ok(bmSrc.includes("stripForbiddenKeys") && bmSrc.includes("FORBIDDEN_KEYS"), "backup_manager.js must strip prototype-pollution keys");
-  assert.ok(bmSrc.includes("prevIdxRes") && bmSrc.includes("aborting chat restore"), "backup_manager.js must abort chat restore on transient chat_index read failure");
+  assert.ok(bmSrc.includes("prevIdxRes") && bmSrc.includes('t("backup.chat_idx_err")'), "backup_manager.js must abort chat restore on transient chat_index read failure");
   assert.ok(bmSrc.includes("let importInFlight = false;"), "backup_manager.js must prevent duplicate concurrent imports");
 
   // Polar & antimeridian astronomical edge-case stability
@@ -4299,6 +4299,67 @@ await test("59. Complete i18n Hardcoded String Audit, 45/45 Glossary Parity & SV
 
   const agentsMd = fs.readFileSync(path.join(ROOT, "AGENTS.md"), "utf8");
   assert.ok(agentsMd.includes("Mandatory Localization Lifecycle"), "AGENTS.md must document mandatory localization lifecycle rule");
+});
+
+await test("60. Static t()-Shadowing Guard & Complete EN_UI Reference Integrity", async () => {
+  const stripCommentsAndStrings = (s) => s
+    .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "))
+    .replace(/\/\/[^\n]*/g, "")
+    .replace(/(["'`])(?:\\.|(?!\1)[^\\\n])*\1/g, '""');
+  const tImportRe = /import\s*\{[^}]*\bt\b[^}]*\}\s*from\s*["'][^"']*i18n\.js["']/;
+  const violations = [];
+  for (const dir of ["screen", "standalone"]) {
+    for (const file of fs.readdirSync(path.join(ROOT, dir))) {
+      if (!file.endsWith(".js")) continue;
+      const rel = path.join(dir, file);
+      const raw = fs.readFileSync(path.join(ROOT, rel), "utf8");
+      if (!tImportRe.test(raw)) continue;
+      const lines = stripCommentsAndStrings(raw).split("\n");
+      const stack = [{ shadowed: false, line: 0 }];
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        const isSingleLineFor = /\bfor\s*\(\s*(?:let|const|var)\s+t\b[^)]*\)\s*\{[^}]*\}/.test(line);
+        const isSingleLineArrow = /\([^()]*\bt\b[^()]*\)\s*=>\s*[^{]/.test(line);
+        const hasFnParamT = /\bfunction\s+\w*\s*\((?:[^()]*,\s*)?t\s*[,)=]/.test(line);
+        const declaresBlockT = !isSingleLineFor && !isSingleLineArrow && (
+          /\b(?:const|let|var)\s+t\s*[=;]/.test(line) ||
+          /\b(?:const|let|var)\s+\{[^}]*:\s*t\b/.test(line) ||
+          hasFnParamT
+        );
+        if (declaresBlockT && !line.includes("{")) {
+          stack[stack.length - 1].shadowed = true;
+          stack[stack.length - 1].line = i + 1;
+        }
+        if (stack.some((s) => s.shadowed) && /(?<![.\w$])t\s*\(/.test(line)) {
+          const sh = [...stack].reverse().find((s) => s.shadowed);
+          violations.push(`${rel}:${i + 1} calls t() while shadowed by local 't' at line ${sh.line}`);
+        }
+        for (const ch of line) {
+          if (ch === "{") stack.push({ shadowed: declaresBlockT, line: declaresBlockT ? i + 1 : 0 });
+          else if (ch === "}" && stack.length > 1) stack.pop();
+        }
+      }
+    }
+  }
+  assert.deepEqual(violations, [], "No module importing t() from i18n.js may shadow t() in a scope that calls t()");
+
+  // Verify every t("...") and data-i18n="..." key in screen/ and standalone/ exists in EN_UI
+  const { EN_UI } = await import("../screen/i18n.js");
+  const missing = [];
+  const checkFiles = [
+    ...fs.readdirSync(path.join(ROOT, "screen")).filter((f) => f.endsWith(".js") || f.endsWith(".html")).map((f) => path.join("screen", f)),
+    ...fs.readdirSync(path.join(ROOT, "standalone")).filter((f) => f.endsWith(".js") || f.endsWith(".html")).map((f) => path.join("standalone", f))
+  ];
+  for (const rel of checkFiles) {
+    const raw = fs.readFileSync(path.join(ROOT, rel), "utf8");
+    for (const m of raw.matchAll(/\bt\(\s*["']([a-z0-9_.-]+)["']/g)) {
+      if (!(m[1] in EN_UI)) missing.push(`${rel}: t("${m[1]}")`);
+    }
+    for (const m of raw.matchAll(/data-i18n(?:-[a-z-]+)?=["']([a-z0-9_.-]+)["']/g)) {
+      if (!(m[1] in EN_UI)) missing.push(`${rel}: data-i18n="${m[1]}"`);
+    }
+  }
+  assert.deepEqual(missing, [], "All referenced i18n keys must exist in EN_UI");
 });
 
 if (!process.exitCode) {
