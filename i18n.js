@@ -1180,7 +1180,7 @@ export function t(key, params = null) {
   if (params && typeof params === "object") {
     out = out.replace(/\{([a-zA-Z0-9_]+)\}/g, (match, name) => (
       Object.prototype.hasOwnProperty.call(params, name) && params[name] !== undefined && params[name] !== null
-        ? String(params[name])
+        ? (name === "count" && typeof params[name] === "number" && Number.isFinite(params[name]) ? formatLocaleNumber(params[name]) : String(params[name]))
         : match
     ));
   }
@@ -1432,16 +1432,33 @@ export function localizeObjectAliases(key, baseAlts = []) {
  * @returns {string} Localized badge label
  */
 export function localizeEventType(eventType) {
-  const map = {
-    meteor_shower: "search.meteor_shower",
-    solar_eclipse: "search.solar_eclipse",
-    lunar_eclipse: "search.lunar_eclipse",
-    moon_phase: "ev.lunar_phase",
-    planet_highlight: "ev.planet_highlight",
-    season: "search.season",
-    comet: "ev.active_comet"
+  const typeKeyMap = {
+    meteor_shower: "Meteor Shower",
+    solar_eclipse: "Solar Eclipse",
+    lunar_eclipse: "Lunar Eclipse",
+    moon_phase: "Moon Phase",
+    "Lunar Phase": "Moon Phase",
+    planet_highlight: "Planetary",
+    "Planet Highlight": "Planetary",
+    season: "Season",
+    comet: "Comet",
+    "Active Comet": "Comet"
   };
-  return t(map[eventType] || "ev.celestial_event");
+  const uiFallbackMap = {
+    moon_phase: "ev.lunar_phase",
+    "Lunar Phase": "ev.lunar_phase",
+    planet_highlight: "ev.planet_highlight",
+    "Planet Highlight": "ev.planet_highlight",
+    comet: "ev.active_comet",
+    "Active Comet": "ev.active_comet"
+  };
+  const enLabel = typeKeyMap[eventType] || eventType;
+  if (activeLang !== "en" && activePack?.events?.types) {
+    const hit = activePack.events.types[enLabel] || activePack.events.types[eventType];
+    if (hit) return hit;
+  }
+  if (uiFallbackMap[eventType]) return t(uiFallbackMap[eventType]);
+  return enLabel || t("ev.celestial_event");
 }
 
 /**
@@ -1482,9 +1499,20 @@ export function localizeEventText(text) {
   const s = String(text || "").trim();
   if (!s || activeLang === "en" || !activePack) return s;
   const evMap = activePack.events;
-  if (evMap) {
-    const direct = evMap[s] || evMap[s.toLowerCase()];
+  const evNames = evMap?.names || evMap;
+  const evTypes = evMap?.types;
+  const evPhrases = evMap?.phrases;
+  if (evNames) {
+    const direct = (typeof evNames[s] === "string" && evNames[s]) || (typeof evNames[s.toLowerCase()] === "string" && evNames[s.toLowerCase()]);
     if (direct) return direct;
+  }
+  if (evTypes) {
+    const directT = (typeof evTypes[s] === "string" && evTypes[s]) || (typeof evTypes[s.toLowerCase()] === "string" && evTypes[s.toLowerCase()]);
+    if (directT) return directT;
+  }
+  if (evPhrases) {
+    const directP = (typeof evPhrases[s] === "string" && evPhrases[s]) || (typeof evPhrases[s.toLowerCase()] === "string" && evPhrases[s.toLowerCase()]);
+    if (directP) return directP;
   }
   const mp = localizeMoonPhase(s);
   if (mp !== s) return mp;
@@ -1536,8 +1564,8 @@ export function localizeEventText(text) {
   if (br) return t("ev.bright_in_sky", { planet: localizeObjectName({ name: br[1] }) });
   const ms = s.match(/^(.+?)\s+Meteor Shower$/i);
   if (ms) {
-    const showerName = (evMap && (evMap[ms[1]] || evMap[ms[1].toLowerCase()])) || ms[1];
-    return `${showerName} (${t("search.meteor_shower")})`;
+    const showerName = (evNames && ((typeof evNames[ms[1]] === "string" && evNames[ms[1]]) || (typeof evNames[ms[1].toLowerCase()] === "string" && evNames[ms[1].toLowerCase()]))) || ms[1];
+    return `${showerName} (${localizeEventType("meteor_shower")})`;
   }
   if (/^Comet\s+/i.test(s)) {
     const rest = s.replace(/^Comet\s+/i, "");
