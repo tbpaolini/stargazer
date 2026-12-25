@@ -1084,16 +1084,6 @@ export function isRtl() {
   return getActiveDir() === "rtl";
 }
 
-/** @returns {object|null} Active loaded language pack object (null for English) */
-export function getActiveLanguagePack() {
-  return activePack;
-}
-
-/** @returns {"local"|"latin"} Active constellation display mode */
-export function getConstellationNameMode() {
-  return constellationNameMode;
-}
-
 /**
  * Set constellation display mode ("local" or "latin").
  * @param {"local"|"latin"} mode Display mode
@@ -1134,11 +1124,6 @@ export function setActiveLanguagePack(code, packObj = null) {
   activePack = activeLang === DEFAULT_LANG ? null : packObj;
   applyDocumentDirection();
   notifyListeners();
-}
-
-/** Reset active language to bundled English. */
-export function clearActiveLanguagePack() {
-  setActiveLanguagePack(DEFAULT_LANG, null);
 }
 
 /** Apply `lang` and `dir` attributes to `document.documentElement` when running in a browser. */
@@ -1251,21 +1236,6 @@ export function formatLocaleNumber(num, opts = {}) {
 }
 
 /**
- * Format a Date in the active locale with Western digits (`0-9`).
- * @param {Date} date Date instance
- * @param {Intl.DateTimeFormatOptions} [opts] Intl options
- * @returns {string} Formatted date string
- */
-export function formatLocaleDate(date, opts = { month: "short", day: "numeric", year: "numeric" }) {
-  if (!(date instanceof Date) || Number.isNaN(date.getTime())) return "";
-  try {
-    return new Intl.DateTimeFormat(activeLang, { numberingSystem: "latn", ...opts }).format(date);
-  } catch {
-    return date.toISOString().slice(0, 10);
-  }
-}
-
-/**
  * Return the localized Bortle class label (1..9).
  * @param {number} level Bortle scale level (1..9)
  * @returns {string} Localized Bortle label
@@ -1312,16 +1282,6 @@ export function localizeConstellationAlts(conObj) {
   if (conObj?.name) add(conObj.name);
   if (Array.isArray(conObj?.alts)) conObj.alts.forEach(add);
   return out;
-}
-
-/**
- * Return localized lore for a constellation (falls back to English lore).
- * @param {{id?:string, lore?:string}} conObj Constellation object
- * @returns {string} Lore text
- */
-export function localizeConstellationLore(conObj) {
-  const entry = conObj?.id ? activePack?.constellations?.[conObj.id] : null;
-  return (entry && typeof entry.lore === "string" && entry.lore.trim()) ? entry.lore : (conObj?.lore || "");
 }
 
 /**
@@ -1669,21 +1629,6 @@ export function localizeLocationString(locStr) {
     return localizeStateName(part);
   });
   return out.join(", ");
-}
-
-/**
- * Return additional localized search tokens for a city record to enable dual-language search.
- * @param {{n:string, s?:string, c?:string, cn?:string}} city City catalog entry
- * @returns {string[]} Localized city, state, and country tokens (empty in English)
- */
-export function getLocalizedCitySearchTerms(city) {
-  if (!city || activeLang === "en" || !activePack?.locations) return [];
-  const rec = localizeCityRecord(city);
-  const terms = [];
-  if (rec.city && rec.city !== city.n) terms.push(rec.city);
-  if (rec.state && rec.state !== city.s) terms.push(rec.state);
-  if (rec.country && rec.country !== city.cn) terms.push(rec.country);
-  return terms;
 }
 
 export function localizeTrivia(candidateKeys) {

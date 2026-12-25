@@ -1,13 +1,26 @@
-name: Sync Kindroid Release Branch
+name: Sync & Deploy Kindroid Release
 
 on:
+  push:
+    branches: ["dev"]
+    paths-ignore:
+      - "README.md"
+      - "LICENSE"
+      - ".github/workflows/deploy-standalone.yml"
+      - ".github/workflows/update-events.yml"
   workflow_dispatch:
+    inputs:
+      deploy_to_kindroid:
+        description: "Deploy trimmed kindroid branch to Kindroid Apps (requires KIN_TOKEN secret)"
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: write
 
 jobs:
-  sync-kindroid:
+  sync-and-deploy:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout dev
@@ -27,15 +40,33 @@ jobs:
         with:
           node-version: 22
 
-      - name: Run automated test suite
+      - name: Validate i18n language packs
+        run: node scripts/validate_i18n.mjs
+
+      - name: Run core automated test suite
         run: node tests/run_tests.mjs
 
-      - name: Build Kindroid target
-        run: node scripts/build_targets.mjs --target kindroid
+      - name: Build all targets (including trimmed Kindroid build + syntax checks)
+        run: node scripts/build_targets.mjs --target all
 
-      - name: Sync & push kindroid branch
+      - name: Run standalone & build verification tests
+        run: node tests/run_standalone_tests.mjs
+
+      - name: Sync & push trimmed kindroid branch
         run: |
           git fetch origin +refs/heads/kindroid:refs/remotes/origin/kindroid || true
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name "Tiago Becerra Paolini"
+          git config user.email "tpaolini@gmail.com"
           node scripts/sync_branches.mjs --target kindroid --push
+
+      - name: Deploy trimmed kindroid branch to Kindroid Apps
+        if: ${{ (github.event_name == 'push' || inputs.deploy_to_kindroid != false) && secrets.KIN_TOKEN != '' }}
+        env:
+          KIN_TOKEN: ${{ secrets.KIN_TOKEN }}
+          KIN_PROGRAM: stargazer
+        run: |
+          curl -fsSL https://downloads.kinusercontent.com/workshop/kin.mjs -o /tmp/kin.mjs
+          git worktree add --detach /tmp/kindroid-deploy refs/heads/kindroid
+          trap 'git worktree remove --force /tmp/kindroid-deploy || true' EXIT
+          cd /tmp/kindroid-deploy
+          node /tmp/kin.mjs send .

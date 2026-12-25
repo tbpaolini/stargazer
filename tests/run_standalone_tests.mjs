@@ -645,6 +645,25 @@ await test("8. Offline-Only Update Check: version.json, Build Isolation, Interva
   pb.__clearStandaloneStorage();
 });
 
+await test("9. Kindroid-Only Trimming: Comment/Indent Strip, Entrypoint Headers, Template Safety & CI Workflow", async () => {
+  const kDir = path.join(ROOT, "dist", "kindroid");
+  const kMain = fs.readFileSync(path.join(kDir, "backend", "main.js"), "utf8");
+  const kApp = fs.readFileSync(path.join(kDir, "screen", "app.js"), "utf8");
+  const kIdx = fs.readFileSync(path.join(kDir, "screen", "index.html"), "utf8");
+  const kStars = fs.readFileSync(path.join(kDir, "screen", "data_stars.js"), "utf8");
+  const devStars = fs.readFileSync(path.join(ROOT, "screen", "data_stars.js"), "utf8");
+
+  assert.ok(kMain.startsWith("#!/usr/bin/env node\n// Full documented source code: https://github.com/tbpaolini/stargazer\n"), "dist/kindroid/backend/main.js must preserve shebang + repo header");
+  assert.ok(kApp.startsWith("// Full documented source code: https://github.com/tbpaolini/stargazer\n"), "dist/kindroid/screen/app.js must start with repo header");
+  assert.ok(kIdx.startsWith("<!doctype html>\n<!-- Full documented source code: https://github.com/tbpaolini/stargazer -->"), "dist/kindroid/screen/index.html must keep <!doctype html> first followed by repo header");
+  assert.equal(kApp.includes("/**"), false, "dist/kindroid/screen/app.js must strip JSDoc comments");
+  assert.equal(kStars.split("\n").length >= devStars.split("\n").length - 5, true, "dist/kindroid/screen/data_stars.js must preserve multi-line STARS_CORE_TSV template literal");
+  assert.ok(kApp.length < fs.readFileSync(path.join(ROOT, "screen", "app.js"), "utf8").length - 5000, "Trimmed screen/app.js must be meaningfully smaller than dev");
+
+  const wf = fs.readFileSync(path.join(ROOT, ".github", "workflows", "sync-kindroid.yml"), "utf8");
+  assert.ok(wf.includes('branches: ["dev"]') && wf.includes("Tiago Becerra Paolini") && wf.includes("secrets.KIN_TOKEN") && wf.includes("kin.mjs send ."), "sync-kindroid.yml must auto-sync and deploy on push to dev");
+});
+
 if (!process.exitCode) {
   console.log(`\nALL ${passed} STANDALONE TESTS PASSED!`);
 }

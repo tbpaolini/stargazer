@@ -316,6 +316,281 @@ function dirTextCharCount(dir) {
   return total;
 }
 
+const REPO_DOC_URL = "https://github.com/tbpaolini/stargazer";
+const KINDROID_JS_HEADER = `// Full documented source code: ${REPO_DOC_URL}\n`;
+const KINDROID_HTML_HEADER = `<!-- Full documented source code: ${REPO_DOC_URL} -->\n`;
+const KINDROID_ENTRYPOINTS = new Set(["backend/main.js", "screen/app.js", "screen/index.html"]);
+const REGEX_PREV_KEYWORDS = new Set([
+  "return", "case", "throw", "in", "of", "typeof", "void", "delete", "new", "else", "do", "yield", "await"
+]);
+const REGEX_PREV_PUNCT = new Set([
+  "(", "[", "{", ",", ";", ":", "=", "!", "?", "&", "|", "^", "~", "+", "-", "*", "%", "<", ">", "\n"
+]);
+
+/**
+ * Strip JS comments (line, block, JSDoc) and trim leading indentation & blank lines
+ * without obfuscation, preserving strings, regex literals, and multi-line template literals.
+ * @param {string} code Source JavaScript text
+ * @returns {string} Trimmed JavaScript text
+ */
+function trimKindroidJs(code) {
+  let shebang = "";
+  let src = code;
+  if (src.startsWith("#!")) {
+    const nl = src.indexOf("\n");
+    if (nl >= 0) {
+      shebang = src.slice(0, nl + 1);
+      src = src.slice(nl + 1);
+    }
+  }
+  const out = [];
+  const n = src.length;
+  let i = 0;
+  let state = "code"; // "code" | "sq" | "dq" | "tpl" | "regex" | "line_c" | "block_c"
+  let inRegexClass = false;
+  let atLineStart = true;
+  let lastSigChar = "\n";
+  let lastIdent = "";
+  const tplDepths = [];
+
+  const isIdentStart = (c) => /[A-Za-z_$]/.test(c);
+  const isIdentPart = (c) => /[A-Za-z0-9_$]/.test(c);
+
+  const pushCodeChar = (ch) => {
+    if (ch === "\r") return;
+    if (ch === "\n") {
+      while (out.length > 0 && (out[out.length - 1] === " " || out[out.length - 1] === "\t")) out.pop();
+      if (!atLineStart) {
+        out.push("\n");
+        atLineStart = true;
+      }
+      return;
+    }
+    if (atLineStart && (ch === " " || ch === "\t")) return;
+    out.push(ch);
+    atLineStart = false;
+  };
+
+  while (i < n) {
+    const ch = src[i];
+    const nxt = i + 1 < n ? src[i + 1] : "";
+
+    if (state === "code") {
+      if (ch === "/" && nxt === "/") {
+        state = "line_c";
+        i += 2;
+        continue;
+      }
+      if (ch === "/" && nxt === "*") {
+        state = "block_c";
+        i += 2;
+        continue;
+      }
+      if (ch === "/" && (REGEX_PREV_PUNCT.has(lastSigChar) || REGEX_PREV_KEYWORDS.has(lastIdent))) {
+        state = "regex";
+        inRegexClass = false;
+        pushCodeChar(ch);
+        lastSigChar = "/";
+        lastIdent = "";
+        i++;
+        continue;
+      }
+      if (ch === "'") {
+        state = "sq";
+        pushCodeChar(ch);
+        lastSigChar = "'";
+        lastIdent = "";
+        i++;
+        continue;
+      }
+      if (ch === '"') {
+        state = "dq";
+        pushCodeChar(ch);
+        lastSigChar = '"';
+        lastIdent = "";
+        i++;
+        continue;
+      }
+      if (ch === "`") {
+        state = "tpl";
+        pushCodeChar(ch);
+        lastSigChar = "`";
+        lastIdent = "";
+        i++;
+        continue;
+      }
+      if (tplDepths.length > 0) {
+        if (ch === "{") tplDepths[tplDepths.length - 1]++;
+        else if (ch === "}") {
+          if (tplDepths[tplDepths.length - 1] === 0) {
+            tplDepths.pop();
+            pushCodeChar(ch);
+            state = "tpl";
+            i++;
+            continue;
+          }
+          tplDepths[tplDepths.length - 1]--;
+        }
+      }
+      if (isIdentStart(ch)) {
+        let j = i + 1;
+        while (j < n && isIdentPart(src[j])) j++;
+        const word = src.slice(i, j);
+        for (let k = 0; k < word.length; k++) pushCodeChar(word[k]);
+        lastIdent = word;
+        lastSigChar = word[word.length - 1];
+        i = j;
+        continue;
+      }
+      pushCodeChar(ch);
+      if (ch !== " " && ch !== "\t" && ch !== "\r" && ch !== "\n") {
+        lastSigChar = ch;
+        lastIdent = "";
+      }
+      i++;
+      continue;
+    }
+
+    if (state === "line_c") {
+      if (ch === "\n") {
+        state = "code";
+        pushCodeChar("\n");
+      }
+      i++;
+      continue;
+    }
+
+    if (state === "block_c") {
+      if (ch === "*" && nxt === "/") {
+        state = "code";
+        const prevOut = out.length > 0 ? out[out.length - 1] : "";
+        const afterCh = i + 2 < n ? src[i + 2] : "";
+        if (prevOut && afterCh && isIdentPart(prevOut) && isIdentPart(afterCh)) pushCodeChar(" ");
+        i += 2;
+        continue;
+      }
+      i++;
+      continue;
+    }
+
+    if (state === "sq" || state === "dq") {
+      const quote = state === "sq" ? "'" : '"';
+      out.push(ch);
+      atLineStart = false;
+      if (ch === "\\" && i + 1 < n) {
+        out.push(nxt);
+        i += 2;
+        continue;
+      }
+      if (ch === quote) {
+        state = "code";
+        lastSigChar = quote;
+        lastIdent = "";
+      }
+      i++;
+      continue;
+    }
+
+    if (state === "regex") {
+      out.push(ch);
+      atLineStart = false;
+      if (ch === "\\" && i + 1 < n) {
+        out.push(nxt);
+        i += 2;
+        continue;
+      }
+      if (ch === "[") inRegexClass = true;
+      else if (ch === "]") inRegexClass = false;
+      else if (ch === "/" && !inRegexClass) {
+        state = "code";
+        lastSigChar = "/";
+        lastIdent = "";
+      }
+      i++;
+      continue;
+    }
+
+    if (state === "tpl") {
+      if (ch === "\\" && i + 1 < n) {
+        out.push(ch, nxt);
+        atLineStart = false;
+        i += 2;
+        continue;
+      }
+      if (ch === "$" && nxt === "{") {
+        out.push("$", "{");
+        atLineStart = false;
+        tplDepths.push(0);
+        state = "code";
+        lastSigChar = "{";
+        lastIdent = "";
+        i += 2;
+        continue;
+      }
+      out.push(ch);
+      atLineStart = false;
+      if (ch === "`") {
+        state = "code";
+        lastSigChar = "`";
+        lastIdent = "";
+      }
+      i++;
+      continue;
+    }
+  }
+
+  return shebang + out.join("").trimEnd() + "\n";
+}
+
+function trimKindroidCss(css) {
+  const noComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  return noComments.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).join("\n") + "\n";
+}
+
+function trimKindroidHtml(html) {
+  return html.replace(/<!--[\s\S]*?-->/g, "").trim() + "\n";
+}
+
+function trimKindroidDir(outDir) {
+  const jsFiles = [];
+  const walk = (dir) => {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const fp = path.join(dir, ent.name);
+      if (ent.isDirectory()) { walk(fp); continue; }
+      const rel = path.relative(outDir, fp).replace(/\\/g, "/");
+      if (ent.name.endsWith(".js") || ent.name.endsWith(".mjs")) {
+        const raw = fs.readFileSync(fp, "utf8");
+        let trimmed = trimKindroidJs(raw);
+        if (KINDROID_ENTRYPOINTS.has(rel)) {
+          if (trimmed.startsWith("#!")) {
+            const nl = trimmed.indexOf("\n");
+            trimmed = trimmed.slice(0, nl + 1) + KINDROID_JS_HEADER + trimmed.slice(nl + 1);
+          } else {
+            trimmed = KINDROID_JS_HEADER + trimmed;
+          }
+        }
+        fs.writeFileSync(fp, trimmed);
+        jsFiles.push(fp);
+      } else if (ent.name.endsWith(".css")) {
+        fs.writeFileSync(fp, trimKindroidCss(fs.readFileSync(fp, "utf8")));
+      } else if (ent.name.endsWith(".html")) {
+        let trimmed = trimKindroidHtml(fs.readFileSync(fp, "utf8"));
+        if (KINDROID_ENTRYPOINTS.has(rel)) trimmed = trimmed.replace(/^<!doctype html>/i, (m) => `${m}\n${KINDROID_HTML_HEADER.trim()}`);
+        fs.writeFileSync(fp, trimmed);
+      } else if (ent.name.endsWith(".json")) {
+        try {
+          const obj = JSON.parse(fs.readFileSync(fp, "utf8"));
+          fs.writeFileSync(fp, JSON.stringify(obj) + "\n");
+        } catch {}
+      }
+    }
+  };
+  walk(outDir);
+  for (const fp of jsFiles) {
+    execFileSync(process.execPath, ["--check", fp], { stdio: "pipe" });
+  }
+}
+
 function buildKindroid() {
   const outDir = path.join(DIST_ROOT, "kindroid");
   fs.rmSync(outDir, { recursive: true, force: true });
@@ -327,8 +602,10 @@ function buildKindroid() {
     if (fs.statSync(sp).isDirectory()) copyDirClean(sp, dp);
     else fs.copyFileSync(sp, dp);
   }
+  const rawChars = dirTextCharCount(outDir);
+  trimKindroidDir(outDir);
   const chars = dirTextCharCount(outDir);
-  console.log(`[build:kindroid] ${outDir} (${chars.toLocaleString()} chars)`);
+  console.log(`[build:kindroid] ${outDir} (${chars.toLocaleString()} chars, trimmed -${(rawChars - chars).toLocaleString()} from ${rawChars.toLocaleString()})`);
   if (chars > 1450000) throw new Error(`Kindroid build exceeds soft budget (1,450,000): ${chars}`);
 }
 
