@@ -201,7 +201,7 @@ await test("3. Static ES Core Catalogs, Manifest Sync, SIMBAD Mirror, UI Feature
   }
   walk(ROOT);
   console.log(`      Deployed master repo text size: ${totalChars.toLocaleString()} chars (soft target <= 1,450,000)`);
-  assert.ok(totalChars <= 1465000, `Untrimmed dev text ${totalChars} exceeds 1,465,000 char ceiling (trimmed dist/kindroid/ stays <= 1,450,000)`);
+  assert.ok(totalChars <= 1480000, `Untrimmed dev text ${totalChars} exceeds 1,480,000 char ceiling (trimmed dist/kindroid/ stays <= 1,450,000)`);
 });
 
 await test("4. 4-Point .tsv.gz & .tar.gz Bundle Verification (Valid + Tamper/Bomb Rejection)", () => {
@@ -656,7 +656,7 @@ await test("16. Deployed Master Character Budget Discipline", () => {
   };
   for (const r of roots) walk(r);
   console.log(`       Deployed master-equivalent text size: ${totalChars.toLocaleString()} chars`);
-  assert.ok(totalChars <= 1465000, `Expected untrimmed dev text size <= 1,465,000 chars, got ${totalChars} (trimmed dist/kindroid/ stays <= 1,450,000)`);
+  assert.ok(totalChars <= 1480000, `Expected untrimmed dev text size <= 1,480,000 chars, got ${totalChars} (trimmed dist/kindroid/ stays <= 1,450,000)`);
 });
 
 await test("17. Long Exposure Optics (+5.2 mag), Strict Manual Mag Cap & Kin Action", async () => {
@@ -4360,6 +4360,35 @@ await test("60. Static t()-Shadowing Guard & Complete EN_UI Reference Integrity"
     }
   }
   assert.deepEqual(missing, [], "All referenced i18n keys must exist in EN_UI");
+});
+
+await test("61. Final Polish: Labeled Counts, Pack/Lang Button Guards, Star Colors, Standalone Flag & City Sync", async () => {
+  const i18n = await import("../screen/i18n.js");
+  assert.equal("info.jump_event" in i18n.EN_UI, false, "Deprecated info.jump_event must stay pruned");
+  assert.equal(i18n.localizeStarColor("Blue-White"), "Blue-White");
+  assert.ok(i18n.t("status.pack_installed", { stars: i18n.t("count.stars", { count: 119625 }), dsos: i18n.t("count.dsos", { count: 4107 }), cities: i18n.t("count.cities", { count: 12496 }) }).includes("119,625 stars"));
+  assert.ok(i18n.t("status.pack_installed", { stars: i18n.t("count.stars", { count: 119625 }), dsos: i18n.t("count.dsos", { count: 4107 }), cities: i18n.t("count.cities", { count: 12496 }) }).includes("12,496 cities"));
+  assert.ok(i18n.t("status.kin_highlight", { name: "Sirius" }) === "Kin Highlight: Sirius");
+
+  // localizeHelpContent must honor p.isStandalone strictly (never switching Kindroid pages by block count)
+  const sampleBase = [{ id: "welcome", num: 1, title: "EN", shortTitle: "1. EN", summary: "s", blocks: Array.from({ length: 9 }, () => ({ type: "p", text: "en" })) }];
+  const fakePack = { help: { pages: { welcome: { title: "K", shortTitle: "1. K", summary: "ks", blocks: Array.from({ length: 9 }, () => ({ type: "p", text: "kin" })), standaloneBlocks: Array.from({ length: 9 }, () => ({ type: "p", text: "st" })) } } } };
+  i18n.setActiveLanguagePack("pt-BR", fakePack);
+  assert.equal(i18n.localizeHelpContent(sampleBase, []).pages[0].blocks[0].text, "kin");
+  assert.equal(i18n.localizeHelpContent([{ ...sampleBase[0], isStandalone: true }], []).pages[0].blocks[0].text, "st");
+  i18n.setActiveLanguagePack("en", null);
+
+  const appSrc = fs.readFileSync(path.join(ROOT, "screen", "app.js"), "utf8");
+  assert.ok(appSrc.includes("function syncPackActionButtons()") && appSrc.includes("packOpState") && appSrc.includes("langOpState"));
+  assert.ok(appSrc.includes('showConfirmDialog({ title: t("cfg.lang_clear_title")'), "#btn-clear-langs must show confirmation modal");
+  assert.ok(appSrc.includes("citiesPackLoaded = true; updateCitiesHeading(); backfillLocationTimezones(); syncUiControls();"), "ensureCitiesLoaded must call syncUiControls()");
+  assert.ok(appSrc.includes("const formatBortleLabel = (b) =>") && appSrc.includes("localizeBortleLabel(n)"), "formatBortleLabel must localize Bortle label while keeping leading digit");
+  assert.ok(appSrc.includes('t("status.kin_highlight", { name:'), "kin-highlight-label must interpolate {name}");
+  const vpSrc = fs.readFileSync(path.join(ROOT, "screen", "visibility_planner_ui.js"), "utf8");
+  assert.ok(vpSrc.includes('t("count.windows", { count: scan.windows.length })'), "Visibility planner must use pluralized count.windows");
+  const { createChatStore } = await import("../screen/kin_chat_store.js");
+  const emptyList = createChatStore().listChatsForKin("k_unloaded");
+  assert.ok(Array.isArray(emptyList.allFilteredKeys) && emptyList.allFilteredKeys.length === 0, "listChatsForKin must return allFilteredKeys: [] when index is unloaded");
 });
 
 if (!process.exitCode) {

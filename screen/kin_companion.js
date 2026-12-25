@@ -476,7 +476,7 @@ export function createKinCompanion(host) {
 	 row.appendChild(cb);
 	}
 	const timeTxt = meta.lastMessageAtMs ? formatLocaleDateTime(meta.lastMessageAtMs, { dateStyle: "short" }) : t("kin.empty");
-	row.append(mk("span", "kin-sb-icon", subjectBadgeIcon(meta.subjectKind)), el("div", { class: "kin-sb-info" }, mk("strong", null, meta.title || meta.chatId), mk("div", "muted-small", `${t("kin.msg_count", { count: meta.messageCount || 0 })} • ${timeTxt}${isDetached ? ` • ${t("kin.detached")}` : ""}`)));
+	row.append(mk("span", "kin-sb-icon", subjectBadgeIcon(meta.subjectKind)), el("div", { class: "kin-sb-info" }, mk("strong", null, isMain ? t("kin.main_chat") : (meta.title || meta.chatId)), mk("div", "muted-small", `${t("kin.msg_count", { count: meta.messageCount || 0 })} • ${timeTxt}${isDetached ? ` • ${t("kin.detached")}` : ""}`)));
 	row.addEventListener("click", async () => {
 	 if (sidebarDeleting) return;
 	 if (bulkDeleteMode && !isMain) { if (selectedDeleteKeys.has(k)) selectedDeleteKeys.delete(k); else selectedDeleteKeys.add(k); renderSidebarList(); return; }
@@ -604,7 +604,8 @@ export function createKinCompanion(host) {
  const bw = Math.min(340, vw - 20), bh = Math.min(380, vh - 110), offset = detachedChats.size * 16;
  const box = el("aside", { class: "kin-detached-box", style: `width:${bw}px;height:${bh}px;left:${Math.max(8, Math.round((vw - bw) * 0.5 + offset - 16))}px;top:${Math.max(54, Math.round((vh - bh) * 0.5 + offset - 16))}px;` });
  const avatarBox = mk("div", "kin-avatar kin-avatar-sm"), titleEl = mk("strong");
- appendTextWithNvEmojis(titleEl, `${subjectBadgeIcon(subjectKind)} ${doc.title || "Chat"}`);
+ const detTitle = doc.chatId === "main" ? t("kin.main_chat") : (doc.title || "Chat");
+ appendTextWithNvEmojis(titleEl, `${subjectBadgeIcon(subjectKind)} ${detTitle}`);
  const minBtn = mkBtn("icon-btn kin-sm-icon", "−", (ev) => { ev.stopPropagation(); minimizeDetached(key); }, { title: t("kin.minimize_bubble") });
  const reBtn = mkBtn("icon-btn kin-sm-icon", "↙", (ev) => { ev.stopPropagation(); reattachChat(key); }, { title: t("kin.reattach_win") });
  const head = el("div", { class: "kin-head kin-detached-head" }, el("div", { class: "kin-head-left" }, mk("span", "drag-grip", "⋮⋮"), avatarBox, el("div", { class: "kin-detached-title-wrap" }, titleEl, mk("div", "muted-small", kinName))), el("div", { class: "btn-row" }, minBtn, reBtn));
@@ -615,9 +616,9 @@ export function createKinCompanion(host) {
  app.appendChild(box);
  // Minimized circular edge bubble
  const bAvatar = mk("div", "kin-bubble-avatar"), bUnread = mk("span", "kin-bubble-unread hidden");
- const bubble = el("button", { class: "kin-bubble hidden", type: "button", title: `${kinName}: ${doc.title} (${t("ui.drag_to_move")})` }, bAvatar, mk("span", "kin-bubble-badge nv-emoji", subjectBadgeIcon(subjectKind)), bUnread);
+ const bubble = el("button", { class: "kin-bubble hidden", type: "button", title: `${kinName}: ${detTitle} (${t("ui.drag_to_move")})` }, bAvatar, mk("span", "kin-bubble-badge nv-emoji", subjectBadgeIcon(subjectKind)), bUnread);
  app.appendChild(bubble);
- const detEntry = { key, kinId, chatId, title: doc.title, subjectKind, minimized: false, unread: false, side: "right", y: null, suppressClickUntil: 0, boxEl: box, boxAvatarEl: avatarBox, msgsEl, inputEl: inp, sendBtn, bubbleEl: bubble, bubbleAvatarEl: bAvatar, unreadEl: bUnread };
+ const detEntry = { key, kinId, chatId, title: doc.title, subjectKind, minimized: false, unread: false, side: "right", y: null, suppressClickUntil: 0, boxEl: box, boxAvatarEl: avatarBox, msgsEl, inputEl: inp, sendBtn, minBtn, reBtn, titleEl, bubbleEl: bubble, bubbleAvatarEl: bAvatar, unreadEl: bUnread };
  detachedChats.set(key, detEntry); attachBubbleDrag(detEntry); host.makeDraggableResizable(box, head, resizer);
  host.windowManager?.registerWindow(box); host.windowManager?.registerWindow(bubble); host.windowManager?.bringToFront(box);
  ensureAvatar(kinId); renderAvatarInto(avatarBox, kinId); renderAvatarInto(bAvatar, kinId); renderMessagesInto(msgsEl, doc, kinId, chatId);
@@ -754,14 +755,16 @@ export function createKinCompanion(host) {
 	/* DOM Mount, Main Chat Area, & Loading State */
 	function mountDom() {
 		if (mountedEl) return mountedEl;
-		const optField = (lbl, ctrl) => el("label", { class: "kin-opt-field" }, mk("span", "muted-small", lbl), ctrl);
-		const optNum = (lbl, id, min, max, step = null) => optField(lbl, el("input", { id, type: "number", min, max, step, class: "input-dark input-compact" }));
-		const mkSel = (id, pairs) => el("select", { id, class: "input-dark input-compact" }, pairs.map(([v, t]) => mkOpt(v, t)));
-		const mkChk = (id, txt, checked = false, cls = "toggle", style = null) => el("label", { class: cls, style }, el("input", { id, type: "checkbox", checked }), ` ${txt}`);
+		const optField = (lblKey, ctrl) => el("label", { class: "kin-opt-field" }, mk("span", "muted-small", t(lblKey)), ctrl);
+		const setLbl = (node, key) => { node.querySelector("span")?.setAttribute("data-i18n", key); return node; };
+		const optFieldI = (lblKey, ctrl) => setLbl(optField(lblKey, ctrl), lblKey);
+		const optNum = (lblKey, id, min, max, step = null) => optFieldI(lblKey, el("input", { id, type: "number", min, max, step, class: "input-dark input-compact" }));
+		const mkSel = (id, pairs) => el("select", { id, class: "input-dark input-compact" }, pairs.map(([v, lbl]) => mkOpt(v, lbl)));
+		const mkChk = (id, txtKey, checked = false, cls = "toggle", style = null) => el("label", { class: cls, style }, el("input", { id, type: "checkbox", checked }), " ", el("span", { "data-i18n": txtKey, text: t(txtKey) }));
 		const b = (id, cls, content, attrs = {}) => mkBtn(cls, content, null, { ...(id ? { id } : {}), ...attrs });
-		const expGrp = (lbl, scope, a, c, pad = "4px 6px 2px") => [el("div", { class: "muted-small", style: `padding:${pad}`, text: lbl }), b("", "", a, { "data-exp": `${scope}:txt` }), b("", "", c, { "data-exp": `${scope}:json` })];
+		const expGrp = (lblKey, scope, aKey, cKey, pad = "4px 6px 2px") => [el("div", { class: "muted-small", style: `padding:${pad}`, "data-i18n": lblKey, text: t(lblKey) }), b("", "", t(aKey), { "data-exp": `${scope}:txt`, "data-i18n": aKey }), b("", "", t(cKey), { "data-exp": `${scope}:json`, "data-i18n": cKey })];
 		const panel = el("aside", { id: "kin-panel", class: "kin-sheet anim-panel", "aria-hidden": "true", inert: true },
-			el("div", { id: "kin-drag-handle", class: "kin-head", title: t("ui.drag_to_move") },
+			el("div", { id: "kin-drag-handle", class: "kin-head", title: t("ui.drag_to_move"), "data-i18n-title": "ui.drag_to_move" },
 				el("div", { class: "kin-head-left" }, el("span", { class: "drag-grip", "aria-hidden": "true", text: "⋮⋮" }), el("div", { id: "kin-avatar-box", class: "kin-avatar", text: "K" }), el("select", { id: "kin-select", class: "input-dark input-compact", style: "max-width:170px" })),
 				el("div", { class: "btn-row", style: "flex-wrap:nowrap" }, b("btn-kin-options", "icon-btn", "⚙", { title: t("kin.options"), "data-i18n-title": "kin.options", "aria-label": t("kin.options"), "data-i18n-aria": "kin.options" }), b("close-kin-panel", "icon-btn", "✕", { title: t("hud.close"), "data-i18n-title": "hud.close", "aria-label": t("kin.close_companion"), "data-i18n-aria": "kin.close_companion" }))
 			),
@@ -773,8 +776,8 @@ export function createKinCompanion(host) {
 					el("div", { id: "kin-messages-pane", class: "kin-pane kin-pane-rel" },
 						el("div", { class: "kin-toolbar" },
 							b("btn-kin-switcher", "mini-btn kin-switcher-btn", [mk("span", null, "☰"), el("span", { id: "kin-switcher-label", class: "kin-switcher-label", text: t("kin.main_chat") }), mk("span", null, "▾")], { title: t("kin.open_sidebar"), "data-i18n-title": "kin.open_sidebar" }),
-							b("btn-kin-detach", "mini-btn", t("kin.detach"), { "data-i18n": "kin.detach", title: t("kin.detach") }),
-							el("div", { class: "kin-export-wrap" }, b("btn-kin-export", "mini-btn", t("kin.export"), { "data-i18n": "kin.export", title: t("kin.export") }), el("div", { id: "kin-export-menu", class: "kin-export-menu hidden" }, ...expGrp(t("kin.this_chat"), "single", t("kin.txt_transcript"), t("kin.json_data"), "2px 6px"), ...expGrp(t("kin.all_active_kin"), "kin", t("kin.kin_chats_txt"), t("kin.kin_chats_json")), ...expGrp(t("kin.all_kins"), "all", t("kin.all_kins_txt"), t("kin.all_kins_json"))))
+							b("btn-kin-detach", "mini-btn", t("kin.detach"), { "data-i18n": "kin.detach", "data-i18n-title": "kin.detach", title: t("kin.detach") }),
+							el("div", { class: "kin-export-wrap" }, b("btn-kin-export", "mini-btn", t("kin.export"), { "data-i18n": "kin.export", "data-i18n-title": "kin.export", title: t("kin.export") }), el("div", { id: "kin-export-menu", class: "kin-export-menu hidden" }, ...expGrp("kin.this_chat", "single", "kin.txt_transcript", "kin.json_data", "2px 6px"), ...expGrp("kin.all_active_kin", "kin", "kin.kin_chats_txt", "kin.kin_chats_json"), ...expGrp("kin.all_kins", "all", "kin.all_kins_txt", "kin.all_kins_json")))
 						),
 						el("div", { id: "kin-detached-placeholder", class: "kin-detached-placeholder hidden" }, el("div", { class: "muted-small", "data-i18n": "kin.detached_notice", text: t("kin.detached_notice") }), el("div", { class: "btn-row", style: "justify-content:center" }, b("btn-kin-reattach-cur", "mini-btn accent", t("kin.reattach"), { "data-i18n": "kin.reattach" }), b("btn-kin-focus-cur", "mini-btn", t("kin.focus_window"), { "data-i18n": "kin.focus_window" }))),
 						el("div", { id: "kin-msg-wrap", class: "kin-msgs-wrap" }, el("div", { class: "kin-float-date", "aria-hidden": "true" }), el("div", { id: "kin-msg-list", class: "kin-msgs" })),
@@ -794,37 +797,37 @@ export function createKinCompanion(host) {
 					el("div", { id: "kin-options-body", class: "kin-opt-body" },
 						el("section", { id: "opt-sec-ai", class: "card hidden" },
 							el("h3", { "data-i18n": "kin.personality_title", text: t("kin.personality_title") }),
-							el("details", { id: "opt-ai-about-details", class: "kin-ai-info mb-8" }, el("summary", { id: "opt-ai-about-summary", "data-i18n": "kin.about_assistant", text: t("kin.about_assistant") }), el("p", { id: "opt-ai-about-text", class: "muted-small", style: "margin:6px 0 0;line-height:1.45" })),
+							el("details", { id: "opt-ai-about-details", class: "kin-ai-info mb-8" }, el("summary", { id: "opt-ai-about-summary", text: t("kin.about_assistant", { name: "AI" }) }), el("p", { id: "opt-ai-about-text", class: "muted-small", style: "margin:6px 0 0;line-height:1.45" })),
 							el("label", { class: "muted-small", for: "opt-ai-personality", style: "display:block;margin-bottom:4px", "data-i18n": "kin.personality", text: t("kin.personality") }),
 							el("textarea", { id: "opt-ai-personality", rows: 3, maxlength: 800, class: "input-dark mb-8", style: "width:100%;resize:vertical;font-family:inherit" }),
 							el("div", { class: "coord-row row-between mb-8" }, el("label", { class: "muted-small", for: "opt-ai-temp" }, el("span", { "data-i18n": "kin.temperature", text: t("kin.temperature") }), " ", el("strong", { id: "opt-ai-temp-val", text: "0.65" })), b("btn-opt-ai-reset", "mini-btn", t("kin.reset_default"), { "data-i18n": "kin.reset_default" })),
 							el("input", { id: "opt-ai-temp", type: "range", min: 0, max: 1.2, step: 0.05, value: 0.65, class: "slider mb-8" }),
-							el("div", { class: "coord-row mb-8" }, optNum(t("kin.opt_max_tokens"), "opt-ai-max-tokens", 500, 16000, 250)),
-							el("div", { id: "opt-ai-noreason-wrap", class: "hidden" }, mkChk("opt-ai-noreason", t("kin.opt_disable_reason")))
+							el("div", { class: "coord-row mb-8" }, optNum("kin.opt_max_tokens", "opt-ai-max-tokens", 500, 16000, 250)),
+							el("div", { id: "opt-ai-noreason-wrap", class: "hidden" }, mkChk("opt-ai-noreason", "kin.opt_disable_reason"))
 						),
-						el("section", { class: "card" }, el("h3", { "data-i18n": "kin.behavior", text: t("kin.behavior") }), mkChk("opt-auto-actions", t("kin.auto_actions"), true)),
+						el("section", { class: "card" }, el("h3", { "data-i18n": "kin.behavior", text: t("kin.behavior") }), mkChk("opt-auto-actions", "kin.auto_actions", true)),
 						el("section", { id: "opt-sec-summaries", class: "card" },
 							el("h3", { "data-i18n": "kin.summaries_title", text: t("kin.summaries_title") }),
-							el("div", { class: "mb-8", style: "padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--card-tint)" }, mkChk("opt-sum-enabled", t("kin.enable_summaries"), true, "toggle", "font-weight:600;margin-bottom:6px"), el("div", { id: "opt-sum-credit-warn", class: "kin-warn", style: "margin:0", "data-i18n": "kin.summaries_warn", text: t("kin.summaries_warn") })),
-							el("div", { class: "coord-row mb-8" }, optField(t("kin.opt_sum_model"), mkSel("opt-sum-model", [["kin/flash", t("kin.opt_flash_fast")], ["kin/mid", t("kin.opt_mid_qual")]]))),
-							mkChk("opt-sum-flash-noreason", t("kin.opt_flash_noreason"), true, "toggle mb-8"),
-							el("div", { class: "coord-row mb-8" }, optNum(t("kin.opt_flash_tokens"), "opt-sum-flash-tokens", 500, 16000, 250), optNum(t("kin.opt_mid_tokens"), "opt-sum-mid-tokens", 500, 16000, 250)),
-							el("div", { class: "coord-row mb-8" }, optNum(t("kin.opt_inactivity"), "opt-sum-idle", 1, 240), optNum(t("kin.opt_ckpt_msgs"), "opt-sum-msgs", 2, 200)),
-							el("div", { class: "coord-row mb-8" }, optNum(t("kin.opt_ckpt_chars"), "opt-sum-chars", 500, 40000, 250), optNum(t("kin.opt_ttl_hours"), "opt-sum-ttl", 1, 168)),
-							optNum(t("kin.opt_max_slots"), "opt-sum-slots", 1, 10)
+							el("div", { class: "mb-8", style: "padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--card-tint)" }, mkChk("opt-sum-enabled", "kin.enable_summaries", true, "toggle", "font-weight:600;margin-bottom:6px"), el("div", { id: "opt-sum-credit-warn", class: "kin-warn", style: "margin:0", "data-i18n": "kin.summaries_warn", text: t("kin.summaries_warn") })),
+							el("div", { class: "coord-row mb-8" }, optFieldI("kin.opt_sum_model", mkSel("opt-sum-model", [["kin/flash", t("kin.opt_flash_fast")], ["kin/mid", t("kin.opt_mid_qual")]]))),
+							mkChk("opt-sum-flash-noreason", "kin.opt_flash_noreason", true, "toggle mb-8"),
+							el("div", { class: "coord-row mb-8" }, optNum("kin.opt_flash_tokens", "opt-sum-flash-tokens", 500, 16000, 250), optNum("kin.opt_mid_tokens", "opt-sum-mid-tokens", 500, 16000, 250)),
+							el("div", { class: "coord-row mb-8" }, optNum("kin.opt_inactivity", "opt-sum-idle", 1, 240), optNum("kin.opt_ckpt_msgs", "opt-sum-msgs", 2, 200)),
+							el("div", { class: "coord-row mb-8" }, optNum("kin.opt_ckpt_chars", "opt-sum-chars", 500, 40000, 250), optNum("kin.opt_ttl_hours", "opt-sum-ttl", 1, 168)),
+							optNum("kin.opt_max_slots", "opt-sum-slots", 1, 10)
 						),
 						el("section", { class: "card" },
 							el("h3", { "data-i18n": "kin.retention_title", text: t("kin.retention_title") }),
-							el("div", { class: "coord-row mb-8" }, mkSel("opt-ret-age", [["30", t("kin.max_age_30")], ["90", t("kin.max_age_90")], ["180", t("kin.max_age_180")], ["365", t("kin.max_age_365")], ["custom", t("kin.custom_days")], ["unlimited", t("kin.unlimited")]]), el("input", { id: "opt-ret-age-custom", type: "number", min: 1, max: 3650, placeholder: t("ui.days"), class: "input-dark input-compact hidden w-sm" })),
+							el("div", { class: "coord-row mb-8" }, mkSel("opt-ret-age", [["30", t("kin.max_age_30")], ["90", t("kin.max_age_90")], ["180", t("kin.max_age_180")], ["365", t("kin.max_age_365")], ["custom", t("kin.custom_days")], ["unlimited", t("kin.unlimited")]]), el("input", { id: "opt-ret-age-custom", type: "number", min: 1, max: 3650, placeholder: t("ui.days"), "data-i18n-placeholder": "ui.days", class: "input-dark input-compact hidden w-sm" })),
 							el("div", { class: "coord-row mb-8" }, mkSel("opt-ret-bytes", [["1048576", t("kin.max_storage_1")], ["2097152", t("kin.max_storage_2")], ["5242880", t("kin.max_storage_5")], ["10485760", t("kin.max_storage_10")], ["custom", t("kin.custom_mb")], ["unlimited", t("kin.unlimited")]]), el("input", { id: "opt-ret-bytes-custom", type: "number", min: 1, max: 100, placeholder: "MB", class: "input-dark input-compact hidden w-sm" })),
 							el("div", { id: "opt-ret-unlimited-warn", class: "kin-warn hidden", "data-i18n": "kin.unlimited_warn", text: t("kin.unlimited_warn") })
 						),
-						el("section", { id: "opt-sec-rem-defaults", class: "card" }, el("h3", { "data-i18n": "kin.rem_defaults", text: t("kin.rem_defaults") }), el("div", { class: "coord-row mb-8" }, mkSel("opt-rem-delivery", [["soon", t("kin.deliv_soon")], ["now", t("kin.deliv_now")], ["memory", t("kin.deliv_memory")]]), mkChk("opt-rem-light", t("kin.filter_light_wx"), true))),
+						el("section", { id: "opt-sec-rem-defaults", class: "card" }, el("h3", { "data-i18n": "kin.rem_defaults", text: t("kin.rem_defaults") }), el("div", { class: "coord-row mb-8" }, mkSel("opt-rem-delivery", [["soon", t("kin.deliv_soon")], ["now", t("kin.deliv_now")], ["memory", t("kin.deliv_memory")]]), mkChk("opt-rem-light", "kin.filter_light_wx", true))),
 						el("section", { class: "card" }, el("h3", { "data-i18n": "kin.chat_data_export", text: t("kin.chat_data_export") }), el("div", { class: "btn-row" }, b("btn-opt-export-txt", "mini-btn", t("kin.export_all_txt"), { "data-i18n": "kin.export_all_txt" }), b("btn-opt-export-json", "mini-btn", t("kin.export_all_json"), { "data-i18n": "kin.export_all_json" }), b("btn-kin-clear-one", "mini-btn danger", t("kin.clear_kin_history"), { "data-i18n": "kin.clear_kin_history" }), b("btn-kin-clear-all", "mini-btn danger", t("kin.clear_all_history"), { "data-i18n": "kin.clear_all_history" })))
 					)
 				)
 			),
-			el("div", { id: "kin-resize-handle", class: "resize-grip", title: t("ui.drag_to_resize"), "aria-label": t("kin.resize_aria") })
+			el("div", { id: "kin-resize-handle", class: "resize-grip", title: t("ui.drag_to_resize"), "data-i18n-title": "ui.drag_to_resize", "aria-label": t("kin.resize_aria"), "data-i18n-aria": "kin.resize_aria" })
 		);
 		document.getElementById("app").appendChild(panel);
 		mountedEl = panel;
@@ -835,10 +838,33 @@ export function createKinCompanion(host) {
 		onI18nChange(() => {
 			if (!mountedEl) return;
 			tDom(mountedEl);
+			const setOpts = (selId, pairs) => { const sEl = q(selId); if (!sEl) return; const c = sEl.value; for (let i = 0; i < pairs.length && i < sEl.options.length; i++) sEl.options[i].textContent = pairs[i][1]; sEl.value = c; };
+			setOpts("#opt-sum-model", [["kin/flash", t("kin.opt_flash_fast")], ["kin/mid", t("kin.opt_mid_qual")]]);
+			setOpts("#opt-ret-age", [["30", t("kin.max_age_30")], ["90", t("kin.max_age_90")], ["180", t("kin.max_age_180")], ["365", t("kin.max_age_365")], ["custom", t("kin.custom_days")], ["unlimited", t("kin.unlimited")]]);
+			setOpts("#opt-ret-bytes", [["1048576", t("kin.max_storage_1")], ["2097152", t("kin.max_storage_2")], ["5242880", t("kin.max_storage_5")], ["10485760", t("kin.max_storage_10")], ["custom", t("kin.custom_mb")], ["unlimited", t("kin.unlimited")]]);
+			setOpts("#opt-rem-delivery", [["soon", t("kin.deliv_soon")], ["now", t("kin.deliv_now")], ["memory", t("kin.deliv_memory")]]);
+			const kSel = q("#kin-select");
+			if (kSel) {
+				const prev = kSel.value; kSel.replaceChildren();
+				if (kins.length) { const ogK = document.createElement("optgroup"); ogK.label = t("kin.your_kins"); for (const k of kins) ogK.appendChild(mkOpt(k.id, k.name)); kSel.appendChild(ogK); }
+				const ogAi = document.createElement("optgroup"); ogAi.label = t("kin.ai_assistants"); for (const a of AI_ASSISTANTS) ogAi.appendChild(mkOpt(a.id, getLocalizedAiAssistant(a.id)?.displayName || a.name)); kSel.appendChild(ogAi);
+				if (prev) kSel.value = prev;
+			}
 			syncVisibility();
+			renderSidebarList();
 			if (inOptionsView) populateOptionsForm();
-			else if (activeTab === "messages") renderMainChatArea();
+			renderMainChatArea();
 			const inp = q("#kin-chat-input"); if (inp && activeKinId) inp.placeholder = t("kin.ask_name_ph", { name: getKinName(activeKinId) });
+			for (const d of detachedChats.values()) {
+				const kn = getKinName(d.kinId), dtTitle = d.chatId === "main" ? t("kin.main_chat") : (d.title || "Chat");
+				if (d.titleEl) { d.titleEl.replaceChildren(); appendTextWithNvEmojis(d.titleEl, `${subjectBadgeIcon(d.subjectKind)} ${dtTitle}`); }
+				if (d.inputEl) d.inputEl.placeholder = t("kin.msg_placeholder", { name: kn });
+				if (d.sendBtn && !sendingKeys.has(d.key)) d.sendBtn.textContent = t("kin.send");
+				if (d.minBtn) d.minBtn.title = t("kin.minimize_bubble");
+				if (d.reBtn) d.reBtn.title = t("kin.reattach_win");
+				if (d.bubbleEl) d.bubbleEl.title = `${kn}: ${dtTitle} (${t("ui.drag_to_move")})`;
+				if (d.msgsEl) chatStore.loadChatDoc(d.kinId, d.chatId, { createIfMissing: false }).then((doc) => { if (doc) renderMessagesInto(d.msgsEl, doc, d.kinId, d.chatId, { preserveScroll: true, scrollToBottom: false }); }).catch(() => {});
+			}
 		});
 		return panel;
 	}
@@ -857,7 +883,7 @@ export function createKinCompanion(host) {
 	let doc = null;
 	try { doc = await chatStore.loadChatDoc(activeKinId, activeThreadId); globalError = null; q("#kin-error-banner").classList.add("hidden"); }
 	catch (err) { globalError = err instanceof StorageReadError ? t("kin.not_overwritten", { err: err.message }) : err.message; q("#kin-error-text").textContent = globalError; q("#kin-error-banner").classList.remove("hidden"); return; }
-	q("#kin-switcher-label").textContent = doc?.title || meta?.title || (activeThreadId === "main" ? t("kin.main_chat") : activeThreadId);
+	q("#kin-switcher-label").textContent = activeThreadId === "main" ? t("kin.main_chat") : (doc?.title || meta?.title || activeThreadId);
 	const isDetached = detachedChats.has(key);
 	q("#kin-detached-placeholder").classList.toggle("hidden", !isDetached); q("#kin-msg-wrap")?.classList.toggle("hidden", isDetached);
 	q("#kin-compose-row").classList.toggle("hidden", isDetached); q("#btn-kin-detach").disabled = isDetached;
@@ -899,7 +925,7 @@ export function createKinCompanion(host) {
 		if (!ai || !(await host.showConfirmDialog({ title: t("kin.reset_ai_title"), message: t("kin.reset_ai_body", { name: getKinName(activeKinId) }), confirmLabel: t("hud.confirm"), danger: false }))) return;
 		q("#opt-ai-personality").value = ai.defaultPersonality; q("#opt-ai-temp").value = String(ai.defaultTemperature);
 		q("#opt-ai-temp-val").textContent = Number(ai.defaultTemperature).toFixed(2); q("#opt-ai-max-tokens").value = String(ai.defaultMaxTokens);
-		q("#opt-ai-noreason").checked = false; optionsDirty = true; triggerAutoSaveOptions(); host.showToast(t("kin.ai_reset_done", { name: ai.name }));
+		q("#opt-ai-noreason").checked = false; optionsDirty = true; triggerAutoSaveOptions(); host.showToast(t("kin.ai_reset_done", { name: getKinName(activeKinId) }));
 	});
 	on("#btn-kin-switcher", "click", () => setSidebarOpen(!sidebarOpen)); on("#btn-kin-sb-close", "click", () => setSidebarOpen(false)); on("#kin-sidebar-backdrop", "click", () => setSidebarOpen(false));
 	on("#kin-sidebar-search", "input", () => { sidebarLimit = SIDEBAR_PAGE_SIZE; renderSidebarList(); });

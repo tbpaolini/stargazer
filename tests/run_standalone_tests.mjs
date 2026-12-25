@@ -545,14 +545,14 @@ await test("6. Acyclic Screen ESM Dependency Graph & Null-Free appendQueryFormRo
 await test("7. Standalone v1.13.0 Regressions: Network-First PWA SW, Sequential Help Chapters (1-8) & Locale Catalog Stats", async () => {
   const zlib = await import("node:zlib");
   const i18n = await import("../screen/i18n.js");
-  const { HELP_PAGES: STANDALONE_PAGES, HELP_GLOSSARY } = await import("../standalone/help_standalone.js");
+  const { HELP_PAGES: STANDALONE_PAGES, HELP_GLOSSARY, HELP_CREDITS: HELP_CREDITS_ST } = await import("../standalone/help_standalone.js");
   const distPackDir = fs.existsSync(path.join(ROOT, "dist_pack"))
     ? path.join(ROOT, "dist_pack")
     : path.resolve(ROOT, "..", "stargazer_dist_pack");
 
   // 1. Standalone Help chapters must remain sequentially numbered 1..8 across localized packs
   assert.equal(STANDALONE_PAGES.length, 8);
-  for (const code of ["pt-BR", "ja", "ar"]) {
+  for (const code of ["pt-BR", "es", "fr", "de", "it", "ru", "zh-Hans", "ja", "ko", "id", "hi", "ar"]) {
     const pack = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(distPackDir, `lang_${code}.json.gz`))).toString("utf8"));
     i18n.setActiveLanguagePack(code, pack);
     const { pages } = i18n.localizeHelpContent(STANDALONE_PAGES, HELP_GLOSSARY);
@@ -560,6 +560,8 @@ await test("7. Standalone v1.13.0 Regressions: Network-First PWA SW, Sequential 
     for (let i = 0; i < pages.length; i++) {
       assert.ok(pages[i].shortTitle.startsWith(`${i + 1}. `), `${code} standalone chapter ${i + 1} shortTitle must start with "${i + 1}. ", got "${pages[i].shortTitle}"`);
     }
+    const serialized = JSON.stringify({ pages, credits: i18n.getLocalizedHelpCredits(HELP_CREDITS_ST) });
+    assert.equal(/\b(?:Kindroid|Kin Companion|Kins|Pacote Amador|Amateur Pack|Kin Chat Logs)\b/i.test(serialized), false, `${code} standalone localized Help/Credits must not contain Kindroid-only terms`);
   }
   i18n.setActiveLanguagePack("en", null);
 

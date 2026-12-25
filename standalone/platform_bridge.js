@@ -468,6 +468,7 @@ export function __clearPlannerWeatherCache() {
   plannerWeatherCache.clear();
 }
 
+let _standaloneCatalogUnsub = null;
 /** Update read-only catalog summary counters in standalone Settings UI. */
 export function syncStandaloneUi({ $, catalogs }) {
   if (!$ || !catalogs) return;
@@ -475,15 +476,16 @@ export function syncStandaloneUi({ $, catalogs }) {
   const statusEl = $("pack-status-text");
   if (statusEl) {
     const renderCatalogStatus = () => {
-      const modeLabel = getRuntimeMode() === "offline" ? i18nT("cfg.lang_status_bundled").replace(/\.$/, "") : i18nT("cfg.cached_locally");
-      statusEl.textContent = `${i18nT("count.stars", { count: catalogs.stars.length })} • ${i18nT("count.dsos", { count: catalogs.dsos.length })} • ${i18nT("count.cities", { count: catalogs.cities.length })} • ${i18nFmtNum(triviaCount)} ${i18nT("cfg.catalog_trivia")} (${modeLabel})`;
+      const modeLabel = getRuntimeMode() === "offline" ? i18nT("cfg.lang_status_bundled").replace(/[.。।]$/, "") : i18nT("cfg.cached_locally");
+      statusEl.textContent = `${i18nT("count.stars", { count: catalogs.stars.length })} • ${i18nT("count.dsos", { count: catalogs.dsos.length })} • ${i18nT("count.cities", { count: catalogs.cities.length })} • ${i18nFmtNum(triviaCount)} ${i18nT("cfg.catalog_trivia")} — ${modeLabel}`;
       if ($("cat-sum-stars")) $("cat-sum-stars").textContent = i18nFmtNum(catalogs.stars.length);
       if ($("cat-sum-dsos")) $("cat-sum-dsos").textContent = i18nFmtNum(catalogs.dsos.length);
       if ($("cat-sum-cities")) $("cat-sum-cities").textContent = i18nFmtNum(catalogs.cities.length);
       if ($("cat-sum-trivia")) $("cat-sum-trivia").textContent = i18nFmtNum(triviaCount);
     };
     renderCatalogStatus();
-    i18nOnChange(renderCatalogStatus);
+    _standaloneCatalogUnsub?.();
+    _standaloneCatalogUnsub = i18nOnChange(renderCatalogStatus);
   }
   if (getRuntimeMode() === "offline") {
     initOfflineUpdateUi($);
@@ -821,17 +823,21 @@ export function initOfflineUpdateUi($) {
 
   let busy = false;
   let lastError = null;
+  let lastModalRes = null;
 
   const closeModal = () => { modal?.classList.add("hidden"); };
+  const updateModalBody = (res) => {
+    if (!modalBody || !res) return;
+    modalBody.textContent = i18nT("cfg.update_modal_body", {
+      remoteDate: fmtShortDate(res.remoteBuildTime),
+      localDate: fmtShortDate(cfg.buildTime)
+    });
+  };
   const openModal = (res) => {
     if (!modal || !res?.updateAvailable) return;
+    lastModalRes = res;
     const dlUrl = res.downloadUrl || cfg.downloadUrl || DEFAULT_OFFLINE_DOWNLOAD_URL;
-    if (modalBody) {
-      modalBody.textContent = i18nT("cfg.update_modal_body", {
-        remoteDate: fmtShortDate(res.remoteBuildTime),
-        localDate: fmtShortDate(cfg.buildTime)
-      });
-    }
+    updateModalBody(res);
     if (btnModalRaw) btnModalRaw.setAttribute("href", dlUrl);
     if (togDontShow) togDontShow.checked = getOfflineUpdateSettings().suppressModal;
     modal.classList.remove("hidden");
@@ -839,6 +845,7 @@ export function initOfflineUpdateUi($) {
 
   const render = () => {
     const s = getOfflineUpdateSettings();
+    if (modal && !modal.classList.contains("hidden") && lastModalRes) updateModalBody(lastModalRes);
     if (currentEl) {
       currentEl.textContent = i18nT("cfg.update_current", {
         date: fmtShortDate(cfg.buildTime),
@@ -892,10 +899,9 @@ export function initOfflineUpdateUi($) {
 
   const handleDownload = async (btn) => {
     const s = getOfflineUpdateSettings();
-    const origText = btn?.textContent || i18nT("cfg.update_download");
     if (btn) { btn.disabled = true; btn.textContent = i18nT("cfg.update_downloading"); }
     await downloadOfflineUpdate({ downloadUrl: s.lastResult?.downloadUrl || cfg.downloadUrl });
-    if (btn) { btn.disabled = false; btn.textContent = origText; }
+    if (btn) { btn.disabled = false; btn.textContent = i18nT("cfg.update_download"); }
   };
 
   togAuto?.addEventListener("change", () => {

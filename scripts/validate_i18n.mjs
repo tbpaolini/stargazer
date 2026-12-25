@@ -99,11 +99,28 @@ for (const code of codes) {
     if (!(k in EN_UI)) fail(`${code}: orphaned UI key "${k}" not in EN_UI`);
   }
 
-  // Check standalone visibility_planner 10 blocks
+  // Check standalone visibility_planner 10 blocks + welcome/realism/credits standalone overrides
   const vpLoc = helpPages.visibility_planner;
-  if (!Array.isArray(vpLoc?.standaloneBlocks) || vpLoc.standaloneBlocks.length !== 10) {
-    fail(`${code}: help.pages.visibility_planner.standaloneBlocks must have 10 blocks`);
+  if (!Array.isArray(vpLoc?.standaloneBlocks) || vpLoc.standaloneBlocks.length !== 10 || !vpLoc?.standaloneSummary || !vpLoc?.standaloneTitle || !vpLoc?.standaloneShortTitle) {
+    fail(`${code}: help.pages.visibility_planner missing standaloneTitle/standaloneShortTitle/standaloneSummary/10 standaloneBlocks`);
   }
+  if (!Array.isArray(helpPages.welcome?.standaloneBlocks) || helpPages.welcome.standaloneBlocks.length !== 9) {
+    fail(`${code}: help.pages.welcome.standaloneBlocks must have 9 blocks`);
+  }
+  if (!Array.isArray(helpPages.realism?.standaloneBlocks) || helpPages.realism.standaloneBlocks.length !== 15 || !helpPages.realism?.standaloneSummary) {
+    fail(`${code}: help.pages.realism missing standaloneSummary or 15 standaloneBlocks`);
+  }
+  if (!Array.isArray(pack.help?.credits?.standaloneTeam) || pack.help.credits.standaloneTeam.length !== 2 || !Array.isArray(pack.help?.credits?.standaloneSources) || pack.help.credits.standaloneSources.length !== 17) {
+    fail(`${code}: help.credits missing standaloneTeam(2) or standaloneSources(17)`);
+  }
+  // Check objects.names (124) & objects.aliases (15) parity and trivia markup/citations ban
+  const objNamesCnt = Object.keys(pack.objects?.names || {}).length;
+  const objAliasesCnt = Object.keys(pack.objects?.aliases || {}).length;
+  if (objNamesCnt !== 124) fail(`${code}: expected 124 objects.names entries, got ${objNamesCnt}`);
+  if (objAliasesCnt !== 15) fail(`${code}: expected 15 objects.aliases entries, got ${objAliasesCnt}`);
+  (pack.trivia?.entries || []).forEach((ent, ti) => {
+    if (/\[\d+\]|<\/?ref|\{\{/.test(ent)) fail(`${code}: trivia[${ti}] contains raw markup or citation`);
+  });
 
   // Check exact 1:1 Help Glossary parity (45 entries, zero missing, zero stale keys)
   const gloss = pack.help?.glossary || {};

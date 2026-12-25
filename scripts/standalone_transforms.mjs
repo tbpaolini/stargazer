@@ -156,7 +156,7 @@ function transformApp(source, mode) {
 \tif (packSyncInFlight) return;
 \tpackSyncInFlight = true;
 \ttry {
-\t setStatusStrip("Loading catalogs...");
+\t setStatusStrip(t("status.loading_catalogs"));
 \t const packResult = await loadStandalonePacks((statusMessage) => setStatusStrip(statusMessage));
 \t if (packResult?.validTexts) {
 \t\tapplyVerifiedPackTexts(packResult.validTexts);
@@ -169,8 +169,8 @@ function transformApp(source, mode) {
 \t\trenderCityResults($("city-search-input")?.value || "");
 \t }
 \t} catch (err) {
-\t if ($("pack-status-text")) $("pack-status-text").textContent = \`Catalog load issue: \${err.message}\`;
-\t if (!silent) showToast(\`Catalog load issue: \${err.message}\`);
+\t if ($("pack-status-text")) $("pack-status-text").textContent = t("status.catalog_load_issue", { err: err.message });
+\t if (!silent) showToast(t("status.catalog_load_issue", { err: err.message }));
 \t} finally {
 \t setStatusStrip("");
 \t packSyncInFlight = false;
@@ -247,8 +247,8 @@ function transformApp(source, mode) {
 	? t("status.manifest_remote", { url: state.packSource.customBaseUrl })
 	: t("status.manifest_local");
  const packCountTxt = state.packStatus?.installed
-	? t("status.pack_installed", { stars: formatLocaleNumber(catalogs.stars.length), dsos: formatLocaleNumber(catalogs.dsos.length), cities: formatLocaleNumber(catalogs.cities.length) })
-	: t("status.pack_core", { stars: formatLocaleNumber(catalogs.stars.length), dsos: formatLocaleNumber(catalogs.dsos.length), cities: formatLocaleNumber(catalogs.cities.length) });
+	? t("status.pack_installed", { stars: t("count.stars", { count: catalogs.stars.length }), dsos: t("count.dsos", { count: catalogs.dsos.length }), cities: t("count.cities", { count: catalogs.cities.length }) })
+	: t("status.pack_core", { stars: t("count.stars", { count: catalogs.stars.length }), dsos: t("count.dsos", { count: catalogs.dsos.length }), cities: t("count.cities", { count: catalogs.cities.length }) });
  $("pack-status-text").textContent = packCountTxt;
  $("btn-remove-pack").classList.toggle("hidden", !state.packStatus?.installed);
  $("tog-custom-pack-url").checked = Boolean(state.packSource?.useCustomBaseUrl);
@@ -257,13 +257,14 @@ function transformApp(source, mode) {
  if (state.kinHighlight) {
 	$("kin-highlight-bar").classList.remove("hidden");
 	const hlMeta = [
-	 state.kinHighlight.location?.name || "",
+	 state.kinHighlight.location?.name ? localizeLocationString(state.kinHighlight.location.name) : "",
 	 state.kinHighlight.datetimeIso ? state.kinHighlight.datetimeIso.slice(0, 16).replace("T", " ") + " UTC" : ""
 	].filter(Boolean).join(" • ");
-	$("kin-highlight-label").textContent = \`\${t("status.kin_highlight")}: \${state.kinHighlight.name}\${hlMeta ? \` (\${hlMeta})\` : ""}\`;
+	$("kin-highlight-label").textContent = \`\${t("status.kin_highlight", { name: localizedDisplayName(state.kinHighlight) || state.kinHighlight.name })}\${hlMeta ? \` (\${hlMeta})\` : ""}\`;
  } else {
 	$("kin-highlight-bar").classList.add("hidden");
- }`,
+ }
+ syncPackActionButtons();`,
     ` $("events-age-input").value = String(state.eventsMaxAgeDays ?? 7);
  if ($("tog-events-auto-refresh")) $("tog-events-auto-refresh").checked = Boolean(state.eventsAutoRefresh);
  if (state.dynamicEvents?.updatedAtIso) {
@@ -279,14 +280,15 @@ function transformApp(source, mode) {
 	if (state.kinHighlight) {
 	 $("kin-highlight-bar").classList.remove("hidden");
 	 const hlMeta = [
-		state.kinHighlight.location?.name || "",
+		state.kinHighlight.location?.name ? localizeLocationString(state.kinHighlight.location.name) : "",
 		state.kinHighlight.datetimeIso ? state.kinHighlight.datetimeIso.slice(0, 16).replace("T", " ") + " UTC" : ""
 	 ].filter(Boolean).join(" • ");
-	 $("kin-highlight-label").textContent = \`Kin Highlight: \${state.kinHighlight.name}\${hlMeta ? \` (\${hlMeta})\` : ""}\`;
+	 $("kin-highlight-label").textContent = \`\${t("status.kin_highlight", { name: localizedDisplayName(state.kinHighlight) || state.kinHighlight.name })}\${hlMeta ? \` (\${hlMeta})\` : ""}\`;
 	} else {
 	 $("kin-highlight-bar").classList.add("hidden");
 	}
- }`,
+ }
+ syncPackActionButtons();`,
     "app: syncUiControls standalone summary and guards"
   );
 

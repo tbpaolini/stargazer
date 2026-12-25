@@ -1,5 +1,5 @@
 /** @file Timezone resolution, date formatting, unified astronomical events engine (merging static ephemeris with USNO eclipses/phases/seasons and COBS bright comets), visibility evaluation, optimal viewing location finder and event search */
-import { t } from "./i18n.js";
+import { t, localizeEventText, localizeEventType } from "./i18n.js";
 import {
  equatorialToHorizontal,
  sunPosition,
@@ -368,24 +368,24 @@ export function evaluateEventForLocation(ev, { lat = 0, lon = 0, lim = { nelm: 6
 	}
 	return res(false, t("ev.reason_below_horizon"));
  }
- return res(true, "Visible");
+ return res(true, t("ev.reason_visible"));
 }
 /** Determine the optimal viewing location and timestamp for an event (using greatest eclipse coords for solar eclipses or scanning dark-sky cities for other events) @param {obj} ev Event record @param {Array<obj>} [cities=[]] Candidate city records @returns {{lat:num,lon:num,name:str,date:Date,tz?:str,reason?:str}|null} Best viewing target */
 export function findBestViewingLocationAndTime(ev, cities = []) {
  const normLon = (l) => (((l % 360) + 540) % 360) - 180;
- let lat = 0, lon = 0, date = ev.date || new Date(), fallback = "Optimal Sky";
+ let lat = 0, lon = 0, date = ev.date || new Date(), fallback = t("ev.loc_optimal");
  if (ev.eventType === "solar_eclipse") {
 	const g = findGreatestSolarEclipsePoint(ev.geocentricDate || date), loc = findLocalSolarEclipse(g.date, g.lat, g.lon);
-	lat = g.lat; lon = g.lon; date = loc.localPeakDate; fallback = `Greatest Eclipse (${lat.toFixed(1)}°, ${lon.toFixed(1)}°)`;
+	lat = g.lat; lon = g.lon; date = loc.localPeakDate; fallback = `${t("ev.loc_greatest_solar")} (${lat.toFixed(1)}°, ${lon.toFixed(1)}°)`;
  } else if (ev.eventType === "lunar_eclipse" || ev.eventType === "moon_phase") {
 	date = ev.geocentricDate || date;
 	const m = moonPosition(date);
 	lat = Math.max(-75, Math.min(75, m.dec)); lon = normLon(m.ra * 15 - gmst(julianDate(date)) * 15);
-	fallback = `${ev.eventType === "lunar_eclipse" ? "Greatest Lunar Eclipse" : "Sub-Lunar Zenith"} (${lat.toFixed(1)}°, ${lon.toFixed(1)}°)`;
+	fallback = `${ev.eventType === "lunar_eclipse" ? t("ev.loc_greatest_lunar") : t("ev.loc_sub_lunar")} (${lat.toFixed(1)}°, ${lon.toFixed(1)}°)`;
  } else if (ev.eventType === "meteor_shower") {
 	lat = Math.max(-60, Math.min(60, Number.isFinite(ev.dec) ? ev.dec : 30));
 	lon = normLon((3 - (date.getUTCHours() + date.getUTCMinutes() / 60)) * 15);
-	fallback = `Pre-Dawn Radiant Zenith (${lat.toFixed(1)}°, ${lon.toFixed(1)}°)`;
+	fallback = `${t("ev.loc_radiant_zenith")} (${lat.toFixed(1)}°, ${lon.toFixed(1)}°)`;
  } else {
 	const sun = sunPosition(date), pos = resolveEventPosition(ev, date) || sun, gDeg = gmst(julianDate(date)) * 15;
 	lat = Math.max(-65, Math.min(65, Number.isFinite(pos.dec) ? pos.dec : 20));
@@ -401,7 +401,7 @@ export function findBestViewingLocationAndTime(ev, cities = []) {
 		}
 		lon = bestLon;
 	}
-	fallback = `Optimal Sky (${lat.toFixed(1)}°, ${lon.toFixed(1)}°)`;
+	fallback = `${t("ev.loc_optimal")} (${lat.toFixed(1)}°, ${lon.toFixed(1)}°)`;
  }
  lat = Number(lat.toFixed(2)); lon = Number(lon.toFixed(2));
  let bestCity = null, bestD = Infinity;
@@ -418,7 +418,7 @@ export function searchEvents(events, query = "", { limit = 50 } = {}) {
  if (!qNorm) return events.slice(0, limit);
  const exactMatches = [], fuzzyMatches = [], maxD = qNorm.length >= 6 ? 2 : 1;
  for (const ev of events) {
-	const hay = normalizeSearchText([ev.name, eventTypeLabel(ev.eventType), ev.parent || "", ev.summary || "", ev.dateIso || ""].join(" "));
+	const hay = normalizeSearchText([ev.name, localizeEventText(ev.name), eventTypeLabel(ev.eventType), localizeEventType(ev.eventType), ev.parent || "", ev.summary || "", ev.dateIso || ""].join(" "));
 	if (hay.includes(qNorm)) {
 		const nameNorm = normalizeSearchText(ev.name);
 		exactMatches.push({ ev, score: nameNorm.startsWith(qNorm) ? 0 : nameNorm.includes(qNorm) ? 1 : 2, fuzzy: false });
