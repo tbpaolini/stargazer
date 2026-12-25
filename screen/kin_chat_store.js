@@ -1,3 +1,4 @@
+import { t as tr } from "./i18n.js";
 import { isEmbeddedInKindroid, readKinJson, writeKinFile, formatStorageReadHint } from "./kin_bridge.js";
 import { isAiAssistantId } from "./ai_assistants.js";
 import {
@@ -38,7 +39,7 @@ export async function saveKinSettingsSafe(raw) {
 const norm = normalizeKinSettings(raw);
 if (isEmbeddedInKindroid()) {
 const ok = await writeKinFile(KIN_SETTINGS_PATH, norm);
-if (!ok) throw new Error("Could not save Kin Integration Options.");
+if (!ok) throw new Error(tr("kin.save_failed"));
 }
 return norm;
 }
@@ -121,7 +122,7 @@ if (!index) return;
 index.updatedAtMs = Date.now();
 if (!isEmbeddedInKindroid()) return;
 const ok = await enqueuePathWrite(CHAT_INDEX_PATH, () => writeKinFile(CHAT_INDEX_PATH, index));
-if (!ok) throw new Error("Failed to save chat index.");
+if (!ok) throw new Error(tr("kin.err_save_chat_idx"));
 }
 async function ensureIndexLoaded(force = false) {
 if (index && !force) return index;
@@ -164,7 +165,7 @@ chatId: tid,
 filePath: chatStoragePath(kinId, tid),
 kind: t.kind || (tid === "main" ? "main" : "subject"),
 subjectKind: t.subject?.kind || (tid === "main" ? "main" : "object"),
-title: t.title || (tid === "main" ? "Main Chat" : tid),
+title: t.title || (tid === "main" ? tr("kin.main_chat") : tid),
 subject: t.subject || null,
 createdAtMs: msgs[0]?.ts || res.data.updatedAtMs || Date.now(),
 lastMessageAtMs: msgs[msgs.length - 1]?.ts || res.data.updatedAtMs || Date.now(),
@@ -198,7 +199,7 @@ const makeChatDoc = (kinId, chatId, filePath, raw = null) => {
 const isMain = chatId === "main", now = Date.now(), r = raw || {};
 return {
 version: 2, kinId, chatId, filePath, kind: r.kind || (isMain ? "main" : "subject"), subjectKind: r.subjectKind || r.subject?.kind || (isMain ? "main" : "object"),
-title: r.title || (isMain ? "Main Chat" : chatId), subject: r.subject || null, createdAtMs: r.createdAtMs || now, lastMessageAtMs: r.lastMessageAtMs || now,
+title: r.title || (isMain ? tr("kin.main_chat") : chatId), subject: r.subject || null, createdAtMs: r.createdAtMs || now, lastMessageAtMs: r.lastMessageAtMs || now,
 summaryText: r.summaryText || "", summaries: Array.isArray(r.summaries) ? r.summaries : [], summarizedUpToMsgId: r.summarizedUpToMsgId || null,
 summarizedUpToTs: Number(r.summarizedUpToTs || 0), summarizedAtMs: r.summarizedAtMs || 0, unsummarizedCount: Number(r.unsummarizedCount || 0),
 unsummarizedChars: Number(r.unsummarizedChars || 0), messages: Array.isArray(r.messages) ? r.messages : []
@@ -227,7 +228,7 @@ if (isEmbeddedInKindroid()) { await enqueuePathWrite(doc.filePath, () => writeKi
 function listChatsForKin(kinId, { search = "", offset = 0, limit = 15 } = {}) {
 if (!index || !kinId) return { items: [], total: 0, hasMore: false };
 const q = String(search || "").trim().toLowerCase(), all = Object.values(index.chats).filter((c) => c && c.kinId === kinId);
-const main = all.find((c) => c.chatId === "main") || { kinId, chatId: "main", kind: "main", subjectKind: "main", title: "Main Chat", lastMessageAtMs: 0, messageCount: 0 };
+const main = all.find((c) => c.chatId === "main") || { kinId, chatId: "main", kind: "main", subjectKind: "main", title: tr("kin.main_chat"), lastMessageAtMs: 0, messageCount: 0 };
 const ordered = [main, ...all.filter((c) => c.chatId !== "main").sort((a, b) => Number(b.lastMessageAtMs || 0) - Number(a.lastMessageAtMs || 0))];
 const filtered = q ? ordered.filter((c) => `${c.title} ${c.subjectKind || ""} ${c.kind || ""}`.toLowerCase().includes(q)) : ordered;
 const slice = filtered.slice(offset, offset + limit);

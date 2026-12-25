@@ -1,3 +1,4 @@
+import { t } from "./i18n.js";
 import { lonDeltaDeg } from "./shared_utils.js";
 let nextMsgId = 1, latestKinsMsg = null, openBlockedByHost = false, lastActionTriggerMs = 0, actionRateLimitedUntilMs = 0, wakePromise = null;
 let cachedAvatarDebugFlag = { checkedAtMs: 0, enabled: false };
@@ -97,11 +98,11 @@ const s = res?.status ?? res?.statusCode;
 return { error: detail || null, status: Number.isFinite(Number(s)) ? Number(s) : null };
 }
 export function formatStorageReadHint(res = {}) {
-if (res?.parseError) return "Stored data could not be parsed cleanly. Check connection or retry.";
+if (res?.parseError) return t("bridge.parse_err");
 const detail = res?.error ? ` (${res.error})` : (res?.status ? ` (HTTP ${res.status})` : "");
-if (res?.status === 402 || /402|credit|allowance|quota|exhaust/i.test(String(res?.error || ""))) return `Kindroid storage read rejected${detail}. Please check your Kindroid Apps credits/allowance before retrying.`;
-if (res?.timeout) return "Storage read timed out. Check your connection or Kindroid Apps credits/allowance and retry.";
-return `Storage read failed${detail}. Check your connection or Kindroid Apps credits/allowance and retry.`;
+if (res?.status === 402 || /402|credit|allowance|quota|exhaust/i.test(String(res?.error || ""))) return t("bridge.read_rejected", { detail });
+if (res?.timeout) return t("bridge.read_timeout");
+return t("bridge.read_failed", { detail });
 }
 export async function readKinText(path, timeoutMs = 25000) {
 const res = await sendKinRequest({ kin: "files.read", path }, timeoutMs);
@@ -178,10 +179,10 @@ if (!res.ok && String(res.summary || "").toLowerCase().includes("hour")) actionR
 return wakePromise;
 }
 export async function submitMailboxJob(type, payload = {}, onProgress = null) {
-if (!isIframe) throw new Error("Background jobs require running inside Kindroid Apps.");
+if (!isIframe) throw new Error(t("bridge.jobs_kindroid_only"));
 const jobId = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 const reqPath = `jobs/req_${Date.now()}_${jobId}.json`, progPath = `jobs/prog_${jobId}.json`, resPath = `jobs/res_${jobId}.json`;
-if (!(await writeKinFile(reqPath, { jobId, type, payload, createdAtMs: Date.now() }))) throw new Error("Could not write job request to Kindroid storage.");
+if (!(await writeKinFile(reqPath, { jobId, type, payload, createdAtMs: Date.now() }))) throw new Error(t("bridge.job_write_err"));
 maybeWakeOrchestrator();
 const start = Date.now();
 let delayMs = 900, rewoke = false, sawProg = false;
@@ -189,11 +190,11 @@ while (Date.now() - start < 180000) {
 await new Promise((r) => setTimeout(r, delayMs));
 delayMs = Math.min(3000, Math.round(delayMs * 1.15));
 const res = await readKinFile(resPath);
-if (res && typeof res === "object") { if (!res.ok) { const e = new Error(res.error || "Job failed"); e.errorKind = res.errorKind || null; e.statusCode = res.statusCode ?? null; throw e; } return res.data; }
+if (res && typeof res === "object") { if (!res.ok) { const e = new Error(res.error || t("bridge.job_failed")); e.errorKind = res.errorKind || null; e.statusCode = res.statusCode ?? null; throw e; } return res.data; }
 if (onProgress) { const prog = await readKinFile(progPath); if (prog?.detail) { sawProg = true; onProgress(prog); } }
 if (!rewoke && !sawProg && Date.now() - start > 10000) { rewoke = true; maybeWakeOrchestrator(); }
 }
-throw new Error("Timed out waiting for background runner.");
+throw new Error(t("bridge.job_timeout"));
 }
 const PLANNER_WEATHER_TTL_MS = 45 * 60000, plannerWeatherCache = new Map();
 export async function fetchPlannerWeather(lat, lon, { existingPayload = null, timeoutMs = 6000, forceRefresh = false, nowMs = Date.now(), fetchFn = null } = {}) {

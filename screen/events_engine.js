@@ -1,3 +1,4 @@
+import { t } from "./i18n.js";
 import {
 equatorialToHorizontal,
 sunPosition,
@@ -146,13 +147,13 @@ return Number.isNaN(d.getTime()) ? null : d;
 function slugify(str) {
 return normalizeSearchText(str).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "item";
 }
-function lunarEclipseReason(ev, fallback = "Moon Above Horizon") {
+function lunarEclipseReason(ev, fallback = t("ev.reason_moon_above")) {
 return ev.lunarPhase === "total"
-? "Total (Blood Moon)"
+? t("ev.reason_total_blood")
 : ev.lunarPhase === "partial"
-? `Partial (${Math.round((ev.maxUmbralObs || 0) * 100)}% umbra)`
+? t("info.lunar_partial_pct", { pct: Math.round((ev.maxUmbralObs || 0) * 100) })
 : ev.lunarPhase === "penumbral"
-? `Penumbral (${Math.round((ev.maxPenumbralObs || 0) * 100)}%)`
+? t("info.lunar_penumbral_pct", { pct: Math.round((ev.maxPenumbralObs || 0) * 100) })
 : fallback;
 }
 export function buildUnifiedEvents(
@@ -293,22 +294,22 @@ peakProximity = activeNow ? Math.max(0.25, 1 - Math.abs(diffHours) / Math.max(24
 } else activeNow = ev.date != null && Math.abs(diffHours) <= (ev.windowHours ?? 24);
 let alt = null, az = null, compass = "";
 if (pos) { ({ alt, az, compass } = equatorialToHorizontal(pos.ra, pos.dec, lat, lon, atDate)); }
-else if (ev.eventType === "comet") return { visible: false, activeNow: false, peakProximity: 0, reason: "No Orbital Coords", alt, az, compass, pos: null };
+else if (ev.eventType === "comet") return { visible: false, activeNow: false, peakProximity: 0, reason: t("ev.reason_no_orbit"), alt, az, compass, pos: null };
 const res = (visible, reason, extra) => ({ visible, activeNow, peakProximity, reason, alt, az, compass, pos, ...extra });
-if (!activeNow) return res(false, diffHours < 0 ? "Upcoming" : "Past", { peakProximity: 0 });
-if (ev.eventType !== "solar_eclipse" && weatherOn && cloudCoverPct > 85) return res(false, "Overcast");
-if (pos && horizonOn && alt <= 0) return res(false, "Below Horizon");
-if (ev.eventType === "meteor_shower") return (lim?.daylightFactor ?? 0) >= 0.35 ? res(false, "Daylight Glare") : res(true, "Active Radiant");
-if (ev.eventType === "solar_eclipse") return ev.visibleLocally === false ? res(false, "Not visible from location") : res(true, `Above Horizon${Number.isFinite(ev.maxObscuration) ? ` (${Math.round(ev.maxObscuration * 100)}%)` : ""}`);
-if (ev.eventType === "season") return res(true, "Above Horizon");
-if (ev.eventType === "lunar_eclipse") return horizonOn && ev.visibleLocally === false ? res(false, "Below horizon during eclipse") : res(true, lunarEclipseReason(ev));
-if (ev.eventType === "moon_phase") return res(true, "Moon Above Horizon");
+if (!activeNow) return res(false, diffHours < 0 ? t("ev.reason_upcoming") : t("ev.reason_past"), { peakProximity: 0 });
+if (ev.eventType !== "solar_eclipse" && weatherOn && cloudCoverPct > 85) return res(false, t("ev.reason_overcast"));
+if (pos && horizonOn && alt <= 0) return res(false, t("ev.reason_below_horizon"));
+if (ev.eventType === "meteor_shower") return (lim?.daylightFactor ?? 0) >= 0.35 ? res(false, t("ev.reason_daylight_glare")) : res(true, t("ev.reason_active_radiant"));
+if (ev.eventType === "solar_eclipse") return ev.visibleLocally === false ? res(false, t("ev.reason_not_vis_loc")) : res(true, `${t("ev.reason_above_horizon")}${Number.isFinite(ev.maxObscuration) ? ` (${Math.round(ev.maxObscuration * 100)}%)` : ""}`);
+if (ev.eventType === "season") return res(true, t("ev.reason_above_horizon"));
+if (ev.eventType === "lunar_eclipse") return horizonOn && ev.visibleLocally === false ? res(false, t("ev.reason_below_during_ec")) : res(true, lunarEclipseReason(ev));
+if (ev.eventType === "moon_phase") return res(true, t("ev.reason_moon_above"));
 if (ev.eventType === "planet_highlight" || ev.eventType === "comet") {
 const mag = pos?.mag ?? ev.mag;
-if (Number.isFinite(mag) && mag > (lim?.nelm ?? 6.2) + 0.4) return res(false, (lim?.daylightFactor ?? 0) > 0.35 ? "Daylight Glare" : "Too Faint for Filter");
-return res(true, "Visible");
+if (Number.isFinite(mag) && mag > (lim?.nelm ?? 6.2) + 0.4) return res(false, (lim?.daylightFactor ?? 0) > 0.35 ? t("ev.reason_daylight_glare") : t("ev.reason_too_faint_filter"));
+return res(true, t("ev.reason_visible"));
 }
-return res(true, "Available");
+return res(true, t("ev.reason_available"));
 }
 export function evaluateEventForLocation(ev, { lat = 0, lon = 0, lim = { nelm: 6.2 }, horizonOn = true, equipmentMode = null } = {}) {
 const dt = ev.date || new Date(), pos = resolveEventPosition(ev, dt, { lat, lon });
@@ -317,35 +318,35 @@ if (pos && Number.isFinite(pos.ra) && Number.isFinite(pos.dec)) ({ alt, az, comp
 const res = (visible, reason) => ({ visible, activeNow: visible, reason, alt, az, compass, pos });
 if (ev.eventType === "solar_eclipse") {
 const vis = Boolean(ev.visibleLocally && (ev.maxObscuration ?? 0) > 0.005), pct = Math.round((ev.maxObscuration || 0) * 100);
-return res(vis, vis ? (ev.isTotal ? `Totality (${pct}%)` : ev.isAnnular ? `Annular (${pct}%)` : `Partial (${pct}%)`) : "Not visible from location");
+return res(vis, vis ? (ev.isTotal ? t("ev.reason_totality_pct", { pct }) : ev.isAnnular ? t("ev.reason_annular_pct", { pct }) : t("ev.reason_partial_pct", { pct })) : t("ev.reason_not_vis_loc"));
 }
 if (ev.eventType === "lunar_eclipse") {
 let baseVis = ev.visibleLocally;
 if (typeof baseVis !== "boolean") {
 let maxAlt = alt ?? -90;
-for (const dh of [-2.5, -1, 0, 1, 2.5]) { const t = new Date(dt.getTime() + dh * 3600000), m = moonPosition(t); maxAlt = Math.max(maxAlt, equatorialToHorizontal(m.ra, m.dec, lat, lon, t).alt); }
+for (const dh of [-2.5, -1, 0, 1, 2.5]) { const dtStep = new Date(dt.getTime() + dh * 3600000), m = moonPosition(dtStep); maxAlt = Math.max(maxAlt, equatorialToHorizontal(m.ra, m.dec, lat, lon, dtStep).alt); }
 baseVis = maxAlt > 0;
 }
 const vis = !horizonOn || baseVis;
-return res(vis, vis ? lunarEclipseReason(ev, "Visible at Moonrise/Night") : "Below horizon during eclipse");
+return res(vis, vis ? lunarEclipseReason(ev, t("ev.reason_moonrise_night")) : t("ev.reason_below_during_ec"));
 }
-if (ev.eventType === "meteor_shower") { const vis = !horizonOn || (pos ? 90 - Math.abs(lat - pos.dec) : 0) >= 5; return res(vis, vis ? "Radiant Rises" : "Never rises at latitude"); }
+if (ev.eventType === "meteor_shower") { const vis = !horizonOn || (pos ? 90 - Math.abs(lat - pos.dec) : 0) >= 5; return res(vis, vis ? t("ev.reason_radiant_rises") : t("ev.reason_never_rises_lat")); }
 if (ev.eventType === "comet") {
-if (!pos) return res(false, "No Orbital Coords");
-if (horizonOn && 90 - Math.abs(lat - pos.dec) < 5) return res(false, "Never rises at latitude");
+if (!pos) return res(false, t("ev.reason_no_orbit"));
+if (horizonOn && 90 - Math.abs(lat - pos.dec) < 5) return res(false, t("ev.reason_never_rises_lat"));
 const mag = pos?.mag ?? ev.mag, nelm = lim?.nelm ?? 6.2;
 const bonus = equipmentMode ? (equipmentMode === "long_exposure" ? 5.2 : equipmentMode === "amateur" ? 3.2 : 0) : (nelm > 9 ? 5.2 : nelm > 7.7 ? 3.2 : 0);
-return Number.isFinite(mag) && mag > 8 + bonus ? res(false, "Too faint for optics") : res(true, "Observable");
+return Number.isFinite(mag) && mag > 8 + bonus ? res(false, t("ev.reason_too_faint_optics")) : res(true, t("ev.reason_observable"));
 }
 if (pos && horizonOn && alt <= 0) {
 if (ev.eventType === "planet_highlight" || ev.eventType === "moon_phase") {
 const baseMs = dt.getTime();
 for (let h = -12; h <= 12; h += 2) {
-const t = new Date(baseMs + h * 3600000), p2 = resolveEventPosition(ev, t, { lat, lon }) || pos;
-if (equatorialToHorizontal(p2.ra, p2.dec, lat, lon, t).alt > 0) return res(true, "Visible within 12h");
+const dtStep = new Date(baseMs + h * 3600000), p2 = resolveEventPosition(ev, dtStep, { lat, lon }) || pos;
+if (equatorialToHorizontal(p2.ra, p2.dec, lat, lon, dtStep).alt > 0) return res(true, t("ev.reason_vis_12h"));
 }
 }
-return res(false, "Below Horizon");
+return res(false, t("ev.reason_below_horizon"));
 }
 return res(true, "Visible");
 }

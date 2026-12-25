@@ -80,7 +80,7 @@ restored.push(labelFor("kinReminders")); kinChanged = true;
 }
 if (!isStandalone && Array.isArray(raw.kinChats?.chats)) {
 const prevIdxRes = await readKinJson(CHAT_INDEX_PATH);
-if (prevIdxRes && !prevIdxRes.ok && !prevIdxRes.missing) return { ok: false, error: "Could not read existing chat index; aborting chat restore to prevent data loss." };
+if (prevIdxRes && !prevIdxRes.ok && !prevIdxRes.missing) return { ok: false, error: t("backup.chat_idx_err") };
 const prevIdx = prevIdxRes?.ok && !prevIdxRes.missing ? prevIdxRes.data : null;
 const idx = isObj(prevIdx?.chats) ? { version: 2, updatedAtMs: Date.now(), migratedKins: Array.isArray(prevIdx.migratedKins) ? prevIdx.migratedKins : [], chats: { ...prevIdx.chats } } : { version: 2, updatedAtMs: Date.now(), migratedKins: [], chats: {} };
 let merged = 0;
@@ -136,7 +136,7 @@ if (!info.ok) throw new Error(info.error);
 const msg = [t("backup.restore_line", { items: info.supported.join(", ") }), ...(info.ignored.length ? [t("backup.ignored_line", { items: info.ignored.join(", ") })] : []), isStandalone ? t("backup.replace_standalone") : t("backup.replace_kindroid")].join("\n");
 if (!(await showConfirmDialog({ title: t("backup.restore_title"), message: msg, confirmLabel: t("backup.restore_confirm") }))) return;
 const res = await importBackupPayload(parsed, { isStandalone });
-if (!res.ok) throw new Error(res.error || "Restore failed");
+if (!res.ok) throw new Error(res.error || t("backup.restore_err_generic"));
 close();
 if (res.settings) applyLoadedSettingsDoc(res.settings);
 if (res.log) applyLoadedLogDoc(res.log);

@@ -1,3 +1,4 @@
+import { t } from "./i18n.js";
 import {
 equatorialToHorizontal, sunPosition, moonPosition, topocentricMoonPosition,
 planetPositions, cometPosition, effectiveLimitingMag, extinctionMag,
@@ -121,15 +122,15 @@ const lat = Math.max(-90, Math.min(90, rawLat));
 const wLon = (((rawLon + 180) % 360) + 360) % 360 - 180;
 const bortle = Math.max(1, Math.min(9, Math.round(optNum(raw.bortle) ?? optNum(reminder?.bortle) ?? optNum(settings?.bortle) ?? 5)));
 const equipmentMode = (VALID_EQUIP.has(reminder?.equipmentMode) && reminder.equipmentMode) || (VALID_EQUIP.has(raw?.equipmentMode) && raw.equipmentMode) || (VALID_EQUIP.has(settings?.equipmentMode) && settings.equipmentMode) || "naked_eye";
-return { name: String(raw.name || "Active Location"), lat, lon: wLon === -180 ? 180 : wLon, tz: raw.tz || null, bortle, equipmentMode };
+return { name: String(raw.name || t("kin.rem_active_loc")), lat, lon: wLon === -180 ? 180 : wLon, tz: raw.tz || null, bortle, equipmentMode };
 }
 export function formatNoWindowStatus(reminder, startMs = Date.now(), scanDaysOverride = null) {
 const scanDays = Number.isFinite(scanDaysOverride) && scanDaysOverride > 0 ? Math.round(scanDaysOverride) : (SCAN_DAYS_BY_TRIGGER[reminder?.triggerType] || 180);
 if (reminder?.recurrence === "until_date" && reminder.untilIso) {
 const untilMs = parseUntilMs(reminder.untilIso);
-if (Number.isFinite(untilMs) && untilMs < startMs + scanDays * 86400000) return `No window before ${String(reminder.untilIso).trim().slice(0, 10)}`;
+if (Number.isFinite(untilMs) && untilMs < startMs + scanDays * 86400000) return t("vis.no_win_before", { date: String(reminder.untilIso).trim().slice(0, 10) });
 }
-return `No window in next ${scanDays} days`;
+return t("vis.no_win_days", { days: scanDays });
 }
 export function resolveObjEqAt(target, date, loc = null) {
 if (!target) return null;
@@ -240,8 +241,8 @@ if (cand && (!best || cand.score > best.score)) best = { timeMs, ...cand };
 if (!best) return null;
 const b = expandWindowBounds(best.timeMs, startMs, 12 * 3600000, 24 * 3600000, Infinity, stepMs, evaluateAt, loc, tw);
 const detail = resolvedTargets.length === 1
-? `${best.matched[0].target.name || reminder.targetQuery} peaks at ${best.matched[0].horiz.alt.toFixed(0)}° ${best.matched[0].horiz.compass}`
-: `${best.matched.map((it) => it.target.name).slice(0, 3).join(", ")}${best.matched.length > 3 ? "…" : ""} (${best.matched.length}/${resolvedTargets.length} visible, min ${best.minAlt.toFixed(0)}°)`;
+? t("vis.peaks_at", { name: best.matched[0].target.name || reminder.targetQuery, alt: best.matched[0].horiz.alt.toFixed(0), dir: best.matched[0].horiz.compass })
+: t("vis.multi_visible", { names: `${best.matched.map((it) => it.target.name).slice(0, 3).join(", ")}${best.matched.length > 3 ? "…" : ""}`, matched: best.matched.length, total: resolvedTargets.length, minAlt: best.minAlt.toFixed(0) });
 return {
 windowStartMs: b.winStartMs, peakMs: best.timeMs, eventStartMs: best.timeMs, eventEndMs: b.eventEndMs, durationHours: b.durationHours,
 detail, weatherUncertain: best.env.weatherUncertain, cloudPct: best.env.slot ? best.env.cloudPct : null,
@@ -279,7 +280,7 @@ const eventEndMs = staysAllDay ? timeMs + 24 * 3600000 : clampEndToTimeWindow(wi
 return {
 windowStartMs: timeMs, peakMs: timeMs, eventStartMs: timeMs, eventEndMs,
 durationHours: Math.max(MIN_TTL_HOURS, Math.min(MAX_TTL_HOURS, (eventEndMs - timeMs) / 3600000)),
-detail: `${first.count} visible ${category === "any" ? "objects/events" : category} match criteria`,
+detail: t("vis.count_match", { count: first.count, cat: category === "any" ? t("feas.cat_any") : (t(`planner.cat_${category}`) || category) }),
 weatherUncertain: first.env.weatherUncertain, cloudPct: first.env.slot ? first.env.cloudPct : null, matchedTargets: first.sample, location: loc
 };
 }
@@ -327,7 +328,7 @@ if (!best) continue;
 const b = expandWindowBounds(best.timeMs, scanStart, 12 * 3600000, 12 * 3600000, Math.min(scanEnd, eventEndMs), stepMs, evalSample, loc, tw);
 return {
 windowStartMs: b.winStartMs, peakMs: best.timeMs, eventStartMs: best.timeMs, notifyAtMs: b.winStartMs, eventEndMs: b.eventEndMs, durationHours: b.durationHours,
-detail: `${ev.name} peaks at ${best.h.alt.toFixed(0)}° ${best.h.compass}`, weatherUncertain: best.env.weatherUncertain, cloudPct: best.env.slot ? best.env.cloudPct : null,
+detail: t("vis.peaks_at", { name: ev.name, alt: best.h.alt.toFixed(0), dir: best.h.compass }), weatherUncertain: best.env.weatherUncertain, cloudPct: best.env.slot ? best.env.cloudPct : null,
 matchedTargets: [{ name: ev.name, kind: "event", id: ev.id || null, ra: best.pos.ra, dec: best.pos.dec, alt: best.h.alt, az: best.h.az, compass: best.h.compass }], location: loc
 };
 }

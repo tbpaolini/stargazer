@@ -30,27 +30,27 @@ export { appendTextWithNvEmojis };
 const MAX_DETACHED = 5;
 const SIDEBAR_PAGE_SIZE = 15;
 const CHAT_RENDER_BATCH = 25;
-const FILTER_LABELS = { lightPollution: "Light Pollution", daylight: "Daylight", weather: "Weather", constellations: "Constellations", constellationLabels: "Constellation Labels", starLabels: "Star Labels", dsos: "Deep-Sky Objects", planets: "Planets", events: "Events", milkyWay: "Milky Way", horizon: "Horizon", altAzGrid: "Alt/Az Grid", eqGrid: "Equatorial Grid", ecliptic: "Ecliptic", nightVision: "Night Vision" };
+const FILTER_LABEL_KEYS = { lightPollution: "cfg.tog_lp", daylight: "cfg.tog_daylight", weather: "cfg.tog_weather", constellations: "cfg.tog_const", constellationLabels: "cfg.tog_const_lbl", starLabels: "cfg.tog_star_lbl", dsos: "cfg.tog_dsos", planets: "cfg.tog_planets", events: "cfg.tog_events", milkyWay: "cfg.tog_mw", horizon: "cfg.tog_horizon", altAzGrid: "cfg.tog_altaz", eqGrid: "cfg.tog_eq", ecliptic: "cfg.tog_ecliptic", nightVision: "hud.night_vision_title" };
 export function formatActionLabel(act) {
-if (!act || !act.type) return "Action";
-const t = String(act.type).toLowerCase(), q = act.query;
-if (t === "slew") return "Slew sky";
-if (t === "select_object") return q ? `Select ${q}` : "Select object";
-if (t === "jump_event") return q ? `Jump to ${q}` : "Jump to event";
-if (t === "set_location") return (act.name || q) ? `Set location: ${act.name || q}` : "Set location";
-if (t === "set_time") return act.live ? "Return to live time" : "Set time";
-if (t === "playback") return Number(act.speed) === 0 ? "Pause playback" : "Set playback speed";
-if (t === "pin") return act.clearAll ? "Clear all pins" : act.remove ? (q ? `Unpin ${q}` : "Unpin object") : (q ? `Pin ${q}` : "Pin object");
-if (t === "follow") return act.stop ? "Stop following" : (q ? `Follow ${q}` : "Follow object");
-if (t === "toggle_filter") { const keys = Object.keys(act).filter((k) => k !== "type" && typeof act[k] === "boolean"); return keys.length === 1 ? `Toggle ${FILTER_LABELS[keys[0]] || keys[0]}` : "Toggle filters"; }
-if (t === "set_optics") return "Set optics";
-if (t === "log_object") {
-if (act.favorite !== undefined && act.observed === undefined) return `${act.favorite ? "Favorite" : "Unfavorite"} ${q || "object"}`;
-if (act.observed !== undefined && act.favorite === undefined) return act.observed ? (q ? `Mark ${q} observed` : "Mark observed") : (q ? `Unmark ${q} observed` : "Unmark observed");
-return q ? `Log ${q}` : "Log object";
+if (!act || !act.type) return t("kin.act_action");
+const actType = String(act.type).toLowerCase(), q = act.query;
+if (actType === "slew") return t("kin.act_slew");
+if (actType === "select_object") return q ? t("kin.act_select", { q }) : t("kin.act_select_obj");
+if (actType === "jump_event") return q ? t("kin.act_jump", { q }) : t("kin.act_jump_ev");
+if (actType === "set_location") return (act.name || q) ? t("kin.act_set_loc_named", { name: act.name || q }) : t("kin.act_set_loc");
+if (actType === "set_time") return act.live ? t("kin.act_live_time") : t("kin.act_set_time");
+if (actType === "playback") return Number(act.speed) === 0 ? t("kin.act_pause") : t("kin.act_speed");
+if (actType === "pin") return act.clearAll ? t("kin.act_clear_pins") : act.remove ? (q ? t("kin.act_unpin", { q }) : t("kin.act_unpin_obj")) : (q ? t("kin.act_pin", { q }) : t("kin.act_pin_obj"));
+if (actType === "follow") return act.stop ? t("kin.act_stop_follow") : (q ? t("kin.act_follow", { q }) : t("kin.act_follow_obj"));
+if (actType === "toggle_filter") { const keys = Object.keys(act).filter((k) => k !== "type" && typeof act[k] === "boolean"); return keys.length === 1 ? t("kin.act_toggle", { name: FILTER_LABEL_KEYS[keys[0]] ? t(FILTER_LABEL_KEYS[keys[0]]) : keys[0] }) : t("kin.act_toggle_filters"); }
+if (actType === "set_optics") return t("kin.act_set_optics");
+if (actType === "log_object") {
+if (act.favorite !== undefined && act.observed === undefined) return act.favorite ? t("kin.act_fav", { q: q || "" }).trim() : t("kin.act_unfav", { q: q || "" }).trim();
+if (act.observed !== undefined && act.favorite === undefined) return act.observed ? (q ? t("kin.act_mark_obs", { q }) : t("kin.act_mark_obs_obj")) : (q ? t("kin.act_unmark_obs", { q }) : t("kin.act_unmark_obs_obj"));
+return q ? t("kin.act_log", { q }) : t("kin.act_log_obj");
 }
-if (t === "manage_reminder") return act.mode === "cancel" ? "Cancel reminder" : "Create reminder";
-return t.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+if (actType === "manage_reminder") return act.mode === "cancel" ? t("kin.act_cancel_rem") : t("kin.act_create_rem");
+return actType.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 }
 const INLINE_MD_RE = /(`[^`\n]+`|\*\*[^*\n]+?\*\*|\*(?!\s)[^*\n]+?(?<!\s)\*)/g;
 function appendInlineMarkdown(node, text) {
@@ -370,7 +370,7 @@ undoSnap = host.captureViewSnapshot(actions); const reminderUndos = [];
 for (const a of actions) { const receipt = await host.executeUiAction(a); if (receipt?.reminderUndo) reminderUndos.push(receipt.reminderUndo); }
 if (reminderUndos.length) undoSnap.reminderUndos = reminderUndos;
 }
-const replyText = res?.reply || "I couldn't respond just now.", searchUsed = res?.searchUsed?.query ? { scope: res.searchUsed.scope, query: res.searchUsed.query, count: res.searchUsed.count || 0 } : null;
+const replyText = res?.reply || t("kin.no_response"), searchUsed = res?.searchUsed?.query ? { scope: res.searchUsed.scope, query: res.searchUsed.query, count: res.searchUsed.count || 0 } : null;
 try {
 const latest = await chatStore.loadChatDoc(kinId, chatId, { createIfMissing: false, fresh: true });
 if (latest) for (const f of ["summaryText", "summaries", "summarizedUpToMsgId", "summarizedUpToTs", "pendingSummary", "summaryFailCount", "summaryNextRetryAtMs", "summaryPaused"]) if (latest[f] !== undefined) doc[f] = latest[f];
@@ -386,7 +386,7 @@ refreshChatViews(kinId, chatId);
 userMsg.failed = true;
 if (!assistant && doc.unsummarizedCount > 0) { doc.unsummarizedCount = Math.max(0, Number(doc.unsummarizedCount || 0) - 1); doc.unsummarizedChars = Math.max(0, Number(doc.unsummarizedChars || 0) - text.length); }
 const isLen = err?.errorKind === "length_truncated" || /max_tokens/i.test(String(err?.message || ""));
-doc.messages.push({ id: uid(), role: "kin", text: err?.message || `${kinName} reply failed.`, ts: Date.now(), failed: true, synthetic: true, retryPrompt: text, retryUserMsgId: userMsg.id, retryBoost: isLen });
+doc.messages.push({ id: uid(), role: "kin", text: err?.message || t("kin.reply_failed_short", { name: kinName }), ts: Date.now(), failed: true, synthetic: true, retryPrompt: text, retryUserMsgId: userMsg.id, retryBoost: isLen });
 if (doc.messages.length > MAX_CHAT_MSGS) doc.messages = doc.messages.slice(-MAX_CHAT_MSGS);
 await chatStore.saveChatDoc(doc).catch(() => {}); refreshChatViews(kinId, chatId); host.showToast(t("kin.reply_failed", { name: kinName, err: err.message }));
 } finally { sendingKeys.delete(key); if (sendBtn) { sendBtn.disabled = false; sendBtn.textContent = t("kin.send"); } refreshChatViews(kinId, chatId); }
@@ -461,7 +461,7 @@ cb.addEventListener("change", () => { if (cb.checked) selectedDeleteKeys.add(k);
 row.appendChild(cb);
 }
 const timeTxt = meta.lastMessageAtMs ? new Date(meta.lastMessageAtMs).toLocaleDateString(getLanguage() || undefined) : t("kin.empty");
-row.append(mk("span", "kin-sb-icon", subjectBadgeIcon(meta.subjectKind)), el("div", { class: "kin-sb-info" }, mk("strong", null, meta.title || meta.chatId), mk("div", "muted-small", `${meta.messageCount || 0} msg${meta.messageCount === 1 ? "" : "s"} • ${timeTxt}${isDetached ? ` • ${t("kin.detached")}` : ""}`)));
+row.append(mk("span", "kin-sb-icon", subjectBadgeIcon(meta.subjectKind)), el("div", { class: "kin-sb-info" }, mk("strong", null, meta.title || meta.chatId), mk("div", "muted-small", `${t("kin.msg_count", { count: meta.messageCount || 0 })} • ${timeTxt}${isDetached ? ` • ${t("kin.detached")}` : ""}`)));
 row.addEventListener("click", async () => {
 if (sidebarDeleting) return;
 if (bulkDeleteMode && !isMain) { if (selectedDeleteKeys.has(k)) selectedDeleteKeys.delete(k); else selectedDeleteKeys.add(k); renderSidebarList(); return; }
@@ -595,7 +595,7 @@ const sendBtn = mkBtn("mini-btn accent", t("kin.send"), () => sendChatMessage(ki
 box.append(head, el("div", { class: "kin-msgs-wrap" }, el("div", { class: "kin-float-date", "aria-hidden": "true" }), msgsEl), el("div", { class: "kin-compose" }, inp, sendBtn), resizer);
 app.appendChild(box);
 const bAvatar = mk("div", "kin-bubble-avatar"), bUnread = mk("span", "kin-bubble-unread hidden");
-const bubble = el("button", { class: "kin-bubble hidden", type: "button", title: `${kinName}: ${doc.title} (drag to move)` }, bAvatar, mk("span", "kin-bubble-badge nv-emoji", subjectBadgeIcon(subjectKind)), bUnread);
+const bubble = el("button", { class: "kin-bubble hidden", type: "button", title: `${kinName}: ${doc.title} (${t("ui.drag_to_move")})` }, bAvatar, mk("span", "kin-bubble-badge nv-emoji", subjectBadgeIcon(subjectKind)), bUnread);
 app.appendChild(bubble);
 const detEntry = { key, kinId, chatId, title: doc.title, subjectKind, minimized: false, unread: false, side: "right", y: null, suppressClickUntil: 0, boxEl: box, boxAvatarEl: avatarBox, msgsEl, inputEl: inp, sendBtn, bubbleEl: bubble, bubbleAvatarEl: bAvatar, unreadEl: bUnread };
 detachedChats.set(key, detEntry); attachBubbleDrag(detEntry); host.makeDraggableResizable(box, head, resizer);
@@ -711,9 +711,9 @@ async function triggerAutoSaveOptions({ targetKinId = activeKinId, force = false
 if (!mountedEl || (!force && !optionsDirty)) return;
 if (optionsSaveInFlight) { optionsSavePending = true; optionsPendingKinId = targetKinId; return; }
 const statusEl = q("#kin-opt-save-status"), payload = collectOptionsFromForm(targetKinId);
-optionsDirty = false; optionsSaveInFlight = true; setStatusBadge(statusEl, "saving", "Saving...", "opt");
-try { kinSettings = await saveKinSettingsSafe(payload); setStatusBadge(statusEl, "saved", "Saved!", "opt"); }
-catch (err) { optionsDirty = true; setStatusBadge(statusEl, "error", "Save failed", "opt"); host.showToast(t("kin.save_opts_failed", { err: err.message })); }
+optionsDirty = false; optionsSaveInFlight = true; setStatusBadge(statusEl, "saving", t("debug.saving"), "opt");
+try { kinSettings = await saveKinSettingsSafe(payload); setStatusBadge(statusEl, "saved", t("debug.saved"), "opt"); }
+catch (err) { optionsDirty = true; setStatusBadge(statusEl, "error", t("debug.save_failed"), "opt"); host.showToast(t("kin.save_opts_failed", { err: err.message })); }
 finally {
 optionsSaveInFlight = false;
 if (optionsSavePending) { const nextKinId = optionsPendingKinId || activeKinId; optionsSavePending = false; optionsPendingKinId = null; triggerAutoSaveOptions({ targetKinId: nextKinId, force: true }); }
@@ -772,7 +772,7 @@ el("div", { class: "kin-opt-head" }, b("btn-kin-opt-back", "mini-btn", t("kin.ba
 el("div", { id: "kin-options-body", class: "kin-opt-body" },
 el("section", { id: "opt-sec-ai", class: "card hidden" },
 el("h3", { "data-i18n": "kin.personality_title", text: t("kin.personality_title") }),
-el("details", { id: "opt-ai-about-details", class: "kin-ai-info mb-8" }, el("summary", { id: "opt-ai-about-summary", text: "About this Assistant & Limitations" }), el("p", { id: "opt-ai-about-text", class: "muted-small", style: "margin:6px 0 0;line-height:1.45" })),
+el("details", { id: "opt-ai-about-details", class: "kin-ai-info mb-8" }, el("summary", { id: "opt-ai-about-summary", "data-i18n": "kin.about_assistant", text: t("kin.about_assistant") }), el("p", { id: "opt-ai-about-text", class: "muted-small", style: "margin:6px 0 0;line-height:1.45" })),
 el("label", { class: "muted-small", for: "opt-ai-personality", style: "display:block;margin-bottom:4px", "data-i18n": "kin.personality", text: t("kin.personality") }),
 el("textarea", { id: "opt-ai-personality", rows: 3, maxlength: 800, class: "input-dark mb-8", style: "width:100%;resize:vertical;font-family:inherit" }),
 el("div", { class: "coord-row row-between mb-8" }, el("label", { class: "muted-small", for: "opt-ai-temp" }, el("span", { "data-i18n": "kin.temperature", text: t("kin.temperature") }), " ", el("strong", { id: "opt-ai-temp-val", text: "0.65" })), b("btn-opt-ai-reset", "mini-btn", t("kin.reset_default"), { "data-i18n": "kin.reset_default" })),
@@ -784,12 +784,12 @@ el("section", { class: "card" }, el("h3", { "data-i18n": "kin.behavior", text: t
 el("section", { id: "opt-sec-summaries", class: "card" },
 el("h3", { "data-i18n": "kin.summaries_title", text: t("kin.summaries_title") }),
 el("div", { class: "mb-8", style: "padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--card-tint)" }, mkChk("opt-sum-enabled", t("kin.enable_summaries"), true, "toggle", "font-weight:600;margin-bottom:6px"), el("div", { id: "opt-sum-credit-warn", class: "kin-warn", style: "margin:0", "data-i18n": "kin.summaries_warn", text: t("kin.summaries_warn") })),
-el("div", { class: "coord-row mb-8" }, optField("Summary model", mkSel("opt-sum-model", [["kin/flash", "kin/flash (Fast / Default)"], ["kin/mid", "kin/mid (Higher quality)"]]))),
-mkChk("opt-sum-flash-noreason", "Disable reasoning on kin/flash (faster / cheaper)", true, "toggle mb-8"),
-el("div", { class: "coord-row mb-8" }, optNum("Flash max tokens", "opt-sum-flash-tokens", 500, 16000, 250), optNum("Mid max tokens", "opt-sum-mid-tokens", 500, 16000, 250)),
-el("div", { class: "coord-row mb-8" }, optNum("Inactivity (min)", "opt-sum-idle", 1, 240), optNum("Checkpoint msgs", "opt-sum-msgs", 2, 200)),
-el("div", { class: "coord-row mb-8" }, optNum("Checkpoint chars", "opt-sum-chars", 500, 40000, 250), optNum("TTL hours (1-168)", "opt-sum-ttl", 1, 168)),
-optNum("Max summary slots per Kin (1-10)", "opt-sum-slots", 1, 10)
+el("div", { class: "coord-row mb-8" }, optField(t("kin.opt_sum_model"), mkSel("opt-sum-model", [["kin/flash", t("kin.opt_flash_fast")], ["kin/mid", t("kin.opt_mid_qual")]]))),
+mkChk("opt-sum-flash-noreason", t("kin.opt_flash_noreason"), true, "toggle mb-8"),
+el("div", { class: "coord-row mb-8" }, optNum(t("kin.opt_flash_tokens"), "opt-sum-flash-tokens", 500, 16000, 250), optNum(t("kin.opt_mid_tokens"), "opt-sum-mid-tokens", 500, 16000, 250)),
+el("div", { class: "coord-row mb-8" }, optNum(t("kin.opt_inactivity"), "opt-sum-idle", 1, 240), optNum(t("kin.opt_ckpt_msgs"), "opt-sum-msgs", 2, 200)),
+el("div", { class: "coord-row mb-8" }, optNum(t("kin.opt_ckpt_chars"), "opt-sum-chars", 500, 40000, 250), optNum(t("kin.opt_ttl_hours"), "opt-sum-ttl", 1, 168)),
+optNum(t("kin.opt_max_slots"), "opt-sum-slots", 1, 10)
 ),
 el("section", { class: "card" },
 el("h3", { "data-i18n": "kin.retention_title", text: t("kin.retention_title") }),
@@ -820,7 +820,7 @@ const inp = q("#kin-chat-input"); if (inp && activeKinId) inp.placeholder = t("k
 });
 return panel;
 }
-function setLoading(on, text = "Loading Kin Companion...") { if (!mountedEl) return; q("#kin-loading-overlay").classList.toggle("hidden", !on); q("#kin-loading-text").textContent = text; }
+function setLoading(on, text = t("kin.loading_panel")) { if (!mountedEl) return; q("#kin-loading-overlay").classList.toggle("hidden", !on); q("#kin-loading-text").textContent = text; }
 function switchTab(tab) {
 activeTab = tab; if (!mountedEl) return; setOptionsView(false);
 q("#tab-kin-messages").classList.toggle("active", tab === "messages"); q("#tab-kin-reminders").classList.toggle("active", tab === "reminders");
@@ -834,7 +834,7 @@ if (globalError) q("#kin-error-text").textContent = globalError;
 const key = chatIndexKey(activeKinId, activeThreadId), meta = chatStore.getIndexMeta(activeKinId, activeThreadId);
 let doc = null;
 try { doc = await chatStore.loadChatDoc(activeKinId, activeThreadId); globalError = null; q("#kin-error-banner").classList.add("hidden"); }
-catch (err) { globalError = err instanceof StorageReadError ? `${err.message}. Existing chat was not overwritten.` : err.message; q("#kin-error-text").textContent = globalError; q("#kin-error-banner").classList.remove("hidden"); return; }
+catch (err) { globalError = err instanceof StorageReadError ? t("kin.not_overwritten", { err: err.message }) : err.message; q("#kin-error-text").textContent = globalError; q("#kin-error-banner").classList.remove("hidden"); return; }
 q("#kin-switcher-label").textContent = doc?.title || meta?.title || (activeThreadId === "main" ? t("kin.main_chat") : activeThreadId);
 const isDetached = detachedChats.has(key);
 q("#kin-detached-placeholder").classList.toggle("hidden", !isDetached); q("#kin-msg-wrap")?.classList.toggle("hidden", isDetached);
@@ -843,7 +843,7 @@ if (!isDetached) renderMessagesInto(q("#kin-msg-list"), doc, activeKinId, active
 }
 async function hydrateAndRenderPanel() {
 mountDom(); globalError = null;
-const setReadErr = (err) => { globalError = `${err.message}. Tap Retry to reload without losing saved data.`; };
+const setReadErr = (err) => { globalError = t("kin.retry_no_loss", { err: err.message }); };
 try { kinSettings = await loadKinSettingsSafe(); await chatStore.ensureIndexLoaded(); } catch (err) { setReadErr(err); }
 activeKinId = resolvePreferredSelectionId(activeKinId);
 const sel = q("#kin-select"); sel.replaceChildren();
@@ -862,7 +862,7 @@ const on = (sel, ev, fn) => q(sel)?.addEventListener(ev, fn);
 const sendActive = () => sendChatMessage(activeKinId, activeThreadId, q("#kin-chat-input"), q("#btn-kin-send"));
 on("#close-kin-panel", "click", () => { flushPendingOptionsSave(activeKinId); host.setPanelOpen(mountedEl, false); });
 on("#btn-kin-options", "click", () => setOptionsView(!inOptionsView)); on("#btn-kin-opt-back", "click", () => setOptionsView(false));
-on("#btn-kin-retry-load", "click", async () => { setLoading(true, "Retrying storage read..."); try { await hydrateAndRenderPanel(); } finally { setLoading(false); } });
+on("#btn-kin-retry-load", "click", async () => { setLoading(true, t("kin.retrying_read")); try { await hydrateAndRenderPanel(); } finally { setLoading(false); } });
 on("#tab-kin-messages", "click", () => switchTab("messages")); on("#tab-kin-reminders", "click", () => switchTab("reminders"));
 on("#kin-select", "change", async (e) => {
 if (inOptionsView && optionsDirty) await flushPendingOptionsSave(activeKinId);
@@ -890,13 +890,13 @@ on("#btn-kin-bulk-delete", "click", async () => {
 if (sidebarDeleting) return;
 const targets = allSbKeys().filter((k) => selectedDeleteKeys.has(k));
 if (!targets.length || !(await host.showConfirmDialog({ title: t("kin.del_chats_title"), message: t("kin.del_chats_body", { count: targets.length }), confirmLabel: t("kin.delete_count", { count: targets.length }), danger: true }))) return;
-sidebarDeleting = true; setStatusBadge(q("#kin-sb-status"), "saving", "Deleting...", "sb"); host.showToast(`Deleting ${targets.length} selected chat${targets.length === 1 ? "" : "s"}...`); renderSidebarList();
+sidebarDeleting = true; setStatusBadge(q("#kin-sb-status"), "saving", t("debug.deleting"), "sb"); host.showToast(t("kin.deleting_chats", { count: targets.length })); renderSidebarList();
 try {
 for (const k of targets) reattachChat(k, { silent: true });
 await chatStore.deleteChats(targets); selectedDeleteKeys.clear(); bulkDeleteMode = false;
 if (activeThreadId !== "main" && targets.includes(chatIndexKey(activeKinId, activeThreadId))) activeThreadId = "main";
-setStatusBadge(q("#kin-sb-status"), "saved", "Deleted!", "sb"); host.showToast(`Deleted ${targets.length} chat${targets.length === 1 ? "" : "s"}.`); await renderMainChatArea();
-} catch (err) { setStatusBadge(q("#kin-sb-status"), "error", "Delete failed", "sb"); host.showToast(t("toast.delete_failed", { err: err.message })); }
+setStatusBadge(q("#kin-sb-status"), "saved", t("debug.deleted"), "sb"); host.showToast(t("kin.deleted_chats", { count: targets.length })); await renderMainChatArea();
+} catch (err) { setStatusBadge(q("#kin-sb-status"), "error", t("debug.delete_failed"), "sb"); host.showToast(t("toast.delete_failed", { err: err.message })); }
 finally { sidebarDeleting = false; renderSidebarList(); }
 });
 on("#btn-kin-detach", "click", () => { if (activeKinId) detachChat(activeKinId, activeThreadId); });
@@ -926,13 +926,13 @@ const kinName = getKinName(activeKinId);
 if (!(await host.showConfirmDialog(clearAll ? { title: t("kin.clear_all_title"), message: t("kin.clear_all_body"), confirmLabel: t("kin.clear_all_history"), danger: true } : { title: t("kin.clear_one_title", { name: kinName }), message: t("kin.clear_one_body", { name: kinName }), confirmLabel: t("kin.clear_kin_history"), danger: true }))) return;
 const btnOne = q("#btn-kin-clear-one"), btnAll = q("#btn-kin-clear-all"), activeBtn = clearAll ? btnAll : btnOne, prevTxt = activeBtn.textContent;
 btnOne.disabled = btnAll.disabled = true; activeBtn.textContent = t("kin.clearing");
-setStatusBadge(q("#kin-opt-save-status"), "saving", "Deleting...", "opt"); host.showToast(clearAll ? "Clearing all Kins chat history..." : `Clearing ${kinName} history...`);
+setStatusBadge(q("#kin-opt-save-status"), "saving", t("debug.deleting"), "opt"); host.showToast(clearAll ? t("kin.clearing_all_hist") : t("kin.clearing_kin_hist", { name: kinName }));
 try {
 for (const k of [...detachedChats.keys()]) if (clearAll || k.startsWith(`${activeKinId}::`)) reattachChat(k, { silent: true });
 if (clearAll) await chatStore.clearAllChats([...kins, ...AI_ASSISTANTS.map((a) => ({ id: a.id, name: a.name }))]); else await chatStore.clearKinChats(activeKinId);
 activeThreadId = "main"; await renderMainChatArea();
-setStatusBadge(q("#kin-opt-save-status"), "saved", "Deleted!", "opt"); host.showToast(clearAll ? "Cleared all Kins chat history." : `Cleared ${kinName} history.`);
-} catch (err) { setStatusBadge(q("#kin-opt-save-status"), "error", "Delete failed", "opt"); host.showToast(t("kin.clear_failed", { err: err.message })); }
+setStatusBadge(q("#kin-opt-save-status"), "saved", t("debug.deleted"), "opt"); host.showToast(clearAll ? t("kin.cleared_all_hist") : t("kin.cleared_kin_hist", { name: kinName }));
+} catch (err) { setStatusBadge(q("#kin-opt-save-status"), "error", t("debug.delete_failed"), "opt"); host.showToast(t("kin.clear_failed", { err: err.message })); }
 finally { activeBtn.textContent = prevTxt; btnOne.disabled = btnAll.disabled = false; }
 };
 on("#btn-kin-clear-one", "click", () => clearHistoryScope(false)); on("#btn-kin-clear-all", "click", () => clearHistoryScope(true));
@@ -952,7 +952,7 @@ await remindersUi?.refreshIfMounted?.(); return true;
 async function applyReminderAction(act) {
 if (!act || (act.mode !== "create" && act.mode !== "cancel")) return;
 const res = isEmbeddedInKindroid() ? await readKinJson(REMINDERS_PATH) : { ok: true, data: { reminders: cachedReminders } };
-if (!res.ok) { host.showToast(`Could not load reminders: ${res.error || "read error"}`); return; }
+if (!res.ok) { host.showToast(t("kin.rem_load_err", { err: res.error || t("bridge.unknown_err") })); return; }
 const list = Array.isArray(res.data?.reminders) ? res.data.reminders.slice() : [], effKinId = activeKinId && !isAiAssistantId(activeKinId) ? activeKinId : null;
 if (act.mode === "cancel") {
 const idRaw = String(act.id || "").trim(), qNorm = normalizeSearchText(act.query || act.title || ""), inKinScope = (r) => !effKinId || !r.kinId || r.kinId === effKinId;
@@ -960,7 +960,7 @@ let idx = idRaw ? list.findIndex((r) => r.id === idRaw && inKinScope(r)) : -1;
 if (idx < 0 && qNorm) idx = list.findIndex((r) => inKinScope(r) && [r.title, r.targetQuery, r.eventQuery, ...(r.targets || []).map((t) => t.name || t.query)].filter(Boolean).map(normalizeSearchText).some((h) => h.includes(qNorm)));
 if (idx < 0) { host.showToast(t("kin.rem_cancel_none")); return; }
 const [removed] = list.splice(idx, 1);
-if (!(await persistReminderList(list, "Failed to save reminder cancellation."))) return;
+if (!(await persistReminderList(list, t("kin.rem_cancel_save_err")))) return;
 host.showToast(t("kin.rem_cancelled", { title: removed.title || removed.targetQuery || removed.eventQuery || removed.id }));
 return { reminderUndo: { mode: "restore", reminder: removed } };
 }
@@ -987,8 +987,8 @@ recurrence: act.recurrence === "always" || act.recurrence === "forever" ? "forev
 delivery: !effKinId ? "memory" : (act.delivery || remDefs.delivery || "soon"), destination: { type: "main" }, nextWakeIso: null
 };
 const feas = checkReminderFeasibility(rem, { loc: locSnap, bortle: locSnap.bortle, equipmentMode: rem.equipmentMode, cats: host.getCatalogs(), dynamicEvents: st.dynamicEvents, nowMs: Date.now() });
-if (!feas.ok) { host.showToast(`Reminder blocked: ${feas.hardErrors[0] || "Not observable."}`); return; }
-list.unshift(rem); if (!(await persistReminderList(list, "Failed to save new reminder."))) return;
+if (!feas.ok) { host.showToast(t("kin.rem_blocked", { reason: feas.hardErrors[0] || t("kin.rem_not_obs") })); return; }
+list.unshift(rem); if (!(await persistReminderList(list, t("kin.rem_new_save_err")))) return;
 host.showToast(feas.softWarnings.length ? t("kin.rem_scheduled_note", { title: rem.title, note: feas.softWarnings[0] }) : t("kin.rem_scheduled", { title: rem.title }));
 return { reminderUndo: { mode: "delete", id: rem.id } };
 }
@@ -1026,7 +1026,7 @@ async open(tab = "messages") {
 if (!isEnabled()) return;
 if (typeof window !== "undefined" && window.innerWidth < 600) { host?.closeAllDrawers?.(); host?.closeFloatingSheets?.("kin-panel"); }
 mountDom(); host.setPanelOpen(mountedEl, true); host.windowManager?.bringToFront(mountedEl);
-setOptionsView(false); activeTab = tab; setLoading(true, "Loading Kins, chats & settings...");
+setOptionsView(false); activeTab = tab; setLoading(true, t("kin.loading_all"));
 try { await refreshKins({ withGroups: true }); await ensureAvatar(activeKinId); await hydrateAndRenderPanel(); refreshRemindersCache(); switchTab(tab); }
 finally { setLoading(false); }
 },

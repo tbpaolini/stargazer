@@ -776,7 +776,7 @@ ctx.stroke();
 ctx.font = `600 10px ${getCanvasFontFamily()}`;
 ctx.fillStyle = redTint(255, 120, 100, 0.8);
 ctx.textAlign = "center";
-ctx.fillText(`${st.fovReticleDeg}° FOV`, this.width * 0.5, this.height * 0.5 - rPx - 6);
+ctx.fillText(`${st.fovReticleDeg}° ${t("ui.fov_short")}`, this.width * 0.5, this.height * 0.5 - rPx - 6);
 }
 if (st.selectedObject) {
 const selEq = this._resolveObjEq(st.selectedObject, snapshot);

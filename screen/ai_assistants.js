@@ -65,7 +65,7 @@ const svg = mkSvg("svg", {
 viewBox: "0 0 40 40",
 class: `kin-avatar-svg ${isExpert ? "kin-avatar-expert" : "kin-avatar-assistant"}`,
 role: "img",
-"aria-label": isExpert ? "Sky Expert avatar" : "Sky Assistant avatar"
+"aria-label": isExpert ? t("ai.sky_expert_name") : t("ai.sky_assistant_name")
 });
 svg.appendChild(mkSvg("circle", { cx: 20, cy: 20, r: 20, class: "ai-av-bg" }));
 svg.appendChild(mkSvg("circle", { cx: 7.5, cy: 9, r: 0.9, class: "ai-av-star" }));

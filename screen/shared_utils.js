@@ -114,7 +114,7 @@ const row = {
 kinId, chatId, filePath: doc.filePath || chatStoragePath(kinId, chatId),
 kind: doc.kind || (isMain ? "main" : "subject"),
 subjectKind: doc.subjectKind || doc.subject?.kind || (isMain ? "main" : "object"),
-title: String(doc.title || (isMain ? "Main Chat" : chatId)),
+title: String(doc.title || (isMain ? t("kin.main_chat") : chatId)),
 createdAtMs: Number(doc.createdAtMs || lastTs), lastMessageAtMs: lastTs,
 messageCount: msgs.length, unsummarizedCount,
 unsummarizedChars: Number(doc.unsummarizedChars || 0), summarizedAtMs: Number(doc.summarizedAtMs || 0)
@@ -197,7 +197,7 @@ const raN = parseFloat(ra), decN = parseFloat(dec);
 if (!Number.isFinite(raN) || !Number.isFinite(decN)) continue;
 out.push({
 kind: "dso", tier, id: id || m, messier: m || "", name: name || "", alts: alts || "",
-type: type || "Deep-Sky Object", ra: raN, dec: decN, mag: optFloat(mag),
+type: type || t("obj.dso_generic"), ra: raN, dec: decN, mag: optFloat(mag),
 sizeArcmin: optFloat(size), minAxArcmin: optFloat(minAx), posAngDeg: optFloat(pa),
 hubble: hubble || "", surfBr: optFloat(surfBr), paxMas: optFloat(pax),
 redshift: optFloat(z), distLy: optFloat(distLy), con: con || "", credit: PACK_CONFIG.credits.dso
@@ -224,21 +224,21 @@ if (obj.kind === "event") return obj.id || `event:${obj.name}`;
 return obj.kind === "star" ? `star:${obj.hip || obj.hr || obj.name}` : `${obj.kind}:${obj.id || obj.name}`;
 }
 export function objectDisplayName(obj) {
-if (!obj) return "Unknown Object";
-return obj.name || obj.messier || obj.id || obj.bf || (obj.hip ? `HIP ${obj.hip}` : "Unknown Object");
+if (!obj) return t("obj.unknown");
+return obj.name || obj.messier || obj.id || obj.bf || (obj.hip ? `HIP ${obj.hip}` : t("obj.unknown"));
 }
 export function validateCustomBaseUrl(rawUrl) {
 const s = String(rawUrl || "").trim().replace(/\/+$/, "");
-if (!s || s.length > 300 || /[\s\0\\]/.test(s)) throw new Error("Invalid custom pack URL");
-if (/(?:^|\/)\.\.?(?:\/|$)|%2e%2e|\.%2e|%2e\./i.test(s)) throw new Error("Custom pack URL contains unsafe path segments");
+if (!s || s.length > 300 || /[\s\0\\]/.test(s)) throw new Error(t("url.invalid"));
+if (/(?:^|\/)\.\.?(?:\/|$)|%2e%2e|\.%2e|%2e\./i.test(s)) throw new Error(t("url.unsafe"));
 let u;
-try { u = new URL(s); } catch { throw new Error("Malformed custom pack URL"); }
-if (u.protocol !== "https:" || u.hostname !== "raw.githubusercontent.com") throw new Error("Custom pack URL must use https://raw.githubusercontent.com/");
-if (u.username || u.password || u.search || u.hash || (u.port && u.port !== "443")) throw new Error("Custom pack URL cannot include credentials, port, query, or fragment");
-if (u.pathname.includes("//")) throw new Error("Custom pack URL path cannot contain empty segments");
+try { u = new URL(s); } catch { throw new Error(t("url.malformed")); }
+if (u.protocol !== "https:" || u.hostname !== "raw.githubusercontent.com") throw new Error(t("url.must_raw_gh"));
+if (u.username || u.password || u.search || u.hash || (u.port && u.port !== "443")) throw new Error(t("url.no_creds"));
+if (u.pathname.includes("//")) throw new Error(t("url.empty_segs"));
 const segs = u.pathname.split("/").filter(Boolean);
 if (segs.length < 3 || segs.some((seg) => seg === "." || seg === ".." || /%2e/i.test(seg))) {
-throw new Error("Custom pack URL must include /<owner>/<repo>/<ref>");
+throw new Error(t("url.repo_ref"));
 }
 return `${u.origin}${u.pathname.replace(/\/+$/, "")}`;
 }

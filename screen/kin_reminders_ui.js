@@ -49,7 +49,7 @@ const sortDirBtn = mkBtn("mini-btn", "↑", () => { sortPrefs[activeSubTab].dir 
 const clearExpBtn = mkBtn("mini-btn danger hidden", t("kin.rem_clear_expired"), () => bulkClear("expired"), { "data-i18n": "kin.rem_clear_expired" });
 const clearAllBtn = mkBtn("mini-btn danger hidden", t("kin.rem_clear_all"), () => bulkClear("all"), { "data-i18n": "kin.rem_clear_all" });
 const ctrlRow = el("div", { class: "kin-rem-ctrl-row" }, el("div", { class: "coord-row row-center" }, sortSelect, sortDirBtn), el("div", { class: "btn-row" }, clearExpBtn, clearAllBtn));
-const listBox = mk("div", "list-stack"), pagBar = mk("div", "pagination-bar hidden"), busyLabel = mk("span", "muted-small", "Clearing reminders…");
+const listBox = mk("div", "list-stack"), pagBar = mk("div", "pagination-bar hidden"), busyLabel = mk("span", "muted-small", t("kin.rem_clearing"));
 const busyOverlay = el("div", { class: "kin-list-busy-overlay hidden" }, mk("span", "vis-spinner"), busyLabel);
 container.appendChild(el("div", { class: "kin-rem-root" }, errBanner, noKinsNote, createToggleBtn, formCard, filterBar, subTabsBar, ctrlRow, el("div", { class: "kin-rem-list-wrap" }, listBox, pagBar, busyOverlay)));
 const getFormTargetKin = () => {
@@ -105,7 +105,7 @@ return [...list].sort((a, b) => pref.by === "next_run" ? ((a.nextEventIso ? Date
 const persistAndSync = (successMsg, listOverride = null) => {
 const run = async () => {
 if (isEmbeddedInKindroid()) {
-if (!(await writeKinFile(REMINDERS_PATH, { version: 1, updatedAtMs: Date.now(), reminders: listOverride || reminders }))) throw new Error("Failed to save reminders to storage.");
+if (!(await writeKinFile(REMINDERS_PATH, { version: 1, updatedAtMs: Date.now(), reminders: listOverride || reminders }))) throw new Error(t("kin.rem_save_storage_err"));
 await submitMailboxJob("kin_reminders_sync", {});
 }
 if (listOverride) reminders = listOverride;
@@ -155,12 +155,12 @@ if (!isEdit && reminders.length >= MAX_REMINDERS) { feasErr.textContent = t("kin
 const prevSnap = reminders.map((x) => ({ ...x })), idx = reminders.findIndex((x) => x.id === rem.id);
 if (idx >= 0) reminders[idx] = rem; else reminders.unshift(rem);
 flashReminderId = rem.id; activeSubTab = "active"; setFormExpanded(false, false);
-await runCardMutation(rem.id, isEdit ? "Updating reminder…" : "Creating & scheduling reminder…", null, isEdit ? "Reminder updated!" : "Reminder scheduled!", null, () => { reminders = prevSnap; flashReminderId = null; });
+await runCardMutation(rem.id, isEdit ? t("kin.rem_updating") : t("kin.rem_creating"), null, isEdit ? t("kin.rem_updated") : t("kin.rem_scheduled_ok"), null, () => { reminders = prevSnap; flashReminderId = null; });
 }
 const getVisibleReminderSet = () => {
 const allKins = getKins() || [], activeKin = getActiveKin(), effAll = isActiveAiAssistant() || showAllKins || !activeKin;
 const list = effAll ? reminders : reminders.filter((r) => !r.kinId ? activeKin.id === allKins[0]?.id : r.kinId === activeKin.id);
-return { list, effAll, activeKin, allKins, scopeLabel: !effAll && activeKin ? `for ${activeKin.name}` : "across all Kins" };
+return { list, effAll, activeKin, allKins, scopeLabel: !effAll && activeKin ? t("kin.rem_scope_for", { name: activeKin.name }) : t("kin.rem_scope_all") };
 };
 function renderList() {
 errBanner.classList.toggle("hidden", !readError);
@@ -204,10 +204,10 @@ if (avUrl) av.appendChild(el("img", { src: avUrl, alt: rKinName }));
 else { av.textContent = rKinName.slice(0, 1).toUpperCase(); if (rKin?.id) ensureAvatar(rKin.id).then((u) => { if (u && av.isConnected) av.replaceChildren(el("img", { src: u, alt: rKinName })); }).catch(() => {}); }
 card.append(
 el("div", { class: "kin-rem-kin-row" }, av, mk("span", "muted-small kin-rem-kin-meta", `${rKinName} • ${destChat}`)),
-el("div", { class: "coord-row row-between" }, mk("strong", null, `${r.title || r.targetQuery || r.eventQuery || r.triggerType}${r.targets?.length > 1 ? ` (${r.matchMode === "any" ? "Any" : r.matchMode === "at_least" ? `>=${r.matchMinCount}` : "All"})` : ""}`), mk("span", "muted-small", pendingText ? t("kin.rem_syncing") : isExp ? t("kin.rem_expired") : r.enabled ? t("kin.rem_active") : t("kin.rem_paused")))
+el("div", { class: "coord-row row-between" }, mk("strong", null, `${r.title || r.targetQuery || r.eventQuery || r.triggerType}${r.targets?.length > 1 ? ` (${r.matchMode === "any" ? t("kin.rem_match_any") : r.matchMode === "at_least" ? `>=${r.matchMinCount}` : t("kin.rem_match_all")})` : ""}`), mk("span", "muted-small", pendingText ? t("kin.rem_syncing") : isExp ? t("kin.rem_expired") : r.enabled ? t("kin.rem_active") : t("kin.rem_paused")))
 );
 if (pendingText) { card.appendChild(el("div", { class: "kin-rem-pending-row" }, mk("span", "vis-spinner"), mk("span", "muted-small", pendingText))); listBox.appendChild(card); continue; }
-const twLbl = formatTimeWindowLabel(r.timeWindow), delivLbl = r.delivery === "now" ? "Exact time" : r.delivery === "memory" ? "Memory only" : "Within ~1h";
+const twLbl = formatTimeWindowLabel(r.timeWindow), delivLbl = r.delivery === "now" ? t("kin.rem_deliv_exact") : r.delivery === "memory" ? t("kin.rem_deliv_mem") : t("kin.rem_deliv_1h");
 card.append(
 mk("div", "muted-small", `${r.detail || r.triggerType} • ${t("kin.rem_next")} ${r.nextEventIso ? new Date(r.nextEventIso).toLocaleString() : (r.enabled ? t("kin.rem_scanning") : "—")}`),
 mk("div", "muted-small", `${t("kin.rem_loc")} ${localizeLocationString(r.locationSpec?.snapshot?.name || r.location?.name || "") || t("kin.rem_active_loc")}${twLbl ? ` • ${t("kin.rem_window")} ${twLbl}` : ""} • ${getOpticsLabel(r.equipmentMode || r.locationSpec?.snapshot?.equipmentMode || "naked_eye")} • ${delivLbl} • ${r.recurrence}${r.lastStatus ? ` • ${r.lastStatus}` : ""}`)
@@ -215,7 +215,7 @@ mk("div", "muted-small", `${t("kin.rem_loc")} ${localizeLocationString(r.locatio
 if (isExp && r.expiredAtMs > 0) { const dl = Math.max(0, Math.ceil((EXPIRED_RETENTION_MS - (nowMs - Number(r.expiredAtMs))) / 86400000)); card.appendChild(mk("div", "muted-small", t("kin.rem_auto_del", { days: dl }))); }
 const delBtn = mkBtn("mini-btn danger", t("hud.delete"), async () => {
 if (await host.showConfirmDialog({ title: t("kin.rem_del_title"), message: t("kin.rem_del_body", { title: r.title || r.targetQuery || r.eventQuery || r.triggerType }), confirmLabel: t("hud.delete"), danger: true })) {
-await runCardMutation(r.id, "Deleting reminder…", null, "Reminder deleted.", reminders.filter((x) => x.id !== r.id));
+await runCardMutation(r.id, t("kin.rem_deleting"), null, t("kin.rem_deleted"), reminders.filter((x) => x.id !== r.id));
 }
 });
 card.appendChild(el("div", { class: "btn-row" },
@@ -232,7 +232,7 @@ mkBtn("mini-btn accent", t("hud.confirm"), async () => {
 const m = modeSel.value;
 if (m === "until_date" && (!dIn.value || parseUntilMs(dIn.value) < Date.now())) { host.showToast(t("kin.rem_invalid_date")); return; }
 const prev = { ...r }; reactivatingId = null; activeSubTab = "active"; flashReminderId = r.id;
-await runCardMutation(r.id, "Reactivating reminder…", () => Object.assign(r, { recurrence: m, remainingCount: m === "count" ? Math.max(1, Math.round(Number(nIn.value) || 3)) : null, untilIso: m === "until_date" ? dIn.value : null, enabled: true, status: "active", expiredAtMs: null, searchAfterMs: Date.now() + 60000, nextWakeIso: null }), "Reminder reactivated!", null, () => { Object.assign(r, prev); flashReminderId = null; });
+await runCardMutation(r.id, t("kin.rem_reactivating"), () => Object.assign(r, { recurrence: m, remainingCount: m === "count" ? Math.max(1, Math.round(Number(nIn.value) || 3)) : null, untilIso: m === "until_date" ? dIn.value : null, enabled: true, status: "active", expiredAtMs: null, searchAfterMs: Date.now() + 60000, nextWakeIso: null }), t("kin.rem_reactivated"), null, () => { Object.assign(r, prev); flashReminderId = null; });
 }),
 mkBtn("mini-btn", t("hud.cancel"), () => { reactivatingId = null; renderList(); })
 ));
@@ -250,16 +250,16 @@ async function loadAndRender() {
 readError = null;
 if (isEmbeddedInKindroid()) {
 const res = await readKinJson(REMINDERS_PATH, 7000);
-if (!res.ok) { readError = res.timeout ? "Timed out reading reminders. Tap Retry — saved reminders were not overwritten." : "Could not read reminders from Kindroid storage."; renderList(); return; }
+if (!res.ok) { readError = res.timeout ? t("kin.rem_read_timeout") : t("kin.rem_read_err"); renderList(); return; }
 reminders = Array.isArray(res.data?.reminders) ? res.data.reminders : [];
 }
 onRemindersUpdated?.(reminders); renderList();
 }
 async function bulkClear(scope) {
 const { list, scopeLabel } = getVisibleReminderSet(), delSet = new Set((scope === "expired" ? list.filter((r) => isExpiredRem(r)) : list).map((r) => r.id));
-if (!delSet.size || clearingScope || !(await host.showConfirmDialog({ title: scope === "expired" ? "Clear Expired Reminders" : "Clear Reminders", message: `Delete ${delSet.size} ${scope === "expired" ? "expired " : ""}reminder${delSet.size === 1 ? "" : "s"} ${scopeLabel}?`, confirmLabel: scope === "expired" ? "Clear Expired" : "Delete All", danger: true }))) return;
-clearingScope = scope; host.showToast(scope === "expired" ? "Clearing expired reminders…" : "Clearing reminders…"); renderList();
-try { await persistAndSync(`Cleared ${delSet.size} reminder${delSet.size === 1 ? "" : "s"}.`, reminders.filter((r) => !delSet.has(r.id))); }
+if (!delSet.size || clearingScope || !(await host.showConfirmDialog({ title: scope === "expired" ? t("kin.rem_clear_exp_title") : t("kin.rem_clear_title"), message: scope === "expired" ? t("kin.rem_clear_exp_msg", { count: delSet.size, scope: scopeLabel }) : t("kin.rem_clear_all_msg", { count: delSet.size, scope: scopeLabel }), confirmLabel: scope === "expired" ? t("kin.rem_clear_expired") : t("debug.delete_all"), danger: true }))) return;
+clearingScope = scope; host.showToast(scope === "expired" ? t("kin.rem_clearing_exp") : t("kin.rem_clearing")); renderList();
+try { await persistAndSync(t("kin.rem_cleared", { count: delSet.size }), reminders.filter((r) => !delSet.has(r.id))); }
 catch (err) { host.showToast(t("kin.clear_failed", { err: err.message })); }
 finally { clearingScope = null; renderList(); }
 }
