@@ -83,6 +83,27 @@ function verifyGzPack(gzBuf, spec) {
   return gzBuf;
 }
 
+/** Fetch a pack URL with exponential backoff on transient HTTP 429/5xx or network errors. */
+async function fetchPackWithRetry(url, maxAttempts = 4) {
+  let lastErr = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    let retryable = true;
+    try {
+      const res = await fetch(url, { headers: { "User-Agent": "Stargazer-Builder/1.0" } });
+      if (res.ok) return Buffer.from(await res.arrayBuffer());
+      lastErr = new Error(`HTTP ${res.status} fetching ${url}`);
+      retryable = res.status === 429 || res.status >= 500;
+    } catch (err) {
+      lastErr = err;
+    }
+    if (!retryable || attempt === maxAttempts) throw lastErr;
+    const delayMs = 1000 * (2 ** (attempt - 1));
+    console.warn(`[build] Transient error fetching ${url} (attempt ${attempt}/${maxAttempts}): ${lastErr.message}; retrying in ${delayMs}ms`);
+    await new Promise(r => setTimeout(r, delayMs));
+  }
+  throw lastErr;
+}
+
 /** Resolve Packs @param {*} explicitDir @returns {Promise<*>} */
 async function resolvePacks(explicitDir) {
   const candidates = [
@@ -105,9 +126,7 @@ async function resolvePacks(explicitDir) {
     if (!foundBuf) {
       const url = `${PACK_CONFIG.baseUrl.replace(/\/+$/, "")}/${spec.gzName}`;
       console.log(`[build] Downloading ${url}`);
-      const res = await fetch(url, { headers: { "User-Agent": "Stargazer-Builder/1.0" } });
-      if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${url}`);
-      foundBuf = verifyGzPack(Buffer.from(await res.arrayBuffer()), spec);
+      foundBuf = verifyGzPack(await fetchPackWithRetry(url), spec);
       fs.mkdirSync(cacheDir, { recursive: true });
       fs.writeFileSync(path.join(cacheDir, spec.gzName), foundBuf);
     }
@@ -125,9 +144,7 @@ async function resolvePacks(explicitDir) {
     if (!foundBuf) {
       const url = `${PACK_CONFIG.baseUrl.replace(/\/+$/, "")}/${spec.gzName}`;
       console.log(`[build] Downloading ${url}`);
-      const res = await fetch(url, { headers: { "User-Agent": "Stargazer-Builder/1.0" } });
-      if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${url}`);
-      foundBuf = verifyGzPack(Buffer.from(await res.arrayBuffer()), spec);
+      foundBuf = verifyGzPack(await fetchPackWithRetry(url), spec);
       fs.mkdirSync(cacheDir, { recursive: true });
       fs.writeFileSync(path.join(cacheDir, spec.gzName), foundBuf);
     }
