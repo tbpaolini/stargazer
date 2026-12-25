@@ -463,11 +463,14 @@ export function syncStandaloneUi({ $, catalogs }) {
     renderCatalogStatus();
     i18nOnChange(renderCatalogStatus);
   }
+  if (getRuntimeMode() === "offline") {
+    initOfflineUpdateUi($);
+  }
 }
 
 /** Remove all standalone state keys (utility used by tests). */
 export function __clearStandaloneStorage() {
-  for (const k of ["state/settings.json", "state/observing_log.json", "state/planner_watchlists.json", "cache/events.json", "cache/vis_charts.json"]) {
+  for (const k of ["state/settings.json", "state/observing_log.json", "state/planner_watchlists.json", "state/offline_update.json", "cache/events.json", "cache/vis_charts.json"]) {
     lsDel(k);
   }
   memStore.clear();
@@ -576,4 +579,333 @@ export async function clearCachedStandaloneLanguages() {
     try { db?.close(); } catch {}
   }
   return true;
+}
+// ---------------------------------------------------------------------------
+// Offline Single-File Edition Update Checker (offline mode only)
+// ---------------------------------------------------------------------------
+
+const OFFLINE_UPDATE_STORE_KEY = "state/offline_update.json";
+const DEFAULT_OFFLINE_VERSION_URL = "https://raw.githubusercontent.com/tbpaolini/stargazer/offline/version.json";
+const DEFAULT_OFFLINE_DOWNLOAD_URL = "https://raw.githubusercontent.com/tbpaolini/stargazer/offline/stargazer.html";
+
+/** Default settings for the offline single-file edition update checker. */
+export const DEFAULT_OFFLINE_UPDATE_SETTINGS = Object.freeze({
+  enabled: true,
+  intervalDays: 7,
+  suppressModal: false,
+  lastCheckedMs: 0,
+  lastResult: null
+});
+
+/**
+ * Read persisted offline update-check settings from localStorage.
+ * @returns {{enabled:boolean, intervalDays:number, suppressModal:boolean, lastCheckedMs:number, lastResult:object|null}}
+ */
+export function getOfflineUpdateSettings() {
+  const raw = lsGet(OFFLINE_UPDATE_STORE_KEY);
+  let parsed = null;
+  if (typeof raw === "string" && raw.trim()) {
+    try { parsed = JSON.parse(raw); } catch {}
+  }
+  const intervalDays = Math.min(90, Math.max(1, Math.round(Number(parsed?.intervalDays ?? DEFAULT_OFFLINE_UPDATE_SETTINGS.intervalDays) || 7)));
+  return {
+    enabled: parsed?.enabled !== undefined ? Boolean(parsed.enabled) : DEFAULT_OFFLINE_UPDATE_SETTINGS.enabled,
+    intervalDays,
+    suppressModal: Boolean(parsed?.suppressModal),
+    lastCheckedMs: Number.isFinite(Number(parsed?.lastCheckedMs)) ? Number(parsed.lastCheckedMs) : 0,
+    lastResult: parsed?.lastResult && typeof parsed.lastResult === "object" ? parsed.lastResult : null
+  };
+}
+
+/**
+ * Merge and persist offline update-check settings to localStorage.
+ * @param {Partial<typeof DEFAULT_OFFLINE_UPDATE_SETTINGS>} [patch={}] Settings fields to update
+ * @returns {{enabled:boolean, intervalDays:number, suppressModal:boolean, lastCheckedMs:number, lastResult:object|null}}
+ */
+export function saveOfflineUpdateSettings(patch = {}) {
+  const cur = getOfflineUpdateSettings();
+  const next = {
+    ...cur,
+    ...patch
+  };
+  next.enabled = Boolean(next.enabled);
+  next.intervalDays = Math.min(90, Math.max(1, Math.round(Number(next.intervalDays) || 7)));
+  next.suppressModal = Boolean(next.suppressModal);
+  next.lastCheckedMs = Number.isFinite(Number(next.lastCheckedMs)) ? Number(next.lastCheckedMs) : 0;
+  lsSet(OFFLINE_UPDATE_STORE_KEY, JSON.stringify(next));
+  return next;
+}
+
+/**
+ * Compare local offline build metadata against remote `version.json` metadata.
+ * Returns true when remote has a strictly newer build timestamp and (when both
+ * commits are known) a different commit hash.
+ * @param {{buildTime?:string, commit?:string}|null} localCfg Local build config
+ * @param {{buildTime?:string, commit?:string}|null} remoteMeta Remote version.json payload
+ * @returns {boolean}
+ */
+export function isNewerOfflineBuild(localCfg, remoteMeta) {
+  if (!remoteMeta || typeof remoteMeta !== "object") return false;
+  const remoteMs = Date.parse(String(remoteMeta.buildTime || ""));
+  if (!Number.isFinite(remoteMs)) return false;
+  const localMs = Date.parse(String(localCfg?.buildTime || ""));
+  const localCommit = String(localCfg?.commit || "").trim();
+  const remoteCommit = String(remoteMeta.commit || "").trim();
+  if (localCommit && remoteCommit && localCommit === remoteCommit) return false;
+  if (!Number.isFinite(localMs)) return true;
+  return remoteMs > localMs;
+}
+
+/**
+ * Determine whether an automatic offline update check is due at `nowMs`.
+ * @param {{enabled:boolean, intervalDays:number, lastCheckedMs:number}} settings Update settings
+ * @param {number} [nowMs=Date.now()] Current epoch milliseconds
+ * @returns {boolean}
+ */
+export function shouldAutoCheckOfflineUpdate(settings, nowMs = Date.now()) {
+  if (!settings || !settings.enabled) return false;
+  const intervalMs = Math.max(1, Number(settings.intervalDays || 7)) * 86400000;
+  const lastMs = Number(settings.lastCheckedMs || 0);
+  if (!Number.isFinite(lastMs) || lastMs <= 0) return true;
+  return (nowMs - lastMs) >= intervalMs;
+}
+
+/**
+ * Fetch remote `version.json` and compare it against the running offline build.
+ * @param {{force?:boolean, fetchFn?:Function, nowMs?:number, localCfg?:object}} [opts={}] Check options
+ * @returns {Promise<{ok:boolean, skipped?:boolean, updateAvailable:boolean, localBuildTime:string|null, localCommit:string|null, remoteBuildTime:string|null, remoteCommit:string|null, downloadUrl:string, checkedAtMs:number, error?:string}>}
+ */
+export async function checkForOfflineUpdate({ force = false, fetchFn = null, nowMs = Date.now(), localCfg = null } = {}) {
+  const cfg = localCfg || getCfg();
+  const settings = getOfflineUpdateSettings();
+  const downloadUrl = String(cfg.downloadUrl || DEFAULT_OFFLINE_DOWNLOAD_URL);
+  const versionUrl = String(cfg.versionUrl || DEFAULT_OFFLINE_VERSION_URL);
+  if (!force && !shouldAutoCheckOfflineUpdate(settings, nowMs)) {
+    const prev = settings.lastResult;
+    return {
+      ok: true,
+      skipped: true,
+      updateAvailable: Boolean(prev?.updateAvailable),
+      localBuildTime: cfg.buildTime || null,
+      localCommit: cfg.commit || null,
+      remoteBuildTime: prev?.remoteBuildTime || null,
+      remoteCommit: prev?.remoteCommit || null,
+      downloadUrl: prev?.downloadUrl || downloadUrl,
+      checkedAtMs: settings.lastCheckedMs || 0
+    };
+  }
+  try {
+    const sep = versionUrl.includes("?") ? "&" : "?";
+    const reqUrl = `${versionUrl}${sep}t=${nowMs}`;
+    const res = typeof fetchFn === "function"
+      ? await fetchFn(reqUrl, { cache: "no-store" })
+      : await fetchWithTimeout(reqUrl, 10000);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const remote = await res.json();
+    const updateAvailable = isNewerOfflineBuild(cfg, remote);
+    const result = {
+      ok: true,
+      updateAvailable,
+      localBuildTime: cfg.buildTime || null,
+      localCommit: cfg.commit || null,
+      remoteBuildTime: remote?.buildTime || null,
+      remoteCommit: remote?.commit || null,
+      downloadUrl: String(remote?.downloadUrl || downloadUrl),
+      checkedAtMs: nowMs
+    };
+    saveOfflineUpdateSettings({ lastCheckedMs: nowMs, lastResult: result });
+    return result;
+  } catch (err) {
+    const msg = err?.message || "Network error";
+    return {
+      ok: false,
+      updateAvailable: Boolean(settings.lastResult?.updateAvailable),
+      localBuildTime: cfg.buildTime || null,
+      localCommit: cfg.commit || null,
+      remoteBuildTime: settings.lastResult?.remoteBuildTime || null,
+      remoteCommit: settings.lastResult?.remoteCommit || null,
+      downloadUrl: settings.lastResult?.downloadUrl || downloadUrl,
+      checkedAtMs: settings.lastCheckedMs || 0,
+      error: msg
+    };
+  }
+}
+
+/**
+ * Download the latest `stargazer.html` as a direct file save (Blob download),
+ * falling back to opening the raw URL in a new tab if fetch fails.
+ * @param {{downloadUrl?:string, fetchFn?:Function}} [opts={}] Download options
+ * @returns {Promise<{ok:boolean, method:"blob"|"external", error?:string}>}
+ */
+export async function downloadOfflineUpdate({ downloadUrl = null, fetchFn = null } = {}) {
+  const cfg = getCfg();
+  const url = String(downloadUrl || cfg.downloadUrl || DEFAULT_OFFLINE_DOWNLOAD_URL);
+  try {
+    const res = typeof fetchFn === "function" ? await fetchFn(url, { cache: "no-store" }) : await fetchWithTimeout(url, 30000);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const htmlText = await res.text();
+    if (!htmlText || !htmlText.includes("<!doctype html")) throw new Error("Invalid HTML payload");
+    await saveKinFile("stargazer.html", new Blob([htmlText], { type: "text/html;charset=utf-8" }));
+    return { ok: true, method: "blob" };
+  } catch (err) {
+    await openExternalUrl(url);
+    return { ok: false, method: "external", error: err?.message || "Download fallback" };
+  }
+}
+
+function fmtShortDate(isoOrMs) {
+  if (!isoOrMs) return "—";
+  const d = new Date(isoOrMs);
+  if (!Number.isFinite(d.getTime())) return String(isoOrMs);
+  try {
+    return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+  } catch {
+    return d.toISOString().slice(0, 10);
+  }
+}
+
+let _offlineUpdateUiBound = false;
+
+/**
+ * Bind and initialize the Offline Edition Update UI in Settings and the Update Available modal.
+ * Safe to call repeatedly; listeners and startup auto-check are bound once.
+ * @param {Function} $ Element getter (`id => document.getElementById(id)`)
+ */
+export function initOfflineUpdateUi($) {
+  if (getRuntimeMode() !== "offline" || typeof $ !== "function") return;
+  const card = $("cfg-update-card");
+  if (!card || _offlineUpdateUiBound) return;
+  _offlineUpdateUiBound = true;
+
+  const cfg = getCfg();
+  const currentEl = $("update-current-info");
+  const statusEl = $("update-status-text");
+  const togAuto = $("tog-update-auto");
+  const togShowModal = $("tog-update-show-modal");
+  const intervalInput = $("update-interval-input");
+  const btnCheck = $("btn-check-update");
+  const dlRow = $("update-download-row");
+  const btnDl = $("btn-download-update");
+  const btnDlRaw = $("btn-download-update-raw");
+
+  const modal = $("app-update-modal");
+  const modalBody = $("update-modal-body");
+  const togDontShow = $("tog-modal-dont-show");
+  const btnModalDl = $("btn-modal-download-update");
+  const btnModalRaw = $("btn-modal-download-raw");
+  const btnModalLater = $("btn-modal-update-later");
+  const btnModalClose = $("btn-modal-update-close");
+
+  let busy = false;
+  let lastError = null;
+
+  const closeModal = () => { modal?.classList.add("hidden"); };
+  const openModal = (res) => {
+    if (!modal || !res?.updateAvailable) return;
+    const dlUrl = res.downloadUrl || cfg.downloadUrl || DEFAULT_OFFLINE_DOWNLOAD_URL;
+    if (modalBody) {
+      modalBody.textContent = i18nT("cfg.update_modal_body", {
+        remoteDate: fmtShortDate(res.remoteBuildTime),
+        localDate: fmtShortDate(cfg.buildTime)
+      });
+    }
+    if (btnModalRaw) btnModalRaw.setAttribute("href", dlUrl);
+    if (togDontShow) togDontShow.checked = getOfflineUpdateSettings().suppressModal;
+    modal.classList.remove("hidden");
+  };
+
+  const render = () => {
+    const s = getOfflineUpdateSettings();
+    if (currentEl) {
+      currentEl.textContent = i18nT("cfg.update_current", {
+        date: fmtShortDate(cfg.buildTime),
+        commit: cfg.commit || "local"
+      });
+    }
+    if (togAuto) togAuto.checked = s.enabled;
+    if (togShowModal) togShowModal.checked = !s.suppressModal;
+    if (intervalInput) {
+      intervalInput.value = String(s.intervalDays);
+      intervalInput.disabled = !s.enabled;
+    }
+    if (btnCheck) btnCheck.disabled = busy;
+    const res = s.lastResult;
+    const hasUpdate = Boolean(res?.updateAvailable && isNewerOfflineBuild(cfg, { buildTime: res.remoteBuildTime, commit: res.remoteCommit }));
+    const dlUrl = res?.downloadUrl || cfg.downloadUrl || DEFAULT_OFFLINE_DOWNLOAD_URL;
+    if (btnDlRaw) btnDlRaw.setAttribute("href", dlUrl);
+    if (dlRow) dlRow.classList.toggle("hidden", !hasUpdate);
+    if (statusEl) {
+      if (busy) {
+        statusEl.textContent = i18nT("cfg.update_checking");
+      } else if (lastError) {
+        statusEl.textContent = i18nT("cfg.update_failed", { error: lastError });
+      } else if (hasUpdate) {
+        statusEl.textContent = i18nT("cfg.update_available", {
+          date: fmtShortDate(res.remoteBuildTime),
+          commit: res.remoteCommit || "latest"
+        });
+      } else if (s.lastCheckedMs > 0) {
+        statusEl.textContent = i18nT("cfg.update_up_to_date", { checked: fmtShortDate(s.lastCheckedMs) });
+      } else {
+        statusEl.textContent = i18nT("cfg.update_never_checked");
+      }
+    }
+  };
+
+  const runCheck = async ({ force = false, allowModal = true } = {}) => {
+    if (busy) return;
+    busy = true;
+    lastError = null;
+    render();
+    const res = await checkForOfflineUpdate({ force });
+    busy = false;
+    if (!res.ok) lastError = res.error || "Unknown error";
+    render();
+    const s = getOfflineUpdateSettings();
+    if (res.ok && res.updateAvailable && allowModal && (force || !s.suppressModal)) {
+      openModal(res);
+    }
+  };
+
+  const handleDownload = async (btn) => {
+    const s = getOfflineUpdateSettings();
+    const origText = btn?.textContent || i18nT("cfg.update_download");
+    if (btn) { btn.disabled = true; btn.textContent = i18nT("cfg.update_downloading"); }
+    await downloadOfflineUpdate({ downloadUrl: s.lastResult?.downloadUrl || cfg.downloadUrl });
+    if (btn) { btn.disabled = false; btn.textContent = origText; }
+  };
+
+  togAuto?.addEventListener("change", () => {
+    saveOfflineUpdateSettings({ enabled: Boolean(togAuto.checked) });
+    render();
+  });
+  togShowModal?.addEventListener("change", () => {
+    saveOfflineUpdateSettings({ suppressModal: !togShowModal.checked });
+    render();
+  });
+  intervalInput?.addEventListener("change", () => {
+    saveOfflineUpdateSettings({ intervalDays: Number(intervalInput.value) || 7 });
+    render();
+  });
+  btnCheck?.addEventListener("click", () => runCheck({ force: true, allowModal: true }));
+  btnDl?.addEventListener("click", () => handleDownload(btnDl));
+
+  togDontShow?.addEventListener("change", () => {
+    saveOfflineUpdateSettings({ suppressModal: Boolean(togDontShow.checked) });
+    render();
+  });
+  btnModalDl?.addEventListener("click", () => handleDownload(btnModalDl));
+  btnModalLater?.addEventListener("click", closeModal);
+  btnModalClose?.addEventListener("click", closeModal);
+  modal?.addEventListener("click", (e) => { if (e.target === modal) closeModal(); });
+
+  render();
+  i18nOnChange(render);
+
+  // Non-blocking startup auto-check when enabled, online, and interval has elapsed
+  const curSettings = getOfflineUpdateSettings();
+  const isOnline = typeof navigator === "undefined" || navigator.onLine !== false;
+  if (isOnline && shouldAutoCheckOfflineUpdate(curSettings)) {
+    setTimeout(() => { runCheck({ force: false, allowModal: true }); }, 1500);
+  }
 }
