@@ -255,5 +255,16 @@ export function createHelpWindow(host) {
  searchClearBtn.addEventListener("click", () => { searchQuery = ""; searchInput.value = ""; renderPage(); searchInput.focus(); });
  win.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } });
  renderPage();
+ const syncHelpChrome = () => {
+  titleEl.textContent = debugMode ? t("help.debug_title") : t("help.title");
+  closeBtn.title = t("help.close_title");
+  closeBtn.setAttribute("aria-label", t("help.close_title"));
+  searchInput.placeholder = t("help.search_ph");
+  searchInput.setAttribute("aria-label", t("help.search_ph"));
+  prevBtn.textContent = t("help.prev");
+  nextBtn.textContent = t("help.next");
+  renderPage();
+ };
+ onI18nChange(syncHelpChrome);
  return { open, close, isOpen, setPage };
 }
