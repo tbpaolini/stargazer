@@ -4261,7 +4261,7 @@ await test("57. Hardening Regressions: Async Race Guards, Timeouts, Backup Safet
 await test("58. Help SVG Diagram Localization, RTL Alignment, Localized Credits & Mobile Auto-Close", async () => {
   const css = fs.readFileSync(path.join(ROOT, "screen", "styles.css"), "utf8");
   assert.ok(css.includes(".help-svg{") && css.includes("direction:ltr"), "screen/styles.css must pin .help-svg to direction:ltr for RTL alignment");
-  assert.ok(css.includes(".help-svg text{unicode-bidi:plaintext}"), "screen/styles.css must set unicode-bidi:plaintext on .help-svg text");
+  assert.ok(css.includes(".help-svg text{unicode-bidi:plaintext"), "screen/styles.css must set unicode-bidi:plaintext on .help-svg text");
 
   const i18nSrc = fs.readFileSync(path.join(ROOT, "screen", "i18n.js"), "utf8");
   assert.ok(i18nSrc.includes('"app.title"') && i18nSrc.includes('document.title = t("app.title")'), "i18n.js must localize document.title via app.title");
@@ -4280,6 +4280,25 @@ await test("58. Help SVG Diagram Localization, RTL Alignment, Localized Credits 
   assert.ok(vpSrc.includes('host?.closeFloatingSheets?.("planner-panel")'), "visibility_planner_ui.js open() must auto-close other panels on < 600px");
   const kinSrc = fs.readFileSync(path.join(ROOT, "screen", "kin_companion.js"), "utf8");
   assert.ok(kinSrc.includes('host?.closeFloatingSheets?.("kin-panel")'), "kin_companion.js open() must auto-close other panels on < 600px");
+});
+
+await test("59. Complete i18n Hardcoded String Audit, 45/45 Glossary Parity & SVG Text Halo Readability", async () => {
+  const appSrc = fs.readFileSync(path.join(ROOT, "screen", "app.js"), "utf8");
+  assert.equal(appSrc.includes("plotted from offline astronomy catalogs"), false, "screen/app.js must not hardcode English catalog fallback");
+  assert.ok(appSrc.includes('t("info.catalog_fallback"') && appSrc.includes('t("search.fav_page"') && appSrc.includes('t("guide.unpinned_toast"'), "screen/app.js must use localized catalog fallback, favorites pagination, and unpin strings");
+
+  const helpUiSrc = fs.readFileSync(path.join(ROOT, "screen", "help_ui.js"), "utf8");
+  assert.ok(helpUiSrc.includes('t("help.matches_for"') && helpUiSrc.includes('t("help.no_matches"') && helpUiSrc.includes('t("debug.clear")'), "screen/help_ui.js must localize search results banner and Clear button");
+
+  const css = fs.readFileSync(path.join(ROOT, "screen", "styles.css"), "utf8");
+  assert.ok(css.includes("paint-order:stroke fill") && css.includes("stroke:#071022"), "screen/styles.css must add background-matched stroke halo on .help-svg text");
+  assert.ok(css.includes(".night-vision .help-svg text{stroke:#120303}"), "screen/styles.css must add Night Vision stroke halo override on .help-svg text");
+
+  const i18nSrc = fs.readFileSync(path.join(ROOT, "screen", "i18n.js"), "utf8");
+  assert.ok(i18nSrc.includes("loc.standaloneBlocks"), "localizeHelpContent must support standaloneBlocks for 10-block standalone Chapter 6");
+
+  const agentsMd = fs.readFileSync(path.join(ROOT, "AGENTS.md"), "utf8");
+  assert.ok(agentsMd.includes("Mandatory Localization Lifecycle"), "AGENTS.md must document mandatory localization lifecycle rule");
 });
 
 if (!process.exitCode) {

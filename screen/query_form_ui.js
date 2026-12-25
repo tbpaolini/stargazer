@@ -126,7 +126,7 @@ export function createQueryForm({ prefix, host, onFormChange, onClearError, useV
 	azMaxInp.value = String(Math.round((cam.az + half) % 360));
 	altMinInp.value = String(Math.max(0, Math.round(cam.alt - (useViewMode === "camera" ? half * 0.7 : 15))));
 	sync(); host.showToast?.(t("planner.captured_view"));
- }, { id: `btn-${prefix}-use-view`, title: "Capture current map view" });
+ }, { id: `btn-${prefix}-use-view`, title: t("planner.capture_view_title") });
  curViewBtn.style.alignSelf = "flex-end";
  appendTextWithNvEmojis(curViewBtn, `🎯 ${t("planner.cur_view")}`);
  const regionBox = el("div", { id: id("region-box"), class: "kin-rem-region-grid hidden" }, cardWrap, azMinWrap, azMaxWrap, altMinWrap, curViewBtn);

@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { PACK_CONFIG } from "../screen/pack_config.js";
 import { EN_UI } from "../screen/i18n.js";
 import { CONSTELLATIONS } from "../screen/data_constellations.js";
-import { HELP_PAGES } from "../screen/help_content.js";
+import { HELP_PAGES, HELP_GLOSSARY } from "../screen/help_content.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -92,6 +92,29 @@ for (const code of codes) {
     if (!Array.isArray(locPage.blocks) || locPage.blocks.length !== hp.blocks.length) {
       fail(`${code}: Help page "${hp.id}" blocks count mismatch (${locPage.blocks?.length ?? 0} !== ${hp.blocks.length})`);
     }
+  }
+
+  // Check zero extra/orphaned UI keys not in EN_UI
+  for (const k of Object.keys(ui)) {
+    if (!(k in EN_UI)) fail(`${code}: orphaned UI key "${k}" not in EN_UI`);
+  }
+
+  // Check standalone visibility_planner 10 blocks
+  const vpLoc = helpPages.visibility_planner;
+  if (!Array.isArray(vpLoc?.standaloneBlocks) || vpLoc.standaloneBlocks.length !== 10) {
+    fail(`${code}: help.pages.visibility_planner.standaloneBlocks must have 10 blocks`);
+  }
+
+  // Check exact 1:1 Help Glossary parity (45 entries, zero missing, zero stale keys)
+  const gloss = pack.help?.glossary || {};
+  const validGlossTerms = new Set(HELP_GLOSSARY.map((g) => g.term));
+  for (const g of HELP_GLOSSARY) {
+    const lg = gloss[g.term];
+    if (!lg || !lg.term || !lg.def) fail(`${code}: missing glossary entry "${g.term}"`);
+    else if (lg.def === g.def) fail(`${code}: untranslated glossary def for "${g.term}"`);
+  }
+  for (const k of Object.keys(gloss)) {
+    if (!validGlossTerms.has(k)) fail(`${code}: orphaned glossary key "${k}"`);
   }
 
   // Check Help Credits (2 team entries + 17 reference sources with origin & usage)

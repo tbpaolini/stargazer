@@ -122,14 +122,14 @@ export function createDebugPane({ host, onBack }) {
 			finally { guardBusy = false; }
 		};
 		const resetBrBtn = mkBtn("mini-btn accent", t("debug.reset_breaker"), () => runReset(false, "Breaker reset!"), { disabled: guardBusy });
-		const resetAllBtn = mkBtn("mini-btn danger", t("debug.reset_all"), async () => { if (await host?.showConfirmDialog?.({ title: "Reset AI Rate Limiter", message: "Clear all sliding-window AI call counters and reset the circuit breaker?", confirmLabel: "Reset All", danger: true })) await runReset(true, "AI counters & breaker reset!"); }, { disabled: guardBusy });
+		const resetAllBtn = mkBtn("mini-btn danger", t("debug.reset_all"), async () => { if (await host?.showConfirmDialog?.({ title: t("debug.reset_title"), message: t("debug.reset_msg"), confirmLabel: t("debug.reset_confirm"), danger: true })) await runReset(true, t("debug.reset_done")); }, { disabled: guardBusy });
 		body.appendChild(el("section", { class: "card" },
 			mk("h3", null, "Circuit Breaker & Live Usage"), badgeRow,
 			activeReasons.length ? mk("div", "kin-warn mb-8", `Breaker reason: ${activeReasons.join(" | ")}`) : null,
 			el("div", { class: "spec-grid mb-8" }, rows.map(([k, v]) => el("div", { class: "spec-cell" }, mk("div", "spec-label", k), mk("div", "spec-val", v)))),
 			el("div", { class: "btn-row" }, resetBrBtn, resetAllBtn)
 		));
-		const inputs = {}, limCard = el("section", { class: "card" }, mk("h3", null, "Rate Limit Caps"));
+		const inputs = {}, limCard = el("section", { class: "card" }, mk("h3", null, t("debug.rate_limits")));
 		const addNumRow = (title, defs) => {
 			limCard.append(mk("div", "muted-small mb-8", title), el("div", { class: "coord-row mb-8" }, defs.map(([key, lbl, val, max]) => { const { f, i } = mkNumField(lbl, val, 0, max); inputs[key] = i; return f; })));
 		};
@@ -152,7 +152,7 @@ export function createDebugPane({ host, onBack }) {
 	}
 	function renderLogsTab() {
 		body.replaceChildren();
-		const sel = el("select", { class: "input-dark input-compact", disabled: logsBusy }, [mkOpt("all", `All categories (${logIndex.length})`), ...DEBUG_CATEGORIES.map((c) => mkOpt(c, c))]);
+		const sel = el("select", { class: "input-dark input-compact", disabled: logsBusy }, [mkOpt("all", t("debug.all_categories", { count: logIndex.length })), ...DEBUG_CATEGORIES.map((c) => mkOpt(c, c))]);
 		sel.value = filterCat; sel.addEventListener("change", () => { filterCat = sel.value; renderLogsTab(); });
 		const filtered = filterCat === "all" ? logIndex : logIndex.filter((e) => Array.isArray(e.categories) ? e.categories.includes(filterCat) : e.category === filterCat);
 		const runDelete = async (all) => {
@@ -178,7 +178,7 @@ export function createDebugPane({ host, onBack }) {
 			const catsStr = (Array.isArray(entry.categories) ? entry.categories : [entry.category]).filter(Boolean).join(", ");
 			const toggleBtn = mkBtn("mini-btn", expandedPayloads.has(fp) ? t("debug.hide") : t("debug.inspect"), async () => {
 				if (expandedPayloads.has(fp)) { expandedPayloads.delete(fp); renderLogsTab(); return; }
-				toggleBtn.disabled = true; toggleBtn.textContent = "Loading…";
+				toggleBtn.disabled = true; toggleBtn.textContent = t("ui.loading");
 				try { const rd = await readKinJson(fp, 6000); expandedPayloads.set(fp, rd.ok && rd.data ? JSON.stringify(rd.data, null, 2) : (rd.error || "Unable to read log file.")); }
 				catch (err) { expandedPayloads.set(fp, err.message); }
 				renderLogsTab();

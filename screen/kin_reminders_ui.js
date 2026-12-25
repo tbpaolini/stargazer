@@ -48,7 +48,7 @@ export function createRemindersUi({ container, host, getActiveKin, getKins = () 
  const tabExpiredBtn = mkBtn("tab-btn", t("kin.rem_expired"), () => { activeSubTab = "expired"; page = 1; renderList(); });
  const subTabsBar = el("div", { class: "tab-bar kin-rem-subtabs hidden" }, tabActiveBtn, tabExpiredBtn);
  const sortSelect = mk("select", "input-dark input-compact");
- const sortDirBtn = mkBtn("mini-btn", "↑", () => { sortPrefs[activeSubTab].dir = sortPrefs[activeSubTab].dir === "asc" ? "desc" : "asc"; page = 1; renderList(); }, { title: "Toggle sort order" });
+ const sortDirBtn = mkBtn("mini-btn", "↑", () => { sortPrefs[activeSubTab].dir = sortPrefs[activeSubTab].dir === "asc" ? "desc" : "asc"; page = 1; renderList(); }, { title: t("kin.rem_sort_toggle") });
  const clearExpBtn = mkBtn("mini-btn danger hidden", t("kin.rem_clear_expired"), () => bulkClear("expired"), { "data-i18n": "kin.rem_clear_expired" });
  const clearAllBtn = mkBtn("mini-btn danger hidden", t("kin.rem_clear_all"), () => bulkClear("all"), { "data-i18n": "kin.rem_clear_all" });
  const ctrlRow = el("div", { class: "kin-rem-ctrl-row" }, el("div", { class: "coord-row row-center" }, sortSelect, sortDirBtn), el("div", { class: "btn-row" }, clearExpBtn, clearAllBtn));
@@ -122,7 +122,7 @@ export function createRemindersUi({ container, host, getActiveKin, getKins = () 
  const runCardMutation = async (remId, label, actionFn, okMsg, listOverride = null, revertFn = null) => {
 	pendingOps.set(remId, label); renderList();
 	try { actionFn?.(); await persistAndSync(okMsg, listOverride); }
-	catch (err) { revertFn?.(); host.showToast(`Failed: ${err.message}`); }
+	catch (err) { revertFn?.(); host.showToast(t("kin.rem_failed", { err: err.message })); }
 	finally { pendingOps.delete(remId); renderList(); }
  };
  const populateFormForEdit = (r) => {
@@ -233,7 +233,7 @@ export function createRemindersUi({ container, host, getActiveKin, getKins = () 
 		card.appendChild(el("div", { class: "kin-rem-react-box" }, modeSel, nIn, dIn,
 			mkBtn("mini-btn accent", t("hud.confirm"), async () => {
 			const m = modeSel.value;
-			if (m === "until_date" && (!dIn.value || parseUntilMs(dIn.value) < Date.now())) { host.showToast("Choose a valid future date."); return; }
+			if (m === "until_date" && (!dIn.value || parseUntilMs(dIn.value) < Date.now())) { host.showToast(t("kin.rem_invalid_date")); return; }
 			const prev = { ...r }; reactivatingId = null; activeSubTab = "active"; flashReminderId = r.id;
 			await runCardMutation(r.id, "Reactivating reminder…", () => Object.assign(r, { recurrence: m, remainingCount: m === "count" ? Math.max(1, Math.round(Number(nIn.value) || 3)) : null, untilIso: m === "until_date" ? dIn.value : null, enabled: true, status: "active", expiredAtMs: null, searchAfterMs: Date.now() + 60000, nextWakeIso: null }), "Reminder reactivated!", null, () => { Object.assign(r, prev); flashReminderId = null; });
 			}),
@@ -263,7 +263,7 @@ export function createRemindersUi({ container, host, getActiveKin, getKins = () 
 	if (!delSet.size || clearingScope || !(await host.showConfirmDialog({ title: scope === "expired" ? "Clear Expired Reminders" : "Clear Reminders", message: `Delete ${delSet.size} ${scope === "expired" ? "expired " : ""}reminder${delSet.size === 1 ? "" : "s"} ${scopeLabel}?`, confirmLabel: scope === "expired" ? "Clear Expired" : "Delete All", danger: true }))) return;
 	clearingScope = scope; host.showToast(scope === "expired" ? "Clearing expired reminders…" : "Clearing reminders…"); renderList();
 	try { await persistAndSync(`Cleared ${delSet.size} reminder${delSet.size === 1 ? "" : "s"}.`, reminders.filter((r) => !delSet.has(r.id))); }
-	catch (err) { host.showToast(`Clear failed: ${err.message}`); }
+	catch (err) { host.showToast(t("kin.clear_failed", { err: err.message })); }
 	finally { clearingScope = null; renderList(); }
  }
  for (const node of [destSel, delivSel, recSel]) node.addEventListener("change", syncFormExtras);

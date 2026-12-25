@@ -317,7 +317,7 @@ function createWindowManager({ baseZ = 45, maxZ = 75 } = {}) {
 const windowManager = createWindowManager({ baseZ: 45, maxZ: 75 });
 let activeConfirmResolve = null;
 /** Open a custom in-app confirmation dialog (never using window.confirm/alert) @param {obj} [opts] Dialog text and labels @returns {Promise<bool>} True if confirmed, false if cancelled/dismissed */
-function showConfirmDialog({ title = "Confirm", message = "Are you sure?", confirmLabel = "Confirm", cancelLabel = "Cancel", danger = false } = {}) {
+function showConfirmDialog({ title = t("ui.confirm"), message = t("ui.are_you_sure"), confirmLabel = t("ui.confirm"), cancelLabel = t("ui.cancel"), danger = false } = {}) {
  const modal = $("app-confirm-modal"); if (!modal) return Promise.resolve(false);
  if (activeConfirmResolve) { activeConfirmResolve(false); activeConfirmResolve = null; }
  $("confirm-modal-title").textContent = String(title); $("confirm-modal-msg").textContent = String(message);
@@ -329,7 +329,7 @@ function showConfirmDialog({ title = "Confirm", message = "Are you sure?", confi
 /** Open the export fallback modal displaying selectable text and a Copy button when `{ kin:"save" }` fails or is unavailable @param {obj} opts Export file payload @returns {void} */
 function showExportFallbackModal({ filename = "export.txt", content = "" } = {}) {
  const modal = $("app-export-modal"); if (!modal) return;
- $("export-modal-title").textContent = `Download Unavailable — ${filename}`;
+ $("export-modal-title").textContent = t("modal.download_unavailable", { filename });
  const ta = $("export-modal-text"); ta.value = String(content || "");
  modal.classList.remove("hidden"); modal.setAttribute("aria-hidden", "false"); ta.focus();
 }
@@ -649,7 +649,7 @@ async function verifyAndSyncPackFiles({ autoDownload = false, refreshRemoteManif
 	}
  } catch (err) {
 	setStatusStrip("");
-	$("pack-status-text").textContent = `Pack sync failed: ${err.message}`;
+	$("pack-status-text").textContent = t("status.pack_sync_failed", { err: err.message });
 	if (!silent) showToast(err.message);
  } finally {
 	packSyncInFlight = false;
@@ -768,7 +768,7 @@ async function retryFailedStateReads() {
  updateStorageGuardBanner();
  syncUiControls();
  if (!storageGuard.settingsReadFailed && !storageGuard.logReadFailed) {
-	showToast("Saved data restored — auto-save re-enabled.");
+	showToast(t("toast.storage_restored"));
  } else {
 	showToast(t("toast.storage_read_unavailable"));
  }
@@ -814,7 +814,7 @@ let saveLogTimer = null;
 /** Debounce-persist user settings to `state/settings.json`, aborted when boot read failed @returns {void} */
 function scheduleSaveSettings() {
  if (isEmbeddedInKindroid() && storageGuard.settingsReadFailed) {
-	showToast("Settings read failed on load — saving paused. Tap the top warning to retry.");
+	showToast(t("toast.settings_read_failed"));
 	return;
  }
  clearTimeout(saveTimer);
@@ -848,7 +848,7 @@ function scheduleSaveSettings() {
 /** Debounce-persist `favorites`, `observed` and `pinned` to `state/observing_log.json`, aborted when boot read failed @returns {void} */
 function saveObservingLog() {
  if (isEmbeddedInKindroid() && storageGuard.logReadFailed) {
-	showToast("Observing log read failed on load — saving paused. Tap the top warning to retry.");
+	showToast(t("toast.log_read_failed"));
 	return;
  }
  clearTimeout(saveLogTimer);
@@ -1256,7 +1256,7 @@ function updateInfoSheet() {
 		else { const ip = Number.isFinite(obj.phaseDeg) ? Math.round(((1 + Math.cos((obj.phaseDeg * Math.PI) / 180)) / 2) * 100) : null; addCell(t("info.phase"), `${obj.elongationDeg}°${ip != null ? ` • ${ip}%` : ""}${obj.angDiamArcsec ? ` • ${obj.angDiamArcsec.toFixed(1)}″` : ""}`); }
 	}
 	const name = objectDisplayName(obj), tr = lookupTriviaForObject(obj);
-	$("info-trivia").textContent = tr?.t || obj.lore || `${name} (${obj.con || obj.type || "celestial object"}) plotted from offline astronomy catalogs.`;
+	$("info-trivia").textContent = tr?.t || obj.lore || t("info.catalog_fallback", { name, meta: obj.con ? localizeConstellationName(obj.con) : (obj.type ? localizeObjectType(obj.type) : t("info.celestial_object")) });
 	$("info-credit").textContent = t("info.source", { src: obj.credit || PACK_CONFIG.credits.stars });
 	$("btn-info-fav").textContent = state.log.favorites.some((x) => x.key === key) ? t("info.favorited") : t("info.favorite");
 	$("btn-info-obs").textContent = state.log.observed.some((x) => x.key === key) ? t("info.observed") : t("info.mark_observed");
@@ -1443,9 +1443,9 @@ function renderFavoritesSearchResults(q) {
  if (totalPages > 1) {
 	pag.classList.remove("hidden");
 	pag.append(
-	 mkBtn("mini-btn", "◀ Prev", () => { state.favoritesPage = Math.max(1, state.favoritesPage - 1); renderFavoritesSearchResults(q); }, { disabled: state.favoritesPage <= 1 }),
-	 mk("span", "muted-small", `Page ${state.favoritesPage} / ${totalPages} (${filtered.length} favorites)`),
-	 mkBtn("mini-btn", "Next ▶", () => { state.favoritesPage = Math.min(totalPages, state.favoritesPage + 1); renderFavoritesSearchResults(q); }, { disabled: state.favoritesPage >= totalPages })
+	 mkBtn("mini-btn", t("help.prev"), () => { state.favoritesPage = Math.max(1, state.favoritesPage - 1); renderFavoritesSearchResults(q); }, { disabled: state.favoritesPage <= 1 }),
+	 mk("span", "muted-small", t("search.fav_page", { cur: state.favoritesPage, total: totalPages, count: filtered.length })),
+	 mkBtn("mini-btn", t("help.next"), () => { state.favoritesPage = Math.min(totalPages, state.favoritesPage + 1); renderFavoritesSearchResults(q); }, { disabled: state.favoritesPage >= totalPages })
 	);
  }
 }
@@ -1701,7 +1701,7 @@ function renderPinnedTab() {
 	 if (h) slewAndInspect(full, h.az, h.alt, "tonight-panel");
 	 else { setPanelOpen($("tonight-panel"), false); openInfoSheet(full); }
 	});
-	const rmBtn = mkBtn("mini-btn danger", "✕", (ev) => { ev.stopPropagation(); state.pinnedObjects.splice(i, 1); saveObservingLog(); renderPinnedTab(); updateInfoSheet(); showToast(`Unpinned ${pin.name}.`); }, { title: "Unpin object", "aria-label": `Unpin ${pin.name}` });
+	const rmBtn = mkBtn("mini-btn danger", "✕", (ev) => { ev.stopPropagation(); state.pinnedObjects.splice(i, 1); saveObservingLog(); renderPinnedTab(); updateInfoSheet(); showToast(t("guide.unpinned_toast", { name: localizeObjectName(pin) })); }, { title: t("guide.unpin_title"), "aria-label": t("guide.unpin_aria", { name: localizeObjectName(pin) }) });
 	list.appendChild(el("div", { class: "preset-row" }, selectBtn, rmBtn));
  }
 }
