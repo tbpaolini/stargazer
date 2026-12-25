@@ -1024,6 +1024,7 @@ await remindersUi?.refreshIfMounted?.();
 onViewportResize() { for (const d of detachedChats.values()) if (!d.minimized) clampFloatingBox(d.boxEl); repositionBubbles(); },
 async open(tab = "messages") {
 if (!isEnabled()) return;
+if (typeof window !== "undefined" && window.innerWidth < 600) { host?.closeAllDrawers?.(); host?.closeFloatingSheets?.("kin-panel"); }
 mountDom(); host.setPanelOpen(mountedEl, true); host.windowManager?.bringToFront(mountedEl);
 setOptionsView(false); activeTab = tab; setLoading(true, "Loading Kins, chats & settings...");
 try { await refreshKins({ withGroups: true }); await ensureAvatar(activeKinId); await hydrateAndRenderPanel(); refreshRemindersCache(); switchTab(tab); }

@@ -1,5 +1,5 @@
 import { HELP_PAGES, HELP_GLOSSARY, HELP_CREDITS } from "./help_content.js";
-import { t, localizeHelpContent, onI18nChange } from "./i18n.js";
+import { t, localizeHelpContent, getLocalizedHelpCredits, localizeObjectName, getActiveLang, onI18nChange } from "./i18n.js";
 import { createDebugPane } from "./debug_ui.js";
 import { appendTextWithNvEmojis, el } from "./shared_utils.js";
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -25,76 +25,80 @@ const sL = (x1, y1, x2, y2, cls, sw = 1, ex) => svgEl("line", { x1, y1, x2, y2, 
 const sP = (d, cls, ex) => svgEl("path", { d, class: cls, ...ex });
 const sT = (x, y, text, cls = "hsvg-lbl-muted", anchor) => svgEl("text", { x, y, class: cls, ...(anchor ? { "text-anchor": anchor } : {}), text });
 const sWrap = (label, ...kids) => svgEl("svg", { viewBox: "0 0 420 190", class: "help-svg", role: "img", "aria-label": label }, sR(0,0,420,190, "hsvg-bg",10), ...kids);
+function fmtSvgMonth(mIdx) {
+const fb = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][mIdx] || "";
+try { return new Intl.DateTimeFormat(getActiveLang() || "en", { month: "short", timeZone: "UTC" }).format(new Date(Date.UTC(2026, mIdx, 15))).replace(/\.$/, ""); } catch { return fb; }
+}
 export function buildHelpDiagram(id) {
 if (id === "sky_dome") {
 const stars = [[118,76,2.2,"hsvg-fill-star"],[152,52,1.8,"hsvg-fill-star"],[256,66,2.5,"hsvg-fill-gold"],[306,74,2.1,"hsvg-fill-star"],[132,102,1.5,"hsvg-fill-star"]];
-return sWrap("3D Sky Dome with Horizon, Compass, Zenith, and Field of View",
+return sWrap(t("svg.sky_dome.aria"),
 sP("M 55 142 A 155 118 0 0 1 365 142", "hsvg-dome-fill"), sP("M 55 142 A 155 118 0 0 1 365 142", "hsvg-stroke-accent", { "stroke-width": 1.6, fill: "none" }),
 svgEl("ellipse", { cx: 210, cy: 142, rx: 155, ry: 26, class: "hsvg-horizon-fill" }), svgEl("ellipse", { cx: 210, cy: 142, rx: 155, ry: 26, class: "hsvg-stroke-muted", "stroke-width": 1.3, "stroke-dasharray": "4 3", fill: "none" }),
-sL(210,142,210,24, "hsvg-stroke-muted",1, { "stroke-dasharray": "3 3" }), sC(210,24,4, "hsvg-fill-gold"), sT(218,27, "Zenith (90° overhead)", "hsvg-lbl-strong"),
-sP("M 210 142 L 282 54 A 155 118 0 0 1 324 84 Z", "hsvg-fov-cone"), sT(288,50, "Field of View", "hsvg-lbl-accent"), sT(288,63, "(Zoom in / out)"),
-sC(210,142,4.5, "hsvg-fill-accent"), sT(210,158, "You", "hsvg-lbl-strong", "middle"), ...stars.map(([x, y, r, c]) => sC(x, y, r, c)),
-sT(42,146, "W", "hsvg-lbl-strong", "end"), sT(378,146, "E", "hsvg-lbl-strong", "start"), sT(210,124, "N", "hsvg-lbl-muted", "middle"), sT(210,180, "S  •  Horizon (0°)", "hsvg-lbl-strong", "middle"));
+sL(210,142,210,24, "hsvg-stroke-muted",1, { "stroke-dasharray": "3 3" }), sC(210,24,4, "hsvg-fill-gold"), sT(218,27, t("svg.sky_dome.zenith"), "hsvg-lbl-strong"),
+sP("M 210 142 L 282 54 A 155 118 0 0 1 324 84 Z", "hsvg-fov-cone"), sT(288,50, t("svg.sky_dome.fov"), "hsvg-lbl-accent"), sT(288,63, t("svg.sky_dome.zoom")),
+sC(210,142,4.5, "hsvg-fill-accent"), sT(210,158, t("svg.sky_dome.you"), "hsvg-lbl-strong", "middle"), ...stars.map(([x, y, r, c]) => sC(x, y, r, c)),
+sT(42,146, t("cardinal.W"), "hsvg-lbl-strong", "end"), sT(378,146, t("cardinal.E"), "hsvg-lbl-strong", "start"), sT(210,124, t("cardinal.N"), "hsvg-lbl-muted", "middle"), sT(210,180, t("svg.sky_dome.horizon"), "hsvg-lbl-strong", "middle"));
 }
 if (id === "coords_mag") {
-const mags = [[228,7,"−27","Sun","hsvg-fill-gold"],[266,5.2,"−4","Venus","hsvg-fill-gold"],[302,3.8,"−1.5","Sirius","hsvg-fill-star"],[344,2.3,"+6","Eye limit","hsvg-fill-star"],[390,1.4,"+11","Scope","hsvg-fill-accent"]];
-return sWrap("Altitude and Azimuth diagram alongside Apparent Magnitude brightness scale",
-sL(205,14,205,176, "hsvg-stroke-muted",1, { opacity: 0.4 }), sT(102,22, "Altitude & Azimuth", "hsvg-lbl-strong", "middle"),
+const mags = [[228,7,"−27",localizeObjectName("Sun"),"hsvg-fill-gold"],[266,5.2,"−4",localizeObjectName("Venus"),"hsvg-fill-gold"],[302,3.8,"−1.5",localizeObjectName("Sirius"),"hsvg-fill-star"],[344,2.3,"+6",t("svg.coords_mag.eye_limit"),"hsvg-fill-star"],[390,1.4,"+11",t("svg.coords_mag.scope"),"hsvg-fill-accent"]];
+return sWrap(t("svg.coords_mag.aria"),
+sL(205,14,205,176, "hsvg-stroke-muted",1, { opacity: 0.4 }), sT(102,22, t("svg.coords_mag.alt_az"), "hsvg-lbl-strong", "middle"),
 svgEl("ellipse", { cx: 102, cy: 145, rx: 76, ry: 18, class: "hsvg-horizon-fill" }), svgEl("ellipse", { cx: 102, cy: 145, rx: 76, ry: 18, class: "hsvg-stroke-muted", "stroke-width": 1.1, fill: "none" }),
 sL(102,145,102,127, "hsvg-stroke-muted",1), sL(102,145,158,145, "hsvg-stroke-muted",1, { "stroke-dasharray": "3 2" }), sL(102,145,148,70, "hsvg-stroke-accent",1.8),
-sP("M 134 145 A 32 32 0 0 0 120 117", "hsvg-stroke-gold", { fill: "none", "stroke-width": 1.5 }), sC(148,70,4.5, "hsvg-fill-gold"), sT(148,58, "Star", "hsvg-lbl-gold", "middle"), sT(142,124, "Alt", "hsvg-lbl-gold"),
-sP("M 102 132 A 22 9 0 0 1 124 145", "hsvg-stroke-accent", { fill: "none", "stroke-width": 1.4 }), sT(102,175, "Az: 0° N → 90° E → 180° S", "hsvg-lbl-muted", "middle"), sT(102,122, "N", "hsvg-lbl-muted", "middle"), sT(184,149, "E"),
-sT(312,22, "Apparent Magnitude", "hsvg-lbl-strong", "middle"), sT(222,40, "← BRIGHTER", "hsvg-lbl-gold"), sT(402,40, "FAINTER →", "hsvg-lbl-muted", "end"), sL(222,68,402,68, "hsvg-stroke-accent",2),
+sP("M 134 145 A 32 32 0 0 0 120 117", "hsvg-stroke-gold", { fill: "none", "stroke-width": 1.5 }), sC(148,70,4.5, "hsvg-fill-gold"), sT(148,58, t("svg.coords_mag.star"), "hsvg-lbl-gold", "middle"), sT(142,124, t("svg.coords_mag.alt"), "hsvg-lbl-gold"),
+sP("M 102 132 A 22 9 0 0 1 124 145", "hsvg-stroke-accent", { fill: "none", "stroke-width": 1.4 }), sT(102,175, t("svg.coords_mag.az_axis"), "hsvg-lbl-muted", "middle"), sT(102,122, t("cardinal.N"), "hsvg-lbl-muted", "middle"), sT(184,149, t("cardinal.E")),
+sT(312,22, t("svg.coords_mag.app_mag"), "hsvg-lbl-strong", "middle"), sT(222,40, t("svg.coords_mag.brighter"), "hsvg-lbl-gold"), sT(402,40, t("svg.coords_mag.fainter"), "hsvg-lbl-muted", "end"), sL(222,68,402,68, "hsvg-stroke-accent",2),
 ...mags.flatMap(([x, r, lbl, sub, cls]) => [sC(x,68, r, cls), sT(x,92, lbl, "hsvg-lbl-strong", "middle"), sT(x,106, sub, "hsvg-lbl-muted", "middle")]),
-sR(222,124,180,46, "hsvg-box",7), sT(312,143, "Lower number = Brighter", "hsvg-lbl-strong", "middle"), sT(312,159, "Each +1 step is ~2.5× dimmer", "hsvg-lbl-muted", "middle"));
+sR(222,124,180,46, "hsvg-box",7), sT(312,143, t("svg.coords_mag.lower_brighter"), "hsvg-lbl-strong", "middle"), sT(312,159, t("svg.coords_mag.step_dimmer"), "hsvg-lbl-muted", "middle"));
 }
 if (id === "bortle_reticles") {
 const b1 = [[28,48,1.6],[44,62,1.2],[64,52,2],[36,88,1.5],[58,82,1.3],[72,96,1.2],[30,118,1.4],[50,108,1.8],[68,124,1.1],[42,44,1.1]], b5 = [[106,52,1.9],[138,64,1.4],[118,92,1.5],[146,104,1.2]];
-return sWrap("Bortle Light Pollution Classes 1,5, and 9 compared with Eyepiece Reticles",
-sT(126,22, "Bortle Light Pollution", "hsvg-lbl-strong", "middle"), sR(16,32,68,112, "hsvg-bortle-1",6), sR(92,32,68,112, "hsvg-bortle-5",6), sR(168,32,68,112, "hsvg-bortle-9",6),
+return sWrap(t("svg.bortle.aria"),
+sT(126,22, t("svg.bortle.title"), "hsvg-lbl-strong", "middle"), sR(16,32,68,112, "hsvg-bortle-1",6), sR(92,32,68,112, "hsvg-bortle-5",6), sR(168,32,68,112, "hsvg-bortle-9",6),
 sP("M 24 138 Q 48 86 76 38", "hsvg-mw-band", { "stroke-width": 16, fill: "none", "stroke-linecap": "round" }), ...[...b1, ...b5].map(([x, y, r]) => sC(x, y, r, "hsvg-fill-star")),
-sC(196,56,2.1, "hsvg-fill-star"), sC(216,84,1.5, "hsvg-fill-gold"), ...[[50,"Bortle 1","Dark Reserve"],[126,"Bortle 5","Suburban"],[202,"Bortle 9","Inner City"]].flatMap(([x, a, b]) => [sT(x,160, a, "hsvg-lbl-strong", "middle"), sT(x,174, b, "hsvg-lbl-muted", "middle")]),
-sL(252,14,252,176, "hsvg-stroke-muted",1, { opacity: 0.4 }), sT(336,22, "Eyepiece Reticles", "hsvg-lbl-strong", "middle"),
+sC(196,56,2.1, "hsvg-fill-star"), sC(216,84,1.5, "hsvg-fill-gold"), ...[[50,t("svg.bortle.b1"),t("svg.bortle.b1_sub")],[126,t("svg.bortle.b5"),t("svg.bortle.b5_sub")],[202,t("svg.bortle.b9"),t("svg.bortle.b9_sub")]].flatMap(([x, a, b]) => [sT(x,160, a, "hsvg-lbl-strong", "middle"), sT(x,174, b, "hsvg-lbl-muted", "middle")]),
+sL(252,14,252,176, "hsvg-stroke-muted",1, { opacity: 0.4 }), sT(336,22, t("svg.bortle.reticles"), "hsvg-lbl-strong", "middle"),
 sC(336,96,58, "hsvg-stroke-accent", { fill: "none", "stroke-width": 1.4 }), sC(336,96,30, "hsvg-stroke-gold", { fill: "none", "stroke-width": 1.3, "stroke-dasharray": "4 2" }),
-sC(336,96,11, "hsvg-stroke-star", { fill: "none", "stroke-width": 1.3 }), sC(336,96,2, "hsvg-fill-gold"), sT(336,166, "6.5° Bino • 1.5° Wide • 0.5° High", "hsvg-lbl-accent", "middle"));
+sC(336,96,11, "hsvg-stroke-star", { fill: "none", "stroke-width": 1.3 }), sC(336,96,2, "hsvg-fill-gold"), sT(336,166, t("svg.bortle.reticles_sub"), "hsvg-lbl-accent", "middle"));
 }
 if (id === "vis_chart_guide") {
-const leg = [[42,"hsvg-vis-yellow","Visible Now","(Current LP)"],[80,"hsvg-vis-blue","Dark Sky Only","(Lower Bortle)"],[118,"hsvg-vis-gray","Daylight /","Too Faint"]];
-return sWrap("Annotated Annual Visibility Window heatmap chart",
-sT(210,20, "Annual Visibility Window (Jan – Dec)", "hsvg-lbl-strong", "middle"), sR(54,30,230,116, "hsvg-box",4),
+const leg = [[42,"hsvg-vis-yellow",t("svg.vis.leg_now"),t("svg.vis.leg_now_sub")],[80,"hsvg-vis-blue",t("svg.vis.leg_dark"),t("svg.vis.leg_dark_sub")],[118,"hsvg-vis-gray",t("svg.vis.leg_off"),t("svg.vis.leg_off_sub")]];
+return sWrap(t("svg.vis.aria"),
+sT(210,20, t("svg.vis.title"), "hsvg-lbl-strong", "middle"), sR(54,30,230,116, "hsvg-box",4),
 sP("M 54 114 Q 140 50 284 42 L 284 82 Q 160 96 54 146 Z", "hsvg-vis-gray"), sP("M 80 112 Q 156 58 248 56 L 248 92 Q 162 98 80 132 Z", "hsvg-vis-blue"), sP("M 108 100 Q 168 64 226 68 L 226 90 Q 170 92 108 114 Z", "hsvg-vis-yellow"),
 sL(54,88,284,88, "hsvg-stroke-muted",1, { "stroke-dasharray": "4 3" }), sT(48,38, "12h", "hsvg-lbl-muted", "end"), sT(48,91, "00h", "hsvg-lbl-strong", "end"), sT(48,145, "12h", "hsvg-lbl-muted", "end"),
-...[[64,"Jan"],[120,"Apr"],[176,"Jul"],[232,"Oct"],[268,"Dec"]].map(([x, m]) => sT(x,160, m)), sT(169,177, "Centered on Local Midnight (00h)", "hsvg-lbl-muted", "middle"),
+...[[64,0],[120,3],[176,6],[232,9],[268,11]].map(([x, m]) => sT(x,160, fmtSvgMonth(m))), sT(169,177, t("svg.vis.centered"), "hsvg-lbl-muted", "middle"),
 ...leg.flatMap(([y, c, a, b]) => [sR(298, y,10,10, c,2), sT(314, y + 9, a, "hsvg-lbl-strong"), sT(314, y + 21, b)]));
 }
 if (id === "eclipse_opposition") {
-return sWrap("Alignment of Solar Eclipse, Lunar Eclipse, and Planetary Opposition",
-sT(210,20, "Sun – Earth – Moon & Outer Planet Alignments", "hsvg-lbl-strong", "middle"), sL(42,96,386,96, "hsvg-stroke-muted",1.1, { "stroke-dasharray": "4 3" }),
-sC(52,96,22, "hsvg-fill-gold"), sT(52,134, "Sun", "hsvg-lbl-gold", "middle"), sC(210,96,44, "hsvg-stroke-muted", { fill: "none", "stroke-width": 1, "stroke-dasharray": "2 3" }),
-sC(166,96,6.5, "hsvg-fill-star"), sT(152,52, "Solar Eclipse", "hsvg-lbl-accent", "middle"), sT(152,64, "(New Moon)", "hsvg-lbl-muted", "middle"), sL(156,69,164,88, "hsvg-stroke-accent",1),
-sC(210,96,12, "hsvg-fill-accent"), sT(210,156, "Earth", "hsvg-lbl-strong", "middle"), sC(254,96,6.5, "hsvg-fill-copper"), sT(274,52, "Lunar Eclipse", "hsvg-lbl-gold", "middle"), sT(274,64, "(Full Moon)", "hsvg-lbl-muted", "middle"),
-sL(266,69,256,88, "hsvg-stroke-gold",1), sC(364,96,11, "hsvg-fill-gold", { opacity: 0.9 }), sT(364,126, "Opposition", "hsvg-lbl-strong", "middle"), sT(364,140, "Closest & Up", "hsvg-lbl-muted", "middle"), sT(364,153, "All Night", "hsvg-lbl-muted", "middle"));
+return sWrap(t("svg.eclipse.aria"),
+sT(210,20, t("svg.eclipse.title"), "hsvg-lbl-strong", "middle"), sL(42,96,386,96, "hsvg-stroke-muted",1.1, { "stroke-dasharray": "4 3" }),
+sC(52,96,22, "hsvg-fill-gold"), sT(52,134, localizeObjectName("Sun"), "hsvg-lbl-gold", "middle"), sC(210,96,44, "hsvg-stroke-muted", { fill: "none", "stroke-width": 1, "stroke-dasharray": "2 3" }),
+sC(166,96,6.5, "hsvg-fill-star"), sT(152,52, t("svg.eclipse.solar"), "hsvg-lbl-accent", "middle"), sT(152,64, t("svg.eclipse.new_moon"), "hsvg-lbl-muted", "middle"), sL(156,69,164,88, "hsvg-stroke-accent",1),
+sC(210,96,12, "hsvg-fill-accent"), sT(210,156, t("svg.eclipse.earth"), "hsvg-lbl-strong", "middle"), sC(254,96,6.5, "hsvg-fill-copper"), sT(274,52, t("svg.eclipse.lunar"), "hsvg-lbl-gold", "middle"), sT(274,64, t("svg.eclipse.full_moon"), "hsvg-lbl-muted", "middle"),
+sL(266,69,256,88, "hsvg-stroke-gold",1), sC(364,96,11, "hsvg-fill-gold", { opacity: 0.9 }), sT(364,126, t("svg.eclipse.opposition"), "hsvg-lbl-strong", "middle"), sT(364,140, t("svg.eclipse.closest"), "hsvg-lbl-muted", "middle"), sT(364,153, t("svg.eclipse.all_night"), "hsvg-lbl-muted", "middle"));
 }
 if (id === "planner_flow") {
 const pCols = [
-[16,73, "hsvg-box", "1. Conditions", "hsvg-lbl-strong", ["• 1–10 Targets", "• Events or Count", "• Location & Optics", "• Region & Time Win"],-1],
-[153,210, "hsvg-box-accent", "2. Scan Engine", "hsvg-lbl-gold", ["• Feasibility Check", "• Bortle & Twilight", "• Weather Forecast", "• 30d–365d Horizon"],-1],
-[290,347, "hsvg-box", "3. Observe", "hsvg-lbl-strong", ["• Up to 10 Windows", "→ Jump to Sky", "• Export .ics Alert", "• Saved Watchlists"],1]
+[16,73, "hsvg-box", t("svg.planner.c1"), "hsvg-lbl-strong", [t("svg.planner.c1_1"), t("svg.planner.c1_2"), t("svg.planner.c1_3"), t("svg.planner.c1_4")],-1],
+[153,210, "hsvg-box-accent", t("svg.planner.c2"), "hsvg-lbl-gold", [t("svg.planner.c2_1"), t("svg.planner.c2_2"), t("svg.planner.c2_3"), t("svg.planner.c2_4")],-1],
+[290,347, "hsvg-box", t("svg.planner.c3"), "hsvg-lbl-strong", [t("svg.planner.c3_1"), t("svg.planner.c3_2"), t("svg.planner.c3_3"), t("svg.planner.c3_4")],1]
 ];
-return sWrap("How Visibility Planner evaluates targets and conditions to find observing windows, jump the sky dome, or export calendar files",
-sT(210,20, "Visibility Planner Workflow", "hsvg-lbl-strong", "middle"),
-...pCols.flatMap(([rx, cx, bCls, ttl, tCls, items, accIdx]) => [sR(rx,42,114,106, bCls,10), sT(cx,66, ttl, tCls, "middle"), ...items.map((t, i) => sT(cx,86 + i * 16, t, i === accIdx ? "hsvg-lbl-accent" : "hsvg-lbl-muted", "middle"))]),
-sL(130,95,153,95, "hsvg-stroke-accent",2), sL(267,95,290,95, "hsvg-stroke-gold",2), sT(210,173, "Open anytime via ✦ Planner or Find Windows on any Info Sheet", "hsvg-lbl-muted", "middle"));
+return sWrap(t("svg.planner.aria"),
+sT(210,20, t("svg.planner.title"), "hsvg-lbl-strong", "middle"),
+...pCols.flatMap(([rx, cx, bCls, ttl, tCls, items, accIdx]) => [sR(rx,42,114,106, bCls,10), sT(cx,66, ttl, tCls, "middle"), ...items.map((lbl, i) => sT(cx,86 + i * 16, lbl, i === accIdx ? "hsvg-lbl-accent" : "hsvg-lbl-muted", "middle"))]),
+sL(130,95,153,95, "hsvg-stroke-accent",2), sL(267,95,290,95, "hsvg-stroke-gold",2), sT(210,173, t("svg.planner.footer"), "hsvg-lbl-muted", "middle"));
 }
 const cols = [
-[16,73, "hsvg-box", "3D Sky Dome", "hsvg-lbl-strong", ["• Live view & FoV", "• Info Sheets", "• Observing Log", "↩ Undo Chips"],3],
-[153,210, "hsvg-box-accent", "In-App Kins", "hsvg-lbl-gold", ["• Topic Subchats", "• Floating Bubbles", "• Live Map Control", "• Sky Reminders"],-1],
-[290,347, "hsvg-box", "Main Chat", "hsvg-lbl-strong", ["• Memory Sync", "• Sky Reminders", "• Sky Reports", "• Map Highlights"],-1]
+[16,73, "hsvg-box", t("svg.kin.c1"), "hsvg-lbl-strong", [t("svg.kin.c1_1"), t("svg.kin.c1_2"), t("svg.kin.c1_3"), t("svg.kin.c1_4")],3],
+[153,210, "hsvg-box-accent", t("svg.kin.c2"), "hsvg-lbl-gold", [t("svg.kin.c2_1"), t("svg.kin.c2_2"), t("svg.kin.c2_3"), t("svg.kin.c2_4")],-1],
+[290,347, "hsvg-box", t("svg.kin.c3"), "hsvg-lbl-strong", [t("svg.kin.c3_1"), t("svg.kin.c3_2"), t("svg.kin.c3_3"), t("svg.kin.c3_4")],-1]
 ];
-return sWrap("How Kin Companion connects your 3D Sky Dome, In-App Chat, and Main Kindroid Chat",
-sT(210,20, "How Kin Companion Works Together", "hsvg-lbl-strong", "middle"),
-...cols.flatMap(([rx, cx, bCls, ttl, tCls, items, accIdx]) => [sR(rx,42,114,106, bCls,10), sT(cx,66, ttl, tCls, "middle"), ...items.map((t, i) => sT(cx,86 + i * 16, t, i === accIdx ? "hsvg-lbl-accent" : "hsvg-lbl-muted", "middle"))]),
-sL(130,95,153,95, "hsvg-stroke-accent",2), sL(267,95,290,95, "hsvg-stroke-gold",2), sT(210,173, "Optional: toggle anytime in Settings → Kin Companion", "hsvg-lbl-muted", "middle"));
+return sWrap(t("svg.kin.aria"),
+sT(210,20, t("svg.kin.title"), "hsvg-lbl-strong", "middle"),
+...cols.flatMap(([rx, cx, bCls, ttl, tCls, items, accIdx]) => [sR(rx,42,114,106, bCls,10), sT(cx,66, ttl, tCls, "middle"), ...items.map((lbl, i) => sT(cx,86 + i * 16, lbl, i === accIdx ? "hsvg-lbl-accent" : "hsvg-lbl-muted", "middle"))]),
+sL(130,95,153,95, "hsvg-stroke-accent",2), sL(267,95,290,95, "hsvg-stroke-gold",2), sT(210,173, t("svg.kin.footer"), "hsvg-lbl-muted", "middle"));
 }
 function elNvText(tag, attrs, text) { const node = el(tag, attrs); appendTextWithNvEmojis(node, text); return node; }
 function buildListItem(raw) {
@@ -156,11 +160,11 @@ if (b.text) parts.push(b.text);
 if (b.caption) parts.push(b.caption);
 if (Array.isArray(b.items)) parts.push(...b.items);
 if (b.type === "glossary") for (const g of getLocalizedHelpGlossary()) parts.push(g.term, g.def);
-if (b.type === "credits") { for (const t of HELP_CREDITS.team) parts.push(t.role, t.name, t.detail); for (const s of HELP_CREDITS.sources) parts.push(s.name, s.origin, s.usage); }
+if (b.type === "credits") { const cr = getLocalizedHelpCredits(HELP_CREDITS); for (const tm of cr.team) parts.push(tm.role, tm.name, tm.detail); for (const s of cr.sources) parts.push(s.name, s.origin, s.usage); }
 }
 return parts.join(" ").toLowerCase();
 }
-const pageBlobs = new Map(getLocalizedHelpPages().map((p) => [p.id, pageSearchBlob(p)]));
+let pageBlobs = new Map(getLocalizedHelpPages().map((p) => [p.id, pageSearchBlob(p)]));
 function renderToc() {
 tocNav.replaceChildren(...getLocalizedHelpPages().map((p) => {
 const btn = el("button", { type: "button", class: `help-toc-btn${p.id === activePageId ? " active" : ""}`, "data-page": p.id }, el("span", { class: "help-toc-icon", "aria-hidden": "true" }, p.icon), el("span", { class: "help-toc-label" }, p.shortTitle));
@@ -205,11 +209,12 @@ else if (b.type === "glossary") {
 const filtered = qLower ? getLocalizedHelpGlossary().filter((g) => g.term.toLowerCase().includes(qLower) || g.def.toLowerCase().includes(qLower)) : getLocalizedHelpGlossary();
 article.appendChild(filtered.length ? el("dl", { class: "help-glossary" }, ...filtered.map((g) => el("div", { class: "help-glossary-item" }, elNvText("dt", {}, g.term), elNvText("dd", {}, g.def)))) : el("div", { class: "muted-small" }, t("help.no_glossary_matches")));
 } else if (b.type === "credits") {
+const locCredits = getLocalizedHelpCredits(HELP_CREDITS);
 article.append(
 el("h4", { class: "help-section-h" }, t("help.created_by")),
-el("div", { class: "help-credits-grid" }, ...HELP_CREDITS.team.map((t) => el("div", { class: "help-credit-card help-credit-team" }, el("div", { class: "help-credit-role" }, t.role), el("div", { class: "help-credit-name" }, t.name), el("div", { class: "muted-small" }, t.detail)))),
+el("div", { class: "help-credits-grid" }, ...locCredits.team.map((tm) => el("div", { class: "help-credit-card help-credit-team" }, el("div", { class: "help-credit-role" }, tm.role), el("div", { class: "help-credit-name" }, tm.name), el("div", { class: "muted-small" }, tm.detail)))),
 el("h4", { class: "help-section-h" }, t("help.references_title")),
-el("div", { class: "help-credits-stack" }, ...HELP_CREDITS.sources.map((s) => el("div", { class: "help-credit-card" }, el("div", { class: "help-credit-name" }, s.name), el("div", { class: "help-credit-origin" }, s.origin), el("div", { class: "help-credit-usage" }, el("strong", {}, t("help.used_for")), document.createTextNode(s.usage))))),
+el("div", { class: "help-credits-stack" }, ...locCredits.sources.map((s) => el("div", { class: "help-credit-card" }, el("div", { class: "help-credit-name" }, s.name), el("div", { class: "help-credit-origin" }, s.origin), el("div", { class: "help-credit-usage" }, el("strong", {}, t("help.used_for")), document.createTextNode(s.usage))))),
 ...(host?.canOpenExternalLinks?.() === false ? [] : [
 el("h4", { class: "help-section-h" }, t("cfg.card_support")),
 el("div", { class: "help-credit-card" },
@@ -230,7 +235,7 @@ if (host?.setPanelOpen) host.setPanelOpen(win, on);
 else { win.classList.toggle("is-open", on); win.toggleAttribute("inert", !on); win.setAttribute("aria-hidden", String(!on)); }
 };
 function setPage(pageId) { if (getLocalizedHelpPages().some((p) => p.id === pageId)) activePageId = pageId; renderPage(); }
-function open(pageId) { if (pageId && getLocalizedHelpPages().some((p) => p.id === pageId)) activePageId = pageId; renderPage(); setOpen(true); host?.windowManager?.bringToFront?.(win); }
+function open(pageId) { if (typeof window !== "undefined" && window.innerWidth < 600) { host?.closeAllDrawers?.(); host?.closeFloatingSheets?.("help-window"); } if (pageId && getLocalizedHelpPages().some((p) => p.id === pageId)) activePageId = pageId; renderPage(); setOpen(true); host?.windowManager?.bringToFront?.(win); }
 function close() { if (debugMode) setDebugMode(false); badgeClicks.length = 0; setOpen(false); }
 function isOpen() { return host?.isPanelOpen ? host.isPanelOpen(win) : win.classList.contains("is-open"); }
 closeBtn.addEventListener("click", close);
@@ -256,6 +261,7 @@ searchInput.placeholder = t("help.search_ph");
 searchInput.setAttribute("aria-label", t("help.search_ph"));
 prevBtn.textContent = t("help.prev");
 nextBtn.textContent = t("help.next");
+pageBlobs = new Map(getLocalizedHelpPages().map((p) => [p.id, pageSearchBlob(p)]));
 renderPage();
 };
 onI18nChange(syncHelpChrome);
