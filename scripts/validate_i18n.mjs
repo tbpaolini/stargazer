@@ -18,7 +18,7 @@ import { HELP_PAGES } from "../screen/help_content.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
-const DIST_PACK = path.resolve(ROOT, "..", "stargazer_dist_pack");
+const DIST_PACK = fs.existsSync(path.join(ROOT, "dist_pack")) ? path.join(ROOT, "dist_pack") : path.resolve(ROOT, "..", "stargazer_dist_pack");
 
 const sha256 = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
 const extractPlaceholders = (str) => [...new Set(String(str || "").match(/\{[a-zA-Z0-9_]+\}/g) || [])].sort();
