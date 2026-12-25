@@ -1,23 +1,23 @@
-import { t, onI18nChange } from "./i18n.js";
+import { t, tDom, onI18nChange, formatTzDateTime, localizeLocationString } from "./i18n.js";
 /** @file Floating Visibility Planner & Watchlists UI shared across Kindroid, web (GH Pages), and offline builds */
 import { isEmbeddedInKindroid, readKinJson, writeKinFile, saveKinFile, fetchPlannerWeather } from "./platform_bridge.js";
-import { resolveIanaOffsetMinutes, formatDateTimeInTz, formatUtcOffset } from "./events_engine.js";
+import { resolveIanaOffsetMinutes, formatUtcOffset } from "./events_engine.js";
 import { checkReminderFeasibility } from "./reminder_feasibility.js";
 import { resolveReminderLocation } from "./visibility_engine.js";
 import { findUpcomingWindows, buildWindowIcs } from "./planner_engine.js";
-import { OPTICS_LABELS, formatFeasibilityMessage, buildAutoQueryTitle, appendQueryFormRows, createQueryForm } from "./query_form_ui.js";
+import { OPTICS_LABELS, getOpticsLabel, formatFeasibilityMessage, buildAutoQueryTitle, appendQueryFormRows, createQueryForm } from "./query_form_ui.js";
 import { appendTextWithNvEmojis, formatTimeWindowLabel, uid, mkOpt, el, mkBtn, mkField } from "./shared_utils.js";
 const WATCHLISTS_PATH = "state/planner_watchlists.json", MAX_WATCHLISTS = 50;
-const TRIGGER_LABELS = { object_best_vis: "Target(s)", visible_count: "Count", event_best_vis: "Event Peak", event_before: "Before Event" };
+const getTriggerBadge = (type) => ({ object_best_vis: t("planner.trig_badge_obj"), visible_count: t("planner.trig_badge_count"), event_best_vis: t("planner.trig_badge_ev_peak"), event_before: t("planner.trig_badge_ev_before") })[type] || type;
 function formatWinRange(win, loc, host) {
  const sDt = new Date(win.startMs), pDt = new Date(win.peakMs ?? win.startMs), eDt = new Date(win.endMs);
  const locOff = loc?.tz ? resolveIanaOffsetMinutes(loc.tz, pDt) : null;
  const offMin = locOff !== null ? locOff : (host?.getDisplayTzInfo?.(pDt)?.offsetMin ?? 0);
  const tzLbl = locOff !== null ? `${loc.tz.split("/").pop().replace(/_/g, " ")} (${formatUtcOffset(offMin)})` : formatUtcOffset(offMin);
- const startStr = formatDateTimeInTz(sDt, offMin, { includeDate: true, includeTime: true, includeYear: true });
- const sameDay = formatDateTimeInTz(sDt, offMin, { includeDate: true, includeTime: false }) === formatDateTimeInTz(eDt, offMin, { includeDate: true, includeTime: false });
- const endStr = formatDateTimeInTz(eDt, offMin, { includeDate: !sameDay, includeTime: true });
- return { header: `${startStr} – ${endStr} ${tzLbl}`, peak: win.peakMs && Math.abs(win.peakMs - win.startMs) > 60000 ? `Peak ~${formatDateTimeInTz(pDt, offMin, { includeDate: false, includeTime: true })}` : "" };
+ const startStr = formatTzDateTime(sDt, offMin, { includeDate: true, includeTime: true, includeYear: true });
+ const sameDay = formatTzDateTime(sDt, offMin, { includeDate: true, includeTime: false }) === formatTzDateTime(eDt, offMin, { includeDate: true, includeTime: false });
+ const endStr = formatTzDateTime(eDt, offMin, { includeDate: !sameDay, includeTime: true });
+ return { header: `${startStr} – ${endStr} ${tzLbl}`, peak: win.peakMs && Math.abs(win.peakMs - win.startMs) > 60000 ? t("planner.peak_at", { time: formatTzDateTime(pDt, offMin, { includeDate: false, includeTime: true }) }) : "" };
 }
 const sanitizeSlug = (str) => String(str || "window").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 40) || "window";
 const waitNextFrame = () => new Promise((r) => (typeof requestAnimationFrame === "function" ? requestAnimationFrame(() => setTimeout(r, 0)) : setTimeout(r, 16)));
@@ -25,9 +25,9 @@ const waitNextFrame = () => new Promise((r) => (typeof requestAnimationFrame ===
 export function createVisibilityPlanner(host) {
  let watchlists = [], activeTab = "finder", editingId = null, lastScan = null, lastQuery = null;
  let titleUserEdited = false, scanRequestId = 0, watchScanInFlight = false;
- const closeBtn = mkBtn("icon-btn", "✕", () => close(), { id: "planner-close-btn", title: "Close Planner", "aria-label": "Close Planner" });
+ const closeBtn = mkBtn("icon-btn", "✕", () => close(), { id: "planner-close-btn", title: t("planner.close_title"), "data-i18n-title": "planner.close_title", "aria-label": t("planner.close_title"), "data-i18n-aria": "planner.close_title" });
  const head = el("div", { id: "planner-drag-handle", class: "drawer-header sheet-header", title: "Drag to move" },
-	el("div", { class: "obj-title-wrap" }, el("span", { class: "drag-grip", "aria-hidden": "true", text: "⋮⋮" }), el("span", { class: "planner-head-icon", "aria-hidden": "true", text: "✦" }), el("h2", { class: "help-win-title", text: "Visibility Planner" })),
+	el("div", { class: "obj-title-wrap" }, el("span", { class: "drag-grip", "aria-hidden": "true", text: "⋮⋮" }), el("span", { class: "planner-head-icon", "aria-hidden": "true", text: "✦" }), el("h2", { class: "help-win-title planner-head-title", "data-i18n": "planner.title", text: t("planner.title") })),
 	closeBtn
  );
  const tabFinderBtn = mkBtn("tab-btn active", t("planner.tab_finder"), () => switchTab("finder"), { id: "tab-planner-finder" });
@@ -38,7 +38,7 @@ export function createVisibilityPlanner(host) {
  const maxWinInp = el("input", { id: "pl-max-windows", type: "number", min: "1", max: "10", value: "5", class: "input-dark input-compact w-xs" });
  const wlTitleInp = el("input", { id: "pl-wl-title", type: "text", class: "input-dark input-compact", placeholder: t("planner.wl_ph") });
  const feasBox = el("div", { id: "pl-feas-box", class: "planner-feas hidden" });
- const scanBtn = mkBtn("mini-btn accent", "Find Upcoming Windows", () => runScan(null, { scroll: true }), { id: "btn-pl-scan" });
+ const scanBtn = mkBtn("mini-btn accent", t("planner.find_btn"), () => runScan(null, { scroll: true }), { id: "btn-pl-scan", "data-i18n": "planner.find_btn" });
  const saveWlBtn = mkBtn("mini-btn", t("planner.save_wl"), null, { id: "btn-pl-save-wl" });
  const cancelEditBtn = mkBtn("mini-btn hidden", t("planner.cancel_edit"), () => { editingId = null; titleUserEdited = false; clearFeasBox(); resultsHeader.classList.add("hidden"); resultsBox.replaceChildren(); lastScan = null; syncButtons(); }, { id: "btn-pl-cancel-edit" });
  const resultsHeader = el("div", { class: "planner-res-head hidden" }), resultsBox = el("div", { id: "pl-results", class: "list-stack" });
@@ -60,8 +60,8 @@ export function createVisibilityPlanner(host) {
  }, onClearError: clearFeasBox, useViewMode: "planner" });
  const formCard = el("div", { class: "kin-rem-form-card" });
  appendQueryFormRows(formCard, qf, {
-	opticsExtras: [mkField(t("planner.scan_horizon"), horizonSel), mkField(t("planner.max_wins"), maxWinInp, { class: "kin-rem-field planner-max-field" })],
-	lightLabel: t("planner.respect_env")
+	opticsExtras: [(() => { const f1 = mkField(t("planner.scan_horizon"), horizonSel); f1.querySelector("span")?.setAttribute("data-i18n", "planner.scan_horizon"); return f1; })(), (() => { const f2 = mkField(t("planner.max_wins"), maxWinInp, { class: "kin-rem-field planner-max-field" }); f2.querySelector("span")?.setAttribute("data-i18n", "planner.max_wins"); return f2; })()],
+	lightLabelKey: "planner.respect_env"
  });
  formCard.append(wlTitleInp, feasBox, el("div", { class: "btn-row" }, scanBtn, saveWlBtn, cancelEditBtn));
  const finderPane = el("div", { class: "drawer-body planner-body" }, formCard, resultsHeader, resultsBox);
@@ -70,7 +70,7 @@ export function createVisibilityPlanner(host) {
  const storageHint = el("span", { class: "muted-small", text: isEmbeddedInKindroid() ? t("planner.saved_app") : t("planner.saved_browser") });
  const wlListBox = el("div", { id: "pl-watchlists-list", class: "list-stack" });
  const watchPane = el("div", { class: "drawer-body planner-body hidden" }, el("div", { class: "kin-rem-ctrl-row" }, storageHint, el("div", { class: "btn-row" }, scanAllBtn, clearAllBtn)), wlListBox);
- const resizeHandle = el("div", { id: "planner-resize-handle", class: "resize-grip", title: "Drag corner to resize", "aria-label": "Resize Visibility Planner" });
+ const resizeHandle = el("div", { id: "planner-resize-handle", class: "resize-grip", title: t("info.resize_title"), "data-i18n-title": "info.resize_title", "aria-label": t("planner.resize_title"), "data-i18n-aria": "planner.resize_title" });
  const win = el("aside", { id: "planner-panel", class: "sheet planner-sheet anim-panel", role: "dialog", "aria-label": "Visibility Planner and Watchlists", "aria-hidden": "true", inert: true }, head, tabBar, finderPane, watchPane, resizeHandle);
  (document.getElementById("app") || document.body).appendChild(win);
  host?.makeDraggableResizable?.(win, head, resizeHandle);
@@ -106,31 +106,31 @@ export function createVisibilityPlanner(host) {
 	resultsBox.replaceChildren();
 	if (!scan?.windows.length) {
 		resultsHeader.classList.add("hidden");
-		resultsBox.appendChild(el("div", { class: "card muted-small", text: `No matching windows found in the next ${scan?.scanDays ?? q.scanDays} days. Try widening sky direction, time window, horizon, or disabling light/weather filters.` }));
+		resultsBox.appendChild(el("div", { class: "card muted-small", text: t("planner.no_windows") }));
 		return;
 	}
 	const displayTitle = titleUserEdited || editingId ? q.title : buildAutoQueryTitle(q);
-	resultsHeader.textContent = `Found ${scan.windows.length} window${scan.windows.length === 1 ? "" : "s"} in next ${scan.scanDays} days for ${displayTitle} at ${scan.location.name}`;
+	resultsHeader.textContent = t("planner.found_windows", { windows: scan.windows.length, days: scan.scanDays, title: `${displayTitle} (${localizeLocationString(scan.location.name)})` });
 	resultsHeader.classList.remove("hidden");
-	if (q.useLightSettings && weatherMeta?.source === "unavailable") resultsBox.appendChild(el("div", { class: "planner-weather-note", text: "Weather forecast unavailable — clear-sky model used; Bortle & twilight filters still applied." }));
+	if (q.useLightSettings && weatherMeta?.source === "unavailable") resultsBox.appendChild(el("div", { class: "planner-weather-note", text: t("planner.weather_unavail_note") }));
 	const nowMs = Date.now();
 	scan.windows.forEach((w, idx) => {
 		const tFmt = formatWinRange(w, scan.location, host);
-		const weatherTxt = !q.useLightSettings ? "Filters off" : w.cloudPct != null ? `${w.cloudPct}% clouds (forecast)` : (w.startMs - nowMs > 16 * 86400000) ? "Clear-sky model (beyond 16d forecast)" : weatherMeta?.source === "unavailable" ? "Clear-sky model (forecast unavailable)" : "Clear-sky model (beyond 16d forecast)";
-		const jumpBtn = mkBtn("mini-btn accent", "", () => { host.jumpToSkyWindow?.({ date: new Date(w.peakMs || w.startMs), location: scan.location, targets: w.matchedTargets }); host.showToast?.(`Jumped to Window #${idx + 1} (${displayTitle})`); });
+		const weatherTxt = !q.useLightSettings ? t("planner.filters_off") : w.cloudPct != null ? t("planner.clouds_forecast", { pct: w.cloudPct }) : (w.startMs - nowMs > 16 * 86400000) ? t("planner.clear_sky_16d") : weatherMeta?.source === "unavailable" ? t("planner.clear_sky_unavail") : t("planner.clear_sky_16d");
+		const jumpBtn = mkBtn("mini-btn accent", "", () => { host.jumpToSkyWindow?.({ date: new Date(w.peakMs || w.startMs), location: scan.location, targets: w.matchedTargets }); host.showToast?.(t("planner.jumped_window", { idx: idx + 1, title: displayTitle })); });
 		appendTextWithNvEmojis(jumpBtn, `🔭 ${t("planner.jump_window")}`);
 		const icsBtn = mkBtn("mini-btn", "", async () => {
 		const ics = buildWindowIcs({ title: `Stargazer: ${displayTitle}`, window: w, location: scan.location, summaryNote: `Optics: ${OPTICS_LABELS[scan.location.equipmentMode] || scan.location.equipmentMode} | Bortle ${scan.location.bortle}` });
 		const fname = `stargazer_${sanitizeSlug(displayTitle)}_${new Date(w.startMs).toISOString().slice(0, 10)}.ics`;
 		const res = await saveKinFile(fname, ics);
-		if (res.ok) host.showToast?.("Calendar .ics exported!");
+		if (res.ok) host.showToast?.(t("planner.ics_exported"));
 		else host.showExportFallbackModal?.({ filename: fname, content: ics });
 		});
 		appendTextWithNvEmojis(icsBtn, "📅 .ics");
 		resultsBox.appendChild(el("div", { class: "card planner-win-card" },
 		el("div", { class: "planner-win-head" }, el("span", { class: "badge", text: `#${idx + 1}` }), el("strong", { class: "planner-win-time", text: tFmt.header })),
 		el("div", { class: "planner-win-detail", text: w.detail }),
-		el("div", { class: "planner-badge-row" }, q.triggerType === "event_before" ? el("span", { class: "badge muted", text: `${q.leadMinutes || 30}m before start` }) : null, tFmt.peak ? el("span", { class: "badge muted", text: tFmt.peak }) : null, el("span", { class: "badge muted", text: `~${Number(w.durationHours || 1).toFixed(1)}h window` }), el("span", { class: "badge muted", text: weatherTxt })),
+		el("div", { class: "planner-badge-row" }, q.triggerType === "event_before" ? el("span", { class: "badge muted", text: t("planner.lead_before_start", { min: q.leadMinutes || 30 }) }) : null, tFmt.peak ? el("span", { class: "badge muted", text: tFmt.peak }) : null, el("span", { class: "badge muted", text: t("planner.win_duration", { hours: Number(w.durationHours || 1).toFixed(1) }) }), el("span", { class: "badge muted", text: weatherTxt })),
 		el("div", { class: "btn-row planner-win-actions" }, jumpBtn, icsBtn)
 		));
 	});
@@ -140,7 +140,7 @@ export function createVisibilityPlanner(host) {
 	if (q?.error) { showFeasReport([q.error], []); resultsHeader.classList.add("hidden"); resultsBox.replaceChildren(); lastScan = null; if (scroll) scrollTo(feasBox); return null; }
 	const st = host.getState(), cats = host.getCatalogs(), locSnap = q.locationSpec.snapshot;
 	clearFeasBox(); resultsHeader.classList.add("hidden");
-	resultsBox.replaceChildren(scanningCard(q.useLightSettings ? "Checking feasibility & 16-day weather..." : "Scanning upcoming observing windows...", `${locSnap.name} • Next ${q.scanDays} days`));
+	resultsBox.replaceChildren(scanningCard(q.useLightSettings ? t("planner.checking_feas") : t("planner.scanning"), `${localizeLocationString(locSnap.name)} • ${t("planner.next_days", { days: q.scanDays })}`));
 	scanBtn.disabled = true;
 	if (scroll) scrollTo(resultsBox);
 	await waitNextFrame();
@@ -152,14 +152,14 @@ export function createVisibilityPlanner(host) {
 		if (feas.hardErrors.length) { resultsHeader.classList.add("hidden"); resultsBox.replaceChildren(); lastScan = null; if (scroll) scrollTo(feasBox); return null; }
 		let weatherMeta = { payload: null, source: "disabled" };
 		if (q.useLightSettings) {
-		resultsBox.replaceChildren(scanningCard("Fetching 16-day weather forecast...", `${locSnap.name} • Open-Meteo cloud cover`));
+		resultsBox.replaceChildren(scanningCard(t("planner.fetching_wx"), `${localizeLocationString(locSnap.name)} • Open-Meteo`));
 		weatherMeta = await fetchPlannerWeather(locSnap.lat, locSnap.lon, { existingPayload: host.getWeatherPayload?.() || null });
 		if (reqId !== scanRequestId) return null;
 		if (!locSnap.tz && weatherMeta.payload?.timezone && resolveIanaOffsetMinutes(weatherMeta.payload.timezone, new Date()) !== null) {
 			locSnap.tz = weatherMeta.payload.timezone;
 			if (q.locationSpec.mode === "custom") { qf.setCustomLocation({ ...locSnap }); qf.sync(); }
 		}
-		resultsBox.replaceChildren(scanningCard(`Scanning next ${q.scanDays} days...`, `${locSnap.name} • ${weatherMeta.payload ? "16-day forecast active" : "Clear-sky model fallback"}`));
+		resultsBox.replaceChildren(scanningCard(t("planner.scanning_days", { days: q.scanDays }), `${localizeLocationString(locSnap.name)} • ${weatherMeta.payload ? t("planner.fetching_wx") : t("planner.clear_sky_unavail")}`));
 		await waitNextFrame();
 		if (reqId !== scanRequestId) return null;
 		}
@@ -177,18 +177,18 @@ export function createVisibilityPlanner(host) {
 	if (!watchlists.length) { wlListBox.appendChild(el("div", { class: "card muted-small", text: t("planner.no_watchlists") })); return; }
 	watchlists.forEach((item) => {
 		const twLabel = item.timeWindow?.enabled ? formatTimeWindowLabel(item.timeWindow) : "";
-		const nextTxt = item.lastWindow ? `Next: ${formatWinRange(item.lastWindow, item.lastLocation || item.locationSpec?.snapshot, host).header}` : item.lastScanEmpty ? `No window in next ${item.scanDays || 90}d` : "Not scanned yet";
-		const jumpBtn = item.lastWindow ? mkBtn("mini-btn", "", () => { host.jumpToSkyWindow?.({ date: new Date(item.lastWindow.peakMs || item.lastWindow.startMs), location: item.lastLocation || item.locationSpec?.snapshot, targets: item.lastWindow.matchedTargets || [] }); host.showToast?.(`Jumped to ${item.title}`); }) : null;
+		const nextTxt = item.lastWindow ? t("planner.next_win", { when: formatWinRange(item.lastWindow, item.lastLocation || item.locationSpec?.snapshot, host).header }) : item.lastScanEmpty ? t("planner.no_win_days", { days: item.scanDays || 90 }) : t("planner.not_scanned");
+		const jumpBtn = item.lastWindow ? mkBtn("mini-btn", "", () => { host.jumpToSkyWindow?.({ date: new Date(item.lastWindow.peakMs || item.lastWindow.startMs), location: item.lastLocation || item.locationSpec?.snapshot, targets: item.lastWindow.matchedTargets || [] }); host.showToast?.(t("planner.jumped_to", { title: item.title })); }) : null;
 		if (jumpBtn) appendTextWithNvEmojis(jumpBtn, `🔭 ${t("planner.jump")}`);
 		wlListBox.appendChild(el("div", { class: "card planner-wl-card" },
 		el("div", { class: "planner-win-head" }, el("strong", { text: item.title || buildAutoQueryTitle(item) })),
-		el("div", { class: "planner-badge-row" }, el("span", { class: "badge muted", text: TRIGGER_LABELS[item.triggerType] || item.triggerType }), el("span", { class: "badge muted", text: item.locationSpec?.snapshot?.name || "Current" }), el("span", { class: "badge muted", text: OPTICS_LABELS[item.equipmentMode] || item.equipmentMode }), twLabel ? el("span", { class: "badge muted", text: twLabel }) : null),
+		el("div", { class: "planner-badge-row" }, el("span", { class: "badge muted", text: getTriggerBadge(item.triggerType) }), el("span", { class: "badge muted", text: localizeLocationString(item.locationSpec?.snapshot?.name || "") || t("planner.loc_current") }), el("span", { class: "badge muted", text: getOpticsLabel(item.equipmentMode) }), twLabel ? el("span", { class: "badge muted", text: twLabel }) : null),
 		el("div", { class: "muted-small", text: nextTxt }),
 		el("div", { class: "btn-row planner-win-actions" },
-			mkBtn("mini-btn accent", "Scan Now", async () => { editingId = null; loadQuery(item); switchTab("finder"); await waitNextFrame(); runScan(null, { scroll: true }); }),
+			mkBtn("mini-btn accent", t("planner.scan_now"), async () => { editingId = null; loadQuery(item); switchTab("finder"); await waitNextFrame(); runScan(null, { scroll: true }); }),
 			jumpBtn,
-			mkBtn("mini-btn", "Edit", () => { editingId = item.id; loadQuery(item); switchTab("finder"); }),
-			mkBtn("mini-btn danger", t("hud.delete"), async () => { watchlists = watchlists.filter((w) => w.id !== item.id); if (editingId === item.id) { editingId = null; titleUserEdited = false; syncButtons(); } await saveWatchlists(); renderWatchlists(); host.showToast?.("Removed watchlist item."); })
+			mkBtn("mini-btn", t("planner.edit"), () => { editingId = item.id; loadQuery(item); switchTab("finder"); }),
+			mkBtn("mini-btn danger", t("hud.delete"), async () => { watchlists = watchlists.filter((w) => w.id !== item.id); if (editingId === item.id) { editingId = null; titleUserEdited = false; syncButtons(); } await saveWatchlists(); renderWatchlists(); host.showToast?.(t("planner.removed_item")); })
 		)
 		));
 	});
@@ -235,11 +235,11 @@ export function createVisibilityPlanner(host) {
 	if (feas.hardErrors.length) { scrollTo(feasBox); return; }
 	if (editingId) { const i = watchlists.findIndex((w) => w.id === editingId); if (i >= 0) watchlists[i] = { ...watchlists[i], ...q, id: editingId, updatedAtMs: Date.now() }; editingId = null; }
 	else {
-		if (watchlists.length >= MAX_WATCHLISTS) { host.showToast?.(`Watchlist limit (${MAX_WATCHLISTS}) reached.`); return; }
+		if (watchlists.length >= MAX_WATCHLISTS) { host.showToast?.(t("planner.wl_limit", { max: MAX_WATCHLISTS })); return; }
 		const match = lastScan && lastQuery?.title === q.title;
 		watchlists.unshift({ ...q, id: uid("wl"), createdAtMs: Date.now(), lastWindow: match ? (lastScan.windows[0] || null) : null, lastLocation: match ? lastScan.location : q.locationSpec.snapshot });
 	}
-	await saveWatchlists(); syncButtons(); host.showToast?.(`Saved "${q.title}" to Watchlists.`);
+	await saveWatchlists(); syncButtons(); host.showToast?.(t("planner.saved_item", { title: q.title }));
  });
  scanAllBtn.addEventListener("click", async () => {
 	if (watchScanInFlight || !watchlists.length) return;
@@ -258,11 +258,11 @@ export function createVisibilityPlanner(host) {
 		const res = findUpcomingWindows(item, { maxWindows: 1, scanDays: item.scanDays || 90, nowMs: Date.now(), settings: st, cats, dynamicEvents: st.dynamicEvents, weatherPayload: wp });
 		item.lastWindow = res.windows[0] || null; item.lastLocation = res.location; item.lastScanEmpty = res.windows.length === 0;
 		}
-		await saveWatchlists(); renderWatchlists(); host.showToast?.("Watchlists scanned.");
+		await saveWatchlists(); renderWatchlists(); host.showToast?.(t("planner.scanned_toast"));
 	} finally { watchScanInFlight = false; scanAllBtn.disabled = false; }
  });
  clearAllBtn.addEventListener("click", async () => {
-	if (!watchlists.length || !(await host.showConfirmDialog({ title: "Clear Watchlists", message: `Delete all ${watchlists.length} saved watchlist queries?`, confirmLabel: "Clear All", danger: true }))) return;
+	if (!watchlists.length || !(await host.showConfirmDialog({ title: t("planner.clear_title"), message: t("planner.clear_msg", { count: watchlists.length }), confirmLabel: t("planner.clear_all"), danger: true }))) return;
 	watchlists = []; editingId = null; titleUserEdited = false; syncButtons(); await saveWatchlists(); renderWatchlists();
  });
    onI18nChange(() => {
@@ -270,7 +270,8 @@ export function createVisibilityPlanner(host) {
     tabFinderBtn.textContent = t("planner.tab_finder");
     tabWatchBtn.textContent = t("planner.tab_watchlists", { count: watchlists.length });
     wlTitleInp.placeholder = t("planner.wl_ph");
-    if (typeof findBtn !== "undefined") findBtn.textContent = t("planner.find_btn");
+    tDom(win);
+    scanBtn.textContent = t("planner.find_btn");
     syncButtons();
     cancelEditBtn.textContent = t("planner.cancel_edit");
     scanAllBtn.textContent = t("planner.scan_all");

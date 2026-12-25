@@ -32,9 +32,13 @@ import {
  localizeObjectName,
  localizeObjectType,
  localizeEventText,
+ localizeEventType,
  localizeTrivia,
  formatLocaleNumber,
- getLocalizedWikiUrl
+ formatTzDateTime,
+ getLocalizedWikiUrl,
+ localizeCityRecord,
+ localizeLocationString
 } from "./i18n.js";
 import { STARS_CORE_TSV } from "./data_stars.js";
 import { DSO_CORE_TSV } from "./data_dso.js";
@@ -52,7 +56,6 @@ import {
  resolveTzInfo,
  formatTzLabel,
  parseCustomTzString,
- formatDateTimeInTz,
  toDatetimeInputInTz,
  parseDatetimeInputInTz,
  buildUnifiedEvents,
@@ -228,7 +231,7 @@ let lastHudCloudPct = null, lastHudTimeText = "", kinCompanion = null, visibilit
 function syncHudLocationLabel() {
  const pct = state.toggles.weather && state.weather ? Math.round(state.weather.cloudCoverPct) : null;
  lastHudCloudPct = pct;
- $("hud-loc-text").textContent = `${state.location.name} • B${state.bortle}${pct !== null ? ` • ${pct}% clouds` : ""}`;
+ $("hud-loc-text").textContent = `${localizeLocationString(state.location.name)} • B${state.bortle}${pct !== null ? ` • ${t("weather.clouds_pct", { pct })}` : ""}`;
 }
 function compassFromAz(az) { return ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(((az % 360) + 360) % 360 / 45) % 8]; }
 function getDisplayTzInfo(refDate = snapshot.date) { return resolveTzInfo(state.timezoneMode, state.customTzOffsetMin, state.location?.tz, refDate); }
@@ -348,7 +351,7 @@ function showToast(msg) {
 function showNavTelemetry() {
  const node = $("nav-telemetry"); if (!node) return;
  const az = ((state.camera.az % 360) + 360) % 360, alt = state.camera.alt;
- node.textContent = `Az ${az.toFixed(1)}° (${compassFromAz(az)}) • Alt ${alt >= 0 ? "+" : ""}${alt.toFixed(1)}° • FoV ${state.camera.fov.toFixed(1)}°`;
+ node.textContent = `${t("ui.az_short")} ${formatLocaleNumber(az, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}° (${localizeCardinal(compassFromAz(az))}) • ${t("ui.alt_short")} ${alt >= 0 ? "+" : ""}${formatLocaleNumber(alt, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}° • ${t("ui.fov_short")} ${formatLocaleNumber(state.camera.fov, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}°`;
  setPanelOpen(node, true); clearTimeout(telemetryTimer); telemetryTimer = setTimeout(() => setPanelOpen(node, false), 1800);
 }
 function fovToSlider(fov) { return Math.round((Math.log(Math.max(5, Math.min(115, fov)) / 115) / Math.log(5 / 115)) * 100); }
@@ -407,7 +410,7 @@ function loadCoreCatalogsSync() {
  coreCache.stars = [...catalogs.stars]; coreCache.dsos = [...catalogs.dsos]; coreCache.cities = [...catalogs.cities];
  snapshot.dsos = catalogs.dsos; snapshot.constellations = catalogs.constellations; updateCitiesHeading();
 }
-function updateCitiesHeading() { const h = $("loc-search-heading"); if (h) h.textContent = `Search Global Cities (${catalogs.cities.length.toLocaleString()})`; }
+function updateCitiesHeading() { const h = $("loc-search-heading"); if (h) h.textContent = t("cfg.cities_heading", { count: formatLocaleNumber(catalogs.cities.length) }); }
 /** Return the localized user-facing display name for any sky object, constellation, or event. */
 function localizedDisplayName(obj) {
  if (!obj) return "";
@@ -599,10 +602,10 @@ async function verifyAndSyncPackFiles({ autoDownload = false, refreshRemoteManif
 	 refreshRemoteManifest: useCustom && (resolved.needsRemoteFetch || refreshRemoteManifest)
 	};
 	const statusMsg = useCustom
-	 ? "Syncing custom pack & remote manifest..."
+	 ? t("status.syncing_custom")
 	 : invalidKeys.length > 0 && activeManifest && invalidKeys.length < Object.keys(activeManifest.files).length
-		? `Repairing ${invalidKeys.length} offline data file(s)...`
-		: "Checking & syncing offline sky bundle...";
+		? t("status.repairing_files", { count: invalidKeys.length })
+		: t("status.checking_bundle");
 	setStatusStrip(statusMsg);
 	$("pack-status-text").textContent = statusMsg;
 	const res = await submitMailboxJob(jobType, jobPayload, (prog) => {
@@ -1136,16 +1139,16 @@ function updateInfoSheet() {
 	if (isEvent) {
 		const vis = evaluateEventVisibility(obj, date, evVisOpts()), isComet = obj.eventType === "comet", pos = vis.pos;
 		$("info-swatch").style.background = isComet ? "#5eead4" : obj.eventType === "solar_eclipse" ? "#fb923c" : obj.eventType === "lunar_eclipse" ? "#ef4444" : obj.eventType === "meteor_shower" ? "#facc15" : "#60a5fa";
-		$("info-codes").textContent = isComet ? `${obj.designation || "Active Comet"}${obj.date ? " • Perihelion " + formatDateTimeInTz(obj.date, tzOff, { includeDate: true, includeTime: false, includeYear: true }) : ""}` : `${eventTypeLabel(obj.eventType)}${obj.date ? " • " + formatDateTimeInTz(obj.date, tzOff, { includeYear: true }) + " " + tzLbl : ""}`;
+		$("info-codes").textContent = isComet ? `${obj.designation || t("ev.active_comet")}${obj.date ? " • " + t("search.perihelion_date", { date: formatTzDateTime(obj.date, tzOff, { includeDate: true, includeTime: false, includeYear: true }) }) : ""}` : `${localizeEventType(obj.eventType)}${obj.date ? " • " + formatTzDateTime(obj.date, tzOff, { includeYear: true }) + " " + tzLbl : ""}`;
 		$("info-alts").classList.add("hidden"); $("info-vis-badge").textContent = vis.visible ? (vis.activeNow ? "Active & Visible" : "Visible Position") : vis.reason; $("info-type-badge").textContent = eventTypeLabel(obj.eventType);
 		if (isComet) {
 			addCell(t("info.alt_az"), vis.alt != null ? `${vis.alt.toFixed(1)}° / ${vis.az.toFixed(1)}° (${localizeCardinal(vis.compass)})` : "—");
 			const effMag = Number.isFinite(obj.mag) ? obj.mag : pos?.mag; addCell(t("info.mag"), Number.isFinite(effMag) ? effMag.toFixed(1) : "—");
 			if (pos?.distAU != null) addCell(t("info.earth_sun_dist"), `${formatLocaleNumber(pos.distAU, { maximumFractionDigits: 2 })} ${t("info.unit_au")} / ${pos.helioAU != null ? formatLocaleNumber(pos.helioAU, { maximumFractionDigits: 2 }) : "?"} ${t("info.unit_au")}`);
 			if (pos?.elongationDeg != null) addCell(t("info.elong_phase"), `${pos.elongationDeg}° / ${pos.phaseDeg ?? "?"}°`);
-			addCell(t("info.perihelion"), obj.date ? `${formatDateTimeInTz(obj.date, tzOff, { includeYear: true })} (${formatCountdown(obj.date, date)})` : "—");
+			addCell(t("info.perihelion"), obj.date ? `${formatTzDateTime(obj.date, tzOff, { includeYear: true })} (${formatCountdown(obj.date, date)})` : "—");
 		} else {
-			addCell(t("info.event_time"), obj.date ? `${formatDateTimeInTz(obj.date, tzOff, { includeYear: true })} (${tzLbl})` : t("search.active_now"));
+			addCell(t("info.event_time"), obj.date ? `${formatTzDateTime(obj.date, tzOff, { includeYear: true })} (${tzLbl})` : t("search.active_now"));
 			addCell(t("info.timing"), formatCountdown(obj.date, date));
 			addCell(t("info.sky_position"), vis.alt != null ? `${vis.alt.toFixed(1)}° / ${vis.az.toFixed(1)}° (${localizeCardinal(vis.compass)})` : "—");
 			if (obj.eventType === "solar_eclipse") addCell(t("info.local_obscuration"), obj.visibleLocally ? `${Math.round((obj.maxObscuration || 0) * 100)}%` : t("info.not_visible_here"));
@@ -1184,7 +1187,7 @@ function updateInfoSheet() {
 	else if (obj.kind === "constellation" && (snapshot.limiting?.daylightFactor ?? 0) >= 0.75) visText = t("info.too_faint");
 	else if (obj.kind !== "sun" && obj.kind !== "moon" && obj.kind !== "constellation" && objMag > lim + (obj.kind === "planet" ? 0.4 : obj.kind === "dso" ? 0.3 : 0)) visText = t("info.too_faint");
 	$("info-vis-badge").textContent = visText; $("info-type-badge").textContent = localizeObjectType(obj.type || (obj.kind === "star" ? `Star ${obj.spect || ""}`.trim() : obj.kind));
-	const fmtT = (d) => (d ? formatDateTimeInTz(d, tzOff, { includeDate: false, includeTime: true }) : "—");
+	const fmtT = (d) => (d ? formatTzDateTime(d, tzOff, { includeDate: false, includeTime: true }) : "—");
 	addCell(t("info.alt_az"), `${formatLocaleNumber(h.alt, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}° / ${formatLocaleNumber(h.az, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}° (${localizeCardinal(h.compass)})`);
 	if (obj.kind !== "constellation") addCell(t("info.mag"), Number.isFinite(obj.mag) ? obj.mag.toFixed(2) : "—");
 	addCell(`${t("info.rise_set")} (${tzLbl})`, rts.circumpolar ? t("info.circumpolar") : rts.neverRises ? t("info.never_rises") : `${fmtT(rts.rise)} / ${fmtT(rts.set)}`);
@@ -1419,7 +1422,7 @@ function getEventsSearchWindow(tzOff) {
 	basisLabel = state.eventsDateEdited ? isoDay(anchor) : t("search.displayed_time");
  }
  const days = Math.max(1, Math.min(732, Math.ceil((endDate.getTime() - startDate.getTime()) / 86400000)));
- const fmt = (d) => formatDateTimeInTz(d, tzOff, { includeDate: true, includeTime: false, includeYear: true });
+ const fmt = (d) => formatTzDateTime(d, tzOff, { includeDate: true, includeTime: false, includeYear: true });
  return { refDate, startDate, endDate, days, summary: t("search.range_summary", { start: fmt(startDate), end: fmt(endDate), basis: basisLabel }) };
 }
 function renderEventSearchResults(q) {
@@ -1460,9 +1463,9 @@ function renderEventSearchResults(q) {
  for (const { ev, vis } of evaluated) {
 	const isComet = ev.eventType === "comet";
 	const datePart = isComet
-	 ? (ev.date ? t("search.perihelion_date", { date: formatDateTimeInTz(ev.date, tzOff, { includeDate: true, includeTime: false, includeYear: true }) }) : t("search.active_now"))
-	 : (ev.date ? `${formatDateTimeInTz(ev.date, tzOff, { includeYear: true })} ${tzLbl}` : t("search.active_now"));
-	const typeLbl = isComet ? t("search.active_comet") : localizeEventText(eventTypeLabel(ev.eventType));
+	 ? (ev.date ? t("search.perihelion_date", { date: formatTzDateTime(ev.date, tzOff, { includeDate: true, includeTime: false, includeYear: true }) }) : t("search.active_now"))
+	 : (ev.date ? `${formatTzDateTime(ev.date, tzOff, { includeYear: true })} ${tzLbl}` : t("search.active_now"));
+	const typeLbl = isComet ? t("search.active_comet") : localizeEventType(ev.eventType);
 	const statusTxt = (ev.eventType === "solar_eclipse" || ev.eventType === "lunar_eclipse") ? vis.reason : (vis.visible ? "" : vis.reason);
 	const cls = `list-item${!vis.visible ? " search-item-hidden" : " search-item-intense"}`;
 	box.appendChild(mkItem(
@@ -1476,34 +1479,34 @@ function renderEventSearchResults(q) {
 }
 const formatCityLabel = (c) => {
  const reg = [c.s, c.cn || c.c].filter(Boolean).join(", "), iso = c.c ? ` (${c.c})` : "";
- return (reg ? `${c.n}, ${reg}${iso}` : `${c.n}${iso}`) + (c.fuzzy ? " (closest match)" : "");
+ const lc = localizeCityRecord(c); const lreg = lc.state || lc.country; return (lreg ? `${lc.name}, ${lreg}${iso}` : `${lc.name}${iso}`) + (c.fuzzy ? ` (${t("info.closest_match")})` : "");
 };
 function renderCityResults(query = "") {
  const list = $("city-results");
  list.replaceChildren();
  const { results, hint } = searchCitiesWithFuzzy(catalogs.cities, query, { limit: 15 });
  if (!results.length) {
-	list.appendChild(el("div", { class: "muted-small", style: "padding:6px 8px;", text: hint || "Type at least 3 characters to search cities." }));
+	list.appendChild(el("div", { class: "muted-small", style: "padding:6px 8px;", text: hint || t("loc.search_hint") }));
 	return;
  }
  for (const c of results) {
 	const item = mk("div", "list-item");
-	item.append(mk("span", null, formatCityLabel(c)), mk("span", "muted-small", `Bortle ${c.b}`));
+	item.append(mk("span", null, formatCityLabel(c)), mk("span", "muted-small", `B${c.b}`));
 	makeKeyboardActivatable(item);
 	item.addEventListener("click", () => {
 	 state.location = { name: [c.n, c.s && c.s !== c.n ? c.s : "", c.c].filter(Boolean).join(", "), lat: c.lat, lon: c.lon, tz: c.tz || null };
-	 state.bortle = c.b; onLocationChanged(); showToast(`Location: ${state.location.name}`);
+	 state.bortle = c.b; onLocationChanged(); showToast(`${t("ui.location_prefix")}: ${localizeLocationString(state.location.name)}`);
 	});
 	list.appendChild(item);
  }
 }
-function applyLocationEntry(entry, toastPrefix = "Location") {
+function applyLocationEntry(entry, toastPrefix = t("ui.location_prefix")) {
  state.location = { name: entry.name, lat: entry.lat, lon: entry.lon, tz: entry.tz || null };
  if (entry.lightSettings) applyLightSettings(entry.lightSettings);
  else if (Number.isFinite(entry.bortle)) state.bortle = entry.bortle;
  setPanelOpen($("location-popover"), false);
  onLocationChanged();
- showToast(`${toastPrefix}: ${state.location.name}`);
+ showToast(`${toastPrefix}: ${localizeLocationString(state.location.name)}`);
 }
 function renderLocationPopover() {
  const q = ($("loc-pop-input")?.value || "").trim(), resBox = $("loc-pop-results"), quickBox = $("loc-pop-quick");
@@ -1512,17 +1515,17 @@ function renderLocationPopover() {
 	resBox.classList.remove("hidden"); quickBox.classList.add("hidden");
 	const coords = parseCoordQuery(q);
 	if (coords) {
-	 const name = `Custom (${coords.lat.toFixed(2)}, ${coords.lon.toFixed(2)})`;
-	 resBox.appendChild(mkItem(name, `Apply coordinates • Lat ${coords.lat.toFixed(3)}°, Lon ${coords.lon.toFixed(3)}°`, () => applyLocationEntry({ name, lat: coords.lat, lon: coords.lon, tz: null }), "Set"));
+	 const name = `${t("ui.custom_loc")} (${coords.lat.toFixed(2)}, ${coords.lon.toFixed(2)})`;
+	 resBox.appendChild(mkItem(name, `${t("ui.apply_coords")} • ${t("loc.lat")} ${coords.lat.toFixed(3)}°, ${t("loc.lon")} ${coords.lon.toFixed(3)}°`, () => applyLocationEntry({ name, lat: coords.lat, lon: coords.lon, tz: null }), t("hud.set")));
 	 return;
 	}
 	const { results, hint } = searchCitiesWithFuzzy(catalogs.cities, q, { limit: 10 });
 	if (!results.length) {
-	 resBox.appendChild(el("div", { class: "muted-small", style: "padding:6px 8px;", text: hint || "Type 3+ chars (or a 2-letter ISO code), or enter lat, lon." }));
+	 resBox.appendChild(el("div", { class: "muted-small", style: "padding:6px 8px;", text: hint || t("loc.search_hint") }));
 	 return;
 	}
 	for (const c of results) {
-	 resBox.appendChild(mkItem(formatCityLabel(c), `${c.lat.toFixed(2)}°, ${c.lon.toFixed(2)}° • ${BORTLE_LABELS[c.b] || "Sky"}`, () => applyLocationEntry({ name: [c.n, c.s && c.s !== c.n ? c.s : "", c.c].filter(Boolean).join(", "), lat: c.lat, lon: c.lon, tz: c.tz || null, bortle: c.b }), `B${c.b}`));
+	 resBox.appendChild(mkItem(formatCityLabel(c), `${c.lat.toFixed(2)}°, ${c.lon.toFixed(2)}° • ${localizeBortleLabel(c.b)}`, () => applyLocationEntry({ name: [c.n, c.s && c.s !== c.n ? c.s : "", c.c].filter(Boolean).join(", "), lat: c.lat, lon: c.lon, tz: c.tz || null, bortle: c.b }), `B${c.b}`));
 	}
 	return;
  }
@@ -1532,14 +1535,14 @@ function renderLocationPopover() {
  $("loc-pop-recents-wrap").classList.toggle("hidden", recents.length === 0);
  for (const r of recents) {
 	const active = nearLoc(r, state.location.lat, state.location.lon, 0.02) && r.name === state.location.name;
-	recBox.appendChild(mkItem(active ? `• ${r.name}` : r.name, `${r.lat.toFixed(2)}°, ${r.lon.toFixed(2)}° • B${r.bortle ?? 4}`, () => applyLocationEntry(r), active ? "Active" : "Switch"));
+	const rDisp = localizeLocationString(r.name); recBox.appendChild(mkItem(active ? `• ${rDisp}` : rDisp, `${r.lat.toFixed(2)}°, ${r.lon.toFixed(2)}° • B${r.bortle ?? 4}`, () => applyLocationEntry(r), active ? t("ui.active") : t("ui.switch")));
  }
  const presBox = $("loc-pop-presets"), def = state.defaultLocation, presets = [...(state.presets || [])];
  presBox.replaceChildren();
  if (def && !presets.some((p) => nearLoc(p, def.lat, def.lon, 0.02))) presets.unshift(def);
  for (const p of presets) {
 	const home = Boolean(def && nearLoc(p, def.lat, def.lon, 0.02) && p.name === def.name);
-	presBox.appendChild(mkItem(home ? `🏠 ${p.name}` : p.name, formatLightSummary(p.lightSettings, p.bortle ?? 4), () => applyLocationEntry(p, "Switched to"), home ? "Home" : `B${p.bortle ?? 4}`));
+	const pDisp = localizeLocationString(p.name); presBox.appendChild(mkItem(home ? `🏠 ${pDisp}` : pDisp, formatLightSummary(p.lightSettings, p.bortle ?? 4), () => applyLocationEntry(p, t("ui.switched_to")), home ? t("ui.home") : `B${p.bortle ?? 4}`));
  }
 }
 function renderDefaultLocationUi() {
@@ -1550,7 +1553,7 @@ function renderDefaultLocationUi() {
 	return;
  }
  const def = state.defaultLocation, ls = def.lightSettings || { bortle: def.bortle ?? 4, lightPollution: true, daylight: true, weather: false, manualMagLimit: null };
- sum.textContent = `${def.name} (${def.lat.toFixed(2)}°, ${def.lon.toFixed(2)}°) • ${formatLightSummary(ls, def.bortle)}`;
+ sum.textContent = `${localizeLocationString(def.name)} (${def.lat.toFixed(2)}°, ${def.lon.toFixed(2)}°) • ${formatLightSummary(ls, def.bortle)}`;
  editBtn.classList.remove("hidden"); clearBtn.classList.remove("hidden");
  if (editingDefaultLights) {
 	editor.classList.remove("hidden");
@@ -1558,7 +1561,7 @@ function renderDefaultLocationUi() {
 	$("def-bortle-val").textContent = formatBortleLabel(ls.bortle ?? def.bortle ?? 4);
 	const mv = ls.manualMagLimit == null ? 14 : Math.min(14, ls.manualMagLimit);
 	$("def-mag-slider").value = String(mv);
-	$("def-mag-val").textContent = mv >= 14 ? "Auto" : `${mv.toFixed(1)}m`;
+	$("def-mag-val").textContent = mv >= 14 ? t("loc.mag_auto_short") : `${mv.toFixed(1)}m`;
 	$("def-tog-lp").checked = ls.lightPollution !== false;
 	$("def-tog-daylight").checked = ls.daylight !== false;
 	$("def-tog-weather").checked = Boolean(ls.weather);
@@ -1575,43 +1578,43 @@ function renderPresets() {
 	 row.addEventListener("click", (ev) => ev.stopPropagation());
 	 const ls = p.lightSettings || defLight(p.bortle ?? 4), curMag = ls.manualMagLimit == null ? 14 : Math.min(14, ls.manualMagLimit);
 	 const nameIn = el("input", { class: "input-dark", type: "text", value: p.name });
-	 const bortleWrap = mk("label", "muted-small", `Bortle: ${formatBortleLabel(ls.bortle ?? 4)}`);
+	 const bortleWrap = mk("label", "muted-small", `${t("cfg.bortle_scale")}: ${formatBortleLabel(ls.bortle ?? 4)}`);
 	 const bortleIn = el("input", { class: "slider", type: "range", min: "1", max: "9", step: "1", value: String(ls.bortle ?? p.bortle ?? 4) });
-	 bortleIn.addEventListener("input", () => { bortleWrap.textContent = `Bortle: ${formatBortleLabel(bortleIn.value)}`; });
-	 const magWrap = mk("label", "muted-small", `Mag Filter: ${curMag >= 14 ? "Auto" : curMag.toFixed(1) + "m"}`);
+	 bortleIn.addEventListener("input", () => { bortleWrap.textContent = `${t("cfg.bortle_scale")}: ${formatBortleLabel(bortleIn.value)}`; });
+	 const magWrap = mk("label", "muted-small", `${t("cfg.mag_filter")}: ${curMag >= 14 ? t("loc.mag_auto_short") : curMag.toFixed(1) + "m"}`);
 	 const magIn = el("input", { class: "slider", type: "range", min: "1", max: "14", step: "0.5", value: String(curMag) });
-	 magIn.addEventListener("input", () => { const v = Number(magIn.value); magWrap.textContent = `Mag Filter: ${v >= 14 ? "Auto" : v.toFixed(1) + "m"}`; });
+	 magIn.addEventListener("input", () => { const v = Number(magIn.value); magWrap.textContent = `${t("cfg.mag_filter")}: ${v >= 14 ? t("loc.mag_auto_short") : v.toFixed(1) + "m"}`; });
 	 const mkChk = (txt, checked) => { const cb = el("input", { type: "checkbox", checked }); return { lbl: el("label", { class: "toggle" }, cb, document.createTextNode(" " + txt)), cb }; };
-	 const lpCb = mkChk("Light Pollution", ls.lightPollution !== false), dlCb = mkChk("Daylight", ls.daylight !== false), wxCb = mkChk("Weather", Boolean(ls.weather));
-	 const saveBtn = mkBtn("mini-btn accent", "Save Preset", (ev) => {
+	 const lpCb = mkChk(t("cfg.tog_lp"), ls.lightPollution !== false), dlCb = mkChk(t("cfg.tog_daylight"), ls.daylight !== false), wxCb = mkChk(t("cfg.tog_weather"), Boolean(ls.weather));
+	 const saveBtn = mkBtn("mini-btn accent", t("loc.save_preset"), (ev) => {
 		ev.stopPropagation();
 		const nextName = nameIn.value.trim().slice(0, 60);
-		if (!nextName) { showToast("Preset name cannot be empty."); return; }
+		if (!nextName) { showToast(t("preset.name_empty")); return; }
 		const bVal = Number(bortleIn.value), mVal = Number(magIn.value), oldName = p.name;
 		const isActive = state.location.name === oldName && Math.abs(state.location.lat - p.lat) < 1e-4 && Math.abs(state.location.lon - p.lon) < 1e-4;
 		p.name = nextName; p.bortle = bVal;
 		p.lightSettings = { bortle: bVal, lightPollution: lpCb.cb.checked, daylight: dlCb.cb.checked, weather: wxCb.cb.checked, manualMagLimit: mVal >= 14 ? null : mVal };
 		if (isActive) { state.location.name = nextName; applyLightSettings(p.lightSettings); }
-		editingPresetIndex = -1; scheduleSaveSettings(); syncUiControls(); renderPresets(); showToast(`Updated preset "${nextName}"`);
+		editingPresetIndex = -1; scheduleSaveSettings(); syncUiControls(); renderPresets(); showToast(t("loc.updated_preset", { name: nextName }));
 	 });
-	 const cancelBtn = mkBtn("mini-btn", "Cancel", (ev) => { ev.stopPropagation(); editingPresetIndex = -1; renderPresets(); });
+	 const cancelBtn = mkBtn("mini-btn", t("hud.cancel"), (ev) => { ev.stopPropagation(); editingPresetIndex = -1; renderPresets(); });
 	 row.append(nameIn, bortleWrap, bortleIn, magWrap, magIn, el("div", { class: "toggle-grid" }, lpCb.lbl, dlCb.lbl, wxCb.lbl), el("div", { class: "btn-row" }, saveBtn, cancelBtn));
 	 list.appendChild(row); setTimeout(() => nameIn.focus(), 0); continue;
 	}
-	const selectBtn = mkBtn("preset-select-btn", [mk("strong", null, p.name), mk("div", "muted-small", formatLightSummary(p.lightSettings, p.bortle ?? 4))], () => {
+	const selectBtn = mkBtn("preset-select-btn", [mk("strong", null, localizeLocationString(p.name)), mk("div", "muted-small", formatLightSummary(p.lightSettings, p.bortle ?? 4))], () => {
 	 state.location = { name: p.name, lat: p.lat, lon: p.lon, tz: p.tz || null };
 	 if (p.lightSettings) applyLightSettings(p.lightSettings); else if (Number.isFinite(p.bortle)) state.bortle = p.bortle;
-	 onLocationChanged(); showToast(`Switched to ${p.name}`);
+	 onLocationChanged(); showToast(`${t("ui.switched_to")}: ${localizeLocationString(p.name)}`);
 	});
-	const editBtn = mkBtn("mini-btn", "✎", () => { editingPresetIndex = i; renderPresets(); }, { title: "Edit preset name & light settings", "aria-label": `Edit ${p.name}` });
+	const editBtn = mkBtn("mini-btn", "✎", () => { editingPresetIndex = i; renderPresets(); }, { title: t("loc.edit_preset_title"), "aria-label": t("preset.edit_aria", { name: p.name }) });
 	const delBtn = mkBtn("mini-btn danger", "✕", async () => {
-	 if (!(await showConfirmDialog({ title: "Delete Preset", message: `Delete saved location preset "${p.name}"?`, confirmLabel: "Delete", danger: true }))) return;
+	 if (!(await showConfirmDialog({ title: t("preset.delete_title"), message: t("preset.delete_msg", { name: p.name }), confirmLabel: t("hud.delete"), danger: true }))) return;
 	 state.presets.splice(i, 1);
 	 if (editingPresetIndex === i) editingPresetIndex = -1; else if (editingPresetIndex > i) editingPresetIndex--;
 	 scheduleSaveSettings(); renderPresets();
 	 if (isPanelOpen($("location-popover"))) renderLocationPopover();
-	 showToast(`Deleted preset "${p.name}".`);
-	}, { title: "Delete preset", "aria-label": `Delete ${p.name}` });
+	 showToast(t("preset.deleted", { name: p.name }));
+	}, { title: t("preset.delete_title"), "aria-label": t("preset.delete_aria", { name: p.name }) });
 	list.appendChild(el("div", { class: "preset-row" }, selectBtn, el("div", { style: "display:flex;gap:4px;flex-shrink:0;" }, editBtn, delBtn)));
  }
 }
@@ -1628,7 +1631,7 @@ function renderPinnedTab() {
 	const pin = state.pinnedObjects[i], resolved = renderer._resolveObjEq(pin, snapshot) || pin;
 	const h = Number.isFinite(resolved.ra) ? equatorialToHorizontal(resolved.ra, resolved.dec, state.location.lat, state.location.lon, snapshot.date) : null;
 	const nameEl = mk("strong"); appendTextWithNvEmojis(nameEl, `📌 ${pin.name}`);
-	const selectBtn = mkBtn("preset-select-btn", [nameEl, mk("div", "muted-small", h ? `Alt ${h.alt.toFixed(0)}° ${h.compass}${h.alt <= 0 ? " (below horizon)" : ""}` : "Event marker")], () => {
+	const selectBtn = mkBtn("preset-select-btn", [nameEl, mk("div", "muted-small", h ? `${t("ui.alt_short")} ${h.alt.toFixed(0)}° ${localizeCardinal(h.compass)}${h.alt <= 0 ? ` (${t("info.below_horizon")})` : ""}` : t("guide.event_marker"))], () => {
 	 const full = findFullObjectForEntry({ key: pin.key || objectKey(pin), ...pin });
 	 if (h) slewAndInspect(full, h.az, h.alt, "tonight-panel");
 	 else { setPanelOpen($("tonight-panel"), false); openInfoSheet(full); }
@@ -1657,7 +1660,7 @@ function renderTonightAndLog() {
 	addSection(t("guide.sec_events", { tz: tzLbl }));
 	const nowMs = snapshot.date.getTime(), endMs = nowMs + 45 * 86400000;
 	for (const ev of getUnifiedEvents(snapshot.date).filter((ev) => !ev.date || (ev.date.getTime() >= nowMs - 3600000 && ev.date.getTime() <= endMs)).slice(0, 20)) {
-		tc.appendChild(mkItem(localizeEventText(ev.name), `${localizeEventText(eventTypeLabel(ev.eventType))}${ev.date ? " • " + formatDateTimeInTz(ev.date, tzOff) : " • " + t("search.active_now")}`, () => selectEvent(ev, { fromPanelId: "tonight-panel" })));
+		tc.appendChild(mkItem(localizeEventText(ev.name), `${localizeEventType(ev.eventType)}${ev.date ? " • " + formatTzDateTime(ev.date, tzOff) : " • " + t("search.active_now")}`, () => selectEvent(ev, { fromPanelId: "tonight-panel" })));
 	}
 	renderPinnedTab();
 	const lc = $("log-content"); lc.replaceChildren();
@@ -1675,7 +1678,7 @@ function syncUiControls() {
 	$("app").classList.toggle("night-vision", nv);
 	$("app").classList.toggle("no-animations", state.toggles.uiAnimations === false);
 	syncHudLocationLabel();
-	$("loc-current-label").textContent = t("loc.active_prefix", { name: state.location.name, lat: state.location.lat.toFixed(2), lon: state.location.lon.toFixed(2) });
+	$("loc-current-label").textContent = t("loc.active_prefix", { name: localizeLocationString(state.location.name), lat: state.location.lat.toFixed(2), lon: state.location.lon.toFixed(2) });
 	const tierEl = $("tier-label");
 	if (tierEl) {
 		tierEl.replaceChildren();
@@ -1757,8 +1760,16 @@ function attachDragAndResize(sheet, handle, resizer) {
  resizer.addEventListener("pointerdown", (ev) => { ev.stopPropagation(); resizing = true; resizer.setPointerCapture(ev.pointerId); const r = lockBox(); startX = ev.clientX; startY = ev.clientY; origLeft = r.left; origTop = r.top; origW = r.width; origH = r.height; });
  resizer.addEventListener("pointermove", (ev) => {
 	if (!resizing) return;
-	const maxW = Math.max(260, (window.innerWidth || 390) - origLeft - 8), maxH = Math.max(220, (window.innerHeight || 640) - origTop - 8);
-	sheet.style.width = `${Math.round(Math.max(260, Math.min(maxW, origW + ev.clientX - startX)))}px`;
+	const maxH = Math.max(220, (window.innerHeight || 640) - origTop - 8);
+	if (isRtl()) {
+	 const rightEdge = origLeft + origW, maxW = Math.max(260, rightEdge - 8);
+	 const nextW = Math.round(Math.max(260, Math.min(maxW, origW + (startX - ev.clientX))));
+	 sheet.style.width = `${nextW}px`;
+	 sheet.style.left = `${Math.round(rightEdge - nextW)}px`;
+	} else {
+	 const maxW = Math.max(260, (window.innerWidth || 390) - origLeft - 8);
+	 sheet.style.width = `${Math.round(Math.max(260, Math.min(maxW, origW + ev.clientX - startX)))}px`;
+	}
 	sheet.style.height = `${Math.round(Math.max(220, Math.min(maxH, origH + ev.clientY - startY)))}px`;
 	refreshMarquees();
  });
@@ -1787,7 +1798,7 @@ function applyTimeJump(date) {
 	lastEphemerisMs = 0; lastMapEventsMs = 0; lastHudTimeText = ""; snapshot.date = date;
 	$("tm-slider").value = "0"; syncTimeMachineSpeedUi(); selectWeatherForScreenDate(date);
 	const tzInfo = getDisplayTzInfo(date), tzLabel = formatTzLabel(tzInfo.offsetMin, tzInfo.fallbackToUtc ? "utc" : state.timezoneMode);
-	const txt = `${formatDateTimeInTz(date, tzInfo.offsetMin)}${state.timezoneMode === "user" ? "" : ` ${tzLabel}`}`;
+	const txt = `${formatTzDateTime(date, tzInfo.offsetMin)}${state.timezoneMode === "user" ? "" : ` ${tzLabel}`}`;
 	if ($("hud-time-text")) $("hud-time-text").textContent = txt;
 	lastHudTimeText = txt;
 }
@@ -2091,7 +2102,7 @@ function bindEvents() {
 	state.timeLive = true; state.fixedTimeMs = null; state.playbackSpeed = 0; state.sliderBaseMs = now.getTime();
 	snapshot.date = now; lastEphemerisMs = 0; lastHudTimeText = ""; $("tm-slider").value = "0";
 	const tzInfo = getDisplayTzInfo(now), tzOff = tzInfo.offsetMin, tzLbl = formatTzLabel(tzOff, tzInfo.fallbackToUtc ? "utc" : state.timezoneMode);
-	const liveClock = formatDateTimeInTz(now, tzOff, { includeDate: false, includeTime: true });
+	const liveClock = formatTzDateTime(now, tzOff, { includeDate: false, includeTime: true });
 	$("hud-time-text").textContent = state.timezoneMode === "user" ? `${t("hud.live")} • ${liveClock}` : `${t("hud.live")} • ${liveClock} ${tzLbl}`;
 	syncTimeMachineSpeedUi(); selectWeatherForScreenDate(now); syncUiControls();
  });
@@ -2244,7 +2255,7 @@ function bindEvents() {
 	const rawSlug = String(tr?.w || name.replace(/\s+/g, "_")).replace(/^\/+/, "").split(/[?#]/)[0];
 	const safeSlug = rawSlug.split("/").filter((s) => s && s !== "." && s !== "..").map((s) => encodeURIComponent(decodeURIComponent(s.replace(/%(?![0-9A-Fa-f]{2})/g, "%25")))).join("/");
 	if (!safeSlug) return;
-	if (!(await openExternalUrl(`https://en.wikipedia.org/wiki/${safeSlug}`))) { updateInfoSheet(); showToast("External links were cancelled or are unavailable in this session."); }
+	if (!(await openExternalUrl(getLocalizedWikiUrl(safeSlug, state.selectedObject)))) { updateInfoSheet(); showToast(t("info.wiki_cancelled")); }
  });
  on("btn-info-simbad", "click", async () => {
 	if (!state.selectedObject) return;
@@ -2259,10 +2270,10 @@ function bindEvents() {
 	 showToast("Enter valid Lat (-90..90) and Lon (-180..180)"); return;
 	}
 	state.location = { name: `Custom (${lat.toFixed(2)}, ${lon.toFixed(2)})`, lat, lon, tz: null };
-	onLocationChanged(); showToast(`Location: ${state.location.name}`);
+	onLocationChanged(); showToast(`${t("ui.location_prefix")}: ${localizeLocationString(state.location.name)}`);
  });
  const mkLocSnapshot = (name) => ({ name, lat: state.location.lat, lon: state.location.lon, tz: state.location.tz || null, bortle: state.bortle, lightSettings: currentLightSettingsSnapshot() });
- on("btn-set-default-loc", "click", () => { state.defaultLocation = mkLocSnapshot(state.location.name); scheduleSaveSettings(); syncUiControls(); showToast(`Default Location set: ${state.location.name}`); });
+ on("btn-set-default-loc", "click", () => { state.defaultLocation = mkLocSnapshot(state.location.name); scheduleSaveSettings(); syncUiControls(); showToast(t("status.default_loc_set", { name: localizeLocationString(state.location.name) })); });
  on("btn-clear-default-loc", "click", async () => {
 	if (!state.defaultLocation) return;
 	const ok = await showConfirmDialog({ title: "Clear Default Location", message: `Clear "${state.defaultLocation.name}" as your Default Location?`, confirmLabel: "Clear", danger: true });
@@ -2379,10 +2390,10 @@ function tick(nowMs) {
 	 if (curCloud !== lastHudCloudPct) { syncHudLocationLabel(); syncWeatherSummaryOnly(); }
 	 const prevWarn = state.tzFallbackWarn, { tzOff, tzLbl } = getDisplayTzMeta(simDate);
 	 if (state.tzFallbackWarn !== prevWarn && !packSyncInFlight) setStatusStrip("");
-	 const liveClock = formatDateTimeInTz(simDate, tzOff, { includeDate: false, includeTime: true });
+	 const liveClock = formatTzDateTime(simDate, tzOff, { includeDate: false, includeTime: true });
 	 const nextTimeTxt = state.timeLive
 		? (state.timezoneMode === "user" ? `${t("hud.live")} • ${liveClock}` : `${t("hud.live")} • ${liveClock} ${tzLbl}`)
-		: `${formatDateTimeInTz(simDate, tzOff)}${state.timezoneMode === "user" ? "" : ` ${tzLbl}`}`;
+		: `${formatTzDateTime(simDate, tzOff)}${state.timezoneMode === "user" ? "" : ` ${tzLbl}`}`;
 	 if (nextTimeTxt !== lastHudTimeText) { $("hud-time-text").textContent = nextTimeTxt; lastHudTimeText = nextTimeTxt; refreshMarquees(); }
 	 if (isPanelOpen($("time-machine")) && document.activeElement !== $("tm-datetime")) {
 		const formatted = toDatetimeInputInTz(simDate, tzOff);

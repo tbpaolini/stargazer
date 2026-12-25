@@ -1,10 +1,11 @@
 /** @file Cross-version JSON Backup & Restore manager (Kindroid, web & offline builds) */
 import { isEmbeddedInKindroid, readKinJson, writeKinFile, saveKinFile, submitMailboxJob } from "./platform_bridge.js";
+import { t } from "./i18n.js";
 import { CHAT_INDEX_PATH, KIN_SETTINGS_PATH, REMINDERS_PATH, normalizeKinSettings, chatStoragePath, chatIndexKey, buildChatMetaRow } from "./shared_utils.js";
 const SETTINGS_PATH = "state/settings.json", LOG_PATH = "state/observing_log.json", WATCHLISTS_PATH = "state/planner_watchlists.json";
 const isObj = (v) => Boolean(v && typeof v === "object" && !Array.isArray(v));
 const isSafeChat = (p) => { const s = String(p || ""); return s.startsWith("kin_chat/") && !s.includes("..") && !s.includes("\\") && !s.includes("\0"); };
-const LABELS = { settings: "Settings & Presets", observingLog: "Observing Log, Favs & Pins", watchlists: "Watchlists", kinSettings: "Kin Options", kinReminders: "Sky Reminders", kinChats: "Kin Chat Logs" };
+const labelFor = (k) => ({ settings: t("backup.settings"), observingLog: t("backup.log"), watchlists: t("backup.watchlists"), kinSettings: t("backup.kin_opts"), kinReminders: t("backup.reminders"), kinChats: t("backup.chats") })[k] || k;
 const remList = (v) => (Array.isArray(v) ? v : Array.isArray(v?.reminders) ? v.reminders : null);
 const readOpt = async (p) => { const r = await readKinJson(p); return r?.ok && !r.missing ? r.data : null; };
 /** Build a portable backup JSON object for selected categories (shared only on standalone) @param {obj} [opts] Category flags @returns {Promise<obj>} Backup payload */
@@ -30,10 +31,10 @@ export async function exportBackupPayload(opts = {}) {
 }
 /** Validate a backup object and list supported vs. ignored categories for this edition @param {any} raw Parsed JSON @param {{isStandalone?:bool}} [opts] Mode opts @returns {obj} Summary */
 export function summarizeBackupPayload(raw, { isStandalone = false } = {}) {
- if (!isObj(raw)) return { ok: false, error: "Backup must be a JSON object." };
- if (raw.app && String(raw.app).toLowerCase() !== "stargazer") return { ok: false, error: "Not a Stargazer backup file." };
+ if (!isObj(raw)) return { ok: false, error: t("backup.err_not_object") };
+ if (raw.app && String(raw.app).toLowerCase() !== "stargazer") return { ok: false, error: t("backup.err_not_stargazer") };
  const supported = [], ignored = [], counts = {};
- const add = (k, kinOnly, n = null) => { (kinOnly && isStandalone ? ignored : supported).push(LABELS[k]); if (!(kinOnly && isStandalone) && n != null) counts[k] = n; };
+ const add = (k, kinOnly, n = null) => { (kinOnly && isStandalone ? ignored : supported).push(labelFor(k)); if (!(kinOnly && isStandalone) && n != null) counts[k] = n; };
  if (isObj(raw.settings)) add("settings", false);
  if (isObj(raw.observingLog)) add("observingLog", false, ["favorites", "observed", "pinned"].reduce((a, f) => a + (Array.isArray(raw.observingLog[f]) ? raw.observingLog[f].length : 0), 0));
  if (isObj(raw.watchlists) && Array.isArray(raw.watchlists.items)) add("watchlists", false, raw.watchlists.items.length);
@@ -41,7 +42,7 @@ export function summarizeBackupPayload(raw, { isStandalone = false } = {}) {
  const rems = remList(raw.kinReminders);
  if (rems) add("kinReminders", true, rems.length);
  if (Array.isArray(raw.kinChats?.chats)) add("kinChats", true, raw.kinChats.chats.length);
- if (!supported.length) return { ok: false, error: ignored.length ? "This backup only contains categories unsupported in this edition." : "Backup contains no recognized Stargazer data." };
+ if (!supported.length) return { ok: false, error: ignored.length ? t("backup.err_unsupported_only") : t("backup.err_no_data") };
  return { ok: true, supported, ignored, counts };
 }
 /** Restore a backup JSON object; replaces present categories, preserves build-only settings keys, merges Kin chats by thread key, and ignores unsupported categories @param {any} raw Parsed JSON @param {{isStandalone?:bool}} [opts] Mode opts @returns {Promise<obj>} Restore outcome */
@@ -57,22 +58,22 @@ export async function importBackupPayload(raw, { isStandalone = false } = {}) {
    if (!isObj(next.packSource) && isObj(prev.packSource)) next.packSource = { ...prev.packSource };
    if (typeof next.toggles?.kinIntegration !== "boolean" && typeof prev.toggles?.kinIntegration === "boolean") next.toggles = { ...(isObj(next.toggles) ? next.toggles : {}), kinIntegration: prev.toggles.kinIntegration };
   }
-  await writeKinFile(SETTINGS_PATH, next); restored.push(LABELS.settings);
+  await writeKinFile(SETTINGS_PATH, next); restored.push(labelFor("settings"));
  }
  if (isObj(raw.observingLog)) {
   await writeKinFile(LOG_PATH, { favorites: Array.isArray(raw.observingLog.favorites) ? raw.observingLog.favorites : [], observed: Array.isArray(raw.observingLog.observed) ? raw.observingLog.observed : [], pinned: Array.isArray(raw.observingLog.pinned) ? raw.observingLog.pinned : [] });
-  restored.push(LABELS.observingLog);
+  restored.push(labelFor("observingLog"));
  }
  if (isObj(raw.watchlists) && Array.isArray(raw.watchlists.items)) {
   await writeKinFile(WATCHLISTS_PATH, { version: 1, updatedAtMs: Date.now(), items: raw.watchlists.items.slice(0, 50) });
-  restored.push(LABELS.watchlists);
+  restored.push(labelFor("watchlists"));
  }
- if (!isStandalone && isObj(raw.kinSettings)) { await writeKinFile(KIN_SETTINGS_PATH, normalizeKinSettings(raw.kinSettings)); restored.push(LABELS.kinSettings); kinChanged = true; }
+ if (!isStandalone && isObj(raw.kinSettings)) { await writeKinFile(KIN_SETTINGS_PATH, normalizeKinSettings(raw.kinSettings)); restored.push(labelFor("kinSettings")); kinChanged = true; }
  const rems = !isStandalone ? remList(raw.kinReminders) : null;
  if (rems) {
   await writeKinFile(REMINDERS_PATH, { version: 1, updatedAtMs: Date.now(), reminders: rems.filter(isObj).slice(0, 100) });
   if (isEmbeddedInKindroid()) submitMailboxJob("kin_reminders_sync", {}).catch(() => {});
-  restored.push(LABELS.kinReminders); kinChanged = true;
+  restored.push(labelFor("kinReminders")); kinChanged = true;
  }
  if (!isStandalone && Array.isArray(raw.kinChats?.chats)) {
   const prevIdx = await readOpt(CHAT_INDEX_PATH);
@@ -86,7 +87,7 @@ export async function importBackupPayload(raw, { isStandalone = false } = {}) {
    await writeKinFile(fp, doc); idx.chats[key] = buildChatMetaRow(doc, Object.hasOwn(idx.chats, key) ? idx.chats[key] : null); merged++;
   }
   if (merged > 0 || !prevIdx) { idx.updatedAtMs = Date.now(); await writeKinFile(CHAT_INDEX_PATH, idx); }
-  restored.push(LABELS.kinChats); kinChanged = true;
+  restored.push(labelFor("kinChats")); kinChanged = true;
  }
  const [settings, log] = await Promise.all([readOpt(SETTINGS_PATH), readOpt(LOG_PATH)]);
  return { ok: true, settings, log, restored, ignored: info.ignored, kinChanged };
@@ -101,32 +102,32 @@ export function bindBackupControls({ $, applyLoadedSettingsDoc, applyLoadedLogDo
  exportBtn?.addEventListener("click", async () => {
   if (exportInFlight) return;
   const opts = { isStandalone, includeSettings: chk("bak-settings"), includeLog: chk("bak-log"), includeWatchlists: chk("bak-watchlists"), includeKinSettings: chk("bak-kin-settings"), includeKinReminders: chk("bak-kin-reminders"), includeKinChats: chk("bak-kin-chats", false) };
-  if (!(opts.includeSettings || opts.includeLog || opts.includeWatchlists || (!isStandalone && (opts.includeKinSettings || opts.includeKinReminders || opts.includeKinChats)))) { showToast("Select at least one category to export."); return; }
+  if (!(opts.includeSettings || opts.includeLog || opts.includeWatchlists || (!isStandalone && (opts.includeKinSettings || opts.includeKinReminders || opts.includeKinChats)))) { showToast(t("backup.select_one")); return; }
   const origLabel = exportBtn.textContent;
-  exportInFlight = true; exportBtn.disabled = true; exportBtn.textContent = "Exporting...";
-  showToast("Data export in progress, please wait...");
+  exportInFlight = true; exportBtn.disabled = true; exportBtn.textContent = t("backup.exporting");
+  showToast(t("backup.export_in_progress"));
   await new Promise((r) => (typeof requestAnimationFrame === "function" ? requestAnimationFrame(() => setTimeout(r, 0)) : setTimeout(r, 0)));
   try {
    const content = JSON.stringify(await exportBackupPayload(opts), null, 2), filename = `stargazer_backup_${new Date().toISOString().slice(0, 10)}.json`;
    const res = await saveKinFile(filename, content);
-   if (res.ok) showToast("Data export finished!");
-   else if (res.canceled) showToast("Export canceled.");
-   else { showExportFallbackModal?.({ filename, content }); showToast("Export ready — copy from the preview dialog."); }
-  } catch (err) { showToast(`Export failed: ${err.message}`); }
+   if (res.ok) showToast(t("backup.exported"));
+   else if (res.canceled) showToast(t("backup.export_canceled"));
+   else { showExportFallbackModal?.({ filename, content }); showToast(t("backup.export_ready_copy")); }
+  } catch (err) { showToast(t("backup.export_failed", { msg: err.message })); }
   finally { exportInFlight = false; exportBtn.disabled = false; exportBtn.textContent = origLabel; }
  });
  byId("btn-backup-import")?.addEventListener("click", () => { if (!modal) return; if (ta) ta.value = ""; modal.classList.remove("hidden"); modal.setAttribute("aria-hidden", "false"); ta?.focus(); });
  byId("btn-import-cancel")?.addEventListener("click", close);
  byId("btn-import-choose-file")?.addEventListener("click", () => fileInp?.click());
- fileInp?.addEventListener("change", async (e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f && ta) try { ta.value = await f.text(); } catch (err) { showToast(`File read failed: ${err.message}`); } });
+ fileInp?.addEventListener("change", async (e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f && ta) try { ta.value = await f.text(); } catch (err) { showToast(t("backup.file_read_failed", { msg: err.message })); } });
  byId("btn-import-apply")?.addEventListener("click", async () => {
   const txt = String(ta?.value || "").trim();
-  if (!txt) { showToast("Choose a JSON file or paste backup JSON first."); return; }
+  if (!txt) { showToast(t("backup.choose_or_paste")); return; }
   try {
    const parsed = JSON.parse(txt), info = summarizeBackupPayload(parsed, { isStandalone });
    if (!info.ok) throw new Error(info.error);
-   const msg = [`Restore: ${info.supported.join(", ")}.`, ...(info.ignored.length ? [`Ignored in this edition: ${info.ignored.join(", ")}.`] : []), isStandalone ? "Present categories replace local data. Omitted categories stay untouched." : "Present categories replace local data (Kin chats merge by thread). Omitted categories stay untouched."].join("\n");
-   if (!(await showConfirmDialog({ title: "Restore Backup", message: msg, confirmLabel: "Restore" }))) return;
+   const msg = [t("backup.restore_line", { items: info.supported.join(", ") }), ...(info.ignored.length ? [t("backup.ignored_line", { items: info.ignored.join(", ") })] : []), isStandalone ? t("backup.replace_standalone") : t("backup.replace_kindroid")].join("\n");
+   if (!(await showConfirmDialog({ title: t("backup.restore_title"), message: msg, confirmLabel: t("backup.restore_confirm") }))) return;
    const res = await importBackupPayload(parsed, { isStandalone });
    if (!res.ok) throw new Error(res.error || "Restore failed");
    close();
@@ -135,7 +136,7 @@ export function bindBackupControls({ $, applyLoadedSettingsDoc, applyLoadedLogDo
    await getPlanner?.()?.reloadWatchlists?.();
    if (res.kinChanged) await getCompanion?.()?.reloadFromStorage?.();
    backfillLocationTimezones(); syncUiControls();
-   showToast(res.ignored.length ? `Restored (${res.ignored.length} unsupported skipped).` : "Backup restored!");
-  } catch (err) { showToast(`Restore failed: ${err.message}`); }
+   showToast(res.ignored.length ? t("backup.restored_skipped", { count: res.ignored.length }) : t("backup.restored"));
+  } catch (err) { showToast(t("backup.restore_failed", { msg: err.message })); }
  });
 }

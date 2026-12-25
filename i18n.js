@@ -510,7 +510,441 @@ export const EN_UI = {
   "help.page_of": "Page {cur} of {total}",
   "help.matches_for": "Matches for \"{query}\" ({count})",
   "help.view_all_glossary": "View all {count} glossary matches →",
-  "help.debug_title": "Debug & AI Guard"
+  "help.debug_title": "Debug & AI Guard",
+
+  // v1.13.0 — Complete UI coverage
+  "info.jump_event": "Jump to Event Time",
+  "info.wiki_cancelled": "External links were cancelled or are unavailable in this session.",
+  "info.active_visible": "Active & Visible",
+  "info.visible_pos": "Visible Position",
+  "ev.lunar_phase": "Lunar Phase",
+  "ev.planet_highlight": "Planet Highlight",
+  "ev.active_comet": "Active Comet",
+  "ev.celestial_event": "Celestial Event",
+  "ev.solstice": "Solstice",
+  "ev.equinox": "Equinox",
+  "ev.june_solstice": "June Solstice",
+  "ev.december_solstice": "December Solstice",
+  "ev.march_equinox": "March Equinox",
+  "ev.september_equinox": "September Equinox",
+  "ev.perihelion": "Perihelion",
+  "ev.aphelion": "Aphelion",
+  "ev.perigee": "Perigee",
+  "ev.apogee": "Apogee",
+  "ev.opposition": "Opposition",
+  "ev.conjunction": "Conjunction",
+  "ev.greatest_elongation": "Greatest Elongation",
+  "ev.well_placed": "{planet}: Well placed ({deg}° from Sun)",
+  "ev.near_opposition": "{planet}: Near opposition ({deg}° from Sun)",
+  "ev.bright_in_sky": "{planet}: Bright in sky",
+  "ev.total_solar_eclipse": "Total Solar Eclipse",
+  "ev.annular_solar_eclipse": "Annular Solar Eclipse",
+  "ev.partial_solar_eclipse": "Partial Solar Eclipse",
+  "ev.hybrid_solar_eclipse": "Hybrid Solar Eclipse",
+  "ev.total_lunar_eclipse": "Total Lunar Eclipse",
+  "ev.partial_lunar_eclipse": "Partial Lunar Eclipse",
+  "ev.penumbral_lunar_eclipse": "Penumbral Lunar Eclipse",
+  "ev.not_visible_from_loc": "Not visible from location",
+  "ev.below_horizon_eclipse": "Below horizon during eclipse",
+  "ev.moon_above_horizon": "Moon Above Horizon",
+  "ev.active_radiant": "Active Radiant",
+  "ev.daylight_glare": "Daylight Glare",
+  "ev.overcast": "Overcast",
+  "ev.radiant_rises": "Radiant Rises",
+  "ev.never_rises_lat": "Never rises at latitude",
+  "status.repairing_files": "Repairing {count} offline data file(s)...",
+  "status.syncing_custom_pack": "Syncing custom pack & remote manifest...",
+  "status.checking_bundle": "Checking & syncing offline sky bundle...",
+  "status.pack_core_active": "Core offline bundle active ({stars} naked-eye stars, {dsos} DSOs, {cities} cities).",
+  "status.kin_highlight": "Kin Highlight: {name}",
+  "status.events_updating": "Updating events from USNO & COBS...",
+  "status.events_updated_toast": "Celestial events database updated!",
+  "status.events_failed": "Events update failed: {error}",
+  "status.deleting_packs": "Deleting offline data packs...",
+  "status.packs_deleted": "Offline data packs deleted.",
+  "status.delete_failed": "Delete failed: {error}",
+  "cfg.kin_enable": "Enable Kin Companion (Chat & Reminders)",
+  "cfg.events_hybrid": "Hybrid offline + USNO eclipses & COBS comets.",
+  "cfg.pack_custom_url": "Use custom base URL (remote manifest)",
+  "cfg.pack_delete_btn": "Delete Pack",
+  "cfg.pack_delete_confirm": "Delete all cached offline star, DSO & city packs?",
+  "cfg.def_bortle": "Default Bortle:",
+  "cfg.def_mag": "Default Mag Filter:",
+  "cfg.lat_deg": "Lat (°)",
+  "cfg.lon_deg": "Lon (°)",
+  "cfg.cities_heading": "Search Global Cities ({count})",
+  "cfg.always_default_loc": "Always open app at Default Location",
+  "backup.desc": "Export or restore JSON backups across Stargazer editions. Unsupported categories are ignored on import.",
+  "backup.settings": "Settings & Presets",
+  "backup.log": "Log, Favs & Pins",
+  "backup.watchlists": "Watchlists",
+  "backup.kin_opts": "Kin Options",
+  "backup.reminders": "Sky Reminders",
+  "backup.chats": "Kin Chat Logs",
+  "backup.import_hint": "Choose a backup file or paste Stargazer backup JSON below:",
+  "backup.restore_btn": "Restore Backup",
+  "backup.export_preview": "Export Preview",
+  "backup.export_unavailable": "File download is unavailable here. Copy the exported data below:",
+  "backup.copy_clipboard": "Copy to clipboard",
+  "backup.copied": "Copied to clipboard!",
+  "backup.select_one": "Select at least one category to export.",
+  "backup.exported": "Backup exported.",
+  "backup.invalid_json": "Invalid backup JSON.",
+  "backup.restored": "Backup restored successfully.",
+  "ui.confirm": "Confirm",
+  "ui.cancel": "Cancel",
+  "ui.close": "Close",
+  "ui.reset": "Reset",
+  "ui.edit": "Edit",
+  "ui.save": "Save",
+  "ui.done": "Done",
+  "ui.back": "← Back",
+  "ui.retry": "Retry",
+  "preset.save": "Save Preset",
+  "preset.empty_name": "Preset name cannot be empty.",
+  "preset.updated": "Updated preset \"{name}\"",
+  "preset.switched": "Switched to {name}",
+  "preset.delete_title": "Delete Preset",
+  "preset.delete_body": "Delete saved location preset \"{name}\"?",
+  "preset.deleted": "Deleted preset \"{name}\".",
+  "preset.edit_title": "Edit preset name & light settings",
+  "preset.delete_btn_title": "Delete preset",
+  "planner.optics_naked_eye": "Naked Eye",
+  "planner.optics_amateur": "Binoculars / Scope",
+  "planner.optics_long_exposure": "Long Exposure",
+  "planner.respect_light": "Respect Light, Daylight & Weather",
+  "planner.use_light_wx": "Use Light & Weather Filters",
+  "planner.find_upcoming": "Find Upcoming Windows",
+  "planner.save_watchlist": "☆ Save to Watchlist",
+  "planner.update_watchlist": "✓ Update Watchlist",
+  "planner.match_all": "All objects",
+  "planner.match_any": "Any object",
+  "planner.match_at_least": "At least K",
+  "planner.cat_any": "Objects or Events",
+  "planner.cat_planets": "Planets",
+  "planner.cat_dsos": "Deep-Sky Objects",
+  "planner.cat_events": "Celestial Events",
+  "planner.lead_min": "Lead (min):",
+  "planner.direction": "Direction",
+  "planner.az_min": "Az min (°)",
+  "planner.az_max": "Az max (°)",
+  "planner.min_alt": "Min Alt (°)",
+  "planner.ev_placeholder": "Event (e.g. Perseids, Eclipse, Full Moon)...",
+  "planner.loc_placeholder": "Type city/country or lat, lon...",
+  "planner.max_10_obj": "Maximum 10 objects allowed.",
+  "planner.captured_view": "Captured current sky view bounds.",
+  "planner.removed_item": "Removed watchlist item.",
+  "planner.saved_item": "Saved \"{title}\" to Watchlists.",
+  "planner.scanned_toast": "Watchlists scanned.",
+  "planner.clear_title": "Clear Watchlists",
+  "planner.clear_msg": "Delete all {count} saved watchlist queries?",
+  "planner.clear_all": "Clear All",
+  "planner.horizon_30": "Next 30 days",
+  "planner.horizon_90": "Next 90 days",
+  "planner.horizon_180": "Next 6 months",
+  "planner.horizon_365": "Next 12 months",
+  "planner.rescan_all": "↻ Scan All",
+  "planner.ics_export": "📅 .ics",
+  "planner.scanning": "Scanning observing windows...",
+  "planner.no_windows": "No qualifying observing windows found in this scan horizon.",
+  "planner.close_title": "Close Planner",
+  "planner.resize_title": "Resize Visibility Planner",
+  "planner.start": "Start",
+  "planner.end": "End",
+  "planner.peak_at": "Peak ~{time}",
+  "planner.scan_now": "Scan Now",
+  "planner.edit": "Edit",
+  "planner.not_scanned": "Not scanned yet",
+  "planner.next_win": "Next: {when}",
+  "planner.no_win_days": "No window in next {days}d",
+  "planner.filters_off": "Filters off",
+  "planner.clouds_forecast": "{pct}% clouds (forecast)",
+  "planner.clear_sky_16d": "Clear-sky model (beyond 16d forecast)",
+  "planner.clear_sky_unavail": "Clear-sky model (forecast unavailable)",
+  "planner.win_duration": "~{hours}h window",
+  "planner.lead_before_start": "{min}m before start",
+  "planner.ics_exported": "Calendar .ics exported!",
+  "planner.jumped_window": "Jumped to Window #{idx} ({title})",
+  "planner.jumped_to": "Jumped to {title}",
+  "planner.weather_unavail_note": "Weather forecast unavailable — clear-sky model used; Bortle & twilight filters still applied.",
+  "planner.trig_badge_obj": "Target(s)",
+  "planner.trig_badge_count": "Count",
+  "planner.trig_badge_ev_peak": "Event Peak",
+  "planner.trig_badge_ev_before": "Before Event",
+  "planner.err_no_default": "No Default (Home) location is set yet. Set one in Settings → Location.",
+  "planner.err_no_preset": "No saved location presets are available. Save one in Settings → Location.",
+  "planner.err_custom_loc": "Enter a valid city name or coordinates (lat, lon) for Custom location.",
+  "planner.overnight_hint": "Overnight window (crosses local midnight).",
+  "planner.local_hours_hint": "Local hours ({tz}).",
+  "planner.loc_default_named": "Location: Default ({name})",
+  "planner.obj_n_ph": "Object #{n}...",
+  "planner.remove_obj": "Remove object",
+  "planner.manual_coords": "Manual coordinates",
+  "planner.checking_feas": "Checking feasibility & 16-day weather...",
+  "planner.fetching_wx": "Fetching 16-day weather forecast...",
+  "planner.scanning_days": "Scanning next {days} days...",
+  "planner.wl_limit": "Watchlist limit ({max}) reached.",
+  "kin.tab_messages": "Messages",
+  "kin.tab_reminders": "Reminders",
+  "kin.options": "Options",
+  "kin.close_companion": "Close Companion",
+  "kin.loading": "Loading Companion...",
+  "kin.main_chat": "Main Chat",
+  "kin.open_sidebar": "Open chats sidebar",
+  "kin.detach": "⧉ Detach",
+  "kin.export": "⬇ Export",
+  "kin.this_chat": "This Chat",
+  "kin.all_active_kin": "All for Active Kin",
+  "kin.all_kins": "All Kins",
+  "kin.txt_transcript": "TXT Transcript",
+  "kin.json_data": "JSON Data",
+  "kin.kin_chats_txt": "Kin Chats (TXT)",
+  "kin.kin_chats_json": "Kin Chats (JSON)",
+  "kin.all_kins_txt": "All Kins (TXT)",
+  "kin.all_kins_json": "All Kins (JSON)",
+  "kin.detached_notice": "This chat is currently detached in a floating window.",
+  "kin.reattach": "↙ Reattach Chat",
+  "kin.focus_window": "Focus Window",
+  "kin.input_placeholder": "Ask your Kin about tonight's sky...",
+  "kin.msg_placeholder": "Message {name}...",
+  "kin.send": "Send",
+  "kin.thinking": "Thinking…",
+  "kin.chats": "Chats",
+  "kin.select_delete": "Select / Delete",
+  "kin.search_chats": "Search chats...",
+  "kin.check_all": "Check all",
+  "kin.delete_count": "Delete ({count})",
+  "kin.deleting": "Deleting...",
+  "kin.deleting_chats": "Deleting selected chats...",
+  "kin.no_chats": "No chats yet.",
+  "kin.no_chats_match": "No chats matching \"{q}\".",
+  "kin.load_more": "Load more ({count} left)…",
+  "kin.load_earlier": "↑ Load earlier messages ({count} more)",
+  "kin.integration_opts": "Integration Options",
+  "kin.assistant_opts": "{name} Options",
+  "kin.personality_title": "Assistant Personality & Creativity",
+  "kin.about_assistant": "About {name} & Limitations",
+  "kin.personality": "Personality",
+  "kin.temperature": "Temperature:",
+  "kin.reset_default": "Reset to default",
+  "kin.behavior": "Behavior",
+  "kin.auto_actions": "Auto-apply map actions (slew, select, time, filters)",
+  "kin.summaries_title": "AI Chat Memory Summaries (kin tell)",
+  "kin.enable_summaries": "Enable automatic chat summaries",
+  "kin.summaries_warn": "Automatic chat summarization runs in the background and uses AI credits. You can turn it off at any time above.",
+  "kin.retention_title": "Chat Retention & Storage",
+  "kin.max_age_30": "Max Age: 30 days",
+  "kin.max_age_90": "Max Age: 90 days",
+  "kin.max_age_180": "Max Age: 180 days",
+  "kin.max_age_365": "Max Age: 1 year",
+  "kin.custom_days": "Custom days...",
+  "kin.unlimited": "Unlimited",
+  "kin.max_storage_1": "Max Storage: 1 MB",
+  "kin.max_storage_2": "Max Storage: 2 MB",
+  "kin.max_storage_5": "Max Storage: 5 MB",
+  "kin.max_storage_10": "Max Storage: 10 MB",
+  "kin.custom_mb": "Custom MB...",
+  "kin.unlimited_warn": "Unlimited chat retention/storage keeps all transcripts indefinitely and may increase Kindroid credit usage.",
+  "kin.rem_defaults": "Reminder Defaults & History",
+  "kin.deliv_soon": "Default: Within ~1h",
+  "kin.deliv_now": "Default: Exact time (1-on-1)",
+  "kin.deliv_memory": "Default: Memory only",
+  "kin.filter_light_wx": "Filter by lights/weather",
+  "kin.chat_data_export": "Chat Data & Export",
+  "kin.export_all_txt": "Export All (TXT)",
+  "kin.export_all_json": "Export All (JSON)",
+  "kin.clear_kin_history": "Clear Kin History",
+  "kin.clear_all_history": "Clear All History",
+  "kin.clearing": "Clearing...",
+  "kin.copy_msg": "Copy message",
+  "kin.del_msg_title": "Delete Message",
+  "kin.del_msg_body": "Remove this message from the chat history?",
+  "kin.dismiss_err": "Dismiss error",
+  "kin.retry_boost": "↻ Retry (1.5× max tokens)",
+  "kin.apply_action": "▶ Apply {label}",
+  "kin.undo": "↩ Undo",
+  "kin.reverted": "Reverted action.",
+  "kin.start_discussing": "Start discussing {title} with {name}.",
+  "kin.ask_tonight": "Ask {name} what's visible tonight or to slew/search the sky.",
+  "kin.detached": "Detached",
+  "kin.minimize_bubble": "Minimize to edge bubble",
+  "kin.reattach_win": "Reattach to Kins window",
+  "kin.reset_ai_title": "Reset Assistant Defaults",
+  "kin.reset_ai_body": "Reset {name} personality, temperature, and token limits back to defaults?",
+  "kin.del_chats_title": "Delete Selected Chats",
+  "kin.del_chats_body": "Permanently delete {count} selected chat(s) and retract any associated Kin memory summaries?",
+  "kin.clear_all_title": "Clear All Kins History",
+  "kin.clear_all_body": "Permanently delete all Stargazer chats across every connected Kin?",
+  "kin.clear_one_title": "Clear {name} History",
+  "kin.clear_one_body": "Delete all object/event chats and clear Main Chat messages for {name}?",
+  "kin.rem_no_kins": "Connect at least one Kin in Kindroid Apps settings to create and receive proactive Sky Reminders.",
+  "kin.rem_create": "＋ Create new reminder...",
+  "kin.rem_hide_form": "− Hide reminder form",
+  "kin.rem_new_title": "New Sky Reminder",
+  "kin.rem_edit_title": "Edit Sky Reminder",
+  "kin.rem_collapse": "Collapse",
+  "kin.rem_target_kin": "Target Kin:",
+  "kin.rem_save": "Save Reminder & Schedule",
+  "kin.rem_update": "Update Reminder",
+  "kin.rem_show_all": "Show all reminders",
+  "kin.rem_active": "Active",
+  "kin.rem_expired": "Expired",
+  "kin.rem_clear_expired": "Clear Expired",
+  "kin.rem_clear_all": "Clear All",
+  "kin.rem_clearing": "Clearing reminders…",
+  "kin.rem_clearing_exp": "Clearing expired reminders…",
+  "kin.rem_group_warn": "Group chats only support 'Reach out soon' or 'Memory only'.",
+  "kin.rem_now_warn": "Kindroid limits '--reach-out now' to 12/day per account and honors quiet hours.",
+  "kin.rem_feas_title": "Feasibility Warning",
+  "kin.rem_feas_save": "Save anyway",
+  "kin.rem_max_reached": "Maximum of {max} reminders reached.",
+  "kin.rem_showing_all": "Showing all Kins' reminders",
+  "kin.rem_filtered_to": "Filtered to {name}",
+  "kin.rem_showing_kins": "Showing all Kins",
+  "kin.rem_syncing": "Syncing…",
+  "kin.rem_paused": "Paused",
+  "kin.rem_scanning": "Scanning",
+  "kin.rem_next": "Next:",
+  "kin.rem_loc": "Loc:",
+  "kin.rem_active_loc": "Active Location",
+  "kin.rem_window": "Window:",
+  "kin.rem_auto_del": "Auto-deletes in {days} day(s)",
+  "kin.rem_del_title": "Delete Reminder",
+  "kin.rem_del_body": "Delete reminder \"{title}\"?",
+  "kin.rem_reactivate": "↻ Reactivate",
+  "kin.rem_pause": "Pause",
+  "kin.rem_enable": "Enable",
+  "kin.rem_prev": "◀ Prev",
+  "kin.rem_next_page": "Next ▶",
+  "kin.rem_page_of": "Page {page} / {total} ({count})",
+  "kin.rem_sort_asc": "↑ Asc",
+  "kin.rem_sort_desc": "↓ Desc",
+  "kin.rem_empty_active": "No active reminders yet.",
+  "kin.rem_empty_expired": "No expired reminders.",
+  "kin.back": "← Back",
+  "kin.done": "Done",
+  "kin.retry": "Retry",
+  "kin.today": "Today",
+  "kin.yesterday": "Yesterday",
+  "kin.you": "You",
+  "kin.error": "Error",
+  "kin.failed": "Failed",
+  "kin.empty": "Empty",
+  "kin.your_kins": "Your Kins",
+  "kin.ai_assistants": "AI Assistants",
+  "kin.ask_name_ph": "Ask {name} about tonight's sky...",
+  "kin.standalone_disabled": "Standalone mode: Companion disabled outside Kindroid.",
+  "kin.opted_out": "Opted out by user.",
+  "kin.assistants_ready": "Sky Assistant & Sky Expert ready (no Kins attached yet — connect a Kin in Apps settings for Kin chat & reminders).",
+  "kin.connected_kins": "Connected to {count} Kin(s) ({names}) + Sky Assistant & Sky Expert.",
+  "kin.opt_sum_model": "Summary model",
+  "kin.opt_flash_noreason": "Disable reasoning on kin/flash (faster / cheaper)",
+  "kin.opt_max_tokens": "Max tokens (500–16000)",
+  "kin.opt_disable_reason": "Disable reasoning (faster / cheaper)",
+  "kin.rem_deliv_soon": "Reach out soon (within ~1h of set time)",
+  "kin.rem_deliv_now": "Exact time (1-on-1 only)",
+  "kin.rem_deliv_memory": "Memory only (no proactive message)",
+  "kin.rem_rec_once": "Once",
+  "kin.rem_rec_count": "Fixed count (N times)",
+  "kin.rem_rec_until": "Until date",
+  "kin.rem_rec_forever": "Until disabled",
+  "kin.rem_sort_next": "Sort: Next run",
+  "kin.rem_sort_last": "Sort: Last run",
+  "kin.rem_sort_recent": "Sort: Recently added",
+  "kin.rem_main_chat": "1-on-1 Main Chat ({name})",
+  "kin.rem_main_chat_short": "1-on-1 Main Chat",
+  "kin.rem_group_chat": "Group: {name}",
+  "kin.rem_run_once": "Run once more",
+  "kin.rem_run_count": "Run N more times",
+  "kin.rem_run_until": "Run until date",
+  "chart.title": "Annual Visibility Window",
+  "chart.legend_with_lp": "With Light Pollution",
+  "chart.legend_no_lp": "Dark Sky (No LP)",
+  "chart.legend_daylight": "Daylight Visible",
+  "chart.export_png": "Export PNG",
+  "chart.export_csv": "Export CSV",
+  "chart.export_json": "Export JSON",
+  "debug.title": "Debug Log",
+  "debug.copy": "Copy",
+  "debug.clear": "Clear",
+  "debug.export": "Export",
+  "debug.empty": "No debug entries recorded yet.",
+  "ai.sky_assistant_name": "Sky Assistant",
+  "ai.astro_expert_name": "Astronomy Expert",
+  "ai.sky_expert_name": "Sky Expert",
+  "ai.sky_assistant_intro": "Hi! I'm Sky Assistant — a lightweight astronomy guide designed to use fewer credits than chatting with a Kindroid Kin (and fewer than Sky Expert). Because I'm a built-in assistant rather than a full Kin, my personality can't be customized as deeply and I don't have access to your Kindroid chat memory. Ask me what's up tonight, or have me slew the dome!",
+  "ai.sky_assistant_about": "Sky Assistant uses significantly fewer credits than chatting with a Kindroid Kin, making it ideal for quick sky checks, object lookups, and map controls. Sky Expert uses more credits than Sky Assistant in exchange for handling deeper, more complex astronomy questions. Unlike a Kindroid Kin, built-in assistants have lighter personality customization and do not access Kindroid chat memory or proactive Kin reminders.",
+  "ai.sky_expert_intro": "Hello! I'm Sky Expert — a deeper astronomy companion built for trickier observing plans, astrophysics questions, and multi-target sessions. I use fewer credits than chatting with a Kindroid Kin, though more than Sky Assistant in exchange for stronger reasoning. Unlike a full Kin, my personality can't be customized as deeply and I don't have access to your Kindroid chat memory.",
+  "ai.sky_expert_about": "Sky Expert uses fewer credits than chatting with a Kindroid Kin, while using more credits than Sky Assistant so it can tackle more complex astronomy questions, observing strategy, and detailed explanations. Unlike a Kindroid Kin, built-in assistants have lighter personality customization and do not access Kindroid chat memory or proactive Kin reminders.",
+  "backup.exporting": "Exporting...",
+  "backup.export_in_progress": "Data export in progress, please wait...",
+  "backup.export_canceled": "Export canceled.",
+  "backup.export_ready_copy": "Export ready — copy from the preview dialog.",
+  "backup.export_failed": "Export failed: {msg}",
+  "backup.file_read_failed": "File read failed: {msg}",
+  "backup.choose_or_paste": "Choose a JSON file or paste backup JSON first.",
+  "backup.restore_title": "Restore Backup",
+  "backup.restore_confirm": "Restore",
+  "backup.restore_line": "Restore: {items}.",
+  "backup.ignored_line": "Ignored in this edition: {items}.",
+  "backup.replace_standalone": "Present categories replace local data. Omitted categories stay untouched.",
+  "backup.replace_kindroid": "Present categories replace local data (Kin chats merge by thread). Omitted categories stay untouched.",
+  "backup.restored_skipped": "Restored ({count} unsupported skipped).",
+  "backup.restore_failed": "Restore failed: {msg}",
+  "backup.err_not_object": "Backup must be a JSON object.",
+  "backup.err_not_stargazer": "Not a Stargazer backup file.",
+  "backup.err_unsupported_only": "This backup only contains categories unsupported in this edition.",
+  "backup.err_no_data": "Backup contains no recognized Stargazer data.",
+  "chart.loading_cache": "Loading cached chart...",
+  "chart.loaded_cache": "Loaded from cache",
+  "chart.calc_pct": "Calculating annual visibility ({pct}%)...",
+  "chart.next_day": "(next day)",
+  "chart.status_0": "Below horizon or solar glare",
+  "chart.status_1": "Above horizon, too faint / bright sky",
+  "chart.status_2": "Visible only without Light Pollution",
+  "chart.status_3": "Visible with current light settings",
+  "debug.back_help": "← Back to Help",
+  "debug.refresh": "↻ Refresh",
+  "debug.tab_config": "Config",
+  "debug.tab_guard": "AI Guard",
+  "debug.tab_logs": "Logs",
+  "debug.saving": "Saving...",
+  "debug.saved": "Saved!",
+  "debug.save_failed": "Save failed",
+  "debug.disk_logging": "Disk Debug Logging",
+  "debug.enable_logging": "Enable disk debug logging",
+  "debug.include_raw": "Include raw prompts & payloads",
+  "debug.detail_level": "Detail Level",
+  "debug.tracked_cats": "Tracked Categories",
+  "debug.all": "All",
+  "debug.none": "None",
+  "debug.reset_breaker": "Reset Breaker",
+  "debug.reset_all": "Reset Counters & Breaker",
+  "debug.save_limits": "Save Limits",
+  "debug.delete_all": "Delete All",
+  "debug.hide": "Hide",
+  "debug.inspect": "Inspect",
+  "cities.hint_empty": "Type at least 3 characters (city, state/province, country) or an exact 2-letter ISO/city code.",
+  "cities.hint_short": "Keep typing — enter at least 3 characters (or an exact 2-letter code like BR, JP, Bo).",
+  "cities.hint_no_code": "No exact 2-letter city or ISO code for \"{query}\". Type 3+ characters for partial search.",
+  "cities.hint_no_match": "No matching cities found for \"{query}\". Try another city, state/province, country, or ISO code.",
+  "weather.clouds_pct": "{pct}% clouds",
+  "ui.az_short": "Az",
+  "ui.alt_short": "Alt",
+  "ui.fov_short": "FoV",
+  "ui.location_prefix": "Location",
+  "ui.custom_loc": "Custom",
+  "ui.apply_coords": "Apply coordinates",
+  "ui.active": "Active",
+  "ui.switch": "Switch",
+  "ui.switched_to": "Switched to",
+  "ui.home": "Home",
+  "status.syncing_custom": "Syncing custom pack & remote manifest...",
+  "status.default_loc_set": "Default Location set: {name}",
+  "preset.name_empty": "Preset name cannot be empty.",
+  "preset.edit_aria": "Edit {name}",
+  "preset.delete_msg": "Delete saved location preset \"{name}\"?",
+  "preset.delete_aria": "Delete {name}",
 };
 
 /* Active runtime i18n state (defaults to English so Node/Kin backend stays strictly English). */
@@ -614,6 +1048,7 @@ export function resolveLanguageCode(settingValue, availableCodes = getAvailableL
 }
 
 /** @returns {string} Active language code */
+export const getLanguage = () => activeLang;
 export function getActiveLang() {
   return activeLang;
 }
@@ -991,46 +1426,213 @@ export function localizeObjectAliases(key, baseAlts = []) {
  * @param {string} text English event title or type
  * @returns {string} Localized event string
  */
-export function localizeEventText(text) {
-  if (!text || !activePack?.events) return text || "";
-  const ev = activePack.events;
-  const s = String(text).trim();
-  if (ev.names?.[s]) return ev.names[s];
-  if (ev.types?.[s]) return ev.types[s];
-  // Check 8 Moon phases
-  const mp = localizeMoonPhase(s);
-  if (mp !== s) return mp;
-  // Handle "<Shower> Meteor Shower" where "<Shower>" is in ev.names (e.g. "Perseids Meteor Shower")
-  const msM = /^(.+?)\s+Meteor Shower$/i.exec(s);
-  if (msM && ev.names?.[msM[1]]) return ev.names[msM[1]];
-  // Pattern-based fallback for dynamic event titles
-  let out = s;
-  if (/^Comet\s+/i.test(out) && (ev.types?.Comet || activePack.objects?.types?.Comet)) {
-    out = out.replace(/^Comet\s+/i, `${ev.types?.Comet || activePack.objects.types.Comet} `);
-  }
-  if (ev.phrases && typeof ev.phrases === "object") {
-    for (const [enPhrase, locPhrase] of Object.entries(ev.phrases)) {
-      if (out.includes(enPhrase)) out = out.split(enPhrase).join(locPhrase);
-    }
-  }
-  if (activePack.objects?.names) {
-    for (const body of ["Sun", "Moon", "Mercury", "Venus", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune", "Pluto"]) {
-      const locBody = activePack.objects.names[body];
-      if (locBody && new RegExp(`\b${body}\b`, "g").test(out)) {
-        out = out.replace(new RegExp(`\b${body}\b`, "g"), locBody);
-      }
-    }
-  }
-  return out;
+/**
+ * Localize an internal eventType code to a human-readable badge label.
+ * @param {string} eventType Internal eventType key
+ * @returns {string} Localized badge label
+ */
+export function localizeEventType(eventType) {
+  const map = {
+    meteor_shower: "search.meteor_shower",
+    solar_eclipse: "search.solar_eclipse",
+    lunar_eclipse: "search.lunar_eclipse",
+    moon_phase: "ev.lunar_phase",
+    planet_highlight: "ev.planet_highlight",
+    season: "search.season",
+    comet: "ev.active_comet"
+  };
+  return t(map[eventType] || "ev.celestial_event");
 }
 
 /**
- * Look up localized pop-science trivia for a list of candidate object/event keys.
- * Supports both `trivia.keys` and `trivia.byKey` index tables (case-insensitive).
- * Returns `null` when no localized entry exists so the caller falls back to English `trivia.tsv`.
- * @param {string[]} candidateKeys Candidate keys (e.g., ["sirius", "alpha canis majoris"])
- * @returns {string|null} Localized trivia text or null
+ * Format a Date shifted by a fixed timezone offset (minutes) using the active locale,
+ * enforcing Western digits (0–9) for Arabic and Hindi.
+ * @param {Date} date UTC Date instance
+ * @param {number} tzOffsetMin Offset from UTC in minutes (e.g. -180 for UTC-03:00)
+ * @param {{includeDate?:boolean, includeTime?:boolean, includeYear?:boolean}} [opts]
+ * @returns {string} Locale-formatted date/time string
  */
+export function formatTzDateTime(date, tzOffsetMin = 0, { includeDate = true, includeTime = true, includeYear = false } = {}) {
+  if (!(date instanceof Date) || !Number.isFinite(date.getTime())) return "—";
+  const shifted = new Date(date.getTime() + (Number.isFinite(tzOffsetMin) ? tzOffsetMin : 0) * 60000);
+  const loc = activeLang === "ar" || activeLang === "hi" ? `${activeLang}-u-nu-latn` : activeLang;
+  try {
+    const parts = [];
+    if (includeDate) {
+      const dOpts = { timeZone: "UTC", month: "short", day: "numeric", ...(includeYear ? { year: "numeric" } : {}) };
+      parts.push(new Intl.DateTimeFormat(loc, dOpts).format(shifted));
+    }
+    if (includeTime) {
+      const hh = String(shifted.getUTCHours()).padStart(2, "0");
+      const mm = String(shifted.getUTCMinutes()).padStart(2, "0");
+      parts.push(`${hh}:${mm}`);
+    }
+    return parts.join(", ");
+  } catch {
+    return shifted.toISOString().slice(0, 16).replace("T", " ");
+  }
+}
+
+/**
+ * Localize an event title, visibility reason, or phrase using the active pack.
+ * @param {string} text English event title or phrase
+ * @returns {string} Localized text
+ */
+export function localizeEventText(text) {
+  const s = String(text || "").trim();
+  if (!s || activeLang === "en" || !activePack) return s;
+  const evMap = activePack.events;
+  if (evMap) {
+    const direct = evMap[s] || evMap[s.toLowerCase()];
+    if (direct) return direct;
+  }
+  const mp = localizeMoonPhase(s);
+  if (mp !== s) return mp;
+  const staticMap = {
+    "Solstice": "ev.solstice",
+    "Equinox": "ev.equinox",
+    "June Solstice": "ev.june_solstice",
+    "December Solstice": "ev.december_solstice",
+    "March Equinox": "ev.march_equinox",
+    "September Equinox": "ev.september_equinox",
+    "Perihelion": "ev.perihelion",
+    "Aphelion": "ev.aphelion",
+    "Perigee": "ev.perigee",
+    "Apogee": "ev.apogee",
+    "Opposition": "ev.opposition",
+    "Conjunction": "ev.conjunction",
+    "Greatest Elongation": "ev.greatest_elongation",
+    "Total Solar Eclipse": "ev.total_solar_eclipse",
+    "Annular Solar Eclipse": "ev.annular_solar_eclipse",
+    "Partial Solar Eclipse": "ev.partial_solar_eclipse",
+    "Hybrid Solar Eclipse": "ev.hybrid_solar_eclipse",
+    "Total Lunar Eclipse": "ev.total_lunar_eclipse",
+    "Partial Lunar Eclipse": "ev.partial_lunar_eclipse",
+    "Penumbral Lunar Eclipse": "ev.penumbral_lunar_eclipse",
+    "Lunar Phase": "ev.lunar_phase",
+    "Planet Highlight": "ev.planet_highlight",
+    "Active Comet": "ev.active_comet",
+    "Not visible from location": "ev.not_visible_from_loc",
+    "Below horizon during eclipse": "ev.below_horizon_eclipse",
+    "Moon Above Horizon": "ev.moon_above_horizon",
+    "Active Radiant": "ev.active_radiant",
+    "Daylight Glare": "ev.daylight_glare",
+    "Overcast": "ev.overcast",
+    "Radiant Rises": "ev.radiant_rises",
+    "Never rises at latitude": "ev.never_rises_lat",
+    "Above Horizon": "info.above_horizon",
+    "Below Horizon": "info.below_horizon"
+  };
+  if (staticMap[s]) return t(staticMap[s]);
+  const wp = s.match(/^([A-Za-z]+):\s*Well placed\s*\(([\d.]+)° from Sun\)$/i);
+  if (wp) return t("ev.well_placed", { planet: localizeObjectName({ name: wp[1] }), deg: formatLocaleNumber(Number(wp[2]), { maximumFractionDigits: 1 }) });
+  const op = s.match(/^([A-Za-z]+):\s*Near opposition\s*\(([\d.]+)° from Sun\)$/i);
+  if (op) return t("ev.near_opposition", { planet: localizeObjectName({ name: op[1] }), deg: formatLocaleNumber(Number(op[2]), { maximumFractionDigits: 1 }) });
+  const br = s.match(/^([A-Za-z]+):\s*Bright/i);
+  if (br) return t("ev.bright_in_sky", { planet: localizeObjectName({ name: br[1] }) });
+  const ms = s.match(/^(.+?)\s+Meteor Shower$/i);
+  if (ms) {
+    const showerName = (evMap && (evMap[ms[1]] || evMap[ms[1].toLowerCase()])) || ms[1];
+    return `${showerName} (${t("search.meteor_shower")})`;
+  }
+  if (/^Comet\s+/i.test(s)) {
+    const rest = s.replace(/^Comet\s+/i, "");
+    const cometWord = localizeObjectType("comet");
+    return `${cometWord} ${rest}`;
+  }
+  return s;
+}
+
+/**
+ * Localize a country name using the active language pack's CLDR country table.
+ * @param {string} countryName English country name
+ * @param {string} [cc] ISO 3166-1 alpha-2 country code (e.g., "BR", "US")
+ * @returns {string} Localized country name or original fallback
+ */
+export function localizeCountryName(countryName, cc = "") {
+  if (activeLang === "en" || !activePack?.locations?.countries) return countryName || "";
+  const map = activePack.locations.countries;
+  const code = String(cc || "").trim().toUpperCase();
+  if (code && map[code]) return map[code];
+  if (countryName && map[countryName]) return map[countryName];
+  return countryName || "";
+}
+
+/**
+ * Localize a state/province/region name using the active language pack.
+ * @param {string} stateName Original state/admin1 name
+ * @returns {string} Localized state name or original fallback
+ */
+export function localizeStateName(stateName) {
+  if (!stateName || activeLang === "en" || !activePack?.locations?.states) return stateName || "";
+  return activePack.locations.states[stateName] || stateName;
+}
+
+/**
+ * Localize a city or dark-sky reserve name using the active language pack.
+ * @param {string} cityName Original city name
+ * @returns {string} Localized city name or original fallback
+ */
+export function localizeCityName(cityName) {
+  if (!cityName || activeLang === "en" || !activePack?.locations?.cities) return cityName || "";
+  return activePack.locations.cities[cityName] || cityName;
+}
+
+/**
+ * Localize a city record for UI display (keeping compact ISO-2 country codes intact).
+ * @param {{n:string, s?:string, c?:string, cn?:string}} city City catalog entry
+ * @returns {{city:string, state:string, country:string, cc:string, displayName:string, regionLabel:string}}
+ */
+export function localizeCityRecord(city) {
+  if (!city) return { city: "", state: "", country: "", cc: "", displayName: "", regionLabel: "" };
+  const locCity = localizeCityName(city.n || "");
+  const rawState = city.s && city.s !== city.n ? city.s : "";
+  const locState = rawState ? localizeStateName(rawState) : "";
+  const cc = city.c || "";
+  const locCountry = localizeCountryName(city.cn || "", cc);
+  const displayName = [locCity, locState && locState !== locCity ? locState : "", cc].filter(Boolean).join(", ");
+  const regionLabel = [locState && locState !== locCity ? locState : "", locCountry || cc].filter(Boolean).join(", ");
+  return { name: locCity, city: locCity, state: locState, country: locCountry, cc, displayName, regionLabel };
+}
+
+/**
+ * Localize an arbitrary location display string (e.g., "New York, New York, US")
+ * by translating recognized city/state/country segments while preserving ISO-2 codes.
+ * @param {string} locStr Location display string
+ * @returns {string} Localized location string
+ */
+export function localizeLocationString(locStr) {
+  const raw = String(locStr || "").trim();
+  if (!raw || activeLang === "en" || !activePack?.locations) return raw;
+  const parts = raw.split(",").map((p) => p.trim()).filter(Boolean);
+  if (!parts.length) return raw;
+  const out = parts.map((part, idx) => {
+    if (/^[A-Z]{2}$/.test(part)) return part;
+    if (idx === 0) return localizeCityName(part);
+    if (idx === parts.length - 1) {
+      const asCountry = localizeCountryName(part, "");
+      if (asCountry !== part) return asCountry;
+    }
+    return localizeStateName(part);
+  });
+  return out.join(", ");
+}
+
+/**
+ * Return additional localized search tokens for a city record to enable dual-language search.
+ * @param {{n:string, s?:string, c?:string, cn?:string}} city City catalog entry
+ * @returns {string[]} Localized city, state, and country tokens (empty in English)
+ */
+export function getLocalizedCitySearchTerms(city) {
+  if (!city || activeLang === "en" || !activePack?.locations) return [];
+  const rec = localizeCityRecord(city);
+  const terms = [];
+  if (rec.city && rec.city !== city.n) terms.push(rec.city);
+  if (rec.state && rec.state !== city.s) terms.push(rec.state);
+  if (rec.country && rec.country !== city.cn) terms.push(rec.country);
+  return terms;
+}
+
 export function localizeTrivia(candidateKeys) {
   const tr = activePack?.trivia;
   if (!tr || !Array.isArray(candidateKeys)) return null;
@@ -1066,13 +1668,25 @@ export function localizeHelpContent(basePages, baseGlossary) {
   const pages = (basePages || []).map((p) => {
     const loc = pageMap[p.id];
     if (!loc) return p;
+    let mergedBlocks = p.blocks;
+    if (Array.isArray(loc.blocks) && loc.blocks.length > 0 && Array.isArray(p.blocks)) {
+      mergedBlocks = p.blocks.map((blk, idx) => {
+        const lb = loc.blocks[idx];
+        if (!lb || typeof lb !== "object") return blk;
+        const out = { ...blk };
+        if (typeof lb.text === "string" && lb.text) out.text = lb.text;
+        if (Array.isArray(lb.items) && lb.items.length) out.items = lb.items;
+        if (typeof lb.caption === "string" && lb.caption) out.caption = lb.caption;
+        return out;
+      });
+    }
     return {
       ...p,
       title: loc.title || p.title,
       shortTitle: loc.shortTitle || p.shortTitle,
       summary: loc.summary || loc.intro || p.summary,
       intro: loc.intro || loc.summary || p.intro,
-      sections: Array.isArray(loc.sections) && loc.sections.length > 0 ? loc.sections : p.sections
+      blocks: mergedBlocks
     };
   });
   const glossaryMap = helpPack.glossary && typeof helpPack.glossary === "object" ? helpPack.glossary : {};
@@ -1097,7 +1711,14 @@ export function getLocalizedWikiUrl(enWikiTitle, obj = null) {
   }
   // 1. Direct localized Wikipedia slug if provided in the language pack
   const slugKey = String(enWikiTitle || "").trim();
-  const locSlug = activePack.wiki?.[slugKey] || activePack.wiki?.[slugKey.toLowerCase()];
+  const spacedKey = slugKey.replace(/_/g, " ");
+  const objNameKey = String(obj?.name || "").trim();
+  const locSlug =
+    activePack.wiki?.[slugKey] ||
+    activePack.wiki?.[spacedKey] ||
+    activePack.wiki?.[slugKey.toLowerCase()] ||
+    activePack.wiki?.[spacedKey.toLowerCase()] ||
+    (objNameKey && (activePack.wiki?.[objNameKey] || activePack.wiki?.[objNameKey.toLowerCase()]));
   if (locSlug) {
     return `https://${wikiLang}.wikipedia.org/wiki/${encodeURIComponent(String(locSlug).replace(/ /g, "_"))}`;
   }
