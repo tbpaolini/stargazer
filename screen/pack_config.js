@@ -1,6 +1,6 @@
 export const PACK_CONFIG = {
 version: "1.13.0",
-baseUrl: "https://raw.githubusercontent.com/tbpaolini/stargazer_dist_pack/8f9efe677114433b5d5d0e72d4820ed8140d2c3a",
+baseUrl: "https://raw.githubusercontent.com/tbpaolini/stargazer_dist_pack/64ffee1567c9ed5b0d438b3eef8bdb810604c609",
 credits: {
 stars: "HYG Database v4 (Astronexus — Hipparcos, Yale Bright Star Catalog, Gliese)",
 dso: "OpenNGC (Mattia Verga — Messier, NGC, IC)",
