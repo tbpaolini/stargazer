@@ -1,3 +1,4 @@
+import { t, onI18nChange, localizeCardinal } from "./i18n.js";
 /** @file Shared query-form builder, layout helpers & autocomplete used by Kin Sky Reminders and Visibility Planner */
 import { searchObjectsWithFuzzy, searchCitiesWithFuzzy } from "./search_utils.js";
 import { searchEvents } from "./events_engine.js";
@@ -66,10 +67,10 @@ export function appendQueryFormRows(card, qf, { triggerExtra = null, opticsExtra
 	 f.objectsBox, f.eventWrap, f.countRow, f.leadRow,
 	 el("div", { class: "coord-row row-center" }, f.locModeSel, f.locPresetSel),
 	 f.locCustomWrap, f.locSummary, afterLocRow,
-	 el("div", { class: "coord-row row-center" }, mkField("Optics / Exposure", f.opticsSel), ...opticsExtras),
+	 el("div", { class: "coord-row row-center" }, mkField(t("planner.optics"), f.opticsSel), ...opticsExtras),
 	 el("div", { class: "coord-row row-between row-wrap" }, el("label", { class: "toggle" }, f.useLightChk, el("span", { text: lightLabel })), f.regionModeSel),
 	 f.regionBox,
-	 el("div", { class: "coord-row row-end row-between row-wrap row-tight" }, mkField("Local Time Window", f.twModeSel, { class: "kin-rem-field planner-tw-field" }), f.twBox),
+	 el("div", { class: "coord-row row-end row-between row-wrap row-tight" }, mkField(t("planner.time_window"), f.twModeSel, { class: "kin-rem-field planner-tw-field" }), f.twBox),
 	 f.twHint
 	].filter(Boolean)
  );
@@ -78,9 +79,9 @@ export function appendQueryFormRows(card, qf, { triggerExtra = null, opticsExtra
 export function createQueryForm({ prefix, host, onFormChange, onClearError, useViewMode = "camera" }) {
  let draftTargets = [{ query: "", resolved: null }], draftCustomLoc = null;
  const id = (s) => `${prefix}-${s}`;
- const triggerSel = mkSelect(id("trigger-type"), [["object_best_vis", "Object(s) Best Visibility"], ["visible_count", "Visible Objects / Events Count"], ["event_best_vis", "Event Peak Visibility"], ["event_before", "Before Event Starts"]]);
+ const triggerSel = mkSelect(id("trigger-type"), [["object_best_vis", t("planner.trig_obj")], ["visible_count", t("planner.trig_count")], ["event_best_vis", t("planner.trig_ev_peak")], ["event_before", t("planner.trig_ev_before")]]);
  const objectsRows = el("div", { id: id("objects-rows"), class: "list-stack" });
- const addObjBtn = mkBtn("mini-btn", "＋ Add object", () => {
+ const addObjBtn = mkBtn("mini-btn", t("planner.add_obj"), () => {
 	if (draftTargets.length >= 10) { host.showToast?.("Maximum 10 objects allowed."); return; }
 	draftTargets.push({ query: "", resolved: null }); renderObjectRows(); sync();
  }, { id: `btn-${prefix}-add-obj` });
@@ -96,7 +97,7 @@ export function createQueryForm({ prefix, host, onFormChange, onClearError, useV
  const countRow = el("div", { id: id("row-count"), class: "coord-row hidden" }, minCountInp, countCatSel);
  const leadInp = el("input", { id: id("lead-min"), type: "number", min: "5", max: "720", value: "30", class: "input-dark input-compact w-sm" });
  const leadRow = el("div", { id: id("row-lead"), class: "coord-row hidden row-center" }, el("label", { for: id("lead-min"), class: "muted-small", text: "Lead (min):" }), leadInp);
- const locModeSel = mkSelect(id("loc-mode"), [["current", "Location: Current"], ["default", "Location: Default (Home)"], ["preset", "Location: Saved preset"], ["custom", "Location: Custom city / coords"]]);
+ const locModeSel = mkSelect(id("loc-mode"), [["current", t("planner.loc_current")], ["default", t("planner.loc_default")], ["preset", t("planner.loc_preset")], ["custom", t("planner.loc_custom")]]);
  const locPresetSel = mkSelect(id("loc-preset"), [], "input-dark input-compact hidden");
  const locCustomInp = el("input", { id: id("loc-custom-input"), type: "text", class: "input-dark input-compact", autocomplete: "off", placeholder: "Type city/country or lat, lon..." });
  const locCustomAc = el("div", { id: id("loc-ac"), class: "kin-ac-list hidden" });
@@ -104,7 +105,7 @@ export function createQueryForm({ prefix, host, onFormChange, onClearError, useV
  const locSummary = el("div", { id: id("loc-summary"), class: "muted-small" });
  const opticsSel = mkSelect(id("optics-mode"), Object.entries(OPTICS_LABELS));
  const useLightChk = el("input", { id: id("use-light"), type: "checkbox", checked: true });
- const regionModeSel = mkSelect(id("region-mode"), [["none", "Any Sky Direction"], ["cardinal", "Cardinal Sector"], ["custom", "Custom Az/Alt"]], "input-dark input-compact w-md");
+ const regionModeSel = mkSelect(id("region-mode"), [["none", t("planner.sky_any")], ["cardinal", t("planner.sky_cardinal")], ["custom", t("planner.sky_custom")]], "input-dark input-compact w-md");
  const cardSel = mkSelect(id("region-cardinal"), ["N", "NE", "E", "SE", "S", "SW", "W", "NW"].map((d) => [d, d]));
  const cardWrap = mkField("Direction", cardSel, { id: id("region-cardinal-wrap"), class: "kin-rem-field hidden" });
  const azMinInp = el("input", { id: id("az-min"), type: "number", min: "0", max: "360", placeholder: "0", class: "input-dark input-compact" });
@@ -123,9 +124,9 @@ export function createQueryForm({ prefix, host, onFormChange, onClearError, useV
 	sync(); host.showToast?.("Captured current sky view bounds.");
  }, { id: `btn-${prefix}-use-view`, title: "Capture current map view" });
  curViewBtn.style.alignSelf = "flex-end";
- appendTextWithNvEmojis(curViewBtn, "🎯 Current View");
+ appendTextWithNvEmojis(curViewBtn, `🎯 ${t("planner.cur_view")}`);
  const regionBox = el("div", { id: id("region-box"), class: "kin-rem-region-grid hidden" }, cardWrap, azMinWrap, azMaxWrap, altMinWrap, curViewBtn);
- const twModeSel = mkSelect(id("tw-mode"), [["any", "Any time"], ["custom", "Custom hours"]]);
+ const twModeSel = mkSelect(id("tw-mode"), [["any", t("planner.time_any")], ["custom", t("planner.time_custom")]]);
  const twStartInp = el("input", { id: id("tw-start"), type: "time", value: "19:00", class: "input-dark input-compact" });
  const twEndInp = el("input", { id: id("tw-end"), type: "time", value: "23:30", class: "input-dark input-compact" });
  const twBox = el("div", { id: id("tw-box"), class: "coord-row hidden row-tight row-end" }, mkField("Start", twStartInp), mkField("End", twEndInp));
@@ -172,7 +173,7 @@ export function createQueryForm({ prefix, host, onFormChange, onClearError, useV
 	objectsRows.replaceChildren();
 	const cats = host.getCatalogs(), loc = getLocationSpec().snapshot, refDate = host.getSnapshotDate();
 	draftTargets.forEach((entry, idx) => {
-		const inp = el("input", { type: "text", class: "input-dark input-compact", autocomplete: "off", placeholder: idx === 0 ? "Object (e.g. Saturn, M31, Sirius)" : `Object #${idx + 1}...` });
+		const inp = el("input", { type: "text", class: "input-dark input-compact", autocomplete: "off", placeholder: idx === 0 ? t("planner.obj_ph") : `Object #${idx + 1}...` });
 		inp.value = entry.query || "";
 		inp.addEventListener("input", () => { entry.query = inp.value.trim(); entry.resolved = null; onClearError?.(); });
 		const ac = mk("div", "kin-ac-list hidden");
@@ -282,6 +283,24 @@ export function createQueryForm({ prefix, host, onFormChange, onClearError, useV
 	});
  }
  for (const inp of [twStartInp, twEndInp]) inp.addEventListener("input", () => { onClearError?.(); sync(); });
+ const refreshI18n = () => {
+	const setOpts = (sel, pairs) => {
+		const cur = sel.value;
+		for (let i = 0; i < pairs.length && i < sel.options.length; i++) sel.options[i].textContent = pairs[i][1];
+		sel.value = cur;
+	};
+	setOpts(triggerSel, [["object_best_vis", t("planner.trig_obj")], ["visible_count", t("planner.trig_count")], ["event_best_vis", t("planner.trig_ev_peak")], ["event_before", t("planner.trig_ev_before")]]);
+	setOpts(locModeSel, [["current", t("planner.loc_current")], ["default", t("planner.loc_default")], ["preset", t("planner.loc_preset")], ["custom", t("planner.loc_custom")]]);
+	setOpts(regionModeSel, [["none", t("planner.sky_any")], ["cardinal", t("planner.sky_cardinal")], ["custom", t("planner.sky_custom")]]);
+	setOpts(cardSel, ["N", "NE", "E", "SE", "S", "SW", "W", "NW"].map((d) => [d, localizeCardinal(d)]));
+	setOpts(twModeSel, [["any", t("planner.time_any")], ["custom", t("planner.time_custom")]]);
+	addObjBtn.textContent = t("planner.add_obj");
+	curViewBtn.replaceChildren();
+	appendTextWithNvEmojis(curViewBtn, `🎯 ${t("planner.cur_view")}`);
+	renderObjectRows();
+	sync();
+ };
+ onI18nChange(refreshI18n);
  return {
 	els: { triggerSel, objectsBox, eventWrap, eventInp, countRow, leadRow, locModeSel, locPresetSel, locCustomWrap, locCustomInp, locSummary, opticsSel, useLightChk, regionModeSel, regionBox, twModeSel, twBox, twHint },
 	getLocationSpec, renderObjectRows, sync, readFields, loadFields, resetFields,

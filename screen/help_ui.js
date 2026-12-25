@@ -114,10 +114,10 @@ function buildListItem(raw) {
 export function createHelpWindow(host) {
  let activePageId = getLocalizedHelpPages()[0].id, searchQuery = "", debugMode = false;
  const appRoot = document.getElementById("app") || document.body, badgeClicks = [];
- const titleEl = el("h2", { class: "help-win-title" }, "Help & Astronomy Guide"), badgeEl = el("span", { class: "help-head-badge" }, "?");
- const closeBtn = el("button", { id: "help-close-btn", type: "button", class: "icon-btn", title: "Close Help", "aria-label": "Close Help" }, "✕");
+ const titleEl = el("h2", { class: "help-win-title" }, t("help.title")), badgeEl = el("span", { class: "help-head-badge" }, "?");
+ const closeBtn = el("button", { id: "help-close-btn", type: "button", class: "icon-btn", title: t("help.close_title"), "aria-label": t("help.close_title") }, "✕");
  const head = el("div", { id: "help-drag-handle", class: "kin-head", title: "Drag to move" }, el("div", { class: "kin-head-left" }, el("span", { class: "drag-grip", "aria-hidden": "true" }, "⋮⋮"), badgeEl, titleEl), closeBtn);
- const searchInput = el("input", { id: "help-search", type: "text", class: "input-dark", placeholder: "Search help topics or glossary...", "aria-label": "Search help topics or glossary" });
+ const searchInput = el("input", { id: "help-search", type: "text", class: "input-dark", placeholder: t("help.search_ph"), "aria-label": t("help.search_ph") });
  const searchClearBtn = el("button", { id: "help-search-clear", type: "button", class: "mini-btn hidden" }, "Clear");
  const chapterLbl = el("span", { class: "help-chapter-select-lbl" });
  const chapterSelect = el("button", { id: "help-chapter-select", type: "button", class: "help-chapter-select", role: "combobox", "aria-expanded": "false", "aria-haspopup": "listbox", "aria-label": "Select help chapter" }, chapterLbl, el("span", { class: "help-chapter-chev", "aria-hidden": "true" }, "▾"));
@@ -135,14 +135,14 @@ export function createHelpWindow(host) {
  const toolbar = el("div", { class: "help-toolbar" }, el("div", { class: "input-group help-search-group" }, searchInput, searchClearBtn), chapterWrap);
  const tocNav = el("nav", { class: "help-toc", "aria-label": "Help chapters" }), article = el("article", { id: "help-article", class: "help-article", tabindex: "0" });
  const mainLayout = el("div", { class: "help-layout" }, tocNav, article);
- const prevBtn = el("button", { id: "help-prev-btn", type: "button", class: "mini-btn" }, "← Previous"), pageCounter = el("span", { id: "help-page-counter", class: "muted-small" });
- const nextBtn = el("button", { id: "help-next-btn", type: "button", class: "mini-btn accent" }, "Next →"), footer = el("div", { class: "help-footer" }, prevBtn, pageCounter, nextBtn);
+ const prevBtn = el("button", { id: "help-prev-btn", type: "button", class: "mini-btn" }, t("help.prev")), pageCounter = el("span", { id: "help-page-counter", class: "muted-small" });
+ const nextBtn = el("button", { id: "help-next-btn", type: "button", class: "mini-btn accent" }, t("help.next")), footer = el("div", { class: "help-footer" }, prevBtn, pageCounter, nextBtn);
  const resizeHandle = el("div", { id: "help-resize-handle", class: "resize-grip", title: "Drag corner to resize", "aria-label": "Resize help window" });
  const debugPane = createDebugPane({ host, onBack: () => setDebugMode(false) });
  function setDebugMode(on) {
  debugMode = Boolean(on);
  toolbar.classList.toggle("hidden", debugMode); mainLayout.classList.toggle("hidden", debugMode); footer.classList.toggle("hidden", debugMode);
- debugPane.el.classList.toggle("hidden", !debugMode); titleEl.textContent = debugMode ? "Debug & AI Guard" : "Help & Astronomy Guide"; badgeEl.textContent = debugMode ? "⚙" : "?";
+ debugPane.el.classList.toggle("hidden", !debugMode); titleEl.textContent = debugMode ? t("help.debug_title") : t("help.title"); badgeEl.textContent = debugMode ? "⚙" : "?";
  if (debugMode) debugPane.refresh();
  }
  badgeEl.addEventListener("pointerdown", (e) => e.stopPropagation());
@@ -194,7 +194,7 @@ export function createHelpWindow(host) {
 		const gWrap = el("div", { class: "help-search-glossary" }, ...matchedGlossary.slice(0, 4).map((g) => {
 			const gItem = el("div", { class: "help-search-gitem" }, elNvText("strong", {}, `${g.term}: `)); appendTextWithNvEmojis(gItem, g.def); return gItem;
 		}));
-		if (matchedGlossary.length > 4) { const mb = el("button", { type: "button", class: "mini-btn" }, `View all ${matchedGlossary.length} glossary matches →`); mb.addEventListener("click", () => setPage("glossary")); gWrap.appendChild(mb); }
+		if (matchedGlossary.length > 4) { const mb = el("button", { type: "button", class: "mini-btn" }, t("help.view_all_glossary", { count: matchedGlossary.length })); mb.addEventListener("click", () => setPage("glossary")); gWrap.appendChild(mb); }
 		box.appendChild(gWrap);
 	}
 	return box;
@@ -226,7 +226,7 @@ export function createHelpWindow(host) {
 		}
 	}
 	prevBtn.disabled = idx <= 0; nextBtn.disabled = idx >= getLocalizedHelpPages().length - 1;
-	pageCounter.textContent = `Page ${idx + 1} of ${getLocalizedHelpPages().length}`; article.scrollTop = 0;
+	pageCounter.textContent = t("help.page_of", { cur: idx + 1, total: getLocalizedHelpPages().length }); article.scrollTop = 0;
  }
  const setOpen = (on) => {
 	if (host?.setPanelOpen) host.setPanelOpen(win, on);

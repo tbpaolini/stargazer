@@ -26,11 +26,14 @@ import {
  t,
  tDom,
  localizeBortleLabel,
+ localizeCardinal,
+ localizeMoonPhase,
  localizeConstellationName,
  localizeObjectName,
  localizeObjectType,
  localizeEventText,
  localizeTrivia,
+ formatLocaleNumber,
  getLocalizedWikiUrl
 } from "./i18n.js";
 import { STARS_CORE_TSV } from "./data_stars.js";
@@ -384,7 +387,7 @@ function applyLightSettings(ls) {
  if (typeof ls.weather === "boolean") state.toggles.weather = ls.weather;
  if (ls.manualMagLimit !== undefined) state.manualMagLimit = ls.manualMagLimit;
 }
-function formatLightSummary(ls, fallbackBortle = 4) { return `B${ls?.bortle ?? fallbackBortle} • ${ls?.lightPollution === false ? "LP Off" : "LP On"} • ${ls?.daylight === false ? "Day Off" : "Day On"} • ${ls?.weather ? "Wx On" : "Wx Off"} • Mag ${Number.isFinite(ls?.manualMagLimit) ? `${ls.manualMagLimit}m` : "Auto"}`; }
+function formatLightSummary(ls, fallbackBortle = 4) { return `B${ls?.bortle ?? fallbackBortle} • ${ls?.lightPollution === false ? t("loc.lp_off") : t("loc.lp_on")} • ${ls?.daylight === false ? t("loc.day_off") : t("loc.day_on")} • ${ls?.weather === false ? t("loc.wx_off") : t("loc.wx_on")} • ${ls?.manualMagLimit != null && ls.manualMagLimit < 14 ? `${t("info.mag")} ≤${Number(ls.manualMagLimit).toFixed(1)}` : t("loc.mag_auto_short")}`; }
 function loadCoreCatalogsSync() {
  catalogs.stars = parseStarsTsv(STARS_CORE_TSV, "core"); catalogs.dsos = parseDsoTsv(DSO_CORE_TSV, "core");
  catalogs.constellations = CONSTELLATIONS.map((c) => ({ ...c, lore: c.lore || `${c.en || c.name} (${c.name}) — one of the 88 official IAU constellations.`, kind: "constellation", type: "IAU Constellation", credit: PACK_CONFIG.credits.constellations }));
@@ -1097,27 +1100,27 @@ function updateInfoSheet() {
 		$("info-codes").textContent = isComet ? `${obj.designation || "Active Comet"}${obj.date ? " • Perihelion " + formatDateTimeInTz(obj.date, tzOff, { includeDate: true, includeTime: false, includeYear: true }) : ""}` : `${eventTypeLabel(obj.eventType)}${obj.date ? " • " + formatDateTimeInTz(obj.date, tzOff, { includeYear: true }) + " " + tzLbl : ""}`;
 		$("info-alts").classList.add("hidden"); $("info-vis-badge").textContent = vis.visible ? (vis.activeNow ? "Active & Visible" : "Visible Position") : vis.reason; $("info-type-badge").textContent = eventTypeLabel(obj.eventType);
 		if (isComet) {
-			addCell("Alt / Az", vis.alt != null ? `${vis.alt.toFixed(1)}° / ${vis.az.toFixed(1)}° (${vis.compass})` : "No orbital coords");
-			const effMag = Number.isFinite(obj.mag) ? obj.mag : pos?.mag; addCell("Magnitude", Number.isFinite(effMag) ? effMag.toFixed(1) : "—");
-			if (pos?.distAU != null) addCell("Earth / Sun Dist", `${pos.distAU.toFixed(2)} AU / ${pos.helioAU?.toFixed(2) ?? "?"} AU`);
-			if (pos?.elongationDeg != null) addCell("Elong. / Phase", `${pos.elongationDeg}° / ${pos.phaseDeg ?? "?"}°`);
-			addCell("Perihelion", obj.date ? `${formatDateTimeInTz(obj.date, tzOff, { includeYear: true })} (${formatCountdown(obj.date, date)})` : "Unknown");
+			addCell(t("info.alt_az"), vis.alt != null ? `${vis.alt.toFixed(1)}° / ${vis.az.toFixed(1)}° (${localizeCardinal(vis.compass)})` : "—");
+			const effMag = Number.isFinite(obj.mag) ? obj.mag : pos?.mag; addCell(t("info.mag"), Number.isFinite(effMag) ? effMag.toFixed(1) : "—");
+			if (pos?.distAU != null) addCell(t("info.earth_sun_dist"), `${formatLocaleNumber(pos.distAU, { maximumFractionDigits: 2 })} ${t("info.unit_au")} / ${pos.helioAU != null ? formatLocaleNumber(pos.helioAU, { maximumFractionDigits: 2 }) : "?"} ${t("info.unit_au")}`);
+			if (pos?.elongationDeg != null) addCell(t("info.elong_phase"), `${pos.elongationDeg}° / ${pos.phaseDeg ?? "?"}°`);
+			addCell(t("info.perihelion"), obj.date ? `${formatDateTimeInTz(obj.date, tzOff, { includeYear: true })} (${formatCountdown(obj.date, date)})` : "—");
 		} else {
-			addCell("Event Time", obj.date ? `${formatDateTimeInTz(obj.date, tzOff, { includeYear: true })} (${tzLbl})` : "Ongoing");
-			addCell("Timing", formatCountdown(obj.date, date));
-			addCell("Sky Position", vis.alt != null ? `Alt ${vis.alt.toFixed(1)}° / Az ${vis.az.toFixed(1)}° (${vis.compass})` : "All-sky / No fixed coords");
-			if (obj.eventType === "solar_eclipse") addCell("Local Obscuration", obj.visibleLocally ? `${Math.round((obj.maxObscuration || 0) * 100)}%${obj.isTotal ? " (Total)" : obj.isAnnular ? " (Annular)" : " (Partial)"}` : "Not visible here");
+			addCell(t("info.event_time"), obj.date ? `${formatDateTimeInTz(obj.date, tzOff, { includeYear: true })} (${tzLbl})` : t("search.active_now"));
+			addCell(t("info.timing"), formatCountdown(obj.date, date));
+			addCell(t("info.sky_position"), vis.alt != null ? `${vis.alt.toFixed(1)}° / ${vis.az.toFixed(1)}° (${localizeCardinal(vis.compass)})` : "—");
+			if (obj.eventType === "solar_eclipse") addCell(t("info.local_obscuration"), obj.visibleLocally ? `${Math.round((obj.maxObscuration || 0) * 100)}%` : t("info.not_visible_here"));
 			else if (obj.eventType === "lunar_eclipse") {
 				const depth = obj.lunarPhase === "total" ? `Total Blood Moon (mag ${Number(obj.maxUmbralMag || 1).toFixed(2)})` : obj.lunarPhase === "partial" ? `Partial (${Math.round((obj.maxUmbralObs || 0) * 100)}% umbra)` : `Penumbral (${Math.round((obj.maxPenumbralObs || 0) * 100)}%)`;
-				addCell("Eclipse Depth", obj.visibleLocally === false ? `Below horizon (${depth})` : depth);
-			} else if (obj.zhr != null) addCell("Peak Rate / Speed", `ZHR ~${obj.zhr} • ${obj.speedKms || "?"} km/s`);
-			else if (obj.mag != null) addCell("Magnitude", obj.mag.toFixed(1));
-			if (obj.parent) addCell("Parent Body", obj.parent);
-			if (obj.elongationDeg != null) addCell("Solar Elongation", `${obj.elongationDeg}°`);
+				addCell(t("info.eclipse_depth"), obj.visibleLocally === false ? `${t("info.below_horizon")} (${depth})` : depth);
+			} else if (obj.zhr != null) addCell(t("info.peak_rate"), `ZHR ~${obj.zhr} • ${obj.speedKms || "?"} km/s`);
+			else if (obj.mag != null) addCell(t("info.mag"), obj.mag.toFixed(1));
+			if (obj.parent) addCell(t("info.parent_body"), obj.parent);
+			if (obj.elongationDeg != null) addCell(t("info.solar_elongation"), `${obj.elongationDeg}°`);
 		}
-		const evTr = lookupTriviaForObject(obj); $("info-trivia").textContent = evTr?.t || obj.summary || "Upcoming celestial event."; $("info-credit").textContent = `Source: ${obj.source || "Stargazer Ephemeris"}`;
+		const evTr = lookupTriviaForObject(obj); $("info-trivia").textContent = evTr?.t || obj.summary || "Upcoming celestial event."; $("info-credit").textContent = t("info.source", { src: obj.source || "Stargazer Ephemeris" });
 		$("vis-chart-details").classList.add("hidden");
-		const jumpBtn = $("btn-info-jump-event"); jumpBtn.classList.toggle("hidden", !obj.date); jumpBtn.replaceChildren(); appendTextWithNvEmojis(jumpBtn, isComet ? "⏱ Jump to Perihelion" : "⏱ Jump to Event Time");
+		const jumpBtn = $("btn-info-jump-event"); jumpBtn.classList.toggle("hidden", !obj.date); jumpBtn.replaceChildren(); appendTextWithNvEmojis(jumpBtn, isComet ? `⏱ ${t("info.jump_perihelion")}` : `⏱ ${t("info.jump_event_time")}`);
 		$("btn-info-jump-event-loc").classList.remove("hidden"); $("btn-info-follow").disabled = !pos; $("btn-info-pin").disabled = !pos;
 		for (const id of ["btn-info-fav", "btn-info-obs", "btn-info-wiki", "btn-info-simbad"]) $(id).classList.add("hidden");
 		refreshMarquees(); return;
@@ -1130,7 +1133,7 @@ function updateInfoSheet() {
 	const rts = obj.kind === "sun" ? (() => { const st = sunTimes(date, state.location.lat, state.location.lon); return { rise: st.sunrise, transit: st.solarNoon, set: st.sunset, circumpolar: st.polarDay, neverRises: st.polarNight }; })()
 		: obj.kind === "moon" ? moonRiseTransitSet(date, state.location.lat, state.location.lon) : riseTransitSet(resolvedPos.ra, resolvedPos.dec, state.location.lat, state.location.lon, date);
 	const codes = [obj.messier, obj.id && obj.id !== objectDisplayName(obj) ? obj.id : "", obj.hip ? `HIP ${obj.hip}` : "", obj.hr ? `HR ${obj.hr}` : "", obj.bf].filter(Boolean).join(" • ");
-	$("info-codes").textContent = codes || (obj.con ? `Constellation ${obj.con}` : "Solar System");
+	$("info-codes").textContent = codes || (obj.con ? t("info.constellation_prefix", { con: obj.con }) : t("info.solar_system"));
 	const aliases = getObjectAliases(obj, { includeCodes: false }), altsEl = $("info-alts");
 	if (aliases.length > 0) { altsEl.textContent = t("info.also_known_as", { names: aliases.slice(0, 8).join(", ") }); altsEl.classList.remove("hidden"); } else { altsEl.textContent = ""; altsEl.classList.add("hidden"); }
 	const swatch = $("info-swatch"); let colorLabel = "Neutral", tempText = "—";
@@ -1143,13 +1146,13 @@ function updateInfoSheet() {
 	else if (obj.kind !== "sun" && obj.kind !== "moon" && obj.kind !== "constellation" && objMag > lim + (obj.kind === "planet" ? 0.4 : obj.kind === "dso" ? 0.3 : 0)) visText = t("info.too_faint");
 	$("info-vis-badge").textContent = visText; $("info-type-badge").textContent = localizeObjectType(obj.type || (obj.kind === "star" ? `Star ${obj.spect || ""}`.trim() : obj.kind));
 	const fmtT = (d) => (d ? formatDateTimeInTz(d, tzOff, { includeDate: false, includeTime: true }) : "—");
-	addCell(t("info.alt_az"), `${h.alt.toFixed(1)}° / ${h.az.toFixed(1)}° (${h.compass})`);
+	addCell(t("info.alt_az"), `${formatLocaleNumber(h.alt, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}° / ${formatLocaleNumber(h.az, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}° (${localizeCardinal(h.compass)})`);
 	if (obj.kind !== "constellation") addCell(t("info.mag"), Number.isFinite(obj.mag) ? obj.mag.toFixed(2) : "—");
 	addCell(`${t("info.rise_set")} (${tzLbl})`, rts.circumpolar ? t("info.circumpolar") : rts.neverRises ? t("info.never_rises") : `${fmtT(rts.rise)} / ${fmtT(rts.set)}`);
 	addCell(`${t("info.transit")} (${tzLbl})`, fmtT(rts.transit));
 	if (obj.kind === "star") {
 		addCell(t("info.spectral"), `${colorLabel}${obj.spect ? " (" + obj.spect + ")" : ""}`);
-		addCell(t("info.distance"), `${tempText} • ${Number.isFinite(obj.distPc) ? `${(obj.distPc * 3.26156).toFixed(1)} ly` : "—"}`);
+		addCell(t("info.distance"), `${tempText} • ${Number.isFinite(obj.distPc) ? `${formatLocaleNumber(obj.distPc * 3.26156, { maximumFractionDigits: 1 })} ${t("info.unit_ly")}` : "—"}`);
 		if (Number.isFinite(obj.distPc) && obj.distPc > 0 && obj.distPc < 10000) addCell(t("info.parallax"), `${(1000 / obj.distPc).toFixed(2)} mas`);
 	} else if (obj.kind === "dso") {
 		addCell(t("info.type"), `${localizeObjectType(obj.type)}${obj.hubble ? ` (${obj.hubble})` : ""}${obj.con ? ` • ${obj.con}` : ""}`);
@@ -1160,14 +1163,14 @@ function updateInfoSheet() {
 		if (Number.isFinite(obj.redshift)) addCell(t("info.redshift"), `z = ${obj.redshift.toFixed(5)}`);
 	} else if (obj.kind === "constellation") addCell(t("info.constellation"), `${obj.id || "—"} (${obj.name})`);
 	else {
-		addCell(t("info.distance"), obj.kind === "moon" ? `${Math.round(obj.distKm).toLocaleString("en-US")} km` : `${Number.isFinite(obj.distAU) ? Number(obj.distAU.toFixed(4)) : obj.distAU} AU`);
-		if (obj.kind === "moon") addCell(t("info.phase"), `${obj.phaseName} (${Math.round(obj.illumination * 100)}%) • ${(obj.angDiamArcsec / 60).toFixed(1)}′`);
-		else if (obj.kind === "sun") addCell(t("info.size"), `${(obj.angDiamArcsec / 60).toFixed(1)}′ • ${(obj.tempK || 5778).toLocaleString("en-US")} K`);
+		addCell(t("info.distance"), obj.kind === "moon" ? `${formatLocaleNumber(Math.round(obj.distKm))} km` : `${Number.isFinite(obj.distAU) ? formatLocaleNumber(obj.distAU, { maximumFractionDigits: 4 }) : obj.distAU} ${t("info.unit_au")}`);
+		if (obj.kind === "moon") addCell(t("info.phase"), `${localizeMoonPhase(obj.phaseName)} (${Math.round(obj.illumination * 100)}%) • ${formatLocaleNumber(obj.angDiamArcsec / 60, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}′`);
+		else if (obj.kind === "sun") addCell(t("info.size"), `${formatLocaleNumber(obj.angDiamArcsec / 60, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}′ • ${formatLocaleNumber(obj.tempK || 5778)} K`);
 		else { const ip = Number.isFinite(obj.phaseDeg) ? Math.round(((1 + Math.cos((obj.phaseDeg * Math.PI) / 180)) / 2) * 100) : null; addCell(t("info.phase"), `${obj.elongationDeg}°${ip != null ? ` • ${ip}%` : ""}${obj.angDiamArcsec ? ` • ${obj.angDiamArcsec.toFixed(1)}″` : ""}`); }
 	}
 	const name = objectDisplayName(obj), tr = lookupTriviaForObject(obj);
 	$("info-trivia").textContent = tr?.t || obj.lore || `${name} (${obj.con || obj.type || "celestial object"}) plotted from offline astronomy catalogs.`;
-	$("info-credit").textContent = `Source: ${obj.credit || PACK_CONFIG.credits.stars}`;
+	$("info-credit").textContent = t("info.source", { src: obj.credit || PACK_CONFIG.credits.stars });
 	$("btn-info-fav").textContent = state.log.favorites.some((x) => x.key === key) ? t("info.favorited") : t("info.favorite");
 	$("btn-info-obs").textContent = state.log.observed.some((x) => x.key === key) ? t("info.observed") : t("info.mark_observed");
 	const canExt = canOpenExternalLinks(); $("btn-info-wiki").classList.toggle("hidden", !canExt); $("btn-info-simbad").classList.toggle("hidden", !canExt);
@@ -1177,10 +1180,10 @@ function updateInfoSheet() {
 	}
 }
 function updateVisChartLegendAndNote() {
-	const equipTxt = state.equipmentMode === "long_exposure" ? "Long Exposure" : state.equipmentMode === "amateur" ? "Bino/Scope" : "Naked Eye";
+	const equipTxt = state.equipmentMode === "long_exposure" ? t("tier.long_exposure") : state.equipmentMode === "amateur" ? t("tier.amateur") : t("tier.naked_eye");
 	$("vis-legend-lp-label").textContent = `Visible (B${state.bortle} • ${equipTxt}${state.manualMagLimit != null ? ` • ≤${state.manualMagLimit.toFixed(1)}m` : ""})`;
 	const lpNote = $("vis-chart-lp-note");
-	if (!state.toggles.lightPollution) { lpNote.textContent = `Note: Sky Light Pollution overlay is toggled Off, but chart models your location's Bortle ${state.bortle} (${equipTxt}) against Dark Sky.`; lpNote.classList.remove("hidden"); }
+	if (!state.toggles.lightPollution) { lpNote.textContent = t("cfg.vis_lp_note", { bortle: state.bortle, equip: equipTxt }); lpNote.classList.remove("hidden"); }
 	else lpNote.classList.add("hidden");
 }
 async function loadOrRenderVisibilityChart() {
@@ -1249,10 +1252,10 @@ function renderSearchPanel() {
 	$("search-input").placeholder = t("search.placeholder");
 	renderObjectSearchResults(q);
  } else if (tab === "favorites") {
-	$("search-input").placeholder = "Filter favorites (shows all by default)...";
+	$("search-input").placeholder = t("search.fav_placeholder");
 	renderFavoritesSearchResults(q);
  } else {
-	$("search-input").placeholder = "Search events (Perseids, Full Moon, Eclipse, Comet)...";
+	$("search-input").placeholder = t("search.events_placeholder");
 	renderEventSearchResults(q);
  }
 }
@@ -1269,7 +1272,7 @@ function renderObjectSearchResults(q) {
 	for (const o of quick) {
 	 const r = renderer._resolveObjEq(o, snapshot) || o, h = equatorialToHorizontal(r.ra, r.dec, state.location.lat, state.location.lon, snapshot.date);
 	 const vis = h.alt > 0 || !state.toggles.horizon;
-	 box.appendChild(mkItem(localizedDisplayName(o), `${localizeObjectType(o.type || o.kind)}${Number.isFinite(o.mag) ? ` • mag ${o.mag.toFixed(1)}` : ""}${vis ? "" : ` • ${t("info.below_horizon")}`}`, () => slewAndInspect(o, h.az, h.alt, "search-panel"), `${h.alt.toFixed(0)}° ${h.compass}`, `list-item${vis ? "" : " search-item-hidden"}`));
+	 box.appendChild(mkItem(localizedDisplayName(o), `${localizeObjectType(o.type || o.kind)}${Number.isFinite(o.mag) ? ` • mag ${o.mag.toFixed(1)}` : ""}${vis ? "" : ` • ${t("info.below_horizon")}`}`, () => slewAndInspect(o, h.az, h.alt, "search-panel"), `${h.alt.toFixed(0)}° ${localizeCardinal(h.compass)}`, `list-item${vis ? "" : " search-item-hidden"}`));
 	}
 	return;
  }
@@ -1289,8 +1292,8 @@ function renderObjectSearchResults(q) {
 	if (hiddenExact.length > 0) {
 	 const top = hiddenExact[0];
 	 const hint = mk("div", "search-hidden-hint");
-	 hint.appendChild(mk("span", null, `${objectDisplayName(top.obj)} is currently hidden (${top.reason}).`));
-	 	const btn = mkBtn("mini-btn accent", "Show hidden", () => {
+	 hint.appendChild(mk("span", null, t("search.hidden_hint", { name: localizedDisplayName(top.obj), reason: top.reason })));
+	 	const btn = mkBtn("mini-btn accent", t("search.show_hidden_btn"), () => {
 		state.showHiddenInSearch = true;
 		const chk = $("tog-search-hidden");
 		if (chk) chk.checked = true;
@@ -1301,16 +1304,16 @@ function renderObjectSearchResults(q) {
 	}
  }
  if (matches.length === 0) {
-	box.appendChild(el("div", { class: "muted-small", style: "padding:8px;", text: state.showHiddenInSearch ? `No celestial objects found matching "${q}".` : `No currently visible objects matching "${q}". Try enabling "Show objects not currently visible".` }));
+	box.appendChild(el("div", { class: "muted-small", style: "padding:8px;", text: state.showHiddenInSearch ? t("search.no_results") : t("search.no_visible_match", { query: q }) }));
 	return;
  }
  for (const item of matches) {
 	const o = item.obj, nameStr = localizedDisplayName(o);
-	const aliasHint = item.aliases?.length ? ` • aka ${item.aliases.slice(0, 2).join(", ")}` : "";
+	const aliasHint = item.aliases?.length ? ` • ${t("info.aka")} ${item.aliases.slice(0, 2).join(", ")}` : "";
 	const magStr = Number.isFinite(o.mag) ? ` • mag ${o.mag.toFixed(1)}` : "";
 	const visTag = item.visible ? "" : ` • ${item.reason}`;
 	const cls = `list-item${!item.visible ? " search-item-hidden" : item.intense ? " search-item-intense" : ""}`;
-	box.appendChild(mkItem(item.fuzzy ? `${nameStr} (closest match)` : nameStr, `${o.type || o.kind}${magStr}${aliasHint}${visTag}`, () => slewAndInspect(o, item.az, item.alt, "search-panel"), `${item.alt.toFixed(0)}° ${item.compass}`, cls));
+	box.appendChild(mkItem(item.fuzzy ? `${nameStr} (${t("info.closest_match")})` : nameStr, `${localizeObjectType(o.type || o.kind)}${magStr}${aliasHint}${visTag}`, () => slewAndInspect(o, item.az, item.alt, "search-panel"), `${item.alt.toFixed(0)}° ${localizeCardinal(item.compass)}`, cls));
  }
 }
 function findFullObjectForEntry(ent) {
@@ -1328,7 +1331,7 @@ function renderFavoritesSearchResults(q) {
  const box = $("search-results"), pag = $("favorites-pagination"), qNorm = q.toLowerCase(), allFavs = state.log.favorites || [];
  const filtered = qNorm ? allFavs.filter((f) => String(f.name || "").toLowerCase().includes(qNorm)) : allFavs;
  if (!filtered.length) {
-	box.appendChild(el("div", { class: "muted-small", style: "padding:8px;", text: allFavs.length ? `No favorites matching "${q}".` : "No favorites saved yet. Tap ☆ Favorite in any object's Info Box." }));
+	box.appendChild(el("div", { class: "muted-small", style: "padding:8px;", text: allFavs.length ? t("search.no_fav_match", { query: q }) : t("search.no_favorites") }));
 	return;
  }
  const totalPages = Math.max(1, Math.ceil(filtered.length / FAVORITES_PAGE_SIZE));
@@ -1336,7 +1339,7 @@ function renderFavoritesSearchResults(q) {
  const startIdx = (state.favoritesPage - 1) * FAVORITES_PAGE_SIZE;
  for (const fav of filtered.slice(startIdx, startIdx + FAVORITES_PAGE_SIZE)) {
 	const full = findFullObjectForEntry(fav), h = equatorialToHorizontal(full.ra, full.dec, state.location.lat, state.location.lon, snapshot.date);
-	box.appendChild(mkItem(`★ ${fav.name}`, `${full.type || full.kind || "Favorite"} • Alt ${h.alt.toFixed(0)}° ${h.compass}`, () => slewAndInspect(full, h.az, h.alt, "search-panel")));
+	box.appendChild(mkItem(`★ ${localizedDisplayName(full) || fav.name}`, `${localizeObjectType(full.type || full.kind) || t("search.tab_favorites")} • Alt ${h.alt.toFixed(0)}° ${localizeCardinal(h.compass)}`, () => slewAndInspect(full, h.az, h.alt, "search-panel")));
  }
  if (totalPages > 1) {
 	pag.classList.remove("hidden");
@@ -1374,11 +1377,11 @@ function getEventsSearchWindow(tzOff) {
 	else if (span === "90d") { startDate = new Date(anchor.getTime() - 90 * 86400000); endDate = new Date(anchor.getTime() + 90 * 86400000); }
 	else if (span === "365d") { startDate = anchor; endDate = new Date(anchor.getTime() + 365 * 86400000); }
 	else { startDate = new Date(anchor.getTime() - 30 * 86400000); endDate = new Date(anchor.getTime() + 30 * 86400000); }
-	basisLabel = state.eventsDateEdited ? `from ${isoDay(anchor)}` : "displayed time";
+	basisLabel = state.eventsDateEdited ? isoDay(anchor) : t("search.displayed_time");
  }
  const days = Math.max(1, Math.min(732, Math.ceil((endDate.getTime() - startDate.getTime()) / 86400000)));
  const fmt = (d) => formatDateTimeInTz(d, tzOff, { includeDate: true, includeTime: false, includeYear: true });
- return { refDate, startDate, endDate, days, summary: `Range: ${fmt(startDate)} – ${fmt(endDate)} (${basisLabel})` };
+ return { refDate, startDate, endDate, days, summary: t("search.range_summary", { start: fmt(startDate), end: fmt(endDate), basis: basisLabel }) };
 }
 function renderEventSearchResults(q) {
  const box = $("search-results");
@@ -1408,26 +1411,26 @@ function renderEventSearchResults(q) {
 	evaluated.push({ ev, vis });
  }
  evaluated.sort((a, b) => Number(b.vis.visible) - Number(a.vis.visible));
- $("events-range-summary").textContent = `${win.summary} • ${evaluated.length} match${evaluated.length === 1 ? "" : "es"}`;
+ $("events-range-summary").textContent = `${win.summary} • ${t("search.matches", { count: evaluated.length })}`;
  if (!evaluated.length) {
 	box.appendChild(el("div", { class: "muted-small", style: "padding:8px;", text: state.showHiddenInSearch
-	 ? (q ? `No celestial events matching "${q}" in selected range.` : "No celestial events found in selected range.")
-	 : "No events visible from your location in this range. Toggle 'Show events not visible from active location' or widen the range." }));
+	 ? t("search.no_events")
+	 : t("search.no_events_loc") }));
 	return;
  }
  for (const { ev, vis } of evaluated) {
 	const isComet = ev.eventType === "comet";
 	const datePart = isComet
-	 ? (ev.date ? `Perihelion ${formatDateTimeInTz(ev.date, tzOff, { includeDate: true, includeTime: false, includeYear: true })}` : "Active now")
-	 : (ev.date ? `${formatDateTimeInTz(ev.date, tzOff, { includeYear: true })} ${tzLbl}` : "Active now");
-	const typeLbl = isComet ? "Active comet" : eventTypeLabel(ev.eventType);
+	 ? (ev.date ? t("search.perihelion_date", { date: formatDateTimeInTz(ev.date, tzOff, { includeDate: true, includeTime: false, includeYear: true }) }) : t("search.active_now"))
+	 : (ev.date ? `${formatDateTimeInTz(ev.date, tzOff, { includeYear: true })} ${tzLbl}` : t("search.active_now"));
+	const typeLbl = isComet ? t("search.active_comet") : localizeEventText(eventTypeLabel(ev.eventType));
 	const statusTxt = (ev.eventType === "solar_eclipse" || ev.eventType === "lunar_eclipse") ? vis.reason : (vis.visible ? "" : vis.reason);
 	const cls = `list-item${!vis.visible ? " search-item-hidden" : " search-item-intense"}`;
 	box.appendChild(mkItem(
-	 ev.fuzzy ? `${ev.name} (closest match)` : ev.name,
+	 ev.fuzzy ? `${localizeEventText(ev.name)} (${t("info.closest_match")})` : localizeEventText(ev.name),
 	 `${typeLbl} • ${datePart}${statusTxt ? " • " + statusTxt : ""}`,
 	 () => selectEvent(ev, { fromPanelId: "search-panel" }),
-	 vis.alt != null ? `${vis.alt.toFixed(0)}° ${vis.compass}` : "Info",
+	 vis.alt != null ? `${vis.alt.toFixed(0)}° ${localizeCardinal(vis.compass)}` : t("search.info_btn"),
 	 cls
 	));
  }
@@ -1503,7 +1506,7 @@ function renderLocationPopover() {
 function renderDefaultLocationUi() {
  const sum = $("default-loc-summary"), editBtn = $("btn-edit-default-light"), clearBtn = $("btn-clear-default-loc"), editor = $("default-light-editor");
  if (!state.defaultLocation) {
-	sum.textContent = "No default location set yet. Select your location below and tap Set Active as Default.";
+	sum.textContent = t("loc.no_default_hint");
 	editBtn.classList.add("hidden"); clearBtn.classList.add("hidden"); editor.classList.add("hidden");
 	return;
  }
@@ -1525,7 +1528,7 @@ function renderDefaultLocationUi() {
 function renderPresets() {
  const list = $("presets-list");
  list.replaceChildren();
- if (!state.presets.length) { list.appendChild(el("div", { class: "muted-small", style: "padding:6px 8px;", text: "No saved presets yet." })); return; }
+ if (!state.presets.length) { list.appendChild(el("div", { class: "muted-small", style: "padding:6px 8px;", text: t("locpop.no_presets") })); return; }
  for (let i = 0; i < state.presets.length; i++) {
 	const p = state.presets[i];
 	if (editingPresetIndex === i) {
@@ -1579,7 +1582,7 @@ function renderPinnedTab() {
  list.replaceChildren();
  if (!state.pinnedObjects.length) {
 	const empty = el("div", { class: "muted-small", style: "padding:8px;" });
-	appendTextWithNvEmojis(empty, "No pinned objects yet. Open any object or event and tap 📌 Pin Object.");
+	appendTextWithNvEmojis(empty, t("guide.no_pinned"));
 	list.appendChild(empty); return;
  }
  for (let i = 0; i < state.pinnedObjects.length; i++) {
@@ -1601,30 +1604,30 @@ function renderTonightAndLog() {
 	if (!packSyncInFlight) setStatusStrip("");
 	const addSection = (title) => { const h = mk("h3", null, title); h.style.cssText = "margin:8px 0 2px 0;font-size:12px;color:var(--accent);"; tc.appendChild(h); };
 	if (snapshot.moon && snapshot.moonHoriz) {
-		addSection("Moon & Solar System");
-		tc.appendChild(mkItem(`Moon (${snapshot.moon.phaseName})`, `${Math.round(snapshot.moon.illumination * 100)}% lit • Alt ${snapshot.moonHoriz.alt.toFixed(0)}° ${snapshot.moonHoriz.compass}`, () => slewAndInspect({ ...snapshot.moon, kind: "moon" }, snapshot.moonHoriz.az, snapshot.moonHoriz.alt, "tonight-panel")));
+		addSection(t("guide.sec_solar_system"));
+		tc.appendChild(mkItem(`${localizeObjectName({ kind: "moon", name: "Moon" })} (${localizeMoonPhase(snapshot.moon.phaseName)})`, `${t("guide.pct_lit", { pct: Math.round(snapshot.moon.illumination * 100) })} • Alt ${snapshot.moonHoriz.alt.toFixed(0)}° ${localizeCardinal(snapshot.moonHoriz.compass)}`, () => slewAndInspect({ ...snapshot.moon, kind: "moon" }, snapshot.moonHoriz.az, snapshot.moonHoriz.alt, "tonight-panel")));
 	}
 	for (const { p, h } of snapshot.planets.map((p) => ({ p, h: equatorialToHorizontal(p.ra, p.dec, state.location.lat, state.location.lon, snapshot.date) })).filter((x) => x.h.alt > 2).sort((a, b) => a.p.mag - b.p.mag)) {
-		tc.appendChild(mkItem(`${p.name} (mag ${p.mag})`, `Planet • Alt ${h.alt.toFixed(0)}° ${h.compass}`, () => slewAndInspect({ ...p, kind: "planet" }, h.az, h.alt, "tonight-panel")));
+		tc.appendChild(mkItem(`${localizeObjectName(p)} (mag ${p.mag})`, `${localizeObjectType("Planet")} • Alt ${h.alt.toFixed(0)}° ${localizeCardinal(h.compass)}`, () => slewAndInspect({ ...p, kind: "planet" }, h.az, h.alt, "tonight-panel")));
 	}
-	addSection("Top Deep-Sky Targets Right Now");
+	addSection(t("guide.sec_dso"));
 	const limMag = snapshot.limiting?.nelm ?? 6.2;
 	const topDsos = catalogs.dsos.map((d) => ({ d, h: equatorialToHorizontal(d.ra, d.dec, state.location.lat, state.location.lon, snapshot.date) })).filter((x) => x.h.alt > 12 && (x.d.mag ?? 9) <= limMag + 0.5).sort((a, b) => (a.d.mag ?? 9) - (b.d.mag ?? 9)).slice(0, 8);
-	if (!topDsos.length) tc.appendChild(mk("div", "muted-small", "Wait for darker skies, lower Bortle, or switch to Binoculars / Scope to reveal DSOs."));
-	for (const { d, h } of topDsos) tc.appendChild(mkItem(`${d.messier || d.id}${d.name ? " — " + d.name : ""}`, `${d.type} • mag ${d.mag ?? "?"} • Alt ${h.alt.toFixed(0)}° ${h.compass}`, () => slewAndInspect(d, h.az, h.alt, "tonight-panel")));
-	addSection(`Upcoming Celestial Events (${tzLbl})`);
+	if (!topDsos.length) tc.appendChild(mk("div", "muted-small", t("guide.dso_hint")));
+	for (const { d, h } of topDsos) tc.appendChild(mkItem(`${d.messier || d.id}${d.name ? " — " + localizeObjectName(d) : ""}`, `${localizeObjectType(d.type)} • mag ${d.mag ?? "?"} • Alt ${h.alt.toFixed(0)}° ${localizeCardinal(h.compass)}`, () => slewAndInspect(d, h.az, h.alt, "tonight-panel")));
+	addSection(t("guide.sec_events", { tz: tzLbl }));
 	const nowMs = snapshot.date.getTime(), endMs = nowMs + 45 * 86400000;
 	for (const ev of getUnifiedEvents(snapshot.date).filter((ev) => !ev.date || (ev.date.getTime() >= nowMs - 3600000 && ev.date.getTime() <= endMs)).slice(0, 20)) {
-		tc.appendChild(mkItem(ev.name, `${eventTypeLabel(ev.eventType)}${ev.date ? " • " + formatDateTimeInTz(ev.date, tzOff) : " • Active now"}`, () => selectEvent(ev, { fromPanelId: "tonight-panel" })));
+		tc.appendChild(mkItem(localizeEventText(ev.name), `${localizeEventText(eventTypeLabel(ev.eventType))}${ev.date ? " • " + formatDateTimeInTz(ev.date, tzOff) : " • " + t("search.active_now")}`, () => selectEvent(ev, { fromPanelId: "tonight-panel" })));
 	}
 	renderPinnedTab();
 	const lc = $("log-content"); lc.replaceChildren();
-	const entries = [...state.log.favorites.map((f) => ({ ...f, badge: "★ Favorite" })), ...state.log.observed.map((o) => ({ ...o, badge: "✓ Observed" }))];
-	if (!entries.length) { lc.appendChild(mk("div", "muted-small", "Tap any star, planet, or nebula to add Favorites or log Observations.")); return; }
+	const entries = [...state.log.favorites.map((f) => ({ ...f, badge: t("guide.fav_badge") })), ...state.log.observed.map((o) => ({ ...o, badge: t("guide.obs_badge") }))];
+	if (!entries.length) { lc.appendChild(mk("div", "muted-small", t("guide.log_empty"))); return; }
 	for (const ent of entries) lc.appendChild(mkItem(ent.name, `${ent.badge}${ent.date ? " • " + ent.date.slice(0, 10) : ""}`, () => { const full = findFullObjectForEntry(ent), h = equatorialToHorizontal(full.ra, full.dec, state.location.lat, state.location.lon, snapshot.date); slewAndInspect(full, h.az, h.alt, "tonight-panel"); }));
 }
 function syncTimeMachineSpeedUi() {
-	$("tm-play").textContent = !state.timeLive && state.playbackSpeed !== 0 ? "Pause" : "Play";
+	$("tm-play").textContent = !state.timeLive && state.playbackSpeed !== 0 ? t("tm.pause") : t("tm.play");
 	$("tm-speed-label").textContent = formatPlaybackSpeed(state.playbackSpeed, { timeLive: state.timeLive });
 }
 function syncUiControls() {
@@ -1633,7 +1636,7 @@ function syncUiControls() {
 	$("app").classList.toggle("night-vision", nv);
 	$("app").classList.toggle("no-animations", state.toggles.uiAnimations === false);
 	syncHudLocationLabel();
-	$("loc-current-label").textContent = `Active: ${state.location.name} (${state.location.lat.toFixed(2)}°, ${state.location.lon.toFixed(2)}°)`;
+	$("loc-current-label").textContent = t("loc.active_prefix", { name: state.location.name, lat: state.location.lat.toFixed(2), lon: state.location.lon.toFixed(2) });
 	const tierEl = $("tier-label");
 	if (tierEl) {
 		tierEl.replaceChildren();
@@ -1669,14 +1672,14 @@ function syncUiControls() {
  $("events-age-input").value = String(state.eventsMaxAgeDays ?? 7);
  if (state.dynamicEvents?.updatedAtIso) {
 	$("events-status-text").textContent =
-	 `Updated ${state.dynamicEvents.updatedAtIso.slice(0, 10)} (${(state.dynamicEvents.eclipses || []).length} eclipses, ${(state.dynamicEvents.comets || []).length} comets).`;
+	 t("status.events_updated", { date: state.dynamicEvents.updatedAtIso.slice(0, 10), eclipses: t("count.eclipses", { count: (state.dynamicEvents.eclipses || []).length }), comets: t("count.comets", { count: (state.dynamicEvents.comets || []).length }) });
  } else {
-	$("events-status-text").textContent = "Offline moon/meteor/planet events active. Daily cron checks USNO & COBS.";
+	$("events-status-text").textContent = t("cfg.events_offline_full");
  }
  const useCustomSource = Boolean(state.packSource?.useCustomBaseUrl && state.packSource?.customBaseUrl);
  $("pack-manifest-mode").textContent = useCustomSource
-	? `Validation Mode: Remote Manifest (${state.packSource.customBaseUrl})`
-	: "Validation Mode: Local Bundled Manifest (tamper-hardened default)";
+	? t("status.manifest_remote", { url: state.packSource.customBaseUrl })
+	: t("status.manifest_local");
  const packCountTxt = state.packStatus?.installed
 	? `Installed (${catalogs.stars.length.toLocaleString()} stars, ${catalogs.dsos.length.toLocaleString()} DSOs, ${catalogs.cities.length.toLocaleString()} cities) — 4-point SHA-256 verified`
 	: `Core offline bundle active (${catalogs.stars.length.toLocaleString()} naked-eye stars, ${catalogs.dsos.length} DSOs, ${catalogs.cities.length} cities).`;
@@ -2056,7 +2059,7 @@ function bindEvents() {
 	snapshot.date = now; lastEphemerisMs = 0; lastHudTimeText = ""; $("tm-slider").value = "0";
 	const tzInfo = getDisplayTzInfo(now), tzOff = tzInfo.offsetMin, tzLbl = formatTzLabel(tzOff, tzInfo.fallbackToUtc ? "utc" : state.timezoneMode);
 	const liveClock = formatDateTimeInTz(now, tzOff, { includeDate: false, includeTime: true });
-	$("hud-time-text").textContent = state.timezoneMode === "user" ? `LIVE • ${liveClock}` : `LIVE • ${liveClock} ${tzLbl}`;
+	$("hud-time-text").textContent = state.timezoneMode === "user" ? `${t("hud.live")} • ${liveClock}` : `${t("hud.live")} • ${liveClock} ${tzLbl}`;
 	syncTimeMachineSpeedUi(); selectWeatherForScreenDate(now); syncUiControls();
  });
  on("tm-slider", "input", (e) => { if (state.timeLive) state.sliderBaseMs = Date.now(); setFixedTime(state.sliderBaseMs + Number(e.target.value) * 60000, false); });
@@ -2342,7 +2345,7 @@ function tick(nowMs) {
 	 if (state.tzFallbackWarn !== prevWarn && !packSyncInFlight) setStatusStrip("");
 	 const liveClock = formatDateTimeInTz(simDate, tzOff, { includeDate: false, includeTime: true });
 	 const nextTimeTxt = state.timeLive
-		? (state.timezoneMode === "user" ? `LIVE • ${liveClock}` : `LIVE • ${liveClock} ${tzLbl}`)
+		? (state.timezoneMode === "user" ? `${t("hud.live")} • ${liveClock}` : `${t("hud.live")} • ${liveClock} ${tzLbl}`)
 		: `${formatDateTimeInTz(simDate, tzOff)}${state.timezoneMode === "user" ? "" : ` ${tzLbl}`}`;
 	 if (nextTimeTxt !== lastHudTimeText) { $("hud-time-text").textContent = nextTimeTxt; lastHudTimeText = nextTimeTxt; refreshMarquees(); }
 	 if (isPanelOpen($("time-machine")) && document.activeElement !== $("tm-datetime")) {

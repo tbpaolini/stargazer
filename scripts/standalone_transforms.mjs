@@ -234,57 +234,55 @@ function transformApp(source, mode) {
     output,
     ` $("events-age-input").value = String(state.eventsMaxAgeDays ?? 7);
  if (state.dynamicEvents?.updatedAtIso) {
-\t$("events-status-text").textContent =
-\t \`Updated \${state.dynamicEvents.updatedAtIso.slice(0, 10)} (\${(state.dynamicEvents.eclipses || []).length} eclipses, \${(state.dynamicEvents.comets || []).length} comets).\`;
+	$("events-status-text").textContent =
+	 t("status.events_updated", { date: state.dynamicEvents.updatedAtIso.slice(0, 10), eclipses: t("count.eclipses", { count: (state.dynamicEvents.eclipses || []).length }), comets: t("count.comets", { count: (state.dynamicEvents.comets || []).length }) });
  } else {
-\t$("events-status-text").textContent = "Offline moon/meteor/planet events active. Daily cron checks USNO & COBS.";
+	$("events-status-text").textContent = t("cfg.events_offline_full");
  }
  const useCustomSource = Boolean(state.packSource?.useCustomBaseUrl && state.packSource?.customBaseUrl);
  $("pack-manifest-mode").textContent = useCustomSource
-\t? \`Validation Mode: Remote Manifest (\${state.packSource.customBaseUrl})\`
-\t: "Validation Mode: Local Bundled Manifest (tamper-hardened default)";
+	? t("status.manifest_remote", { url: state.packSource.customBaseUrl })
+	: t("status.manifest_local");
  const packCountTxt = state.packStatus?.installed
-\t? \`Installed (\${catalogs.stars.length.toLocaleString()} stars, \${catalogs.dsos.length.toLocaleString()} DSOs, \${catalogs.cities.length.toLocaleString()} cities) — 4-point SHA-256 verified\`
-\t: \`Core offline bundle active (\${catalogs.stars.length.toLocaleString()} naked-eye stars, \${catalogs.dsos.length} DSOs, \${catalogs.cities.length} cities).\`;
+	? \`Installed (\${catalogs.stars.length.toLocaleString()} stars, \${catalogs.dsos.length.toLocaleString()} DSOs, \${catalogs.cities.length.toLocaleString()} cities) — 4-point SHA-256 verified\`
+	: \`Core offline bundle active (\${catalogs.stars.length.toLocaleString()} naked-eye stars, \${catalogs.dsos.length} DSOs, \${catalogs.cities.length} cities).\`;
  $("pack-status-text").textContent = packCountTxt;
  $("btn-remove-pack").classList.toggle("hidden", !state.packStatus?.installed);
  $("tog-custom-pack-url").checked = Boolean(state.packSource?.useCustomBaseUrl);
  $("pack-url-input").value = state.packSource?.customBaseUrl || "";
  $("pack-url-input").disabled = !state.packSource?.useCustomBaseUrl;
  if (state.kinHighlight) {
-\t$("kin-highlight-bar").classList.remove("hidden");
-\tconst hlMeta = [
-\t state.kinHighlight.location?.name || "",
-\t state.kinHighlight.datetimeIso ? state.kinHighlight.datetimeIso.slice(0, 16).replace("T", " ") + " UTC" : ""
-\t].filter(Boolean).join(" • ");
-\t$("kin-highlight-label").textContent = \`Kin Highlight: \${state.kinHighlight.name}\${hlMeta ? \` (\${hlMeta})\` : ""}\`;
+	$("kin-highlight-bar").classList.remove("hidden");
+	const hlMeta = [
+	 state.kinHighlight.location?.name || "",
+	 state.kinHighlight.datetimeIso ? state.kinHighlight.datetimeIso.slice(0, 16).replace("T", " ") + " UTC" : ""
+	].filter(Boolean).join(" • ");
+	$("kin-highlight-label").textContent = \`Kin Highlight: \${state.kinHighlight.name}\${hlMeta ? \` (\${hlMeta})\` : ""}\`;
  } else {
-\t$("kin-highlight-bar").classList.add("hidden");
+	$("kin-highlight-bar").classList.add("hidden");
  }`,
     ` $("events-age-input").value = String(state.eventsMaxAgeDays ?? 7);
  if ($("tog-events-auto-refresh")) $("tog-events-auto-refresh").checked = Boolean(state.eventsAutoRefresh);
  if (state.dynamicEvents?.updatedAtIso) {
-\t$("events-status-text").textContent =
-\t \`Updated \${state.dynamicEvents.updatedAtIso.slice(0, 10)} (\${(state.dynamicEvents.eclipses || []).length} eclipses, \${(state.dynamicEvents.comets || []).length} comets).\`;
+	$("events-status-text").textContent =
+	 t("status.events_updated", { date: state.dynamicEvents.updatedAtIso.slice(0, 10), eclipses: t("count.eclipses", { count: (state.dynamicEvents.eclipses || []).length }), comets: t("count.comets", { count: (state.dynamicEvents.comets || []).length }) });
  } else {
-\t$("events-status-text").textContent = isStandalone
-\t ? "Offline moon/meteor/planet events active. Tap Update Events Now for USNO & COBS."
-\t : "Offline moon/meteor/planet events active. Daily cron checks USNO & COBS.";
+	$("events-status-text").textContent = t("cfg.events_offline_full");
  }
  if (isStandalone) {
-\tsyncStandaloneUi({ $, state, catalogs });
+	syncStandaloneUi({ $, state, catalogs });
  }
  if ($("kin-highlight-bar")) {
-\tif (state.kinHighlight) {
-\t $("kin-highlight-bar").classList.remove("hidden");
-\t const hlMeta = [
-\t\tstate.kinHighlight.location?.name || "",
-\t\tstate.kinHighlight.datetimeIso ? state.kinHighlight.datetimeIso.slice(0, 16).replace("T", " ") + " UTC" : ""
-\t ].filter(Boolean).join(" • ");
-\t $("kin-highlight-label").textContent = \`Kin Highlight: \${state.kinHighlight.name}\${hlMeta ? \` (\${hlMeta})\` : ""}\`;
-\t} else {
-\t $("kin-highlight-bar").classList.add("hidden");
-\t}
+	if (state.kinHighlight) {
+	 $("kin-highlight-bar").classList.remove("hidden");
+	 const hlMeta = [
+		state.kinHighlight.location?.name || "",
+		state.kinHighlight.datetimeIso ? state.kinHighlight.datetimeIso.slice(0, 16).replace("T", " ") + " UTC" : ""
+	 ].filter(Boolean).join(" • ");
+	 $("kin-highlight-label").textContent = \`Kin Highlight: \${state.kinHighlight.name}\${hlMeta ? \` (\${hlMeta})\` : ""}\`;
+	} else {
+	 $("kin-highlight-bar").classList.add("hidden");
+	}
  }`,
     "app: syncUiControls standalone summary and guards"
   );

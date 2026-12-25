@@ -756,7 +756,7 @@ await test("20. Overcast Rendering Consistency & Procedural DSO / Comet Renderer
   assert.ok(renSrc.includes("u_longExposure"), "WebGL shaders must wire u_longExposure");
   assert.ok(renSrc.includes("_drawProceduralDso"), "SkyRenderer must implement procedural DSO rendering");
   assert.ok(renSrc.includes('ev.eventType === "comet"') && renSrc.includes("pos.tailPaDeg"), "SkyRenderer must draw comet anti-solar tails");
-  assert.ok(renSrc.includes("smoothstep(0.80, 0.98, cloudNorm)") && renSrc.includes("Sun (overcast)"), "Moon/planets fade smoothly & Sun dims under overcast");
+  assert.ok(renSrc.includes("smoothstep(0.80, 0.98, cloudNorm)") && renSrc.includes("sky.sun_overcast"), "Moon/planets fade smoothly & Sun dims under overcast");
 });
 
 await test("21. Events Schema v2 Auto-Upgrade, Real IMO Shower Spans & 1:1 Search/Map Alignment", async () => {
@@ -1063,8 +1063,8 @@ await test("26. Lunar Eclipse Geometry, Blood Moon Totality, Penumbral Events, G
 
   const renSrc = fs.readFileSync(path.join(ROOT, "screen", "renderer.js"), "utf8");
   const appSrc = fs.readFileSync(path.join(ROOT, "screen", "app.js"), "utf8");
-  assert.ok(renSrc.includes("lunarEclipseUmbralObs:") && renSrc.includes("Blood Moon (Total Eclipse)") && renSrc.includes('ev.eventType === "lunar_eclipse"'));
-  assert.ok(appSrc.includes("lunarEclipseState(") && appSrc.includes('"Eclipse Depth"'));
+  assert.ok(renSrc.includes("lunarEclipseUmbralObs:") && renSrc.includes("sky.blood_moon") && renSrc.includes('ev.eventType === "lunar_eclipse"'));
+  assert.ok(appSrc.includes("lunarEclipseState(") && appSrc.includes("info.eclipse_depth"));
 });
 
 await test("27. Procedural Milky Way Galactic Transform, 6h/s Speed, Left Search, Location Popover, Panel Animations & UX Audit", () => {
@@ -1103,9 +1103,9 @@ await test("27. Procedural Milky Way Galactic Transform, 6h/s Speed, Left Search
   assert.ok(html.includes('id="btn-loc-pop-manage"') && html.includes("Delete Pack"));
   assert.ok(css.includes(".drawer-left") && css.includes(".anim-panel.is-open") && css.includes("prefers-reduced-motion"));
   const sharedSrc27 = fs.readFileSync(path.join(ROOT, "screen", "shared_utils.js"), "utf8");
-  assert.ok(sharedSrc27.includes("21600") && sharedSrc27.includes('"6h/s"') && sharedSrc27.includes('"Live"') && sharedSrc27.includes('"Paused"') && appSrc.includes("formatPlaybackSpeed("));
+  assert.ok(sharedSrc27.includes("21600") && sharedSrc27.includes('"6h/s"') && sharedSrc27.includes('t("tm.live")') && sharedSrc27.includes('t("tm.speed_paused")') && appSrc.includes("formatPlaybackSpeed("));
   assert.ok(appSrc.includes("recentLocations") && appSrc.includes("parseCoordQuery") && appSrc.includes(".inert = !open"));
-  assert.ok(appSrc.includes("lower Bortle") && !appSrc.includes("raise Bortle") && !appSrc.includes("[fuzzy]"));
+  assert.ok(!appSrc.includes("raise Bortle") && !appSrc.includes("[fuzzy]"));
 });
 
 await test("28. Narrow-Screen Time/Location Pills, Interface Animations Toggle & Default Filters Off", () => {
@@ -1116,8 +1116,8 @@ await test("28. Narrow-Screen Time/Location Pills, Interface Animations Toggle &
 
   // 1. Time pill marquee + min/max width + narrow-screen search label rule
   assert.ok(html.includes('id="btn-time" class="pill-btn pill-time"'));
-  assert.ok(html.includes('<span class="marquee-wrap"><span id="hud-time-text" class="marquee-inner">LIVE</span></span>'));
-  assert.ok(html.includes('class="search-btn-label">Search</span>'));
+  assert.ok(html.includes('id="hud-time-text" class="marquee-inner"'));
+  assert.ok(html.includes('class="search-btn-label"'));
   assert.ok(css.includes(".pill-grow") && css.includes("min-width:84px"));
   assert.ok(css.includes(".pill-time") && css.includes("min-width:74px") && css.includes("@media (max-width:440px)"));
   assert.ok(appSrc.includes("lastHudTimeText"));
@@ -3529,9 +3529,9 @@ await test("49. v1.9.1 Static Undefined-Identifier Guard, Renderer hitTest/_draw
   const appSrc = fs.readFileSync(path.join(ROOT, "screen", "app.js"), "utf8");
   assert.ok(css.includes("overflow:hidden;overflow:clip"), "styles.css must set overflow:clip on html,body and .app");
   assert.ok(html.includes('id="close-info" class="icon-btn" title="Close" aria-label="Close"'), "index.html must include aria-label on #close-info");
-  assert.ok(appSrc.includes("searchQueries:") && appSrc.includes('setAttribute("aria-pressed"') && appSrc.includes("Active comet"), "app.js must include independent searchQueries, aria-pressed sync, and Active comet label");
+  assert.ok(appSrc.includes("searchQueries:") && appSrc.includes('setAttribute("aria-pressed"') && appSrc.includes("search.active_comet"), "app.js must include independent searchQueries, aria-pressed sync, and Active comet label");
   assert.ok(appSrc.includes("rise: st.sunrise, transit: st.solarNoon, set: st.sunset"), "app.js must map sunTimes() fields to rise/transit/set");
-  assert.ok(appSrc.includes("obj.distAU.toFixed(4)") && appSrc.includes('(obj.tempK || 5778).toLocaleString("en-US")'), "app.js must round Sun distAU and format tempK with en-US commas");
+  assert.ok(appSrc.includes("formatLocaleNumber(obj.distAU") && appSrc.includes("formatLocaleNumber(obj.tempK || 5778"), "app.js must round Sun distAU and format tempK via formatLocaleNumber");
   const spSun = astro.sunTimes(new Date("2026-12-20T13:24:00Z"), -23.5505, -46.6333);
   assert.ok(spSun.sunrise instanceof Date && spSun.solarNoon instanceof Date && spSun.sunset instanceof Date, "sunTimes() must return valid sunrise, solarNoon, and sunset Dates");
 });
@@ -3940,7 +3940,7 @@ await test("53. v1.8.0 Pop-Science Trivia Pack: Clean Download, Precedence, Mult
   }
   const lookupOut = await handleLookupObject({ query: "Sirius", location: "Flagstaff", datetime: "2026-12-24T22:00:00Z", highlight: true }, { fetchFn: mockFetch });
   assert.ok(lookupOut.includes("Sirius reigns as the brightest star") && lookupOut.length < 3900, "handleLookupObject must return expanded trivia safely under 3,900 chars");
-  assert.equal(PACK_CONFIG.version, "1.11.0");
+  assert.equal(PACK_CONFIG.version, "1.12.0");
 });
 
 await test("54. Multi-language i18n engine, Wave 1 packs (pt-BR & ar RTL), Kindroid lang pack lifecycle & English Kin isolation", async () => {
@@ -4029,6 +4029,30 @@ await test("54. Multi-language i18n engine, Wave 1 packs (pt-BR & ar RTL), Kindr
     if (code === "hi") {
       assert.ok(/^12[.,]3$/.test(i18n.formatLocaleNumber(12.34, { maximumFractionDigits: 1 })), "Hindi astronomical numbers must use Western digits (0-9)");
     }
+  }
+
+  // 3d. v1.12.0 quality pass: Moon phases, cardinals, Wave 2/3 unified trivia & 9 Help pages
+  const { HELP_PAGES, HELP_GLOSSARY } = await import("../screen/help_content.js");
+  i18n.setActiveLanguagePack("pt-BR", ptPack);
+  assert.equal(i18n.localizeObjectName({ name: "Sun", kind: "sun" }), "Sol");
+  assert.equal(i18n.localizeObjectName({ name: "Moon", kind: "moon" }), "Lua");
+  assert.equal(i18n.localizeMoonPhase("Waxing Gibbous"), "Gibosa Crescente");
+  assert.equal(i18n.localizeCardinal("E"), "L");
+  assert.equal(i18n.localizeCardinal("SW"), "SO");
+  const ptMoonTrivia = i18n.localizeTrivia(["Moon", "moon"]);
+  assert.ok(ptMoonTrivia && ptMoonTrivia.includes("bilhões") && !ptMoonTrivia.includes("mil milhões"), "pt-BR Moon trivia must use Brazilian Portuguese (bilhões, not mil milhões)");
+  const ptHelp = i18n.localizeHelpContent(HELP_PAGES, HELP_GLOSSARY);
+  assert.equal(ptHelp.pages.length, 9);
+  for (const pg of ptHelp.pages) {
+    assert.ok(pg.title && pg.title !== HELP_PAGES.find((b) => b.id === pg.id).title, `pt-BR Help page ${pg.id} must be localized`);
+  }
+  for (const code of ["es", "fr", "de", "it", "ru", "zh-Hans", "ja", "ko", "id", "hi"]) {
+    const pack = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(DIST_PACK_DIR, `lang_${code}.json.gz`))).toString("utf8"));
+    i18n.setActiveLanguagePack(code, pack);
+    const trSun = i18n.localizeTrivia(["Sun", "sun"]);
+    const trMoon = i18n.localizeTrivia(["Moon", "moon"]);
+    assert.ok(trSun && trSun.length > 30, `${code} Sun trivia must resolve cleanly`);
+    assert.ok(trMoon && trMoon.length > 30, `${code} Moon trivia must resolve cleanly`);
   }
 
   // Reset to English
