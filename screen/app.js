@@ -261,7 +261,7 @@ async function ensureLocationTimezone(force = false) {
  try {
   let tz = null;
   if (isEmbeddedInKindroid()) { const res = await submitMailboxJob("lookup_timezone", { lat: loc.lat, lon: loc.lon }); tz = isReliableIanaTz(res?.timezone) ? res.timezone.trim() : null; }
-  else { const res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${loc.lat.toFixed(3)}&longitude=${loc.lon.toFixed(3)}&timezone=auto&forecast_days=1`); if (res.ok) { const json = await res.json(); tz = isReliableIanaTz(json?.timezone) ? json.timezone.trim() : null; } }
+  else { const res = await fetchWithTimeout(`https://api.open-meteo.com/v1/forecast?latitude=${loc.lat.toFixed(3)}&longitude=${loc.lon.toFixed(3)}&timezone=auto&forecast_days=1`, 10000); if (res.ok) { const json = await res.json(); tz = isReliableIanaTz(json?.timezone) ? json.timezone.trim() : null; } }
   if (tz && nearLoc(state.location, loc.lat, loc.lon, 0.01)) applyResolvedTz(loc.lat, loc.lon, tz);
  } catch {} finally { tzLookupInFlight = false; }
 }
@@ -839,7 +839,7 @@ function scheduleHistoricalWeatherFetch(targetDate) {
 			const histStore = await readKinFile("cache/weather_history.json");
 			if (histStore?.entries && typeof histStore.entries === "object") state.weatherHistoryCache = histStore.entries;
 		} else {
-			const res = await fetch(`https://archive-api.open-meteo.com/v1/archive?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}&start_date=${startDateStr}&end_date=${endDateStr}&hourly=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,relative_humidity_2m,temperature_2m,precipitation&timezone=UTC`);
+			const res = await fetchWithTimeout(`https://archive-api.open-meteo.com/v1/archive?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}&start_date=${startDateStr}&end_date=${endDateStr}&hourly=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,relative_humidity_2m,temperature_2m,precipitation&timezone=UTC`, 12000);
 			if (!res.ok) throw new Error(`HTTP ${res.status}`);
 			const json = await res.json();
 			if (seq !== histFetchSeq) return;
@@ -889,30 +889,41 @@ function syncWeatherSummaryOnly() {
 	? `Open-Meteo${state.weather.isHistorical ? " Historical (ERA5)" : state.weather.isForecast ? " Forecast" : ""}: ${state.weather.cloudCoverPct}% clouds, ${state.weather.visibilityKm} km vis, ${state.weather.tempC}°C`
 	: state.weatherHistStatus || "Fetching weather & 16-day forecast...";
 }
-let weatherRefreshInFlight = false;
+async function fetchWithTimeout(url, ms = 12000, ctrl = null) {
+ const ac = ctrl || new AbortController();
+ const timer = setTimeout(() => ac.abort(), ms);
+ try { return await fetch(url, { signal: ac.signal }); }
+ finally { clearTimeout(timer); }
+}
+let weatherRefreshSeq = 0, weatherAbortCtrl = null;
 async function refreshWeatherDirect() {
- if (!state.toggles.weather) { state.weather = null; syncWeatherSummaryOnly(); return; }
- if (weatherRefreshInFlight) return;
- weatherRefreshInFlight = true;
+ if (!state.toggles.weather) { weatherRefreshSeq++; if (weatherAbortCtrl) { weatherAbortCtrl.abort(); weatherAbortCtrl = null; } state.weather = null; syncWeatherSummaryOnly(); return; }
+ const seq = ++weatherRefreshSeq;
+ if (weatherAbortCtrl) { weatherAbortCtrl.abort(); weatherAbortCtrl = null; }
+ const ctrl = new AbortController();
+ weatherAbortCtrl = ctrl;
  try {
 	const { lat, lon } = state.location;
 	if (isEmbeddedInKindroid()) {
 		await submitMailboxJob("refresh_weather", { lat, lon });
+		if (seq !== weatherRefreshSeq || !state.toggles.weather || !nearLoc(state.location, lat, lon, 0.05)) return;
 		const cached = await readKinFile("cache/weather.json");
+		if (seq !== weatherRefreshSeq || !state.toggles.weather || !nearLoc(state.location, lat, lon, 0.05)) return;
 		if (cached && nearLoc(cached, lat, lon, 0.2)) {
 			if (isReliableIanaTz(cached.timezone) && !isReliableIanaTz(state.location?.tz)) applyResolvedTz(lat, lon, cached.timezone);
 			state.weatherPayload = cached; applyWeatherPayload();
 		}
 		return;
 	}
-	const res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}&current=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,visibility,relative_humidity_2m,temperature_2m,precipitation&hourly=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,visibility,relative_humidity_2m,temperature_2m,precipitation&forecast_days=16&past_days=7&timezone=auto&timeformat=unixtime`);
+	const res = await fetchWithTimeout(`https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}&current=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,visibility,relative_humidity_2m,temperature_2m,precipitation&hourly=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,visibility,relative_humidity_2m,temperature_2m,precipitation&forecast_days=16&past_days=7&timezone=auto&timeformat=unixtime`, 12000, ctrl);
 	if (!res.ok) throw new Error(`HTTP ${res.status}`);
 	const json = await res.json(), cur = json.current || {}, resolvedTz = isReliableIanaTz(json.timezone) ? json.timezone.trim() : null;
+	if (seq !== weatherRefreshSeq || !state.toggles.weather || !nearLoc(state.location, lat, lon, 0.05)) return;
 	if (resolvedTz && !isReliableIanaTz(state.location?.tz)) applyResolvedTz(lat, lon, resolvedTz);
 	state.weatherPayload = { lat, lon, timezone: resolvedTz, utcOffsetSeconds: json.utc_offset_seconds ?? null, cloudCoverPct: Number(cur.cloud_cover ?? 0), visibilityKm: Number(((cur.visibility ?? 24000) / 1000).toFixed(1)), humidityPct: Number(cur.relative_humidity_2m ?? 0), tempC: Number(cur.temperature_2m ?? 0), hourly: json.hourly || null, fetchedAtMs: Date.now() };
 	writeKinFile("cache/weather.json", state.weatherPayload); applyWeatherPayload();
- } catch (err) { showToast(t("toast.weather_unavailable", { err: err.message })); }
- finally { weatherRefreshInFlight = false; }
+ } catch (err) { if (seq === weatherRefreshSeq && err?.name !== "AbortError") showToast(t("toast.weather_unavailable", { err: err.message })); }
+ finally { if (weatherAbortCtrl === ctrl) weatherAbortCtrl = null; }
 }
 function getUnifiedEvents(refDate = snapshot.date) {
  const key = `${refDate.toISOString().slice(0, 10)}|${state.location.lat.toFixed(1)}|${state.location.lon.toFixed(1)}|${state.dynamicEvents?.updatedAtIso || ""}`;
@@ -1189,8 +1200,10 @@ function updateVisChartLegendAndNote() {
 	if (!state.toggles.lightPollution) { lpNote.textContent = t("cfg.vis_lp_note", { bortle: state.bortle, equip: equipTxt }); lpNote.classList.remove("hidden"); }
 	else lpNote.classList.add("hidden");
 }
+let visChartReqId = 0;
 async function loadOrRenderVisibilityChart() {
 	const obj = state.selectedObject; if (!obj || obj.kind === "event" || !$("vis-chart-details").open) return;
+	const reqId = ++visChartReqId;
 	const statusWrap = $("vis-chart-status"), statusText = $("vis-chart-status-text"), canvas = $("vis-chart-canvas"), expRow = $("vis-chart-export-row");
 	updateVisChartLegendAndNote(); statusWrap.classList.remove("hidden"); canvas.classList.add("hidden"); expRow.classList.add("hidden");
 	try {
@@ -1199,12 +1212,12 @@ async function loadOrRenderVisibilityChart() {
 		readKinJson,
 		writeKinFile,
 		isEmbedded: isEmbeddedInKindroid(),
-		onStatus: (_stage, msg) => { if (msg) statusText.textContent = msg; }
+		onStatus: (_stage, msg) => { if (reqId === visChartReqId && msg) statusText.textContent = msg; }
 		});
-		if (state.selectedObject !== obj || !$("vis-chart-details").open) return;
+		if (reqId !== visChartReqId || state.selectedObject !== obj || !$("vis-chart-details").open) return;
 		lastVisChartData = chartData; statusWrap.classList.add("hidden"); canvas.classList.remove("hidden"); expRow.classList.remove("hidden");
 		renderVisChartNow({ highlightWeek: activeHighlightCell?.week ?? null, highlightSlot: activeHighlightCell?.slot ?? null });
-	} catch (err) { statusWrap.classList.add("hidden"); showToast(t("chart.error", { err: err.message })); }
+	} catch (err) { if (reqId === visChartReqId) { statusWrap.classList.add("hidden"); showToast(t("chart.error", { err: err.message })); } }
 }
 function showVisPopoverAt(week, slot) {
 	if (!lastVisChartData) return;

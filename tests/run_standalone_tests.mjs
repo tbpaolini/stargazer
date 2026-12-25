@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -662,6 +662,18 @@ await test("9. Kindroid-Only Trimming: Comment/Indent Strip, Entrypoint Headers,
 
   const wf = fs.readFileSync(path.join(ROOT, ".github", "workflows", "sync-kindroid.yml"), "utf8");
   assert.ok(wf.includes('branches: ["dev"]') && wf.includes("Tiago Becerra Paolini") && wf.includes("secrets.KIN_TOKEN") && wf.includes("kin.mjs send ."), "sync-kindroid.yml must auto-sync and deploy on push to dev");
+});
+
+await test("10. Hardening: IndexedDB Cleanup, Pack Timeout & Trimmed Kindroid Module Import Smoke", async () => {
+  const pbSrc = fs.readFileSync(path.join(ROOT, "standalone", "platform_bridge.js"), "utf8");
+  assert.ok(pbSrc.includes("fetchWithTimeout(`${cfg.packsBaseUrl}/${spec.gzName}`, 25000)"), "loadStandalonePacks must use fetchWithTimeout");
+  assert.ok(pbSrc.includes("finally { try { db?.close(); } catch {} }"), "loadStandalonePacks must close IndexedDB in finally");
+
+  // Import key trimmed dist/kindroid/ modules at runtime to verify comment/indent stripping never breaks ESM syntax
+  for (const rel of ["screen/astro.js", "screen/vis_chart.js", "screen/events_engine.js", "screen/i18n.js", "screen/pack_config.js", "backend/ai_guard.js"]) {
+    const mod = await import(pathToFileURL(path.join(ROOT, "dist", "kindroid", rel)).href);
+    assert.ok(mod && Object.keys(mod).length > 0, `Trimmed dist/kindroid/${rel} must import cleanly`);
+  }
 });
 
 if (!process.exitCode) {

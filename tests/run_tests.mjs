@@ -4232,6 +4232,32 @@ await test("56. Bug Report Link, net:github.com Grant & Offline Update Card Isol
   assert.ok(helpUiSrc.includes("https://github.com/tbpaolini/stargazer/issues/new") && helpUiSrc.includes('t("cfg.report_bug")'), "screen/help_ui.js Credits section must include localized Report a Bug button");
 });
 
+await test("57. Hardening Regressions: Async Race Guards, Timeouts, Backup Safety & Polar Edge Cases", async () => {
+  const appSrc = fs.readFileSync(path.join(ROOT, "screen", "app.js"), "utf8");
+  assert.ok(appSrc.includes("async function fetchWithTimeout("), "screen/app.js must define fetchWithTimeout");
+  assert.ok(appSrc.includes("weatherRefreshSeq") && appSrc.includes("weatherAbortCtrl"), "refreshWeatherDirect must guard against stale location races with sequence + AbortController");
+  assert.ok(appSrc.includes("let visChartReqId = 0;") && appSrc.includes("reqId !== visChartReqId"), "loadOrRenderVisibilityChart must guard against stale chart races with visChartReqId");
+  assert.ok(appSrc.includes('t("chart.legend_visible_lp"') && appSrc.includes('t("chart.pop_with_bortle"') && appSrc.includes('t("chart.pop_dark_sky"') && appSrc.includes('t("chart.not_visible")'), "visibility chart legend & popover must be fully localized");
+
+  const bmSrc = fs.readFileSync(path.join(ROOT, "screen", "backup_manager.js"), "utf8");
+  assert.ok(bmSrc.includes("stripForbiddenKeys") && bmSrc.includes("FORBIDDEN_KEYS"), "backup_manager.js must strip prototype-pollution keys");
+  assert.ok(bmSrc.includes("prevIdxRes") && bmSrc.includes("aborting chat restore"), "backup_manager.js must abort chat restore on transient chat_index read failure");
+  assert.ok(bmSrc.includes("let importInFlight = false;"), "backup_manager.js must prevent duplicate concurrent imports");
+
+  // Polar & antimeridian astronomical edge-case stability
+  for (const [lat, lon] of [[90, 0], [-90, 0], [89.99, 180], [-89.99, -180]]) {
+    for (const iso of ["1940-01-01T00:00:00Z", "2026-06-21T00:00:00Z", "2100-01-01T00:00:00Z"]) {
+      const d = new Date(iso);
+      const sun = astro.sunPosition(d);
+      const moon = astro.moonPosition(d);
+      const hs = astro.equatorialToHorizontal(sun.ra, sun.dec, lat, lon, d);
+      const hm = astro.equatorialToHorizontal(moon.ra, moon.dec, lat, lon, d);
+      assert.ok(Number.isFinite(hs.alt) && Number.isFinite(hs.az), `Sun horiz finite at ${lat},${lon}`);
+      assert.ok(Number.isFinite(hm.alt) && Number.isFinite(hm.az), `Moon horiz finite at ${lat},${lon}`);
+    }
+  }
+});
+
 if (!process.exitCode) {
   console.log(`\nALL ${passed} TESTS PASSED!`);
 }

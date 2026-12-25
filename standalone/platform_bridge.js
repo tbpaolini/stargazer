@@ -270,6 +270,7 @@ export async function loadStandalonePacks(onProgress = null) {
     return { validTexts, version: PACK_CONFIG.version, modeLabel: "offline_embedded" };
   }
   const db = await openPacksDb();
+  try {
   let done = 0;
   for (const key of keys) {
     const spec = PACK_CONFIG.files[key];
@@ -277,7 +278,7 @@ export async function loadStandalonePacks(onProgress = null) {
     onProgress?.(`${i18nT("status.loading_catalogs")} (${++done}/${keys.length})`);
     let text = await idbGet(db, cacheKey);
     if (!text) {
-      const res = await fetch(`${cfg.packsBaseUrl}/${spec.gzName}`);
+      const res = await fetchWithTimeout(`${cfg.packsBaseUrl}/${spec.gzName}`, 25000);
       if (!res.ok) throw new Error(`HTTP ${res.status} loading ${spec.gzName}`);
       const gzBytes = new Uint8Array(await res.arrayBuffer());
       if (spec.gzBytes && gzBytes.byteLength !== spec.gzBytes) {
@@ -296,7 +297,7 @@ export async function loadStandalonePacks(onProgress = null) {
     }
     validTexts[key] = text;
   }
-  try { db?.close(); } catch {}
+  } finally { try { db?.close(); } catch {} }
   return { validTexts, version: PACK_CONFIG.version, modeLabel: "web_pwa" };
 }
 
