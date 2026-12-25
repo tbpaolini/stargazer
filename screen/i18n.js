@@ -1521,7 +1521,11 @@ export function localizeEventText(text) {
     "Radiant Rises": "ev.radiant_rises",
     "Never rises at latitude": "ev.never_rises_lat",
     "Above Horizon": "info.above_horizon",
-    "Below Horizon": "info.below_horizon"
+    "Below Horizon": "info.below_horizon",
+    "Too Faint": "info.too_faint",
+    "Visible": "info.visible_now",
+    "Active & Visible": "info.visible_now",
+    "Visible Position": "info.visible_now"
   };
   if (staticMap[s]) return t(staticMap[s]);
   const wp = s.match(/^([A-Za-z]+):\s*Well placed\s*\(([\d.]+)° from Sun\)$/i);
@@ -1683,7 +1687,7 @@ export function localizeHelpContent(basePages, baseGlossary) {
     return {
       ...p,
       title: loc.title || p.title,
-      shortTitle: loc.shortTitle || p.shortTitle,
+      shortTitle: (loc.shortTitle ? (Number.isFinite(p.num) ? loc.shortTitle.replace(/^\d+\.\s*/, `${p.num}. `) : loc.shortTitle) : p.shortTitle),
       summary: loc.summary || loc.intro || p.summary,
       intro: loc.intro || loc.summary || p.intro,
       blocks: mergedBlocks
