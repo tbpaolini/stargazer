@@ -4258,6 +4258,30 @@ await test("57. Hardening Regressions: Async Race Guards, Timeouts, Backup Safet
   }
 });
 
+await test("58. Help SVG Diagram Localization, RTL Alignment, Localized Credits & Mobile Auto-Close", async () => {
+  const css = fs.readFileSync(path.join(ROOT, "screen", "styles.css"), "utf8");
+  assert.ok(css.includes(".help-svg{") && css.includes("direction:ltr"), "screen/styles.css must pin .help-svg to direction:ltr for RTL alignment");
+  assert.ok(css.includes(".help-svg text{unicode-bidi:plaintext}"), "screen/styles.css must set unicode-bidi:plaintext on .help-svg text");
+
+  const i18nSrc = fs.readFileSync(path.join(ROOT, "screen", "i18n.js"), "utf8");
+  assert.ok(i18nSrc.includes('"app.title"') && i18nSrc.includes('document.title = t("app.title")'), "i18n.js must localize document.title via app.title");
+  assert.ok(i18nSrc.includes("export function getLocalizedHelpCredits("), "i18n.js must export getLocalizedHelpCredits");
+
+  const helpUiSrc = fs.readFileSync(path.join(ROOT, "screen", "help_ui.js"), "utf8");
+  assert.ok(helpUiSrc.includes('t("svg.sky_dome.zenith")') && helpUiSrc.includes('t("svg.coords_mag.app_mag")') && helpUiSrc.includes('t("svg.bortle.title")') && helpUiSrc.includes('t("svg.vis.title")') && helpUiSrc.includes('t("svg.eclipse.title")') && helpUiSrc.includes('t("svg.planner.title")') && helpUiSrc.includes('t("svg.kin.title")'), "help_ui.js must localize all 7 SVG diagrams via svg.* keys");
+  assert.ok(helpUiSrc.includes("getLocalizedHelpCredits(HELP_CREDITS)"), "help_ui.js must render localized Help Credits");
+  assert.ok(helpUiSrc.includes('host?.closeFloatingSheets?.("help-window")'), "help_ui.js open() must auto-close other panels on narrow viewports");
+
+  const appSrc = fs.readFileSync(path.join(ROOT, "screen", "app.js"), "utf8");
+  assert.ok(appSrc.includes("function closeFloatingSheets(") && appSrc.includes("closeAllDrawers, closeFloatingSheets"), "screen/app.js must define and expose closeFloatingSheets");
+  assert.ok(appSrc.includes('closeFloatingSheets("info-sheet")'), "openInfoSheet must auto-close other floating sheets on < 600px");
+
+  const vpSrc = fs.readFileSync(path.join(ROOT, "screen", "visibility_planner_ui.js"), "utf8");
+  assert.ok(vpSrc.includes('host?.closeFloatingSheets?.("planner-panel")'), "visibility_planner_ui.js open() must auto-close other panels on < 600px");
+  const kinSrc = fs.readFileSync(path.join(ROOT, "screen", "kin_companion.js"), "utf8");
+  assert.ok(kinSrc.includes('host?.closeFloatingSheets?.("kin-panel")'), "kin_companion.js open() must auto-close other panels on < 600px");
+});
+
 if (!process.exitCode) {
   console.log(`\nALL ${passed} TESTS PASSED!`);
 }

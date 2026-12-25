@@ -206,7 +206,7 @@ export function createVisibilityPlanner(host) {
 	tabWatchBtn.textContent = t("planner.tab_watchlists", { count: watchlists.length });
 	if (activeTab === "watch") renderWatchlists();
  };
- const open = (tab = "finder") => { qf.renderObjectRows(); qf.sync(); syncButtons(); switchTab(tab); host.setPanelOpen(win, true); host.windowManager?.bringToFront?.(win); };
+ const open = (tab = "finder") => { if (typeof window !== "undefined" && window.innerWidth < 600) { host?.closeAllDrawers?.(); host?.closeFloatingSheets?.("planner-panel"); } qf.renderObjectRows(); qf.sync(); syncButtons(); switchTab(tab); host.setPanelOpen(win, true); host.windowManager?.bringToFront?.(win); };
  const close = () => { scanRequestId++; scanBtn.disabled = false; host.setPanelOpen(win, false); };
  const isOpen = () => Boolean(host.isPanelOpen?.(win));
  async function openForSubject(obj) {

@@ -94,6 +94,29 @@ for (const code of codes) {
     }
   }
 
+  // Check Help Credits (2 team entries + 17 reference sources with origin & usage)
+  const credits = pack.help?.credits;
+  if (!credits || !Array.isArray(credits.team) || credits.team.length !== 2) {
+    fail(`${code}: help.credits.team must have 2 entries`);
+  } else {
+    for (let i = 0; i < 2; i++) {
+      const tm = credits.team[i] || {};
+      if (!tm.role || !tm.name || !tm.detail) fail(`${code}: help.credits.team[${i}] missing role/name/detail`);
+    }
+    if (credits.team[0]?.name !== "Tiago Becerra Paolini") fail(`${code}: help.credits.team[0].name must stay verbatim`);
+    for (const proper of ["Gemini", "Neon", "Carbon"]) {
+      if (!String(credits.team[1]?.name || "").includes(proper)) fail(`${code}: help.credits.team[1].name missing "${proper}"`);
+    }
+  }
+  if (!credits || !Array.isArray(credits.sources) || credits.sources.length !== 17) {
+    fail(`${code}: help.credits.sources must have 17 entries`);
+  } else {
+    for (let i = 0; i < 17; i++) {
+      const s = credits.sources[i] || {};
+      if (!s.origin || !s.usage) fail(`${code}: help.credits.sources[${i}] missing origin or usage`);
+    }
+  }
+
   // Check localized locations (countries, states, cities)
   const locs = pack.locations || {};
   const countryCount = Object.keys(locs.countries || {}).length;
