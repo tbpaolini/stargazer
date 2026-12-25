@@ -242,7 +242,7 @@ await test("3. Standalone Help Content & Backup/Restore Payload Validation", asy
   assert.equal(exported.settings.eventsAutoRefresh, false);
   assert.equal(exported.watchlists.items[0].title, "Orion Night");
   const offBackupSrc = fs.readFileSync(path.join(ROOT, "dist", "web", "backup_manager.js"), "utf8");
-  assert.ok(offBackupSrc.includes('isStandalone ? "Present categories replace local data. Omitted categories stay untouched."'), "Standalone restore prompt must omit Kindroid chat merge wording");
+  assert.ok((offBackupSrc.includes('isStandalone ? "Present categories replace local data. Omitted categories stay untouched."') || offBackupSrc.includes('isStandalone ? t("backup.replace_standalone")')), "Standalone restore prompt must omit Kindroid chat merge wording");
   platformBridge.__clearStandaloneStorage();
 });
 

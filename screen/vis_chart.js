@@ -1,8 +1,10 @@
 /** @file Annual 52x48 visibility window heatmap calculator, cache manager, hover/tap inspector and CSV/JSON exporter */
 import { equatorialToHorizontal, sunPosition, moonPosition, planetPositions, cometPosition, effectiveLimitingMag } from "./astro.js";
+import { t, getLanguage } from "./i18n.js";
 const VIS_CACHE_PATH = "cache/vis_charts.json", VERSION = 3, MAX_CACHE_ENTRIES = 15, WEEKS = 52, SLOTS = 48; // 30-min steps 12:00 -> 11:30
 const DEG = Math.PI / 180, RAD = 180 / Math.PI;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function getShortMonth(mIdx) { try { return new Intl.DateTimeFormat(getLanguage() || "en", { month: "short", timeZone: "UTC" }).format(new Date(Date.UTC(2026, mIdx, 15))); } catch { return MONTHS[mIdx] || ""; } }
 export const CHART_PAD = { l: 36, r: 8, t: 8, b: 20 };
 const memCache = new Map();
 /** Compute great-circle angular separation deg between two equatorial positions @param {num} ra1Hours First right ascension hr @param {num} dec1Deg First declination deg @param {num} ra2Hours Second right ascension hr @param {num} dec2Deg Second declination deg @returns {num} Angular separation deg [0, 180] */
@@ -71,16 +73,16 @@ export async function getOrComputeVisibilityChart(obj, opts, { readKinFile = nul
  };
  let persisted = null, readFailed = false;
  if (isEmbedded && (readKinJson || readKinFile)) {
-	onStatus?.("loading", "Loading cached chart...");
+	onStatus?.("loading", t("chart.loading_cache"));
 	if (readKinJson) { const res = await readKinJson(VIS_CACHE_PATH); if (!res.ok) readFailed = true; else if (!res.missing) persisted = res.data; }
 	else persisted = await readKinFile(VIS_CACHE_PATH);
 	if (persisted?.version === VERSION && persisted.entries && Object.hasOwn(persisted.entries, key)) {
-		const hit = persisted.entries[key]; cacheSet(key, hit); onStatus?.("ready", "Loaded from cache");
+		const hit = persisted.entries[key]; cacheSet(key, hit); onStatus?.("ready", t("chart.loaded_cache"));
 		return { ...hit, fromCache: true };
 	}
  }
- onStatus?.("calculating", "Calculating annual visibility (0%)...");
- const computed = await computeAnnualVisibilityGrid(obj, { ...opts, onProgress: (pct) => onStatus?.("calculating", `Calculating annual visibility (${pct}%)...`) });
+ onStatus?.("calculating", t("chart.calc_pct", { pct: 0 }));
+ const computed = await computeAnnualVisibilityGrid(obj, { ...opts, onProgress: (pct) => onStatus?.("calculating", t("chart.calc_pct", { pct })) });
  const entry = { ...computed, updatedAtMs: Date.now() };
  cacheSet(key, entry);
  if (isEmbedded && writeKinFile && !readFailed) {
@@ -111,16 +113,16 @@ export function extractDayWindows(chartData, weekIdx) {
 	if (startSlot !== null) ranges.push(`${slotToTimeLabel(startSlot)}–${slotToTimeLabel(slots)}`);
 	return ranges;
  };
- return { dateIso: d.toISOString().slice(0, 10), dateLabel: `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`, withLpRanges: collectRanges(3), noLpRanges: collectRanges(2) };
+ return { dateIso: d.toISOString().slice(0, 10), dateLabel: `${getShortMonth(d.getUTCMonth())} ${d.getUTCDate()}, ${d.getUTCFullYear()}`, withLpRanges: collectRanges(3), noLpRanges: collectRanges(2) };
 }
-const STATUS_LABELS = ["Below horizon or solar glare", "Above horizon, too faint / bright sky", "Visible only without Light Pollution", "Visible with current light settings"];
+const getStatusLabel = (code) => t(`chart.status_${code}`) || t("chart.status_0");
 /** Ret human-readable date, local time, visibility rating and score for a chart cell @param {obj} chartData Visibility chart data @param {num} weekIdx Week index [0, 51] @param {num} slotIdx 30-minute slot index [0, 47] starting at 12:00 local @returns {{dateLabel:str,timeLabel:str,score:num,rating:str}|null} Cell summary */
 export function inspectChartPoint(chartData, weekIdx, slotIdx) {
  if (!chartData?.data) return null;
  const weeks = chartData.weeks || WEEKS, slots = chartData.slots || SLOTS;
  const wk = Math.max(0, Math.min(weeks - 1, weekIdx)), sl = Math.max(0, Math.min(slots - 1, slotIdx));
  const code = chartData.data.charCodeAt(wk * slots + sl) - 48, day = extractDayWindows(chartData, wk);
- return { week: wk, slot: sl, dateIso: day.dateIso, dateLabel: day.dateLabel, slotTimeLabel: `${slotToTimeLabel(sl)}${sl >= 24 ? " (next day)" : ""}`, statusCode: code, statusLabel: STATUS_LABELS[code] || STATUS_LABELS[0], withLpRanges: day.withLpRanges, noLpRanges: day.noLpRanges };
+ return { week: wk, slot: sl, dateIso: day.dateIso, dateLabel: day.dateLabel, slotTimeLabel: `${slotToTimeLabel(sl)}${sl >= 24 ? " " + t("chart.next_day") : ""}`, statusCode: code, statusLabel: getStatusLabel(code), withLpRanges: day.withLpRanges, noLpRanges: day.noLpRanges };
 }
 /** Map a pointer's client coords onto the corresponding `(weekIdx, slotIdx)` heatmap cell @param {HTMLCanvasElement} canvas Heatmap canvas element @param {num} clientX Pointer client X @param {num} clientY Pointer client Y @param {obj} chartData Visibility chart data @returns {{weekIdx:num,slotIdx:num}|null} Hit cell or null if outside plot area */
 export function getChartCellFromPoint(canvas, clientX, clientY, chartData) {
@@ -193,5 +195,5 @@ export function renderVisibilityChart(canvas, chartData, { currentDate = new Dat
  ctx.textAlign = "right"; ctx.textBaseline = "middle";
  for (const [frac, lbl] of [[0, "12h"], [0.25, "18h"], [0.5, "00h"], [0.75, "06h"], [1, "12h"]]) ctx.fillText(lbl, padL - 4, padT + frac * plotH);
  ctx.textAlign = "center"; ctx.textBaseline = "top";
- for (let m = 0; m < 12; m += 2) ctx.fillText(MONTHS[m], padL + ((m + 0.5) / 12) * plotW, padT + plotH + 4);
+ for (let m = 0; m < 12; m += 2) ctx.fillText(getShortMonth(m), padL + ((m + 0.5) / 12) * plotW, padT + plotH + 4);
 }

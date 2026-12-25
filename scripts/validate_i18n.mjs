@@ -2,8 +2,9 @@
 /**
  * @file Automated i18n language pack validator for Stargazer.
  * Verifies 4-point SHA-256 integrity, 100% EN_UI key coverage, matching `{placeholder}`
- * tokens, Intl.PluralRules categories (including Arabic 6-form plurals), and all 88 IAU
- * constellations across every language pack registered in PACK_CONFIG.languages.
+ * tokens, Intl.PluralRules categories (including Arabic 6-form plurals), all 88 IAU
+ * constellations, all 9 localized Help page bodies, localized locations (countries,
+ * states, cities), and Western-digit enforcement in ar/hi packs.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -13,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { PACK_CONFIG } from "../screen/pack_config.js";
 import { EN_UI } from "../screen/i18n.js";
 import { CONSTELLATIONS } from "../screen/data_constellations.js";
+import { HELP_PAGES } from "../screen/help_content.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -20,6 +22,7 @@ const DIST_PACK = path.resolve(ROOT, "..", "stargazer_dist_pack");
 
 const sha256 = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
 const extractPlaceholders = (str) => [...new Set(String(str || "").match(/\{[a-zA-Z0-9_]+\}/g) || [])].sort();
+const NON_WESTERN_DIGITS = /[\u0660-\u0669\u06F0-\u06F9\u0966-\u096F]/;
 
 const langs = PACK_CONFIG.languages || {};
 const codes = Object.keys(langs);
@@ -42,7 +45,8 @@ for (const code of codes) {
   if (rawBuf.byteLength !== spec.rawBytes) fail(`${code}: rawBytes mismatch (${rawBuf.byteLength} !== ${spec.rawBytes})`);
   if (sha256(rawBuf) !== spec.rawSha256) fail(`${code}: rawSha256 mismatch`);
 
-  const pack = JSON.parse(rawBuf.toString("utf8"));
+  const rawText = rawBuf.toString("utf8");
+  const pack = JSON.parse(rawText);
   if (pack.meta?.code !== code) fail(`${code}: meta.code mismatch`);
   if (code === "ar" && pack.meta?.dir !== "rtl") fail(`ar: expected meta.dir === "rtl"`);
 
@@ -58,6 +62,9 @@ for (const code of codes) {
       const enPh = extractPlaceholders(enVal).join(",");
       const locPh = extractPlaceholders(ui[k]).join(",");
       if (enPh !== locPh) fail(`${code}: placeholder mismatch on "${k}" (en=[${enPh}] vs loc=[${locPh}])`);
+      if ((code === "ar" || code === "hi") && NON_WESTERN_DIGITS.test(ui[k])) {
+        fail(`${code}: non-Western digits in UI key "${k}"`);
+      }
     } else if (typeof enVal === "object") {
       if (typeof ui[k] !== "object") { fail(`${code}: plural key "${k}" should be object`); continue; }
       if (code === "ar") {
@@ -74,7 +81,36 @@ for (const code of codes) {
     if (!cons[c.id] || !cons[c.id].name) fail(`${code}: missing constellation "${c.id}"`);
   }
 
-  console.log(`PASS: ${code} (${spec.nativeName}, ${spec.dir}) — ${Object.keys(ui).length} UI keys, ${Object.keys(cons).length} constellations, ${Object.keys(pack.trivia?.entries || {}).length} trivia entries, ${(gzBuf.byteLength / 1024).toFixed(1)} KB gz`);
+  // Check all 9 Help pages & blocks
+  const helpPages = pack.help?.pages || {};
+  for (const hp of HELP_PAGES) {
+    const locPage = helpPages[hp.id];
+    if (!locPage || !locPage.title) {
+      fail(`${code}: missing Help page "${hp.id}"`);
+      continue;
+    }
+    if (!Array.isArray(locPage.blocks) || locPage.blocks.length !== hp.blocks.length) {
+      fail(`${code}: Help page "${hp.id}" blocks count mismatch (${locPage.blocks?.length ?? 0} !== ${hp.blocks.length})`);
+    }
+  }
+
+  // Check localized locations (countries, states, cities)
+  const locs = pack.locations || {};
+  const countryCount = Object.keys(locs.countries || {}).length;
+  const stateCount = Object.keys(locs.states || {}).length;
+  const cityCount = Object.keys(locs.cities || {}).length;
+  if (countryCount < 200) fail(`${code}: expected >= 200 localized countries, got ${countryCount}`);
+  if (cityCount < 20) fail(`${code}: expected >= 20 localized cities, got ${cityCount}`);
+
+  // Check zero non-Western digits across entire pack for ar/hi
+  if ((code === "ar" || code === "hi") && NON_WESTERN_DIGITS.test(rawText)) {
+    fail(`${code}: found Eastern Arabic or Devanagari digits in pack`);
+  }
+  if (rawText.includes("\u200b")) {
+    fail(`${code}: found zero-width space artifact in pack`);
+  }
+
+  console.log(`PASS: ${code} (${spec.nativeName}, ${spec.dir}) — ${Object.keys(ui).length} UI, ${Object.keys(cons).length} con, ${countryCount}/${stateCount}/${cityCount} loc, ${Object.keys(helpPages).length} help, ${Object.keys(pack.trivia?.entries || {}).length} trivia, ${(gzBuf.byteLength / 1024).toFixed(1)} KB gz`);
 }
 
 if (errors > 0) {

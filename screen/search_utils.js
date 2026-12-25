@@ -1,4 +1,4 @@
-import { localizeConstellationAlts, localizeObjectName, localizeObjectAliases } from "./i18n.js";
+import { localizeConstellationAlts, localizeObjectName, localizeObjectAliases, localizeCityRecord, getLanguage, t } from "./i18n.js";
 /** @file Multi-name astronomical obj & global city search utilities; Supports NFD accent folding, Bayer/Flamsteed Greek & constellation genitive expansion, common alias lookup, Damerau-Levenshtein typo tolerance and live visibility tagging */
 import { OBJECT_ALIASES } from "./data_aliases.js";
 import { equatorialToHorizontal, sunPosition, moonPosition, planetPositions, cometPosition, effectiveLimitingMag } from "./astro.js";
@@ -56,20 +56,26 @@ export function getObjectAliases(obj, { includeCodes = true } = {}) {
 }
 const cityNormCache = new WeakMap(), objNormCache = new WeakMap();
 function getCityNorm(c) {
+ const lang = getLanguage();
  let cached = cityNormCache.get(c);
- if (cached) return cached;
+ if (cached && cached.lang === lang) return cached;
  const n = normalizeSearchText(c.n), a = normalizeSearchText(c.a || c.n), s = normalizeSearchText(c.s || ""), cn = normalizeSearchText(c.cn || ""), cc = normalizeSearchText(c.c || "");
- cityNormCache.set(c, (cached = { n, a, s, cn, cc, hay: `${n} ${a} ${s} ${cn} ${cc}` }));
+ const loc = localizeCityRecord(c);
+ const ln = normalizeSearchText(loc.city || ""), ls = normalizeSearchText(loc.state || ""), lcn = normalizeSearchText(loc.country || "");
+ const hay = `${n} ${a} ${s} ${cn} ${cc} ${ln} ${ls} ${lcn}`.trim();
+ const fuzzyTerms = [a, n, ln].filter(Boolean);
+ cityNormCache.set(c, (cached = { lang, n, a, s, cn, cc, ln, ls, lcn, hay, fuzzyTerms }));
  return cached;
 }
 function getObjNorm(obj) {
+ const lang = getLanguage();
  let cached = objNormCache.get(obj);
- if (cached) return cached;
+ if (cached && cached.lang === lang) return cached;
  const primary = obj.name || obj.messier || obj.id || obj.bf || (obj.hip ? `HIP ${obj.hip}` : ""), primaryNorm = normalizeSearchText(primary);
  const aliases = getObjectAliases(obj, { includeCodes: true }), aliasNorms = aliases.map(normalizeSearchText).filter(Boolean);
  const exactCodeTerms = [normalizeSearchText(obj.messier), normalizeSearchText(obj.id), obj.hip ? `hip ${obj.hip}` : "", obj.hip ? `hip${obj.hip}` : "", obj.hr ? `hr ${obj.hr}` : "", obj.bf ? normalizeSearchText(obj.bf) : ""].filter(Boolean);
  const fuzzyTerms = [...(primaryNorm && !primaryNorm.startsWith("hip ") ? [primaryNorm] : []), ...aliasNorms.filter((a) => !a.startsWith("hip ") && !a.startsWith("hr "))];
- objNormCache.set(obj, (cached = { primary, primaryNorm, aliases, aliasNorms, exactCodeTerms, fuzzyTerms }));
+ objNormCache.set(obj, (cached = { lang, primary, primaryNorm, aliases, aliasNorms, exactCodeTerms, fuzzyTerms }));
  return cached;
 }
 /** Bounded Damerau-Levenshtein distance with early exit @param {str} a Str 1 @param {str} b Str 2 @param {num} [maxDist=2] Max @returns {num} */
@@ -116,31 +122,32 @@ function appendFuzzy(list, fuzzyList, limit) {
 /** Search global cities across name, ASCII, region, country, and ISO with fuzzy fallback @param {Array<obj>} cities Cities @param {str} [query=""] Query @param {{limit?:num}} [opts] Opts @returns {obj} */
 export function searchCitiesWithFuzzy(cities, query = "", { limit = 15 } = {}) {
  const q = normalizeSearchText(query).slice(0, 120);
- if (!q) return { results: [], hint: "Type at least 3 characters (city, state/province, country) or an exact 2-letter ISO/city code." };
- if (q.length === 1) return { results: [], hint: "Keep typing — enter at least 3 characters (or an exact 2-letter code like BR, JP, Bo)." };
- if (q.length === 2) {
-	const exact2 = cities.filter((c) => { const cn = getCityNorm(c); return cn.n === q || cn.a === q || cn.cc === q; })
-		.sort((a, b) => { const an = getCityNorm(a), bn = getCityNorm(b); return ((bn.n === q || bn.a === q ? 1 : 0) - (an.n === q || an.a === q ? 1 : 0)) || (b.p || 0) - (a.p || 0); }).slice(0, limit);
-	return { results: exact2, hint: exact2.length ? "" : `No exact 2-letter city or ISO code for "${query.trim()}". Type 3+ characters for partial search.` };
+ if (!q) return { results: [], hint: t("cities.hint_empty") };
+ if (q.length === 1) return { results: [], hint: t("cities.hint_short") };
+ const isNonAscii = /[^\x00-\x7F]/.test(q);
+ if (q.length === 2 && !isNonAscii) {
+	const exact2 = cities.filter((c) => { const cn = getCityNorm(c); return cn.n === q || cn.a === q || cn.ln === q || cn.cc === q; })
+		.sort((a, b) => { const an = getCityNorm(a), bn = getCityNorm(b); return ((bn.n === q || bn.a === q || bn.ln === q ? 1 : 0) - (an.n === q || an.a === q || an.ln === q ? 1 : 0)) || (b.p || 0) - (a.p || 0); }).slice(0, limit);
+	return { results: exact2, hint: exact2.length ? "" : t("cities.hint_no_code", { query: query.trim() }) };
  }
  const maxDist = q.length >= 5 ? 2 : 1, precise = [], fuzzy = [], tokens = q.split(/\s+/).filter(Boolean);
  for (const c of cities) {
-	const { n: nNorm, a: aNorm, s: sNorm, cn: cnNorm, cc: ccNorm, hay } = getCityNorm(c);
+	const { n: nNorm, a: aNorm, s: sNorm, cn: cnNorm, cc: ccNorm, ln: lnNorm, ls: lsNorm, lcn: lcnNorm, hay, fuzzyTerms } = getCityNorm(c);
 	let score = 0;
-	if (nNorm === q || aNorm === q) score = 1000;
-	else if (nNorm.startsWith(q) || aNorm.startsWith(q)) score = 700;
+	if (nNorm === q || aNorm === q || (lnNorm && lnNorm === q)) score = 1000;
+	else if (nNorm.startsWith(q) || aNorm.startsWith(q) || (lnNorm && lnNorm.startsWith(q))) score = 700;
 	else if (ccNorm === q) score = 600;
-	else if (nNorm.includes(q) || aNorm.includes(q)) score = 500;
-	else if (sNorm === q || cnNorm === q) score = 400;
+	else if (nNorm.includes(q) || aNorm.includes(q) || (lnNorm && lnNorm.includes(q))) score = 500;
+	else if (sNorm === q || cnNorm === q || (lsNorm && lsNorm === q) || (lcnNorm && lcnNorm === q)) score = 400;
 	else if (tokens.length > 1 && tokens.every((t) => hay.includes(t))) score = 350;
-	else if (sNorm.startsWith(q) || cnNorm.startsWith(q)) score = 300;
-	else if (sNorm.includes(q) || cnNorm.includes(q)) score = 200;
+	else if (sNorm.startsWith(q) || cnNorm.startsWith(q) || (lsNorm && lsNorm.startsWith(q)) || (lcnNorm && lcnNorm.startsWith(q))) score = 300;
+	else if (sNorm.includes(q) || cnNorm.includes(q) || (lsNorm && lsNorm.includes(q)) || (lcnNorm && lcnNorm.includes(q))) score = 200;
 	if (score > 0) precise.push({ score, pop: c.p || 0, city: c });
-	else { const dist = minFuzzyDistance(q, [aNorm, nNorm], maxDist); if (dist <= maxDist) fuzzy.push({ dist, pop: c.p || 0, city: c }); }
+	else if (q.length >= 3) { const dist = minFuzzyDistance(q, fuzzyTerms, maxDist); if (dist <= maxDist) fuzzy.push({ dist, pop: c.p || 0, city: c }); }
  }
  precise.sort((a, b) => b.score - a.score || b.pop - a.pop); fuzzy.sort((a, b) => a.dist - b.dist || b.pop - a.pop);
  const out = appendFuzzy(precise.slice(0, limit).map((x) => ({ ...x.city, fuzzy: false })), fuzzy.map((f) => ({ ...f.city, fuzzy: true, fuzzyDist: f.dist })), limit);
- return { results: out, hint: out.length ? "" : `No matching cities found for "${query.trim()}". Try another city, state/province, country, or ISO code.` };
+ return { results: out, hint: out.length ? "" : t("cities.hint_no_match", { query: query.trim() }) };
 }
 /** Check if object is above horizon and brighter than active NELM @param {obj} obj Object @param {obj} ctx Observer ctx @returns {{visible:bool,alt:num,az:num,reason:str}} */
 export function evaluateObjectVisibility(obj, date, { lat = 0, lon = 0, nelm = 6.2, horizonOn = true, weatherOn = false, cloudCoverPct = 0, daylightFactor = 0 } = {}) {

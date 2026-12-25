@@ -244,8 +244,8 @@ function transformApp(source, mode) {
 	? t("status.manifest_remote", { url: state.packSource.customBaseUrl })
 	: t("status.manifest_local");
  const packCountTxt = state.packStatus?.installed
-	? \`Installed (\${catalogs.stars.length.toLocaleString()} stars, \${catalogs.dsos.length.toLocaleString()} DSOs, \${catalogs.cities.length.toLocaleString()} cities) — 4-point SHA-256 verified\`
-	: \`Core offline bundle active (\${catalogs.stars.length.toLocaleString()} naked-eye stars, \${catalogs.dsos.length} DSOs, \${catalogs.cities.length} cities).\`;
+	? t("status.pack_installed", { stars: formatLocaleNumber(catalogs.stars.length), dsos: formatLocaleNumber(catalogs.dsos.length), cities: formatLocaleNumber(catalogs.cities.length) })
+	: t("status.pack_core", { stars: formatLocaleNumber(catalogs.stars.length), dsos: formatLocaleNumber(catalogs.dsos.length), cities: formatLocaleNumber(catalogs.cities.length) });
  $("pack-status-text").textContent = packCountTxt;
  $("btn-remove-pack").classList.toggle("hidden", !state.packStatus?.installed);
  $("tog-custom-pack-url").checked = Boolean(state.packSource?.useCustomBaseUrl);
@@ -257,7 +257,7 @@ function transformApp(source, mode) {
 	 state.kinHighlight.location?.name || "",
 	 state.kinHighlight.datetimeIso ? state.kinHighlight.datetimeIso.slice(0, 16).replace("T", " ") + " UTC" : ""
 	].filter(Boolean).join(" • ");
-	$("kin-highlight-label").textContent = \`Kin Highlight: \${state.kinHighlight.name}\${hlMeta ? \` (\${hlMeta})\` : ""}\`;
+	$("kin-highlight-label").textContent = \`\${t("status.kin_highlight")}: \${state.kinHighlight.name}\${hlMeta ? \` (\${hlMeta})\` : ""}\`;
  } else {
 	$("kin-highlight-bar").classList.add("hidden");
  }`,

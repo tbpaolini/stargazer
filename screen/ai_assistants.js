@@ -1,3 +1,4 @@
+import { t } from "./i18n.js";
 /** @file Shared registry, defaults, copy and Night-Vision-ready SVG avatars for built-in lower-credit AI assistants */
 export const AI_ASSISTANT_IDS = {
  SKY_ASSISTANT: "ai:sky_assistant",
@@ -42,6 +43,18 @@ export function isAiAssistantId(id) {
 /** Look up metadata for a built-in AI assistant by ID @param {str|null|undef} id Candidate assistant ID @returns {obj|null} Assistant descriptor or null */
 export function getAiAssistant(id) {
  return typeof id === "string" ? (BY_ID.get(id) || null) : null;
+}
+/** Return localized display name, intro, and about text for a built-in AI assistant (LLM personality stays English). */
+export function getLocalizedAiAssistant(id) {
+ const a = getAiAssistant(id);
+ if (!a) return null;
+ const isExp = a.id === AI_ASSISTANT_IDS.SKY_EXPERT;
+ return {
+  ...a,
+  displayName: t(isExp ? "ai.sky_expert_name" : "ai.sky_assistant_name"),
+  localizedIntro: t(isExp ? "ai.sky_expert_intro" : "ai.sky_assistant_intro"),
+  localizedAbout: t(isExp ? "ai.sky_expert_about" : "ai.sky_assistant_about")
+ };
 }
 /** Build a lightweight, Night-Vision-compatible inline SVG robot avatar for a built-in AI assistant @param {str} assistantId Assistant ID (`ai:sky_assistant` or `ai:sky_expert`) @returns {SVGSVGElement|null} Inline SVG element or null if not in a DOM environment */
 export function buildAiAvatarSvg(assistantId) {

@@ -1222,7 +1222,7 @@ await test("30. 3-Segment Leader-Line Label Stacking, Edge Flip & Cluster Cappin
 
 await test("31. Modular Kin Companion: Grants, Prompt/2-Step Search/Actions, Screen Mailbox Routing & UI Controls", async () => {
   const kinJson = JSON.parse(fs.readFileSync(path.join(ROOT, "kin.json"), "utf8"));
-  for (const g of ["kin:read", "kin:picture", "kin:message", "net:en.wikipedia.org", "net:simbad.cfa.harvard.edu"]) {
+  for (const g of ["kin:read", "kin:picture", "kin:message", "net:*.wikipedia.org", "net:simbad.cfa.harvard.edu"]) {
     assert.ok(kinJson.grants.includes(g), `kin.json missing grant ${g}`);
   }
 
@@ -1281,7 +1281,7 @@ await test("31. Modular Kin Companion: Grants, Prompt/2-Step Search/Actions, Scr
   assert.ok(appSrc.includes("createKinCompanion(") && appSrc.includes('submitMailboxJob("lookup_timezone"') && appSrc.includes('submitMailboxJob("fetch_historical_weather"'));
   assert.ok(bridgeSrc.includes("getKinAvatarObjectUrl") && bridgeSrc.includes("revokeAllKinAvatarUrls"));
   assert.ok(storeSrc.includes("kin_chat/") && storeSrc.includes("StorageReadError") && storeSrc.includes("kin_delete_chats"));
-  assert.ok(modSrc.includes("Clear All Kins") && modSrc.includes("openForSubject") && modSrc.includes("fallbackBackend") && modSrc.includes("kin-detached-box"));
+  assert.ok((modSrc.includes("Clear All Kins") || modSrc.includes("kin.clear_all")) && modSrc.includes("openForSubject") && modSrc.includes("fallbackBackend") && modSrc.includes("kin-detached-box"));
   assert.ok(html.includes('id="btn-kin-companion"') && html.includes('id="btn-info-ask-kin"') && html.includes('id="tog-kin-integration"'));
 });
 
@@ -1730,7 +1730,7 @@ await test("37. Manifest Grants, Screen Iframe Safety, UI Overhaul Wiring & Comp
   assert.ok(appSrc.includes("createWindowManager") && appSrc.includes("showConfirmDialog") && appSrc.includes("showExportFallbackModal"));
   assert.ok(html.includes('id="app-confirm-modal"') && html.includes('id="app-export-modal"'));
   assert.ok(compSrc.includes("kin-loading-overlay") && compSrc.includes("kin-sidebar") && compSrc.includes("kin-detached-box") && compSrc.includes("kin-bubble") && compSrc.includes("kin-bubble-unread") && compSrc.includes("kin-options-pane"));
-  assert.ok(remUiSrc.includes("Exact time (1-on-1 only)") && remUiSrc.includes("Create new reminder...") && remUiSrc.includes("kin-rem-flash") && remUiSrc.includes("Reactivate") && remUiSrc.includes("checkReminderFeasibility"));
+  assert.ok(remUiSrc.includes("kin.rem_deliv_now") && remUiSrc.includes("kin.rem_create") && remUiSrc.includes("kin-rem-flash") && remUiSrc.includes("kin.rem_reactivate") && remUiSrc.includes("checkReminderFeasibility"));
   assert.ok(css.includes(".kin-bubble-unread") && css.includes("@keyframes kinRemFlash") && css.includes(".kin-rem-create-btn"));
 
   // Complete @file JSDoc audit on all backend/*.js and non-data screen/*.js modules
@@ -2457,7 +2457,7 @@ await test("43. QoL Updates: Trivia Pack, Soft Spirals, AI Assistants (Sky Assis
   assert.ok(kinUiSrc.includes("Saving...") && kinUiSrc.includes("Saved!") && kinUiSrc.includes("Deleting...") && kinUiSrc.includes("Deleted!"), "Auto-save and delete status labels must be wired");
   assert.ok(kinUiSrc.includes("flushPendingOptionsSave") && kinUiSrc.includes("pagehide") && kinUiSrc.includes("visibilitychange"), "Pending option edits must flush on blur, close, and app hide");
   assert.ok(kinUiSrc.includes("kin-opt-head") && kinUiSrc.includes("kin-options-body") && css.includes(".kin-opt-body"), "Options header bar must be pinned above a dedicated scrollable .kin-opt-body");
-  assert.ok(remUiSrc.includes('prefix: "rem"') && queryFormUiSrc.includes('"Direction"') && queryFormUiSrc.includes("Az min (°)") && queryFormUiSrc.includes("Min Alt (°)"), "Reminders sky region inputs must have visible labels");
+  assert.ok(remUiSrc.includes('prefix: "rem"') && queryFormUiSrc.includes("planner.direction") && queryFormUiSrc.includes("planner.az_min") && queryFormUiSrc.includes("planner.min_alt"), "Reminders sky region inputs must have visible labels");
   assert.ok(rendererSrc.includes("Pass 1: feathered radial puffs") && rendererSrc.includes("Pass 2: delicate tapered inner filament"), "renderer.js must use soft multi-pass spiral galaxy rendering");
   assert.ok(helpSrc.includes("Sky Assistant") && helpSrc.includes("Sky Expert") && helpSrc.includes("Trivia Pack"), "Help pages must document Sky Assistant, Sky Expert, and Trivia Pack");
 });
@@ -3118,7 +3118,7 @@ await test("47. v1.8.0 AI Reasoning, Configurable max_tokens, finish_reason Retr
   for (const id of ["opt-sum-credit-warn", "opt-sum-model", "opt-sum-flash-tokens", "opt-sum-mid-tokens", "opt-sum-flash-noreason", "opt-ai-max-tokens", "opt-ai-noreason"]) {
     assert.ok(compSrc.includes(id), `screen/kin_companion.js must include #${id}`);
   }
-  assert.ok(compSrc.includes("uses AI credits"), "Summarization section must warn about AI credit usage");
+  assert.ok(compSrc.includes("kin.summaries_warn"), "Summarization section must warn about AI credit usage");
   const stylesSrc = fs.readFileSync(path.join(ROOT, "screen", "styles.css"), "utf8");
   assert.ok(stylesSrc.includes(".kin-opt-field"), "styles.css must define .kin-opt-field stacked layout");
   assert.equal(/<label class="muted-small"[^>]*>[^<]*<(?:input|select)/.test(compSrc), false, "Integration Options labels must use stacked .kin-opt-field instead of unspaced inline labels");
@@ -3882,7 +3882,7 @@ await test("52. UI & Kindroid Compliance Regressions (mkBtn Child Nodes, Error E
   const compSrc = fs.readFileSync(path.join(ROOT, "screen", "kin_companion.js"), "utf8");
   assert.equal(/\.innerHTML\s*=/.test(compSrc), false, "screen/kin_companion.js must not use innerHTML");
   const bakSrc = fs.readFileSync(path.join(ROOT, "screen", "backup_manager.js"), "utf8");
-  assert.ok(bakSrc.includes("Exporting...") && bakSrc.includes("Data export in progress, please wait...") && bakSrc.includes("Data export finished!"), "backup_manager.js must include export button state and progress/finished toasts");
+  assert.ok(bakSrc.includes("backup.exporting") && bakSrc.includes("backup.export_in_progress") && bakSrc.includes("backup.exported"), "backup_manager.js must include export button state and progress/finished toasts");
 });
 
 await test("53. v1.8.0 Pop-Science Trivia Pack: Clean Download, Precedence, Multi-Paragraph CSS & Kin End Cap", async () => {
@@ -3940,7 +3940,7 @@ await test("53. v1.8.0 Pop-Science Trivia Pack: Clean Download, Precedence, Mult
   }
   const lookupOut = await handleLookupObject({ query: "Sirius", location: "Flagstaff", datetime: "2026-12-24T22:00:00Z", highlight: true }, { fetchFn: mockFetch });
   assert.ok(lookupOut.includes("Sirius reigns as the brightest star") && lookupOut.length < 3900, "handleLookupObject must return expanded trivia safely under 3,900 chars");
-  assert.equal(PACK_CONFIG.version, "1.12.0");
+  assert.equal(PACK_CONFIG.version, "1.13.0");
 });
 
 await test("54. Multi-language i18n engine, Wave 1 packs (pt-BR & ar RTL), Kindroid lang pack lifecycle & English Kin isolation", async () => {
@@ -4054,6 +4054,33 @@ await test("54. Multi-language i18n engine, Wave 1 packs (pt-BR & ar RTL), Kindr
     assert.ok(trSun && trSun.length > 30, `${code} Sun trivia must resolve cleanly`);
     assert.ok(trMoon && trMoon.length > 30, `${code} Moon trivia must resolve cleanly`);
   }
+
+  // 3e. v1.13.0: Wikipedia wildcard grant, localized Help blocks, pt-BR post-1990 spelling, event types/labels & dual-language city search
+  const kinJsonV113 = JSON.parse(fs.readFileSync(path.join(ROOT, "kin.json"), "utf8"));
+  assert.ok(kinJsonV113.grants.includes("net:*.wikipedia.org"), "kin.json must grant net:*.wikipedia.org for localized Wikipedia links");
+  i18n.setActiveLanguagePack("pt-BR", ptPack);
+  assert.ok(i18n.getLocalizedWikiUrl("Achernar", { name: "Achernar", kind: "star" }).startsWith("https://pt.wikipedia.org/"), "pt-BR Achernar wiki URL must point to pt.wikipedia.org");
+  const ptAchernarTrivia = i18n.localizeTrivia(["Achernar"]);
+  if (ptAchernarTrivia) assert.ok(!ptAchernarTrivia.includes("pólos"), "pt-BR Achernar trivia must use post-1990 spelling polos");
+  assert.notEqual(i18n.localizeEventType("Lunar Phase"), "Lunar Phase");
+  assert.notEqual(i18n.localizeEventType("Planet Highlight"), "Planet Highlight");
+  assert.ok(i18n.localizeEventText("Solstice") !== "Solstice", "Solstice must localize in pt-BR");
+  assert.ok(i18n.localizeEventText("Venus: Well placed (46.6° from Sun)").includes("Vênus"), "Well placed event must localize in pt-BR");
+  const ptHelpFull = i18n.localizeHelpContent(HELP_PAGES, HELP_GLOSSARY);
+  assert.ok(ptHelpFull.pages[0].blocks[0].text !== HELP_PAGES[0].blocks[0].text, "Help page body blocks must be localized in pt-BR");
+  const { searchCitiesWithFuzzy } = await import("../screen/search_utils.js");
+  const sampleCities = [
+    { n: "New York City", s: "New York", c: "US", cn: "United States", lat: 40.71, lon: -74.01, p: 8800000 },
+    { n: "Tokyo", s: "Tokyo", c: "JP", cn: "Japan", lat: 35.68, lon: 139.76, p: 13960000 },
+    { n: "Cairo", s: "Cairo", c: "EG", cn: "Egypt", lat: 30.04, lon: 31.23, p: 9500000 }
+  ];
+  assert.ok((searchCitiesWithFuzzy(sampleCities, "Nova York").results || []).some((c) => c.n === "New York City"), "pt-BR dual-language search must find New York via Nova York");
+  assert.ok((searchCitiesWithFuzzy(sampleCities, "New York").results || []).some((c) => c.n === "New York City"), "pt-BR dual-language search must still find New York via English");
+  const jaPack = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(DIST_PACK_DIR, "lang_ja.json.gz"))).toString("utf8"));
+  i18n.setActiveLanguagePack("ja", jaPack);
+  assert.ok((searchCitiesWithFuzzy(sampleCities, "東京").results || []).some((c) => c.n === "Tokyo"), "ja 2-char CJK dual-language search must find Tokyo via 東京");
+  i18n.setActiveLanguagePack("ar", arPack);
+  assert.ok((searchCitiesWithFuzzy(sampleCities, "القاهرة").results || []).some((c) => c.n === "Cairo"), "ar dual-language search must find Cairo via القاهرة");
 
   // Reset to English
   i18n.setActiveLanguagePack("en", null);
