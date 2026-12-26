@@ -73,10 +73,35 @@ const formatMatchedTarget = (t, h, pos) => ({
 const locOffsetMin = (date, loc) => (loc?.tz ? (resolveIanaOffsetMinutes(loc.tz, date) ?? 0) : 0);
 /** Test whether a UTC Date falls inside an enabled local time window at `loc`. */
 export const isDateInTimeWindow = (dt, loc, tw) => !tw?.enabled || isMinutesInTimeWindow(getLocalMinutesOfDay(dt, locOffsetMin(dt, loc)), tw);
-/** Return true if a target (Sun, Moon, or Venus) can be observed during daylight/twilight. */
+/** Return true if a target (Sun, Moon, or Venus) can be observed during daylight/twilight.
+ * @param {object|null} obj Target descriptor
+ * @returns {boolean} True when no solar depression gate applies
+ */
 export function isDaytimeObj(obj) {
  const low = String(obj?.name || "").trim().toLowerCase();
  return obj?.kind === "sun" || obj?.kind === "moon" || low === "venus";
+}
+/** Return true for Mercury, a bright inner planet routinely observable during civil twilight.
+ * @param {object|null} obj Target descriptor
+ * @returns {boolean} True when target is Mercury
+ */
+export function isTwilightPlanet(obj) {
+ const low = String(obj?.name || obj?.query || "").trim().toLowerCase();
+ return low === "mercury" && (!obj?.kind || obj.kind === "planet");
+}
+/** Return the maximum allowable solar altitude (degrees) for observing a given target.
+ * - Sun, Moon, Venus: `Infinity` (no solar depression gate).
+ * - Mercury: `0°` when `useLightSettings` is true (sky-brightness & extinction filter glare),
+ *   or `-3°` in pure geometric mode so midday/bright-sunset false positives are avoided.
+ * - All other targets (outer planets, stars, DSOs, constellations, comets, events): `-6°`.
+ * @param {object|null} obj Target descriptor
+ * @param {boolean} [useLightSettings=true] Whether sky-brightness filtering is active
+ * @returns {number} Maximum solar altitude in degrees
+ */
+export function getTargetMaxSunAlt(obj, useLightSettings = true) {
+ if (isDaytimeObj(obj)) return Infinity;
+ if (isTwilightPlanet(obj)) return useLightSettings ? 0 : -3;
+ return -6;
 }
 /** Resolve a solar or lunar eclipse's local peak timestamp (falling back to `fallbackMs`). */
 export function resolveEclipsePeakMs(ev, loc, fallbackMs) {
@@ -211,7 +236,21 @@ export function countVisibleInSkyRegion(dt, { category = "any", loc, skyRegion, 
  }
  return { geomCount, lightCount, sample };
 }
-/** Scan forward in 30-min steps for the next best observing window for one or more targets. */
+/** Scan forward for the next best observing window for one or more targets.
+ * Uses a 10-minute step aligned to clean clock boundaries when all targets are twilight-bound
+ * inner planets (Mercury) to prevent 30-minute phase aliasing from skipping short twilight windows;
+ * all other target sets retain the fast 30-minute step.
+ * @param {object} reminder Reminder or planner query configuration
+ * @param {object} loc Resolved observer location
+ * @param {number} bortle Effective Bortle class (1-9)
+ * @param {number} startMs Scan start epoch ms
+ * @param {number} nowMs Current reference epoch ms
+ * @param {object|null} catalogs Loaded astronomical catalogs
+ * @param {object|null} weatherPayload Open-Meteo hourly weather payload
+ * @param {object|null} settings User settings fallback
+ * @param {object} [opts] Optional `{ scanDays, selectWeatherFn, searchObjectsFn }`
+ * @returns {object|null} Best observing window descriptor or null if none found
+ */
 export function computeTargetWindow(
  reminder, loc, bortle, startMs, nowMs, catalogs, weatherPayload, settings,
  { scanDays = SCAN_DAYS_BY_TRIGGER.object_best_vis, selectWeatherFn = null, searchObjectsFn = defaultSearchObject } = {}
@@ -225,7 +264,11 @@ export function computeTargetWindow(
  if (!resolvedTargets.length) return null;
  const tw = normalizeTimeWindow(reminder.timeWindow), mode = reminder.matchMode || "all";
  const needed = mode === "any" ? 1 : mode === "at_least" ? Math.max(1, Math.min(resolvedTargets.length, Math.round(Number(reminder.matchMinCount) || 1))) : resolvedTargets.length;
- const stepMs = 30 * 60000, effDays = Math.max(1, Math.min(365, Number(scanDays) || 45));
+ const allTwilight = resolvedTargets.every(isTwilightPlanet);
+ const stepMs = allTwilight ? 10 * 60000 : 30 * 60000;
+ // Align twilight-planet scans to clean 10-minute clock boundaries to eliminate phase aliasing
+ const scanStartMs = allTwilight ? Math.ceil(startMs / stepMs) * stepMs : startMs;
+ const effDays = Math.max(1, Math.min(365, Number(scanDays) || 45));
  const evaluateAt = (timeMs) => {
 	const dt = new Date(timeMs);
 	if (!isDateInTimeWindow(dt, loc, tw)) return null;
@@ -234,22 +277,29 @@ export function computeTargetWindow(
 	const matched = [];
 	for (const target of resolvedTargets) {
 		const isDayObj = isDaytimeObj(target);
-		if (!isDayObj && env.sunAlt > -6) continue;
+		if (env.sunAlt > getTargetMaxSunAlt(target, Boolean(reminder.useLightSettings))) continue;
 		const pos = resolveObjEqAt(target, dt, loc);
 		if (!pos) continue;
 		const horiz = equatorialToHorizontal(pos.ra, pos.dec, loc.lat, loc.lon, dt, true, { ofDate: target.kind === "sun" || target.kind === "moon" });
 		if (!isInSkyRegion(horiz.az, horiz.alt, reminder.skyRegion)) continue;
-		if (reminder.useLightSettings && target.kind !== "constellation" && !isDayObj && Number.isFinite(pos.mag) && pos.mag + extinctionMag(horiz.alt) * 0.5 > env.lim.nelm + 0.2) continue;
-		matched.push({ target, horiz, pos, isDayObj });
+		const effMag = Number.isFinite(pos.mag) ? pos.mag + extinctionMag(horiz.alt) * 0.5 : null;
+		if (reminder.useLightSettings && target.kind !== "constellation" && !isDayObj && effMag !== null && effMag > env.lim.nelm + 0.2) continue;
+		matched.push({ target, horiz, pos, isDayObj, contrastMargin: effMag !== null ? env.lim.nelm - effMag : null });
 	}
 	if (matched.length < needed) return null;
 	const minAlt = matched.reduce((a, it) => Math.min(a, it.horiz.alt), 90);
 	const avgAlt = matched.reduce((a, it) => a + it.horiz.alt, 0) / matched.length;
 	const twPen = matched.every((it) => it.isDayObj) ? 0 : Math.max(0, 18 + env.sunAlt) * 0.6;
-	return { matched, minAlt, env, score: matched.length * 100 + minAlt * 0.6 + avgAlt * 0.4 - twPen - env.cloudPct * 0.2 };
+	// Reward comfortable contrast margin over sky brightness for twilight planets so peaks avoid marginal glare
+	let contrastBonus = 0;
+	if (reminder.useLightSettings && matched.some((it) => isTwilightPlanet(it.target))) {
+		const margins = matched.filter((it) => it.contrastMargin !== null).map((it) => it.contrastMargin);
+		if (margins.length) contrastBonus = Math.min(4, Math.max(0, Math.min(...margins))) * 1.6;
+	}
+	return { matched, minAlt, env, score: matched.length * 100 + minAlt * 0.6 + avgAlt * 0.4 + contrastBonus - twPen - env.cloudPct * 0.2 };
  };
  let best = null;
- for (let timeMs = startMs; timeMs <= startMs + effDays * 86400000; timeMs += stepMs) {
+ for (let timeMs = scanStartMs; timeMs <= startMs + effDays * 86400000; timeMs += stepMs) {
 	if (best && timeMs - best.timeMs > 10 * 3600000) break;
 	const cand = evaluateAt(timeMs);
 	if (cand && (!best || cand.score > best.score)) best = { timeMs, ...cand };

@@ -2031,7 +2031,7 @@ function buildCondensedSkyContext() {
 		selectedInfo = { name: String(objectDisplayName(sel)).slice(0, 60), kind: sel.kind, ...(sel.type ? { type: sel.type } : {}), ...(sel.con ? { con: sel.con } : {}), ...(Number.isFinite(sel.mag) ? { mag: Number(sel.mag.toFixed(2)) } : {}), ...(selH ? { alt: Math.round(selH.alt), az: Math.round(selH.az) } : {}), ...(sel.summary ? { summary: String(sel.summary).slice(0, 140) } : {}) };
 	}
 	return {
-		location: { name: String(state.location.name || "").slice(0, 60), lat: Number(lat.toFixed(3)), lon: Number(lon.toFixed(3)), bortle: state.bortle },
+		location: { name: String(state.location.name || "").slice(0, 60), lat: Number(lat.toFixed(3)), lon: Number(lon.toFixed(3)), bortle: state.bortle, ...(state.location.tz ? { tz: state.location.tz } : {}) },
 		timeIso: dt.toISOString(), timeLive: state.timeLive, camera: { az: Math.round(state.camera.az), alt: Math.round(state.camera.alt), fov: Math.round(state.camera.fov) },
 		nelm: snapshot.limiting?.nelm ?? 6.2, weather: state.weather ? `${state.weather.cloudCoverPct}% clouds (${state.weather.rating || "Forecast"})` : "off",
 		selected: selectedInfo, following: state.followObject ? String(objectDisplayName(state.followObject)).slice(0, 60) : null,
@@ -2144,6 +2144,7 @@ async function executeKinUiAction(act) {
 			if (isPanelOpen($("search-panel")) && state.searchTab === "favorites") renderSearchPanel();
 		}
 	} else if (actType === "manage_reminder") return await kinCompanion?.applyReminderAction?.(act);
+	else if (actType === "find_visibility_windows") visibilityPlanner?.openWithQuery?.(act, { autoScan: true });
 }
 /** Bind Events */
 function bindEvents() {

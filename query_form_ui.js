@@ -10,20 +10,39 @@ export const OPTICS_LABELS = { naked_eye: "Naked Eye", amateur: "Binoculars / Sc
 /** Get Optics Label @param {*} mode @returns {*} */
 export function getOpticsLabel(mode) { return t(`planner.optics_${mode}`) || OPTICS_LABELS[mode] || mode; }
 const mkSelect = (id, opts, cls = "input-dark input-compact") => el("select", { id, class: cls }, opts.map(([v, t]) => mkOpt(v, t)));
-/** Format a feasibility message with human-readable optics names. */
+/** Format a feasibility message with human-readable optics names across ASCII and fullwidth parentheses.
+ * @param {string} msg Raw feasibility message from `checkReminderFeasibility()`
+ * @returns {string} Message with optics mode tokens replaced by localized labels
+ */
 export function formatFeasibilityMessage(msg) {
- return String(msg || "").replace(/\(naked_eye\)/g, `(${getOpticsLabel("naked_eye")})`).replace(/\(amateur\)/g, `(${getOpticsLabel("amateur")})`).replace(/\(long_exposure\)/g, `(${getOpticsLabel("long_exposure")})`);
+ return String(msg || "")
+	.replace(/([(（])naked_eye([)）])/g, `$1${getOpticsLabel("naked_eye")}$2`)
+	.replace(/([(（])amateur([)）])/g, `$1${getOpticsLabel("amateur")}$2`)
+	.replace(/([(（])long_exposure([)）])/g, `$1${getOpticsLabel("long_exposure")}$2`);
 }
-/** Derive a short display title for a reminder or planner query. */
-export function buildAutoQueryTitle(q) {
+/** Derive a short display title for a reminder or planner query.
+ * When `canonical` is false (default), target and event names are localized at display time
+ * so language switches always update cleanly. Pass `canonical: true` when persisting titles
+ * consumed by the strictly-English backend (`kin tell`).
+ * @param {object} q Reminder or planner query object
+ * @param {{canonical?:boolean}} [opts] Pass `canonical: true` to preserve canonical English names
+ * @returns {string} Derived title string
+ */
+export function buildAutoQueryTitle(q, { canonical = false } = {}) {
  if (q.triggerType === "object_best_vis") {
-	const names = (q.targets || []).map((tgt) => tgt.name || tgt.query).filter(Boolean);
+	const names = (q.targets || []).map((tgt) => {
+		const rawName = tgt.name || tgt.query;
+		if (!rawName) return "";
+		return canonical ? rawName : (localizeObjectName(tgt.name ? tgt : { ...tgt, name: tgt.query }) || rawName);
+	}).filter(Boolean);
 	if (!names.length) return t("planner.auto_title_default");
 	if (names.length === 1) return names[0];
 	const joined = `${names.slice(0, 3).join(", ")}${names.length > 3 ? "…" : ""}`;
 	return q.matchMode === "any" ? t("planner.auto_any_of", { names: joined }) : q.matchMode === "at_least" ? t("planner.auto_at_least", { min: q.matchMinCount, names: joined }) : joined;
  }
- return q.triggerType === "visible_count" ? t("planner.auto_count_title", { min: q.minCount, cat: q.category === "any" ? t("feas.cat_any") : (t(`planner.cat_${q.category}`) || q.category) }) : (q.eventQuery || t("planner.auto_event_default"));
+ if (q.triggerType === "visible_count") return t("planner.auto_count_title", { min: q.minCount, cat: q.category === "any" ? t("feas.cat_any") : (t(`planner.cat_${q.category}`) || q.category) });
+ if (!q.eventQuery) return t("planner.auto_event_default");
+ return canonical ? q.eventQuery : localizeEventText(q.eventQuery);
 }
 /** Format a GeoNames city entry as an autocomplete option with location snapshot. */
 export function formatCityEntry(city, fallbackBortle = 4) {
@@ -81,7 +100,7 @@ export function appendQueryFormRows(card, qf, { triggerExtra = null, opticsExtra
 }
 /** Build a reusable query form controller for Reminders (`prefix="rem"`) or Planner (`prefix="pl"`). */
 export function createQueryForm({ prefix, host, onFormChange, onClearError, useViewMode = "camera" }) {
- let draftTargets = [{ query: "", resolved: null }], draftCustomLoc = null;
+ let draftTargets = [{ query: "", resolved: null }], draftCustomLoc = null, draftEventCanon = "";
  const id = (s) => `${prefix}-${s}`;
  const triggerSel = mkSelect(id("trigger-type"), [["object_best_vis", t("planner.trig_obj")], ["visible_count", t("planner.trig_count")], ["event_best_vis", t("planner.trig_ev_peak")], ["event_before", t("planner.trig_ev_before")]]);
  const objectsRows = el("div", { id: id("objects-rows"), class: "list-stack" });
@@ -180,7 +199,9 @@ export function createQueryForm({ prefix, host, onFormChange, onClearError, useV
 	const cats = host.getCatalogs(), loc = getLocationSpec().snapshot, refDate = host.getSnapshotDate();
 	draftTargets.forEach((entry, idx) => {
 		const inp = el("input", { type: "text", class: "input-dark input-compact", autocomplete: "off", placeholder: idx === 0 ? t("planner.obj_ph") : t("planner.obj_n_ph", { n: idx + 1 }) });
-		inp.value = entry.query || "";
+		// Display localized name for resolved targets while keeping canonical target metadata intact
+		const dispVal = entry.resolved ? (entry.resolved.kind === "constellation" ? localizeConstellationName(entry.resolved) : (localizeObjectName(entry.resolved) || entry.query || "")) : (entry.query || "");
+		inp.value = dispVal;
 		inp.addEventListener("input", () => { entry.query = inp.value.trim(); entry.resolved = null; onClearError?.(); });
 		const ac = mk("div", "kin-ac-list hidden");
 		attachAutocomplete(inp, ac,
@@ -232,7 +253,7 @@ export function createQueryForm({ prefix, host, onFormChange, onClearError, useV
 	return {
 		triggerType, targets, targetQuery: targets[0]?.query || "", matchMode: matchModeSel.value || "all",
 		matchMinCount: Math.max(1, Math.min(Math.max(1, targets.length || 1), Math.round(Number(matchKInp.value) || 2))),
-		eventQuery: eventInp.value.trim(), minCount: Math.max(1, Math.min(50, Math.round(Number(minCountInp.value) || 3))),
+		eventQuery: draftEventCanon || eventInp.value.trim(), minCount: Math.max(1, Math.min(50, Math.round(Number(minCountInp.value) || 3))),
 		category: countCatSel.value || "any", leadMinutes: Math.max(5, Math.min(720, Math.round(Number(leadInp.value) || 30))),
 		useLightSettings: Boolean(useLightChk.checked), equipmentMode: locSpec.snapshot.equipmentMode, locationSpec: locSpec,
 		location: { ...locSpec.snapshot }, bortle: locSpec.snapshot.bortle, timeWindow: tw,
@@ -244,7 +265,8 @@ export function createQueryForm({ prefix, host, onFormChange, onClearError, useV
 	const normT = normalizeReminderTargets(q);
 	draftTargets = normT.length ? normT.map((t) => ({ query: t.query || t.name || "", resolved: Number.isFinite(t.ra) ? t : null })) : [{ query: "", resolved: null }];
 	matchModeSel.value = q.matchMode || "all"; matchKInp.value = String(q.matchMinCount || 2);
-	eventInp.value = q.eventQuery || q.targetQuery || ""; minCountInp.value = String(q.minCount || 3); countCatSel.value = q.category || "any"; leadInp.value = String(q.leadMinutes || 30);
+	draftEventCanon = String(q.eventQuery || q.targetQuery || "").trim();
+	eventInp.value = draftEventCanon ? localizeEventText(draftEventCanon) : ""; minCountInp.value = String(q.minCount || 3); countCatSel.value = q.category || "any"; leadInp.value = String(q.leadMinutes || 30);
 	useLightChk.checked = q.useLightSettings !== false;
 	const tw = normalizeTimeWindow(q.timeWindow);
 	twModeSel.value = tw.enabled ? "custom" : "any"; twStartInp.value = formatTimeMinutes(tw.startMin); twEndInp.value = formatTimeMinutes(tw.endMin);
@@ -254,13 +276,13 @@ export function createQueryForm({ prefix, host, onFormChange, onClearError, useV
 	if (reg?.cardinal) cardSel.value = reg.cardinal;
 	azMinInp.value = Number.isFinite(reg?.minAz) ? String(Math.round(reg.minAz)) : ""; azMaxInp.value = Number.isFinite(reg?.maxAz) ? String(Math.round(reg.maxAz)) : ""; altMinInp.value = Number.isFinite(reg?.minAlt) ? String(Math.round(reg.minAlt)) : "10";
 	const spec = q.locationSpec;
-	if (spec?.mode === "custom" && spec.snapshot) { locModeSel.value = "custom"; draftCustomLoc = { ...spec.snapshot }; locCustomInp.value = spec.snapshot.name || ""; }
+	if (spec?.mode === "custom" && spec.snapshot) { locModeSel.value = "custom"; draftCustomLoc = { ...spec.snapshot }; locCustomInp.value = localizeLocationString(spec.snapshot.name || ""); }
 	else if (spec?.mode === "preset") { locModeSel.value = "preset"; syncLocPresets(); const idx = (host.getState().presets || []).findIndex((p) => p.name === spec.presetName); if (idx >= 0) locPresetSel.value = String(idx); }
 	else locModeSel.value = spec?.mode === "default" ? "default" : "current";
 	renderObjectRows(); sync();
  };
  const resetFields = ({ useLight = true } = {}) => {
-	triggerSel.value = "object_best_vis"; eventInp.value = ""; minCountInp.value = "3"; countCatSel.value = "any"; leadInp.value = "30";
+	triggerSel.value = "object_best_vis"; draftEventCanon = ""; eventInp.value = ""; minCountInp.value = "3"; countCatSel.value = "any"; leadInp.value = "30";
 	matchModeSel.value = "all"; matchKInp.value = "2"; regionModeSel.value = "none"; azMinInp.value = ""; azMaxInp.value = ""; altMinInp.value = "10";
 	locCustomInp.value = ""; twModeSel.value = "any"; twStartInp.value = "19:00"; twEndInp.value = "23:30";
 	useLightChk.checked = useLight; opticsSel.value = host.getState().equipmentMode || "naked_eye";
@@ -269,8 +291,9 @@ export function createQueryForm({ prefix, host, onFormChange, onClearError, useV
  };
  attachAutocomplete(eventInp, eventAc,
 	(term) => searchEvents(host.getUnifiedEvents?.(host.getSnapshotDate()) || [], term, { limit: 8 }).map((ev) => ({ label: localizeEventText(ev.name), sub: ev.dateIso ? ev.dateIso.slice(0, 10) : (ev.eventType ? localizeEventType(ev.eventType) : t("ev.celestial_event")), item: ev })),
-	(sel) => { eventInp.value = sel.label; onClearError?.(); }
+	(sel) => { draftEventCanon = sel.item?.name || sel.label; eventInp.value = sel.label; onClearError?.(); }
  );
+ eventInp.addEventListener("input", () => { draftEventCanon = ""; onClearError?.(); });
  attachAutocomplete(locCustomInp, locCustomAc,
 	(term) => {
 		const coords = parseCoordQuery(term);
@@ -304,6 +327,8 @@ export function createQueryForm({ prefix, host, onFormChange, onClearError, useV
 	setOpts(countCatSel, [["any", t("planner.cat_any")], ["planets", t("planner.cat_planets")], ["dsos", t("planner.cat_dsos")], ["events", t("planner.cat_events")]]);
 	setOpts(opticsSel, [["naked_eye", getOpticsLabel("naked_eye")], ["amateur", getOpticsLabel("amateur")], ["long_exposure", getOpticsLabel("long_exposure")]]);
 	eventInp.placeholder = t("planner.ev_placeholder");
+	if (draftEventCanon) eventInp.value = localizeEventText(draftEventCanon);
+	if (draftCustomLoc?.name) locCustomInp.value = localizeLocationString(draftCustomLoc.name);
 	locCustomInp.placeholder = t("planner.loc_placeholder");
 	for (const box of [leadRow, regionBox, twBox]) tDom(box);
 	addObjBtn.textContent = t("planner.add_obj");
@@ -317,6 +342,8 @@ export function createQueryForm({ prefix, host, onFormChange, onClearError, useV
  return {
 	els: { triggerSel, objectsBox, eventWrap, eventInp, countRow, leadRow, locModeSel, locPresetSel, locCustomWrap, locCustomInp, locSummary, opticsSel, useLightChk, regionModeSel, regionBox, twModeSel, twBox, twHint },
 	getLocationSpec, renderObjectRows, sync, readFields, loadFields, resetFields,
+	/** Store a canonical event name while displaying its localized label in the input. @param {string} canonName Canonical English event name */
+	setEventQuery(canonName) { draftEventCanon = String(canonName || "").trim(); eventInp.value = draftEventCanon ? localizeEventText(draftEventCanon) : ""; },
 	setTargets(list) { draftTargets = list?.length ? list : [{ query: "", resolved: null }]; renderObjectRows(); },
 	setCustomLocation(loc) { draftCustomLoc = loc; }
  };
