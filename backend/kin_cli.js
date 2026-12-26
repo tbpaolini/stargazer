@@ -87,16 +87,17 @@ return s;
 function guardPositional(str) {
 return str.startsWith("-") ? ` ${str}` : str;
 }
-export function execKinRaw(args, stdinData = null, timeoutMs = 45000) {
+export function execKinRaw(args, stdinData = null, timeoutMs = 45000, execOverride = null) {
 for (const a of args) {
 if (typeof a !== "string" || a.includes("\0")) {
 return Promise.resolve({ code: 1, stdout: "", stderr: "Invalid CLI argument", enoent: false });
 }
 }
-const { cmd, prefixArgs } = resolveKinExec();
+const { cmd, prefixArgs } = execOverride || resolveKinExec();
 return new Promise((resolve) => {
 let settled = false;
 const outChunks = [], errChunks = [];
+const child = spawn(cmd, [...prefixArgs, ...args], { cwd: ROOT_DIR, env: process.env, stdio: ["pipe", "pipe", "pipe"] });
 const done = (code, extraErr = "", enoent = false) => {
 if (settled) return;
 settled = true;
