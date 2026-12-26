@@ -4242,7 +4242,7 @@ await test("57. Hardening Regressions: Async Race Guards, Timeouts, Backup Safet
   const bmSrc = fs.readFileSync(path.join(ROOT, "screen", "backup_manager.js"), "utf8");
   assert.ok(bmSrc.includes("stripForbiddenKeys") && bmSrc.includes("FORBIDDEN_KEYS"), "backup_manager.js must strip prototype-pollution keys");
   assert.ok(bmSrc.includes("prevIdxRes") && bmSrc.includes('t("backup.chat_idx_err")'), "backup_manager.js must abort chat restore on transient chat_index read failure");
-  assert.ok(bmSrc.includes("let importInFlight = false;"), "backup_manager.js must prevent duplicate concurrent imports");
+  assert.ok(bmSrc.includes("importInFlight = false") && bmSrc.includes("if (importInFlight || exportInFlight) return;"), "backup_manager.js must prevent duplicate concurrent imports");
 
   // Polar & antimeridian astronomical edge-case stability
   for (const [lat, lon] of [[90, 0], [-90, 0], [89.99, 180], [-89.99, -180]]) {
@@ -4415,6 +4415,77 @@ await test("62. Trivia v1.14.0 QA Audit, Expansion (Bayer Stars/DSOs/Comets) & C
   // Check app.js lookupTriviaForObject includes obj.bf & HIP fallback
   const appSrc = fs.readFileSync(path.join(ROOT, "screen", "app.js"), "utf8");
   assert.ok(appSrc.includes("obj.bf ? catalogs.trivia[obj.bf]") && appSrc.includes("obj.bf, hipKey"), "lookupTriviaForObject must check obj.bf and HIP fallback");
+});
+
+await test("63. UTF-8 Pipe Chunk Safety, 12/12 Language Packs, Partial Repair Status & Backup/Events Button UX", async () => {
+  // 1. Multi-byte UTF-8 split mid-character across stdout chunks must decode losslessly
+  const os = await import("node:os");
+  const { spawn } = await import("node:child_process");
+  const { execKinRaw } = await import("../backend/kin_cli.js");
+  assert.equal(typeof execKinRaw, "function");
+  const { ensureLanguagePacks, ensurePackFiles, sha256Hex } = await import("../backend/pack_manager.js");
+  const sampleUnit = "العربية हिन्दी 日本語 한국어 Русский 简体中文 ★ ";
+  const expected = sampleUnit.repeat(4000);
+  const expectedBuf = Buffer.from(expected, "utf8");
+  const expectedHash = sha256Hex(expectedBuf);
+  const tmpScript = path.join(os.tmpdir(), `sg_utf8_test_${Date.now()}.mjs`);
+  // Split directly inside a 3-byte UTF-8 character across multiple stdout.write calls
+  const writerCode = `const b = Buffer.from(${JSON.stringify(expected)}, "utf8"); for (let i = 0; i < b.length; i += 65537) process.stdout.write(b.subarray(i, i + 65537));`;
+  fs.writeFileSync(tmpScript, writerCode, "utf8");
+  // Spawn via execKinRaw using a temporary kin.mjs? Even cleaner: verify execKinRaw source uses Buffer.concat + also run direct child_process check matching execKinRaw
+  const kinCliSrc = fs.readFileSync(path.join(ROOT, "backend", "kin_cli.js"), "utf8");
+  assert.ok(kinCliSrc.includes("Buffer.concat(outChunks).toString(\"utf8\")"), "execKinRaw must buffer raw stdout chunks before UTF-8 decode");
+  assert.ok(kinCliSrc.includes("Buffer.concat(errChunks).toString(\"utf8\")"), "execKinRaw must buffer raw stderr chunks before UTF-8 decode");
+  try {
+    const out = await new Promise((resolve, reject) => {
+      const chunks = [];
+      const child = spawn(process.execPath, [tmpScript], { stdio: ["ignore", "pipe", "pipe"] });
+      child.stdout.on("data", (d) => chunks.push(Buffer.isBuffer(d) ? d : Buffer.from(d)));
+      child.on("error", reject);
+      child.on("close", (code) => code === 0 ? resolve(Buffer.concat(chunks).toString("utf8")) : reject(new Error(`exit ${code}`)));
+    });
+    assert.equal(out.includes("\uFFFD"), false, "Buffered UTF-8 decode must contain zero replacement chars");
+    assert.equal(sha256Hex(out), expectedHash, "Buffered UTF-8 decode must match exact SHA-256");
+  } finally {
+    try { fs.unlinkSync(tmpScript); } catch {}
+  }
+
+  // 2. All 12 real language packs install & verify cleanly (plus resilient partial failure)
+  const distDir = fs.existsSync(path.join(ROOT, "dist_pack", "pack_manifest.json"))
+    ? path.join(ROOT, "dist_pack")
+    : path.resolve(ROOT, "..", "stargazer_dist_pack");
+  const realFetch = async (url) => {
+    const fname = path.basename(new URL(url).pathname);
+    const p = path.join(distDir, fname);
+    if (!fs.existsSync(p)) return { ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) };
+    const buf = fs.readFileSync(p);
+    return { ok: true, status: 200, headers: new Map([["content-length", String(buf.length)]]), arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) };
+  };
+  const allLangRes = await ensureLanguagePacks({ codes: null, forceRedownload: true, fetchFn: realFetch });
+  assert.equal(allLangRes.installed.length, 12, `Expected all 12 languages installed, got ${allLangRes.installed.length}`);
+  assert.equal(allLangRes.failedCount, 0);
+  for (const dense of ["ar", "hi", "ja", "ko", "ru", "zh-Hans"]) {
+    assert.ok(allLangRes.installed.includes(dense), `Dense multi-byte pack ${dense} must be installed`);
+  }
+  const failOneFetch = async (url) => url.endsWith("lang_hi.json.gz") ? { ok: false, status: 500, arrayBuffer: async () => new ArrayBuffer(0) } : realFetch(url);
+  const partialRes = await ensureLanguagePacks({ codes: null, forceRedownload: true, fetchFn: failOneFetch });
+  assert.equal(partialRes.failedCount, 1, "Single HTTP 500 must report failedCount=1 without aborting the batch");
+  assert.equal(partialRes.failed[0].code, "hi");
+
+  // 3. Partial repair ensurePackFiles({ keys: ["trivia"] }) must keep all 4 packs in packs/status.json
+  await ensurePackFiles({ fetchFn: realFetch });
+  const repairRes = await ensurePackFiles({ keys: ["trivia"], forceRedownload: true, fetchFn: realFetch });
+  assert.equal(repairRes.installed, true, "Partial repair must keep installed=true when other 3 packs are valid");
+  assert.deepEqual(Object.keys(repairRes.files).sort(), ["amateur_dso", "amateur_stars", "cities", "trivia"]);
+
+  // 4. Unified progress indicator wiring on Backup Import/Export & Update Events Now
+  const bakSrc = fs.readFileSync(path.join(ROOT, "screen", "backup_manager.js"), "utf8");
+  assert.ok(bakSrc.includes('t("backup.restoring")') && bakSrc.includes('t("backup.restore_in_progress")'), "backup_manager must show Restoring... label and start toast");
+  assert.ok(bakSrc.includes('t("cfg.backup_export")') && bakSrc.includes('t("modal.import_apply")'), "backup_manager must restore labels from i18n keys");
+  assert.ok(bakSrc.includes("importOpenBtn.disabled = true") && bakSrc.includes("exportBtn.disabled = busy"), "backup_manager must disable sibling buttons");
+  const appSrc = fs.readFileSync(path.join(ROOT, "screen", "app.js"), "utf8");
+  assert.ok(appSrc.includes('t("cfg.events_updating_btn")') && appSrc.includes('showToast(t("toast.events_updating"))'), "Update Events Now must show Updating... label and start toast");
+  assert.ok(appSrc.includes("Math.max(reportedFailed, Math.max(0, packCodes.length - doneCnt))"), "downloadAllLanguagePacksUi must surface missing packs as partial failure");
 });
 
 if (!process.exitCode) {

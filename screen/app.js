@@ -214,7 +214,7 @@ const TOGGLE_UI_MAP = [
  ["tog-altaz", "altAzGrid"], ["tog-eq", "eqGrid"], ["tog-ecliptic", "ecliptic"]
 ];
 let renderer, toastTimer, telemetryTimer, zoomHoverTimer, zoomFadeTimer, histFetchTimer, histFetchSeq = 0;
-let packSyncInFlight = false, packOpState = null, langOpState = null, editingPresetIndex = -1, editingDefaultLights = false, lastVisChartData = null;
+let packSyncInFlight = false, packOpState = null, langOpState = null, eventsRefreshInFlight = false, editingPresetIndex = -1, editingDefaultLights = false, lastVisChartData = null;
 let popoverPinned = false, activeHighlightCell = null, unifiedEventsCache = [], unifiedEventsKey = "";
 let lastHudCloudPct = null, lastHudTimeText = "", kinCompanion = null, visibilityPlanner = null, helpWindow = null;
 /** Sync Hud Location Label @returns {*} */
@@ -589,6 +589,11 @@ function syncPackActionButtons() {
  if (clrLangs) {
   clrLangs.disabled = langBusy;
   clrLangs.textContent = langOpState?.kind === "removing" ? t("cfg.lang_removing_btn") : t("cfg.lang_clear_cache");
+ }
+ const evBtn = $("btn-refresh-events");
+ if (evBtn) {
+  evBtn.disabled = Boolean(eventsRefreshInFlight);
+  evBtn.textContent = eventsRefreshInFlight ? t("cfg.events_updating_btn") : t("cfg.events_update_now");
  }
 }
 /** Verify And Sync Pack Files @param {object} opts @returns {Promise<*>} */
@@ -2459,18 +2464,17 @@ function bindEvents() {
  on("btn-clear-langs", "click", () => { clearDownloadedLanguagePacksUi(); });
  on("events-age-input", "change", (e) => { state.eventsMaxAgeDays = Math.max(1, Math.min(90, parseInt(e.target.value, 10) || 7)); scheduleSaveSettings(); syncUiControls(); });
  bindBackupControls({ $, applyLoadedSettingsDoc, applyLoadedLogDoc, backfillLocationTimezones, syncUiControls, showConfirmDialog, showExportFallbackModal, showToast, getPlanner: () => visibilityPlanner, getCompanion: () => kinCompanion });
- let eventsRefreshInFlight = false;
  on("btn-refresh-events", "click", async () => {
 	if (eventsRefreshInFlight) return;
 	eventsRefreshInFlight = true;
-	const btn = $("btn-refresh-events");
-	if (btn) btn.disabled = true;
+	syncPackActionButtons();
+	showToast(t("toast.events_updating"));
 	try {
 	 $("events-status-text").textContent = t("toast.events_updating");
 	 state.dynamicEvents = await submitMailboxJob("refresh_events", { force: true, maxAgeDays: state.eventsMaxAgeDays }, (p) => { $("events-status-text").textContent = p.detail; });
 	 unifiedEventsKey = ""; lastMapEventsMs = 0; syncUiControls(); showToast(t("toast.events_updated"));
 	} catch (err) { $("events-status-text").textContent = t("toast.events_failed", { err: err.message }); showToast(err.message); }
-	finally { eventsRefreshInFlight = false; if (btn) btn.disabled = false; }
+	finally { eventsRefreshInFlight = false; syncPackActionButtons(); }
  });
  on("tog-custom-pack-url", "change", (e) => { state.packSource.useCustomBaseUrl = e.target.checked; scheduleSaveSettings(); syncUiControls(); });
  on("pack-url-input", "input", (e) => { state.packSource.customBaseUrl = e.target.value.trim(); scheduleSaveSettings(); });
@@ -2727,8 +2731,9 @@ async function downloadAllLanguagePacksUi() {
     setStatusStrip(t("cfg.lang_downloading_all", { done, total }));
    });
    for (const c of res.downloaded || []) cachedLangCodes.add(c);
-   const failed = Array.isArray(res.failed) ? res.failed.length : 0;
-   const doneCnt = Array.isArray(res.downloaded) ? res.downloaded.length : cachedLangCodes.size;
+   const doneCnt = cachedLangCodes.size;
+   const reportedFailed = Array.isArray(res.failed) ? res.failed.length : 0;
+   const failed = Math.max(reportedFailed, Math.max(0, packCodes.length - doneCnt));
    if (failed > 0) showToast(t("cfg.lang_download_partial_toast", { done: doneCnt, total: packCodes.length, failed }));
    else showToast(t("cfg.lang_all_installed", { count: cachedLangCodes.size }));
   } else if (isEmbeddedInKindroid()) {
@@ -2743,8 +2748,9 @@ async function downloadAllLanguagePacksUi() {
     }
    });
    for (const c of res?.installed || []) cachedLangCodes.add(c);
-   const failed = Array.isArray(res?.failed) ? res.failed.length : (Number(res?.failedCount) || 0);
    const doneCnt = Array.isArray(res?.installed) ? res.installed.length : cachedLangCodes.size;
+   const reportedFailed = Array.isArray(res?.failed) ? res.failed.length : (Number(res?.failedCount) || 0);
+   const failed = Math.max(reportedFailed, Math.max(0, packCodes.length - doneCnt));
    if (failed > 0) showToast(t("cfg.lang_download_partial_toast", { done: doneCnt, total: packCodes.length, failed }));
    else showToast(t("cfg.lang_all_installed", { count: cachedLangCodes.size }));
   }

@@ -100,7 +100,7 @@ function guardPositional(str) {
  return str.startsWith("-") ? ` ${str}` : str;
 }
 /** Exec Kin Raw @param {*} args @param {*} stdinData @param {*} timeoutMs @returns {*} */
-function execKinRaw(args, stdinData = null, timeoutMs = 45000) {
+export function execKinRaw(args, stdinData = null, timeoutMs = 45000) {
  for (const a of args) {
 	if (typeof a !== "string" || a.includes("\0")) {
 	 return Promise.resolve({ code: 1, stdout: "", stderr: "Invalid CLI argument", enoent: false });
@@ -108,23 +108,25 @@ function execKinRaw(args, stdinData = null, timeoutMs = 45000) {
  }
  const { cmd, prefixArgs } = resolveKinExec();
  return new Promise((resolve) => {
-	let settled = false, stdout = "", stderr = "";
-	const child = spawn(cmd, [...prefixArgs, ...args], { cwd: ROOT_DIR, env: process.env, stdio: ["pipe", "pipe", "pipe"] });
-	const done = (res) => {
+	let settled = false;
+	const outChunks = [], errChunks = [];
+	const done = (code, extraErr = "", enoent = false) => {
 	 if (settled) return;
 	 settled = true;
 	 clearTimeout(timer);
-	 resolve(res);
+	 const stdout = outChunks.length ? Buffer.concat(outChunks).toString("utf8") : "";
+	 const stderr = (errChunks.length ? Buffer.concat(errChunks).toString("utf8") : "") || extraErr;
+	 resolve({ code, stdout, stderr, enoent });
 	};
 	const timer = setTimeout(() => {
 	 try { child.kill("SIGKILL"); } catch {}
-	 done({ code: 124, stdout, stderr: stderr || "kin CLI timed out", enoent: false });
+	 done(124, "kin CLI timed out", false);
 	}, timeoutMs);
 	child.stdin.on("error", () => {});
-	child.stdout.on("data", (d) => (stdout += d.toString("utf8")));
-	child.stderr.on("data", (d) => (stderr += d.toString("utf8")));
-	child.on("error", (err) => done({ code: err.code === "ENOENT" ? 127 : 1, stdout, stderr: err.message, enoent: err.code === "ENOENT" }));
-	child.on("close", (code) => done({ code: code ?? 1, stdout, stderr, enoent: false }));
+	child.stdout.on("data", (d) => outChunks.push(Buffer.isBuffer(d) ? d : Buffer.from(d)));
+	child.stderr.on("data", (d) => errChunks.push(Buffer.isBuffer(d) ? d : Buffer.from(d)));
+	child.on("error", (err) => done(err.code === "ENOENT" ? 127 : 1, err.message, err.code === "ENOENT"));
+	child.on("close", (code) => done(code ?? 1, "", false));
 	if (stdinData !== null) child.stdin.write(stdinData);
 	child.stdin.end();
  });

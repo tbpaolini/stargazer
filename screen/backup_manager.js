@@ -106,14 +106,15 @@ export function bindBackupControls({ $, applyLoadedSettingsDoc, applyLoadedLogDo
  const byId = $, modal = byId("app-import-modal"), fileInp = byId("backup-import-file"), ta = byId("import-modal-text");
  const chk = (id, d = true) => (byId(id) ? Boolean(byId(id).checked) : d);
  const close = () => { modal?.classList.add("hidden"); modal?.setAttribute("aria-hidden", "true"); };
- let exportInFlight = false;
- const exportBtn = byId("btn-backup-export");
+ const exportBtn = byId("btn-backup-export"), importOpenBtn = byId("btn-backup-import"), applyBtn = byId("btn-import-apply"), cancelBtn = byId("btn-import-cancel"), chooseBtn = byId("btn-import-choose-file");
+ let exportInFlight = false, importInFlight = false;
  exportBtn?.addEventListener("click", async () => {
-  if (exportInFlight) return;
+  if (exportInFlight || importInFlight) return;
   const opts = { isStandalone, includeSettings: chk("bak-settings"), includeLog: chk("bak-log"), includeWatchlists: chk("bak-watchlists"), includeKinSettings: chk("bak-kin-settings"), includeKinReminders: chk("bak-kin-reminders"), includeKinChats: chk("bak-kin-chats", false) };
   if (!(opts.includeSettings || opts.includeLog || opts.includeWatchlists || (!isStandalone && (opts.includeKinSettings || opts.includeKinReminders || opts.includeKinChats)))) { showToast(t("backup.select_one")); return; }
-  const origLabel = exportBtn.textContent;
-  exportInFlight = true; exportBtn.disabled = true; exportBtn.textContent = t("backup.exporting");
+  exportInFlight = true;
+  if (exportBtn) { exportBtn.disabled = true; exportBtn.textContent = t("backup.exporting"); }
+  if (importOpenBtn) importOpenBtn.disabled = true;
   showToast(t("backup.export_in_progress"));
   await new Promise((r) => (typeof requestAnimationFrame === "function" ? requestAnimationFrame(() => setTimeout(r, 0)) : setTimeout(r, 0)));
   try {
@@ -123,23 +124,36 @@ export function bindBackupControls({ $, applyLoadedSettingsDoc, applyLoadedLogDo
    else if (res.canceled) showToast(t("backup.export_canceled"));
    else { showExportFallbackModal?.({ filename, content }); showToast(t("backup.export_ready_copy")); }
   } catch (err) { showToast(t("backup.export_failed", { msg: err.message })); }
-  finally { exportInFlight = false; exportBtn.disabled = false; exportBtn.textContent = origLabel; }
+  finally {
+   exportInFlight = false;
+   if (exportBtn) { exportBtn.disabled = false; exportBtn.textContent = t("cfg.backup_export"); }
+   if (importOpenBtn) importOpenBtn.disabled = false;
+  }
  });
- byId("btn-backup-import")?.addEventListener("click", () => { if (!modal) return; if (ta) ta.value = ""; modal.classList.remove("hidden"); modal.setAttribute("aria-hidden", "false"); ta?.focus(); });
- byId("btn-import-cancel")?.addEventListener("click", close);
- byId("btn-import-choose-file")?.addEventListener("click", () => fileInp?.click());
+ importOpenBtn?.addEventListener("click", () => { if (exportInFlight || importInFlight || !modal) return; if (ta) ta.value = ""; modal.classList.remove("hidden"); modal.setAttribute("aria-hidden", "false"); ta?.focus(); });
+ cancelBtn?.addEventListener("click", () => { if (!importInFlight) close(); });
+ chooseBtn?.addEventListener("click", () => { if (!importInFlight) fileInp?.click(); });
  fileInp?.addEventListener("change", async (e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f && ta) try { ta.value = await f.text(); } catch (err) { showToast(t("backup.file_read_failed", { msg: err.message })); } });
- let importInFlight = false;
- byId("btn-import-apply")?.addEventListener("click", async () => {
-  if (importInFlight) return;
+ applyBtn?.addEventListener("click", async () => {
+  if (importInFlight || exportInFlight) return;
   const txt = String(ta?.value || "").trim();
   if (!txt) { showToast(t("backup.choose_or_paste")); return; }
   importInFlight = true;
+  let restoringUi = false;
+  const setImportBusy = (busy) => {
+   if (applyBtn) { applyBtn.disabled = busy; applyBtn.textContent = busy ? t("backup.restoring") : t("modal.import_apply"); }
+   if (cancelBtn) cancelBtn.disabled = busy;
+   if (chooseBtn) chooseBtn.disabled = busy;
+   if (exportBtn) exportBtn.disabled = busy;
+   if (importOpenBtn) importOpenBtn.disabled = busy;
+  };
   try {
    const parsed = JSON.parse(txt), info = summarizeBackupPayload(parsed, { isStandalone });
    if (!info.ok) throw new Error(info.error);
    const msg = [t("backup.restore_line", { items: info.supported.join(", ") }), ...(info.ignored.length ? [t("backup.ignored_line", { items: info.ignored.join(", ") })] : []), isStandalone ? t("backup.replace_standalone") : t("backup.replace_kindroid")].join("\n");
    if (!(await showConfirmDialog({ title: t("backup.restore_title"), message: msg, confirmLabel: t("backup.restore_confirm") }))) return;
+   restoringUi = true; setImportBusy(true); showToast(t("backup.restore_in_progress"));
+   await new Promise((r) => (typeof requestAnimationFrame === "function" ? requestAnimationFrame(() => setTimeout(r, 0)) : setTimeout(r, 0)));
    const res = await importBackupPayload(parsed, { isStandalone });
    if (!res.ok) throw new Error(res.error || t("backup.restore_err_generic"));
    close();
@@ -150,6 +164,6 @@ export function bindBackupControls({ $, applyLoadedSettingsDoc, applyLoadedLogDo
    backfillLocationTimezones(); syncUiControls();
    showToast(res.ignored.length ? t("backup.restored_skipped", { count: res.ignored.length }) : t("backup.restored"));
   } catch (err) { showToast(t("backup.restore_failed", { msg: err.message })); }
-  finally { importInFlight = false; }
+  finally { importInFlight = false; if (restoringUi) setImportBusy(false); }
  });
 }

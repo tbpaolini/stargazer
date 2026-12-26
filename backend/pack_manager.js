@@ -487,16 +487,24 @@ export function verifyAndUnpackTarGz(tarGzBuffer, bundleSpec = PACK_CONFIG.bundl
  }
  return verifiedTexts;
 }
+/** Run async mapper over items with bounded concurrency @param {Array} items @param {num} concurrency @param {Function} fn */
+async function runBounded(items, concurrency, fn) {
+ let idx = 0;
+ const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+	while (idx < items.length) { const cur = idx++; await fn(items[cur], cur); }
+ });
+ await Promise.all(workers);
+}
 /** Partition local packs into valid texts vs missing/corrupt keys @param {str[]} [keys] Keys @param {obj} [manifest] Manifest @returns {Promise<obj>} */
 export async function inspectLocalPackFiles(keys = Object.keys(PACK_CONFIG.files), manifest = LOCAL_MANIFEST) {
  const valid = {}, invalidKeys = [], readErrors = [], fileMap = manifest?.files || PACK_CONFIG.files;
- await Promise.all(keys.map(async (key) => {
+ await runBounded(keys, 2, async (key) => {
 	if (!Object.hasOwn(fileMap, key)) return;
 	const spec = fileMap[key]; if (!spec) return;
 	const rd = await readPackFileSafe(spec.targetPath);
 	if (!rd.ok) { readErrors.push(key); return; }
 	if (verifyLocalFile(rd.text, spec)) valid[key] = rd.text; else invalidKeys.push(key);
- }));
+ });
  return { valid, invalidKeys, readErrors };
 }
 /** Download Bounded Gz @param {*} fetchFn @param {*} baseUrl @param {*} spec @param {*} debugTag @param {*} meta @returns {Promise<*>} */
@@ -548,7 +556,23 @@ export async function ensurePackFiles({ keys = null, settings = null, useCustomB
  }
  const statusFiles = {};
  for (const [key, spec] of Object.entries(fileMap)) if (Object.hasOwn(valid, key)) statusFiles[key] = { targetPath: spec.targetPath, gzBytes: spec.gzBytes, rawBytes: spec.rawBytes, rawSha256: spec.rawSha256 };
- const statusObj = { installed: allKeys.every((k) => Object.hasOwn(valid, k)), version: manifest.version || PACK_CONFIG.version, manifestSource: source.mode, baseUrl: resolvedBaseUrl, installedAtIso: new Date().toISOString(), files: statusFiles };
+ if (targetKeys.length < allKeys.length) {
+	const otherKeys = allKeys.filter((k) => !targetKeys.includes(k));
+	const otherInspect = await inspectLocalPackFiles(otherKeys, manifest);
+	for (const k of Object.keys(otherInspect.valid)) {
+		const spec = fileMap[k];
+		valid[k] = otherInspect.valid[k];
+		statusFiles[k] = { targetPath: spec.targetPath, gzBytes: spec.gzBytes, rawBytes: spec.rawBytes, rawSha256: spec.rawSha256 };
+	}
+	if (otherInspect.readErrors.length > 0) {
+		const prevStatus = await filesGetJson("packs/status.json");
+		for (const k of otherInspect.readErrors) {
+		 const spec = fileMap[k], prevEntry = prevStatus?.files?.[k];
+		 if (prevEntry && prevEntry.rawBytes === spec.rawBytes && prevEntry.rawSha256 === spec.rawSha256) statusFiles[k] = prevEntry;
+		}
+	}
+ }
+ const statusObj = { installed: allKeys.every((k) => Object.hasOwn(statusFiles, k)), version: manifest.version || PACK_CONFIG.version, manifestSource: source.mode, baseUrl: resolvedBaseUrl, installedAtIso: new Date().toISOString(), files: statusFiles };
  await filesPut("packs/status.json", statusObj);
  await writeDebugLog("packs", "pack_synced", { mode: source.mode, method: useBundle ? "bundle" : "individual", downloaded, version: statusObj.version });
  return { ...statusObj, downloaded, method: useBundle ? "bundle" : "individual", texts: valid };
@@ -569,13 +593,13 @@ export async function inspectLocalLanguagePacks(codes = null, manifest = LOCAL_M
  const langMap = manifest?.languages || PACK_CONFIG.languages || {};
  const targetCodes = (Array.isArray(codes) && codes.length > 0 ? codes : Object.keys(langMap)).filter((c) => Object.hasOwn(langMap, c));
  const valid = {}, invalidCodes = [], readErrors = [];
- await Promise.all(targetCodes.map(async (code) => {
+ await runBounded(targetCodes, 2, async (code) => {
 	const spec = langMap[code];
 	if (!spec) return;
 	const rd = await readPackFileSafe(spec.targetPath);
 	if (!rd.ok) { readErrors.push(code); return; }
 	if (verifyLocalFile(rd.text, spec)) valid[code] = rd.text; else invalidCodes.push(code);
- }));
+ });
  return { valid, invalidCodes, readErrors };
 }
 /** Download, 4-point verify, and save one or more language packs (`lang_<cc>.json.gz`) into `kin files` @param {obj} [opts] Sync options @returns {Promise<obj>} */
@@ -585,29 +609,47 @@ export async function ensureLanguagePacks({ codes = null, settings = null, useCu
  const manifest = source.manifest, resolvedBaseUrl = source.baseUrl, langMap = manifest.languages || PACK_CONFIG.languages || {};
  const allCodes = Object.keys(langMap);
  const targetCodes = (Array.isArray(codes) && codes.length > 0 ? codes : allCodes).filter((c) => Object.hasOwn(langMap, c));
- if (targetCodes.length === 0) return { installed: [], downloaded: [], version: manifest.version || PACK_CONFIG.version, manifestSource: source.mode };
+ if (targetCodes.length === 0) return { installed: [], downloaded: [], failed: [], failedCount: 0, version: manifest.version || PACK_CONFIG.version, manifestSource: source.mode };
  const { valid, invalidCodes, readErrors } = await inspectLocalLanguagePacks(targetCodes, manifest);
  if (readErrors.length > 0 && invalidCodes.length === 0 && !forceRedownload) {
 	throw new Error(`Temporary storage read error while verifying language packs (${readErrors.join(", ")})`);
  }
  const codesToFetch = forceRedownload ? targetCodes : invalidCodes;
- const downloaded = [];
+ const downloaded = [], failed = [];
  for (let i = 0; i < codesToFetch.length; i++) {
 	const code = codesToFetch[i], spec = langMap[code];
 	await report("downloading", `Downloading ${spec.nativeName || code} (${i + 1}/${codesToFetch.length})...`);
-	const gzBuf = await downloadBoundedGz(fetchFn, resolvedBaseUrl, spec, "lang_download_file", { code, manifestSource: source.mode });
-	await report("verifying", `Verifying ${spec.gzName}...`);
-	const text = verifyAndUnpackGz(gzBuf, spec);
-	await report("saving", `Saving ${spec.name}...`);
-	await writePackFile(spec.targetPath, text, { maxChunkBytes });
-	valid[code] = text; downloaded.push(code);
+	try {
+		const gzBuf = await downloadBoundedGz(fetchFn, resolvedBaseUrl, spec, "lang_download_file", { code, manifestSource: source.mode });
+		await report("verifying", `Verifying ${spec.gzName}...`);
+		const text = verifyAndUnpackGz(gzBuf, spec);
+		await report("saving", `Saving ${spec.name}...`);
+		await writePackFile(spec.targetPath, text, { maxChunkBytes });
+		valid[code] = text; downloaded.push(code);
+	} catch (err) {
+		if (codesToFetch.length === 1) throw err;
+		failed.push({ code, error: err?.message || String(err) });
+		debugLog("lang_download_err", { code, error: err?.message });
+	}
  }
- const allInspect = await inspectLocalLanguagePacks(allCodes, manifest);
- const installedCodes = Object.keys(allInspect.valid).sort();
+ const installedSet = new Set(Object.keys(valid));
+ const otherCodes = allCodes.filter((c) => !targetCodes.includes(c));
+ if (otherCodes.length > 0) {
+	const otherInspect = await inspectLocalLanguagePacks(otherCodes, manifest);
+	for (const c of Object.keys(otherInspect.valid)) installedSet.add(c);
+	if (otherInspect.readErrors.length > 0) {
+		const prevStatus = await filesGetJson("packs/lang_status.json");
+		const ver = manifest.version || PACK_CONFIG.version;
+		if (prevStatus?.version === ver && Array.isArray(prevStatus.installed)) {
+		 for (const c of otherInspect.readErrors) if (prevStatus.installed.includes(c)) installedSet.add(c);
+		}
+	}
+ }
+ const installedCodes = [...installedSet].sort();
  const statusObj = { installed: installedCodes, version: manifest.version || PACK_CONFIG.version, manifestSource: source.mode, updatedAtIso: new Date().toISOString() };
  await filesPut("packs/lang_status.json", statusObj);
- await writeDebugLog("packs", "lang_pack_synced", { downloaded, installed: installedCodes, version: statusObj.version });
- return { ...statusObj, downloaded };
+ await writeDebugLog("packs", "lang_pack_synced", { downloaded, failed, installed: installedCodes, version: statusObj.version });
+ return { ...statusObj, downloaded, failed, failedCount: failed.length };
 }
 /** Remove specified (or all) downloaded language packs from `kin files` @param {str[]|null} [codes=null] Codes to delete (null = all) @returns {Promise<obj>} */
 export async function removeLanguagePacks(codes = null) {
