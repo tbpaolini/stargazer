@@ -51,6 +51,11 @@ return { lane: "default", basePriority: 50, agingRate: 2, keys: ["pack_io"] };
 async function processJobRequest(reqPath, preloadedReq = null, deps = {}) {
 const req = preloadedReq || (await filesGetJson(reqPath));
 if (!req) { try { await filesRm(reqPath); } catch {} return; }
+if (Number.isFinite(req.createdAtMs) && Date.now() - req.createdAtMs > STALE_JOB_AGE_MS) {
+debugLog("stale_req_dropped", { reqPath, ageMs: Date.now() - req.createdAtMs });
+try { await filesRm(reqPath); } catch {}
+return;
+}
 const jobId = sanitizeJobId(req.jobId, reqPath), onProgress = (stage, detail) => writeProgress(jobId, stage, detail), fetchFn = deps.fetchFn || fetch, p = req.payload || {};
 let resultPayload;
 try {
@@ -116,14 +121,14 @@ let pruned = 0;
 try {
 const candidates = (await filesLs("jobs")).filter((p) => /^jobs\/(?:res|prog|req)_.*\.json$/.test(p)).map((p) => {
 const m = p.match(/^jobs\/(?:res|prog|req)_([0-9a-z]+)_[0-9a-z0-9_-]+\.json$/i);
-const parsedTs = m ? parseInt(m[1], 36) : NaN;
+const parsedTs = m ? (/^\d{12,14}$/.test(m[1]) ? Number(m[1]) : parseInt(m[1], 36)) : NaN;
 return { p, ts: Number.isFinite(parsedTs) && parsedTs > 1577836800000 && parsedTs < 4102444800000 ? parsedTs : null };
 }).sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0)).slice(0, maxSweep);
 for (const item of candidates) {
 if (item.ts !== null) { if (nowMs - item.ts > STALE_JOB_AGE_MS && (await filesRm(item.p))) pruned++; continue; }
 const rd = await filesGetJsonSafe(item.p);
 if (!rd.ok && !rd.parseError) continue;
-const ts = rd.data?.finishedAtMs || rd.data?.updatedAtMs || 0;
+const ts = rd.data?.finishedAtMs || rd.data?.updatedAtMs || rd.data?.createdAtMs || 0;
 if ((rd.parseError || rd.missing || !rd.data || (Number.isFinite(ts) && nowMs - ts > STALE_JOB_AGE_MS)) && (await filesRm(item.p))) pruned++;
 }
 } catch (err) { debugLog("prune_jobs_err", { error: err?.message }); }

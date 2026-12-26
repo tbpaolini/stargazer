@@ -208,15 +208,24 @@ activeKinId = resolvePreferredSelectionId(current);
 syncVisibility();
 if (activeKinId && isEnabled()) ensureAvatar(activeKinId);
 }
+function populateKinSelect() {
+const sel = q("#kin-select"); if (!sel) return;
+const prev = activeKinId || sel.value; sel.replaceChildren();
+if (kins.length) { const ogK = document.createElement("optgroup"); ogK.label = t("kin.your_kins"); for (const k of kins) ogK.appendChild(mkOpt(k.id, k.name)); sel.appendChild(ogK); }
+const ogAi = document.createElement("optgroup"); ogAi.label = t("kin.ai_assistants"); for (const a of AI_ASSISTANTS) ogAi.appendChild(mkOpt(a.id, getLocalizedAiAssistant(a.id)?.displayName || a.name)); sel.appendChild(ogAi);
+if (prev) sel.value = prev;
+}
 async function refreshKins({ withGroups = false, fallbackBackend = false } = {}) {
 const hostRes = await getAttachedKins({ fresh: withGroups });
 if (hostRes.ok) applyKinsData(hostRes.kins, hostRes.current, false);
-if ((withGroups && isEnabled() && !groupsLoaded) || (fallbackBackend && isEmbeddedInKindroid() && !kins.length)) {
+if ((withGroups && isEnabled() && kins.length > 0 && !groupsLoaded) || (fallbackBackend && !hostRes.ok && isEmbeddedInKindroid() && !kins.length)) {
 try {
-const res = await submitMailboxJob("kin_list_kins", {});
+const res = await submitMailboxJob("kin_list_kins", {}, null, { timeoutMs: 15000 });
 if (Array.isArray(res?.kins) && res.kins.length) {
 groupsLoaded = true;
 applyKinsData(res.kins, null, true);
+if (mountedEl) populateKinSelect();
+remindersUi?.syncDestinations?.();
 }
 } catch {}
 }
@@ -821,13 +830,7 @@ setOpts("#opt-sum-model", [["kin/flash", t("kin.opt_flash_fast")], ["kin/mid", t
 setOpts("#opt-ret-age", [["30", t("kin.max_age_30")], ["90", t("kin.max_age_90")], ["180", t("kin.max_age_180")], ["365", t("kin.max_age_365")], ["custom", t("kin.custom_days")], ["unlimited", t("kin.unlimited")]]);
 setOpts("#opt-ret-bytes", [["1048576", t("kin.max_storage_1")], ["2097152", t("kin.max_storage_2")], ["5242880", t("kin.max_storage_5")], ["10485760", t("kin.max_storage_10")], ["custom", t("kin.custom_mb")], ["unlimited", t("kin.unlimited")]]);
 setOpts("#opt-rem-delivery", [["soon", t("kin.deliv_soon")], ["now", t("kin.deliv_now")], ["memory", t("kin.deliv_memory")]]);
-const kSel = q("#kin-select");
-if (kSel) {
-const prev = kSel.value; kSel.replaceChildren();
-if (kins.length) { const ogK = document.createElement("optgroup"); ogK.label = t("kin.your_kins"); for (const k of kins) ogK.appendChild(mkOpt(k.id, k.name)); kSel.appendChild(ogK); }
-const ogAi = document.createElement("optgroup"); ogAi.label = t("kin.ai_assistants"); for (const a of AI_ASSISTANTS) ogAi.appendChild(mkOpt(a.id, getLocalizedAiAssistant(a.id)?.displayName || a.name)); kSel.appendChild(ogAi);
-if (prev) kSel.value = prev;
-}
+populateKinSelect();
 syncVisibility();
 renderSidebarList();
 if (inOptionsView) populateOptionsForm();
@@ -872,10 +875,7 @@ mountDom(); globalError = null;
 const setReadErr = (err) => { globalError = t("kin.retry_no_loss", { err: err.message }); };
 try { kinSettings = await loadKinSettingsSafe(); await chatStore.ensureIndexLoaded(); } catch (err) { setReadErr(err); }
 activeKinId = resolvePreferredSelectionId(activeKinId);
-const sel = q("#kin-select"); sel.replaceChildren();
-if (kins.length) { const ogK = document.createElement("optgroup"); ogK.label = t("kin.your_kins"); for (const k of kins) ogK.appendChild(mkOpt(k.id, k.name)); sel.appendChild(ogK); }
-const ogAi = document.createElement("optgroup"); ogAi.label = t("kin.ai_assistants"); for (const a of AI_ASSISTANTS) ogAi.appendChild(mkOpt(a.id, getLocalizedAiAssistant(a.id)?.displayName || a.name)); sel.appendChild(ogAi);
-if (activeKinId) sel.value = activeKinId;
+populateKinSelect();
 renderAvatarInto(q("#kin-avatar-box"), activeKinId);
 const inp = q("#kin-chat-input"); if (inp) inp.placeholder = t("kin.ask_name_ph", { name: getKinName(activeKinId) });
 try { if (activeKinId) await chatStore.loadChatDoc(activeKinId, activeThreadId); } catch (err) { setReadErr(err); }
@@ -1035,9 +1035,11 @@ onAttachedKinsChanged((d) => { if (d?.ok) applyKinsData(d.kins, d.current, false
 try { kinSettings = await loadKinSettingsSafe(); } catch {}
 const cachedRes = await readKinJson("cache/kins.json");
 if (cachedRes.ok && cachedRes.data?.kins?.length) applyKinsData(cachedRes.data.kins, null, true);
-await refreshKins({ withGroups: false, fallbackBackend: true });
+const hostRes = await getAttachedKins({ fresh: false });
+if (hostRes.ok) applyKinsData(hostRes.kins, hostRes.current, false);
 if (!activeKinId) activeKinId = resolvePreferredSelectionId(null);
 syncVisibility(); refreshRemindersCache();
+if (!hostRes.ok && isEmbeddedInKindroid() && !kins.length) refreshKins({ withGroups: false, fallbackBackend: true }).catch(() => {});
 },
 isEnabled, syncVisibility, getActiveRemindersSummary, applyReminderAction, undoReminderActions,
 async reloadFromStorage() {
@@ -1053,8 +1055,18 @@ if (!isEnabled()) return;
 if (typeof window !== "undefined" && window.innerWidth < 600) { host?.closeAllDrawers?.(); host?.closeFloatingSheets?.("kin-panel"); }
 mountDom(); host.setPanelOpen(mountedEl, true); host.windowManager?.bringToFront(mountedEl);
 setOptionsView(false); activeTab = tab; setLoading(true, t("kin.loading_all"));
-try { await refreshKins({ withGroups: true }); await ensureAvatar(activeKinId); await hydrateAndRenderPanel(); refreshRemindersCache(); switchTab(tab); }
-finally { setLoading(false); }
+let hostRes = { ok: false };
+try {
+hostRes = await getAttachedKins({ fresh: true });
+if (hostRes.ok) applyKinsData(hostRes.kins, hostRes.current, false);
+await hydrateAndRenderPanel();
+switchTab(tab);
+} finally { setLoading(false); }
+ensureAvatar(activeKinId).catch(() => {});
+refreshRemindersCache().catch(() => {});
+if ((kins.length > 0 && !groupsLoaded) || (!hostRes.ok && !kins.length)) {
+refreshKins({ withGroups: true, fallbackBackend: !hostRes.ok }).catch(() => {});
+}
 },
 async openForSubject(item) {
 if (!isEnabled() || !item) return;

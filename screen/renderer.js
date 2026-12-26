@@ -1320,6 +1320,7 @@ ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 1.6; ctx.setLineDash
 ctx.beginPath(); ctx.moveTo(pt.x, pt.y - r); ctx.lineTo(pt.x + r, pt.y); ctx.lineTo(pt.x, pt.y + r); ctx.lineTo(pt.x - r, pt.y); ctx.closePath(); ctx.stroke();
 ctx.setLineDash([]); fillArc(ctx, pt.x, pt.y, 2);
 const pName = pin.kind === "constellation" ? localizeConstellationName(pin) : pin.kind === "event" ? localizeEventText(pin.name || "") : (localizeObjectName(pin) || pin.name);
+if (Array.isArray(labelQueue)) { for (let qi = labelQueue.length - 1; qi >= 0; qi--) if (Math.hypot(labelQueue[qi].ax - pt.x, labelQueue[qi].ay - pt.y) < 4) labelQueue.splice(qi, 1); }
 this._emitLabel(ctx, labelQueue, { text: below ? `${pName} (${t("ui.below_short")})` : pName, ax: pt.x, ay: pt.y, x: pt.x + r + 5, y: pt.y + 3, color: col, font: `600 10px ${getCanvasFontFamily()}`, priority: 89, foreground: true, target: pin });
 }
 ctx.restore();

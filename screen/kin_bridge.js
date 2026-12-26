@@ -163,36 +163,45 @@ return { ok: Boolean(res.ok), mode: "kindroid", timeout: Boolean(res.timeout), c
 function maybeWakeOrchestrator() {
 if (wakePromise) return wakePromise;
 const now = Date.now();
-if (now < actionRateLimitedUntilMs || now - lastActionTriggerMs < 3000) return Promise.resolve();
+if (now < actionRateLimitedUntilMs || now - lastActionTriggerMs < 3000) return Promise.resolve({ fatalError: null });
 wakePromise = (async () => {
 try {
 const presRes = await readKinJson("presence/orchestrator.json", 4000);
-if (!presRes.ok && presRes.timeout) return;
+if (!presRes.ok && presRes.timeout) return { fatalError: null };
 const presence = presRes.data;
-if (presence?.status === "running" && Date.now() - (presence.updated_at_ms || 0) < 25000) return;
+if (presence?.status === "running" && Date.now() - (presence.updated_at_ms || 0) < 25000) return { fatalError: null };
 lastActionTriggerMs = Date.now();
 const res = await sendKinRequest({ kin: "action", name: "process_queue", input: { reason: "screen_job" } }, 35000);
-if (res.timeout) lastActionTriggerMs = Date.now();
-if (!res.ok && String(res.summary || "").toLowerCase().includes("hour")) actionRateLimitedUntilMs = Date.now() + 60000;
+if (res.timeout) { lastActionTriggerMs = Date.now(); return { fatalError: null }; }
+if (res.ok) return { fatalError: null };
+const msg = [res.summary, res.error, res.message].find((s) => typeof s === "string" && s.trim())?.trim() || "";
+if (/hour|120/i.test(msg)) actionRateLimitedUntilMs = Date.now() + 60000;
+if (/wait|busy|already|running/i.test(msg)) return { fatalError: null };
+const pres2 = await readKinJson("presence/orchestrator.json", 3000);
+if (pres2.ok && pres2.data?.status === "running" && Date.now() - (pres2.data.updated_at_ms || 0) < 25000) return { fatalError: null };
+return { fatalError: msg || t("bridge.job_failed") };
 } finally { wakePromise = null; }
 })();
 return wakePromise;
 }
-export async function submitMailboxJob(type, payload = {}, onProgress = null) {
+export async function submitMailboxJob(type, payload = {}, onProgress = null, { timeoutMs = 180000 } = {}) {
 if (!isIframe) throw new Error(t("bridge.jobs_kindroid_only"));
 const jobId = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 const reqPath = `jobs/req_${Date.now()}_${jobId}.json`, progPath = `jobs/prog_${jobId}.json`, resPath = `jobs/res_${jobId}.json`;
 if (!(await writeKinFile(reqPath, { jobId, type, payload, createdAtMs: Date.now() }))) throw new Error(t("bridge.job_write_err"));
-maybeWakeOrchestrator();
+let fatalWakeError = null;
+const wake = () => { maybeWakeOrchestrator().then((w) => { if (w?.fatalError) fatalWakeError = w.fatalError; }).catch(() => {}); };
+wake();
 const start = Date.now();
 let delayMs = 900, rewoke = false, sawProg = false;
-while (Date.now() - start < 180000) {
+while (Date.now() - start < timeoutMs) {
 await new Promise((r) => setTimeout(r, delayMs));
 delayMs = Math.min(3000, Math.round(delayMs * 1.15));
 const res = await readKinFile(resPath);
 if (res && typeof res === "object") { if (!res.ok) { const e = new Error(res.error || t("bridge.job_failed")); e.errorKind = res.errorKind || null; e.statusCode = res.statusCode ?? null; throw e; } return res.data; }
+if (fatalWakeError) throw new Error(fatalWakeError);
 if (onProgress) { const prog = await readKinFile(progPath); if (prog?.detail) { sawProg = true; onProgress(prog); } }
-if (!rewoke && !sawProg && Date.now() - start > 10000) { rewoke = true; maybeWakeOrchestrator(); }
+if (!rewoke && !sawProg && Date.now() - start > 10000) { rewoke = true; wake(); }
 }
 throw new Error(t("bridge.job_timeout"));
 }
@@ -211,7 +220,7 @@ plannerWeatherCache.set(key, existingPayload); return { payload: existingPayload
 }
 try {
 if (isIframe && !fetchFn) {
-const data = await submitMailboxJob("refresh_weather", { lat: cLat, lon: cLon, plannerOnly: true });
+const data = await submitMailboxJob("refresh_weather", { lat: cLat, lon: cLon, plannerOnly: true }, null, { timeoutMs: Math.max(Number(timeoutMs) || 6000, 10000) });
 if (!Array.isArray(data?.hourly?.time)) throw new Error("Forecast unavailable");
 const payload = { ...data, lat: data.lat ?? cLat, lon: data.lon ?? cLon, fetchedAtMs: data.fetchedAtMs || nowMs };
 plannerWeatherCache.set(key, payload); return { payload, source: "live" };
