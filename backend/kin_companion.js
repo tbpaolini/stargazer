@@ -1,6 +1,6 @@
 /** @file Backend Kin companion turn runner: builds structured context prompts, executes 2-step search and validates UI actions */
 import { kinKins, kinAsk, kinAiChatCompletion, filesGetJson, filesPut, debugLog } from "./kin_cli.js";
-import { loadAllCatalogs, searchCelestialObjects, attachDynamicComets } from "./catalog_loader.js";
+import { loadAllCatalogs, resolveLocation, needsCityCatalogForLocation, searchCelestialObjects, attachDynamicComets } from "./catalog_loader.js";
 import { getCachedEvents } from "./events_updater.js";
 import { fetchAndCacheWeather, selectWeatherFromPayload, lookupTimezoneForCoords } from "./weather.js";
 import { buildUnifiedEvents, searchEvents, resolveIanaOffsetMinutes, formatDateTimeInTz, formatUtcOffset } from "../screen/events_engine.js";
@@ -22,7 +22,7 @@ const EQUIP_MODES = new Set(["naked_eye", "amateur", "long_exposure"]);
 const REM_TRIGGERS = new Set(["object_best_vis", "event_before", "event_best_vis", "visible_count"]);
 const REM_CATS = new Set(["any", "planets", "dsos", "events"]);
 const CARDINAL_DIRS = new Set(["N", "NE", "E", "SE", "S", "SW", "W", "NW"]);
-const BASE_ACTION_SPEC = `{"type":"slew","az":0..360,"alt":-85..89,"fov":5..120}; {"type":"select_object","query":"..."}; {"type":"jump_event","query":"...","bestLocation?":true}; {"type":"set_location","name":"...","lat":0,"lon":0}|{"type":"set_location","query":"..."}; {"type":"set_time","iso":"..."}|{"type":"set_time","live":true}; {"type":"playback","speed":±0..86400}; {"type":"follow","query":"..."}|{"type":"follow","stop":true}; {"type":"pin","query":"...","remove?":true}|{"type":"pin","clearAll":true}; {"type":"toggle_filter","lightPollution|daylight|weather|constellations|constellationLabels|starLabels|dsos|planets|events|milkyWay|horizon|altAzGrid|eqGrid|ecliptic|nightVision":bool}; {"type":"set_optics","equipmentMode":"naked_eye"|"amateur"|"long_exposure","bortle":1..9,"fovReticleDeg":0..20,"manualMagLimit":null|1..14}; {"type":"log_object","query":"...","favorite?":bool,"observed?":bool}; {"type":"find_visibility_windows","query":"...","triggerType?":"object_best_vis|event_best_vis|event_before|visible_count","days?":90,"timeWindowStart?":"HH:MM","timeWindowEnd?":"HH:MM","skyRegionPreset?":"N..NW","minAlt?":10,"useLightSettings?":true}`;
+const BASE_ACTION_SPEC = `{"type":"slew","az":0..360,"alt":-85..89,"fov":5..120}; {"type":"select_object","query":"..."}; {"type":"jump_event","query":"...","bestLocation?":true}; {"type":"set_location","name":"...","lat":0,"lon":0}|{"type":"set_location","query":"..."}; {"type":"set_time","iso":"..."}|{"type":"set_time","live":true}; {"type":"playback","speed":±0..86400}; {"type":"follow","query":"..."}|{"type":"follow","stop":true}; {"type":"pin","query":"...","remove?":true}|{"type":"pin","clearAll":true}; {"type":"toggle_filter","lightPollution|daylight|weather|constellations|constellationLabels|starLabels|dsos|planets|events|milkyWay|horizon|altAzGrid|eqGrid|ecliptic|nightVision":bool}; {"type":"set_optics","equipmentMode":"naked_eye"|"amateur"|"long_exposure","bortle":1..9,"fovReticleDeg":0..20,"manualMagLimit":null|1..14}; {"type":"log_object","query":"...","favorite?":bool,"observed?":bool}; {"type":"find_visibility_windows","query":"...","location?":"city|preset|default|current","triggerType?":"object_best_vis|event_best_vis|event_before|visible_count","days?":90,"timeWindowStart?":"HH:MM","timeWindowEnd?":"HH:MM","skyRegionPreset?":"N..NW","minAlt?":10,"useLightSettings?":true}`;
 const REM_ACTION_SPEC = `{"type":"manage_reminder","mode":"create"|"cancel","id?":"...","title?":"...","triggerType?":"object_best_vis"|"event_before"|"event_best_vis"|"visible_count","query?":"...","leadMinutes?":60,"category?":"any|planets|dsos|events","minCount?":1,"delivery?":"soon|now|memory","recurrence?":"once|always","timeWindowStart?":"HH:MM","timeWindowEnd?":"HH:MM"}`;
 const REM_DELIVS = new Set(["soon", "now", "memory"]);
 /** Escape raw unescaped control characters (`\n`, `\r`, `\t`) appearing inside JSON str literals @param {str} jsonStr Candidate JSON substring @returns {str} Repaired JSON str */
@@ -307,7 +307,23 @@ export function sanitizeKinAction(a, { allowReminders = true } = {}) {
 	if (EQUIP_MODES.has(eq)) out.equipmentMode = eq;
 	const bortle = toFiniteNum(a.bortle);
 	if (bortle !== null) out.bortle = Math.max(1, Math.min(9, Math.round(bortle)));
-	if (typeof a.location === "string" && a.location.trim()) out.location = a.location.trim().slice(0, 80);
+	if (typeof a.location === "string" && a.location.trim()) out.location = a.location.trim().slice(0, 120);
+	else if (a.location && typeof a.location === "object" && !Array.isArray(a.location)) {
+	 const objLat = toFiniteNum(a.location.lat), objLon = toFiniteNum(a.location.lon);
+	 const objName = String(a.location.name || a.location.query || "").trim().slice(0, 120);
+	 if (objLat !== null && objLon !== null) {
+		out.lat = Math.max(-90, Math.min(90, objLat));
+		out.lon = Math.max(-180, Math.min(180, objLon));
+		if (objName) out.location = objName;
+	 } else if (objName) {
+		out.location = objName;
+	 }
+	}
+	const topLat = toFiniteNum(a.lat), topLon = toFiniteNum(a.lon);
+	if (out.lat === undefined && out.lon === undefined && topLat !== null && topLon !== null) {
+	 out.lat = Math.max(-90, Math.min(90, topLat));
+	 out.lon = Math.max(-180, Math.min(180, topLon));
+	}
 	const twStart = typeof a.timeWindowStart === "string" && /^\d{1,2}:\d{2}$/.test(a.timeWindowStart.trim()) ? a.timeWindowStart.trim() : null;
 	const twEnd = typeof a.timeWindowEnd === "string" && /^\d{1,2}:\d{2}$/.test(a.timeWindowEnd.trim()) ? a.timeWindowEnd.trim() : null;
 	if (twStart && twEnd) { out.timeWindowStart = twStart; out.timeWindowEnd = twEnd; }
@@ -366,7 +382,7 @@ export function buildStructuredAskPrompt({ kinName = "Kin", userMessage = "", th
  const buildWith = (hist, ctx, sr) => {
 	const ctxObj = { sky: ctx, thread: threadKind === "subject" && threadMeta ? threadMeta : { kind: "main" }, recent: hist, ...(sr ? { searchResults: sr } : {}) };
 	const searchInst = allowSearch
-	 ? `Need data not in CONTEXT? Return {"reply":"","search":{"scope":"objects|events|cities|log|visibility","query":"term","days":30},"actions":[]} (scope:"log" accepts "all"|"observed"|"favorites"|"pinned"|name; scope:"visibility" computes upcoming windows, optional days:90, triggerType, timeWindowStart/End, skyRegionPreset, minAlt, useLightSettings, equipment, bortle, location).`
+	 ? `Need data not in CONTEXT? Return {"reply":"","search":{"scope":"objects|events|cities|log|visibility","query":"term","days":30},"actions":[]} (scope:"log" accepts "all"|"observed"|"favorites"|"pinned"|name; scope:"visibility" computes upcoming windows, pass "location":"city|preset|default|current" whenever checking a location other than CONTEXT.sky.location, plus optional days:90, triggerType, timeWindowStart/End, skyRegionPreset, minAlt, useLightSettings, equipment, bortle).`
 	 : `Use "searchResults" in CONTEXT, set "search":null, and write your final reply.`;
 	return [
 	 `ROLE & TASK: You are ${kinName} in Stargazer (3D planetarium). Reply warmly and concisely in character using CONTEXT JSON.`,
@@ -384,11 +400,11 @@ export function buildStructuredAskPrompt({ kinName = "Kin", userMessage = "", th
 	prompt = buildWith(recentHist.slice(-2), fitted, searchResults);
  }
  if (prompt.length > PROMPT_MAX_CHARS) {
-	const slimSr = searchResults ? { scope: searchResults.scope, query: searchResults.query, count: searchResults.count, items: (searchResults.items || []).slice(0, 5), ...(searchResults.feasibility ? { feasibility: searchResults.feasibility } : {}) } : null;
+	const slimSr = searchResults ? { scope: searchResults.scope, query: searchResults.query, count: searchResults.count, items: (searchResults.items || []).slice(0, 5), ...(searchResults.location ? { location: searchResults.location } : {}), ...(searchResults.locationNote ? { locationNote: searchResults.locationNote } : {}), ...(searchResults.feasibility ? { feasibility: searchResults.feasibility } : {}) } : null;
 	prompt = buildWith([], fitContextToBudget(safeCtx, 1200), slimSr);
  }
  if (prompt.length > PROMPT_MAX_CHARS) {
-	prompt = buildWith([], { location: safeCtx.location, timeIso: safeCtx.timeIso }, searchResults ? { scope: searchResults.scope, query: searchResults.query, items: (searchResults.items || []).slice(0, 3), ...(searchResults.feasibility ? { feasibility: searchResults.feasibility } : {}) } : null);
+	prompt = buildWith([], { location: safeCtx.location, timeIso: safeCtx.timeIso }, searchResults ? { scope: searchResults.scope, query: searchResults.query, items: (searchResults.items || []).slice(0, 3), ...(searchResults.location ? { location: searchResults.location } : {}), ...(searchResults.locationNote ? { locationNote: searchResults.locationNote } : {}), ...(searchResults.feasibility ? { feasibility: searchResults.feasibility } : {}) } : null);
  }
  return prompt;
 }
@@ -468,27 +484,32 @@ export async function executeBackendSearch(searchOpts = {}) {
 	const validDate = Number.isNaN(refDate.getTime()) ? new Date() : refDate;
 	const startMs = validDate.getTime();
 	const settings = (await filesGetJson("state/settings.json")) || {};
-	const wantCustomLoc = Boolean(typeof searchOpts.location === "string" && searchOpts.location.trim());
-	const cats = await loadAllCatalogs({ includeAmateurStars: true, includeAmateurDso: true, includeCities: wantCustomLoc, autoDownload: false, settings, fetchFn });
+	const locInput = {
+	 location: searchOpts.location,
+	 ...(toFiniteNum(searchOpts.lat) !== null && toFiniteNum(searchOpts.lon) !== null ? { lat: toFiniteNum(searchOpts.lat), lon: toFiniteNum(searchOpts.lon) } : {}),
+	 ...(toFiniteNum(searchOpts.bortle) !== null ? { bortle: toFiniteNum(searchOpts.bortle) } : {})
+	};
+	const needCities = needsCityCatalogForLocation(locInput);
+	const cats = await loadAllCatalogs({ includeAmateurStars: true, includeAmateurDso: true, includeCities: needCities, autoDownload: false, settings, fetchFn });
 	const dyn = await getCachedEvents();
 	attachDynamicComets(cats, dyn, validDate);
-	let loc = {
-	 name: safeCtx.location?.name || settings?.location?.name || "Active Location",
-	 lat: Number.isFinite(safeCtx.location?.lat) ? safeCtx.location.lat : (Number.isFinite(settings?.location?.lat) ? settings.location.lat : 0),
-	 lon: Number.isFinite(safeCtx.location?.lon) ? safeCtx.location.lon : (Number.isFinite(settings?.location?.lon) ? settings.location.lon : 0),
-	 tz: safeCtx.location?.tz || settings?.location?.tz || null,
-	 bortle: toFiniteNum(searchOpts.bortle) ?? toFiniteNum(safeCtx.optics?.bortle) ?? toFiniteNum(safeCtx.location?.bortle) ?? toFiniteNum(settings?.bortle) ?? 5
+	const currentLoc = safeCtx.location && Number.isFinite(Number(safeCtx.location.lat)) && Number.isFinite(Number(safeCtx.location.lon))
+	 ? { ...safeCtx.location, bortle: toFiniteNum(safeCtx.optics?.bortle) ?? toFiniteNum(safeCtx.location.bortle) ?? toFiniteNum(settings?.bortle) ?? 5 }
+	 : null;
+	const resolved = resolveLocation(locInput, settings, cats.cities, { defaultTo: "current", currentLocation: currentLoc });
+	const loc = {
+	 name: resolved.name,
+	 lat: resolved.lat,
+	 lon: resolved.lon,
+	 tz: resolved.tz || null,
+	 bortle: toFiniteNum(searchOpts.bortle) ?? resolved.bortle ?? toFiniteNum(safeCtx.optics?.bortle) ?? toFiniteNum(settings?.bortle) ?? 5,
+	 ...(resolved.fallbackNote ? { fallbackNote: resolved.fallbackNote } : {}),
+	 ...(resolved.unresolvedQuery ? { unresolvedQuery: resolved.unresolvedQuery } : {})
 	};
-	if (wantCustomLoc) {
-	 const hitCity = searchCitiesWithFuzzy(cats.cities, searchOpts.location.trim(), { limit: 1 }).results[0];
-	 if (hitCity) {
-		loc = {
-		 name: [hitCity.n, hitCity.s && hitCity.s !== hitCity.n ? hitCity.s : "", hitCity.c].filter(Boolean).join(", "),
-		 lat: hitCity.lat, lon: hitCity.lon, tz: hitCity.tz || null,
-		 bortle: toFiniteNum(searchOpts.bortle) ?? hitCity.b ?? loc.bortle
-		};
-	 }
-	}
+	const hasExplicitLocOverride = Boolean(
+	 (typeof searchOpts.location === "string" && searchOpts.location.trim()) ||
+	 (toFiniteNum(searchOpts.lat) !== null && toFiniteNum(searchOpts.lon) !== null)
+	);
 	if (!loc.tz) {
 	 try {
 		const resolvedTz = await lookupTimezoneForCoords(loc.lat, loc.lon, { fetchFn });
@@ -526,6 +547,14 @@ export async function executeBackendSearch(searchOpts = {}) {
 	 };
 	});
 	// Build a sanitized planner button payload for the Screen UI to render below the organic chat reply
+	const rawReqLocLow = typeof searchOpts.location === "string" ? searchOpts.location.trim().toLowerCase() : "";
+	const plannerLocFields = hasExplicitLocOverride
+	 ? (rawReqLocLow === "default" && !loc.unresolvedQuery
+		? { location: "default" }
+		: rawReqLocLow === "current"
+		 ? {}
+		 : { location: loc.name, lat: loc.lat, lon: loc.lon })
+	 : {};
 	const plannerQuery = sanitizeKinAction({
 	 type: "find_visibility_windows",
 	 triggerType: visQuery.triggerType,
@@ -537,7 +566,7 @@ export async function executeBackendSearch(searchOpts = {}) {
 	 useLightSettings: visQuery.useLightSettings,
 	 equipmentMode: visQuery.equipmentMode,
 	 bortle: visQuery.bortle,
-	 ...(wantCustomLoc ? { location: searchOpts.location.trim() } : {}),
+	 ...plannerLocFields,
 	 ...(searchOpts.timeWindowStart && searchOpts.timeWindowEnd ? { timeWindowStart: searchOpts.timeWindowStart, timeWindowEnd: searchOpts.timeWindowEnd } : {}),
 	 ...(searchOpts.skyRegionPreset ? { skyRegionPreset: searchOpts.skyRegionPreset } : {}),
 	 ...(toFiniteNum(searchOpts.azMin) !== null ? { azMin: searchOpts.azMin } : {}),
@@ -550,6 +579,7 @@ export async function executeBackendSearch(searchOpts = {}) {
 	 query: visQuery.title || q,
 	 count: items.length,
 	 location: loc.name,
+	 ...(loc.fallbackNote ? { locationNote: loc.fallbackNote } : {}),
 	 bortle: visQuery.bortle,
 	 equipmentMode: visQuery.equipmentMode,
 	 scanDays: scan.scanDays,
@@ -616,7 +646,7 @@ export function buildAiAssistantMessages({
  delete safeCtx.reminders;
  const persona = String(personality || DEFAULT_AI_PERSONALITY).trim().slice(0, 800);
  const searchRule = allowSearch
-	? `If you need catalog/event/city/log/visibility-window details not in SKY_CONTEXT, respond ONLY with {"reply":"","search":{"scope":"objects|events|cities|log|visibility","query":"term","days":30},"actions":[]} (scope:"log" accepts "all"|"observed"|"favorites"|"pinned"|name; scope:"visibility" computes real upcoming windows and accepts optional days:90, triggerType, timeWindowStart/End, skyRegionPreset, minAlt, useLightSettings, equipment, bortle, location). Otherwise set "search":null (never set search.query to "null" or "none").`
+	? `If you need catalog/event/city/log/visibility-window details not in SKY_CONTEXT, respond ONLY with {"reply":"","search":{"scope":"objects|events|cities|log|visibility","query":"term","days":30},"actions":[]} (scope:"log" accepts "all"|"observed"|"favorites"|"pinned"|name; scope:"visibility" computes real upcoming windows—pass "location":"city|preset|default|current" whenever checking a location other than SKY_CONTEXT.sky.location—and accepts optional days:90, triggerType, timeWindowStart/End, skyRegionPreset, minAlt, useLightSettings, equipment, bortle). Otherwise set "search":null (never set search.query to "null" or "none").`
 	: `Use "searchResults" in SKY_CONTEXT below, set "search":null, and write your final reply.`;
  const roleGuide = isExpert
 	? `You are ${name} inside Stargazer (a 3D planetarium). Give insightful, scientifically accurate astronomy guidance—including equipment/Bortle suitability, observing strategy, and astrophysical context when helpful—while staying concise and grounded in SKY_CONTEXT. Never invent reminders (built-in assistants cannot create Kin reminders; gently suggest switching to a Kin if asked).`
@@ -635,7 +665,7 @@ export function buildAiAssistantMessages({
 	ctxStr = JSON.stringify({
 	 sky: fitContextToBudget(safeCtx, 2800),
 	 thread: ctxPayload.thread,
-	 ...(searchResults ? { searchResults: { scope: searchResults.scope, query: searchResults.query, count: searchResults.count, items: (searchResults.items || []).slice(0, 6) } } : {})
+	 ...(searchResults ? { searchResults: { scope: searchResults.scope, query: searchResults.query, count: searchResults.count, items: (searchResults.items || []).slice(0, 6), ...(searchResults.location ? { location: searchResults.location } : {}), ...(searchResults.locationNote ? { locationNote: searchResults.locationNote } : {}) } } : {})
 	});
  }
  return [{ role: "system", content: systemPrompt }, ...recent, { role: "user", content: `SKY_CONTEXT: ${ctxStr}\n\nUSER MESSAGE: ${String(userMessage || "").slice(0, 1200)}` }];
@@ -690,7 +720,19 @@ export async function runKinChatTurn(payload = {}, { askFn = kinAsk, fetchFn = f
  }
  const parsed1 = parseKinJsonReply(await callPass(null, true), { allowReminders });
  if (parsed1.search?.query || (parsed1.search?.scope === "visibility" && parsed1.search?.triggerType === "visible_count")) {
-	const searchResults = await executeBackendSearch({ ...parsed1.search, skyContext, fetchFn });
+	// Carry Pass-1 co-emitted `set_location` into a `visibility` search when `search` omitted an explicit location
+	let searchInput = parsed1.search;
+	if (searchInput.scope === "visibility" && !searchInput.location && toFiniteNum(searchInput.lat) === null && toFiniteNum(searchInput.lon) === null) {
+	 const setLocAct = parsed1.actions.find((a) => a.type === "set_location");
+	 if (setLocAct) {
+		if (toFiniteNum(setLocAct.lat) !== null && toFiniteNum(setLocAct.lon) !== null) {
+		 searchInput = { ...searchInput, lat: setLocAct.lat, lon: setLocAct.lon, ...(setLocAct.name ? { location: setLocAct.name } : {}) };
+		} else if (setLocAct.query || setLocAct.name) {
+		 searchInput = { ...searchInput, location: String(setLocAct.query || setLocAct.name).trim() };
+		}
+	 }
+	}
+	const searchResults = await executeBackendSearch({ ...searchInput, skyContext, fetchFn });
 	const parsed2 = parseKinJsonReply(await callPass(searchResults, false), { allowReminders });
 	return { reply: parsed2.reply || parsed1.reply || "Done!", actions: parsed2.actions.length ? parsed2.actions : parsed1.actions, searchUsed: searchResults, passes: 2 };
  }

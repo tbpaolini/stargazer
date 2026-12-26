@@ -382,9 +382,13 @@ await test("9. Open-Meteo 16-Day Hourly Forecast & Cache", async () => {
 });
 
 await test("10. Kin Actions: Tonight/Tomorrow, Integer Dates, Timezone, Default Location & Hybrid Events", async () => {
-  // Unset default location must throw helpful error
+  // Unset default location falls back gracefully (settings.location -> Flagstaff fallback)
   await filesPut("state/settings.json", { toggles: { lightPollution: true, daylight: true, weather: false } });
-  assert.throws(() => resolveLocation({ location: "default" }, {}, []), /No default location/);
+  assert.equal(resolveLocation({ location: "default" }, {}, []).name, "Flagstaff Dark Sky (Default Fallback)");
+  assert.equal(
+    resolveLocation({ location: "default" }, { location: { name: "Active City", lat: 10, lon: 20, bortle: 6 } }, []).name,
+    "Active City"
+  );
 
   const settingsWithDefault = {
     userTzOffsetMin: -180,
@@ -4786,6 +4790,180 @@ await test("66. Minimized Kin Bubble Desktop Mouse Drag Disables Native Image Dr
   assert.match(stylesSrc, /\.kin-bubble\{[^}]*-webkit-user-drag:none[^}]*\}/, ".kin-bubble must set -webkit-user-drag:none");
   assert.ok(stylesSrc.includes(".kin-bubble img{-webkit-user-drag:none}"), ".kin-bubble img must set -webkit-user-drag:none");
   assert.ok(stylesSrc.includes(".kin-bubble>*{pointer-events:none}"), ".kin-bubble>* must set pointer-events:none");
+});
+
+await test("67. Unified Location Resolution, City Comma/Abbreviation Search & In-App Visibility Sync", async () => {
+  const zlibMod = await import("node:zlib");
+  const citiesTsv = zlibMod.gunzipSync(fs.readFileSync(path.join(DIST_PACK_DIR, "cities.tsv.gz"))).toString("utf8");
+  const allCities = parseCitiesTsv(citiesTsv);
+  assert.ok(allCities.length > 5000, `Expected full cities catalog, got ${allCities.length}`);
+
+  // 1. Comma-separated queries, state abbreviations, full country names, and neighborhood fallback
+  const cityCases = [
+    ["São Paulo", "São Paulo"],
+    ["Sao Paulo", "São Paulo"],
+    ["São Paulo, Brazil", "São Paulo"],
+    ["São Paulo, BR", "São Paulo"],
+    ["São Paulo, SP, BR", "São Paulo"],
+    ["New York", "New York City"],
+    ["New York, NY, US", "New York City"],
+    ["New York City", "New York City"],
+    ["Albany, NY, US", "Albany"],
+    ["Mooca", "Mooca"],
+    ["Mooca, São Paulo", "Mooca"],
+    ["Pinheiros, São Paulo", "Pinheiros"],
+    ["SomeFakeDistrict, São Paulo", "São Paulo"]
+  ];
+  for (const [q, expectedName] of cityCases) {
+    const top = searchCitiesWithFuzzy(allCities, q, { limit: 1 }).results[0];
+    assert.ok(top && top.n === expectedName, `City query "${q}" expected "${expectedName}", got ${top ? `${top.n}, ${top.s}, ${top.c}` : "null"}`);
+  }
+  const nyTop = searchCitiesWithFuzzy(allCities, "New York, NY, US", { limit: 1 }).results[0];
+  assert.equal(nyTop.s, "New York");
+  assert.equal(nyTop.c, "US");
+
+  // 2. Unified resolveLocation() order, shortcuts, presets, coords, object location, and fallback notes
+  const { needsCityCatalogForLocation } = await import("../backend/catalog_loader.js");
+  assert.equal(needsCityCatalogForLocation({}), false);
+  assert.equal(needsCityCatalogForLocation({ location: "default" }), false);
+  assert.equal(needsCityCatalogForLocation({ location: "CURRENT" }), false);
+  assert.equal(needsCityCatalogForLocation({ lat: 40.71, lon: -74.01 }), false);
+  assert.equal(needsCityCatalogForLocation({ location: { name: "NYC", lat: 40.71, lon: -74.01 } }), false);
+  assert.equal(needsCityCatalogForLocation({ location: "New York, NY, US" }), true);
+
+  const testSettings = {
+    location: { name: "New York City, New York, US", lat: 40.71, lon: -74.01, tz: "America/New_York" },
+    defaultLocation: { name: "São Paulo, São Paulo, BR", lat: -23.55, lon: -46.64, tz: "America/Sao_Paulo", bortle: 9, lightSettings: { bortle: 9, lightPollution: true, daylight: true, weather: false } },
+    presets: [
+      { name: "São Bernardo do Campo, São Paulo, BR", lat: -23.69, lon: -46.56, bortle: 8, tz: "America/Sao_Paulo" },
+      { name: "São Paulo, São Paulo, BR", lat: -23.55, lon: -46.64, bortle: 9, tz: "America/Sao_Paulo" },
+      { name: "Casa", lat: -23.58533, lon: -46.60055, tz: "America/Sao_Paulo", bortle: 9 }
+    ],
+    bortle: 7
+  };
+
+  assert.equal(resolveLocation({}, testSettings, allCities, { defaultTo: "default" }).name, "São Paulo, São Paulo, BR");
+  assert.equal(resolveLocation({}, testSettings, allCities, { defaultTo: "current" }).name, "New York City, New York, US");
+  assert.equal(resolveLocation({ location: "default" }, testSettings, allCities).name, "São Paulo, São Paulo, BR");
+  const curRes = resolveLocation({ location: "current" }, testSettings, allCities);
+  assert.equal(curRes.name, "New York City, New York, US", `"current" must never fuzzy-match Torrent, got ${curRes.name}`);
+  assert.equal(resolveLocation({ location: "Casa" }, testSettings, allCities).name, "Casa");
+  assert.equal(resolveLocation({ location: "São Paulo" }, testSettings, allCities).name, "São Paulo, São Paulo, BR");
+  const nyResolved = resolveLocation({ location: "New York, NY, US" }, testSettings, allCities);
+  assert.equal(nyResolved.name, "New York City, New York, United States");
+  assert.ok(Math.abs(nyResolved.lat - 40.71) < 1e-9);
+  assert.ok(Math.abs(nyResolved.lon - (-74.01)) < 1e-9);
+  assert.equal(resolveLocation({ location: { name: "Custom NYC", lat: 40.71, lon: -74.01 } }, testSettings, allCities).name, "Custom NYC");
+  assert.equal(resolveLocation({ lat: 35.69, lon: 139.69 }, testSettings, allCities).lat, 35.69);
+
+  // Unresolved location falls back with explicit warning note
+  const unresDef = resolveLocation({ location: "Zyxwvutlandia Nowhereville" }, testSettings, allCities, { defaultTo: "default" });
+  assert.equal(unresDef.name, "São Paulo, São Paulo, BR");
+  assert.ok(unresDef.fallbackNote && unresDef.fallbackNote.includes("Zyxwvutlandia Nowhereville") && unresDef.fallbackNote.includes("São Paulo"));
+  const unresCur = resolveLocation({ location: "Zyxwvutlandia Nowhereville" }, testSettings, allCities, { defaultTo: "current" });
+  assert.equal(unresCur.name, "New York City, New York, US");
+  assert.ok(unresCur.fallbackNote && unresCur.fallbackNote.includes("New York City"));
+
+  // Missing defaultLocation falls back to settings.location
+  const noDefSettings = { location: testSettings.location, bortle: 6 };
+  assert.equal(resolveLocation({}, noDefSettings, allCities, { defaultTo: "default" }).name, "New York City, New York, US");
+  assert.equal(resolveLocation({ location: "default" }, noDefSettings, allCities, { defaultTo: "default" }).name, "New York City, New York, US");
+
+  // 3. Backend actions share defaults, shortcuts, fallback notes, and kin.json schema limit
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "kin.json"), "utf8"));
+  for (const act of manifest.actions) {
+    assert.ok(JSON.stringify(act.input).length < 2000, `kin.json action ${act.name} input schema exceeds 2,000 chars`);
+    if (["sky_report", "lookup_object", "sky_events", "find_visibility_windows", "manage_reminders"].includes(act.name)) {
+      assert.match(act.input.properties.location.description, /current/i, `${act.name}.location description should document 'current'`);
+    }
+  }
+  await filesPut("state/settings.json", testSettings);
+  await writePackFile("packs/cities.tsv", citiesTsv);
+  const mockNoNet = async () => ({ ok: false, status: 503, json: async () => ({}), text: async () => "" });
+  const nowRef = new Date("2027-01-25T12:00:00Z");
+
+  const srDef = await handleSkyReport({}, { nowDate: nowRef, autoDownload: false, fetchFn: mockNoNet });
+  assert.ok(srDef.includes("São Paulo, São Paulo, BR"), `sky_report omitted location should use defaultLocation, got: ${srDef.split("\n")[0]}`);
+  const srCur = await handleSkyReport({ location: "current" }, { nowDate: nowRef, autoDownload: false, fetchFn: mockNoNet });
+  assert.ok(srCur.includes("New York City, New York, US"), `sky_report("current") should use settings.location, got: ${srCur.split("\n")[0]}`);
+  const srUnk = await handleSkyReport({ location: "Zyxwvutlandia Nowhereville" }, { nowDate: nowRef, autoDownload: false, fetchFn: mockNoNet });
+  assert.ok(srUnk.includes("Location Note:"), "sky_report must surface Location Note on unresolved location");
+
+  const loDef = await handleLookupObject({ query: "Sirius" }, { nowDate: nowRef, autoDownload: false, fetchFn: mockNoNet });
+  assert.ok(loDef.includes("São Paulo, São Paulo, BR"));
+  const seDef = await handleSkyEvents({ days: 7 }, { nowDate: nowRef, autoDownload: false, fetchFn: mockNoNet });
+  assert.ok(seDef.includes("São Paulo, São Paulo, BR"));
+  const fwDef = await handleFindVisibilityWindows({ target: "Mercury", scanDays: 20, maxWindows: 2, useLightSettings: false }, { nowDate: nowRef, autoDownload: false, fetchFn: mockNoNet });
+  assert.ok(fwDef.includes("São Paulo, São Paulo, BR"));
+  const fwUnk = await handleFindVisibilityWindows({ target: "Mercury", location: "Zyxwvutlandia Nowhereville", scanDays: 20, maxWindows: 1, useLightSettings: false }, { nowDate: nowRef, autoDownload: false, fetchFn: mockNoNet });
+  assert.ok(fwUnk.includes("Location Note:") && fwUnk.includes("São Paulo, São Paulo, BR"));
+
+  // manage_reminders locMode alignment
+  await saveReminders({ version: 1, updatedAtMs: 0, reminders: [] });
+  await handleManageReminders({ mode: "create", target: "Sirius", useLightSettings: false }, { nowDate: nowRef, autoDownload: false, fetchFn: mockNoNet }, { kinId: "kin_a", groupId: null });
+  await handleManageReminders({ mode: "create", target: "Vega", location: "current", useLightSettings: false }, { nowDate: nowRef, autoDownload: false, fetchFn: mockNoNet }, { kinId: "kin_a", groupId: null });
+  await handleManageReminders({ mode: "create", target: "Procyon", location: "Casa", useLightSettings: false }, { nowDate: nowRef, autoDownload: false, fetchFn: mockNoNet }, { kinId: "kin_a", groupId: null });
+  await handleManageReminders({ mode: "create", target: "Rigel", location: "New York, NY, US", useLightSettings: false }, { nowDate: nowRef, autoDownload: false, fetchFn: mockNoNet }, { kinId: "kin_a", groupId: null });
+  const savedRems = (await loadReminders()).reminders;
+  assert.equal(savedRems.find((r) => r.targetQuery === "Sirius")?.locationSpec?.mode, "default");
+  assert.equal(savedRems.find((r) => r.targetQuery === "Vega")?.locationSpec?.mode, "current");
+  assert.equal(savedRems.find((r) => r.targetQuery === "Procyon")?.locationSpec?.mode, "preset");
+  assert.equal(savedRems.find((r) => r.targetQuery === "Rigel")?.locationSpec?.mode, "custom");
+
+  // 4. In-app kin_companion.js: object location, string location, "default"/"current", omitted default, Pass-1 set_location carry
+  const sanObjLoc = sanitizeKinAction({ type: "find_visibility_windows", query: "Mercury", location: { name: "New York City, New York, US", lat: 40.71, lon: -74.01 } });
+  assert.equal(sanObjLoc?.lat, 40.71);
+  assert.equal(sanObjLoc?.lon, -74.01);
+  assert.equal(sanObjLoc?.location, "New York City, New York, US");
+
+  const parsedObjLoc = parseKinJsonReply(JSON.stringify({ reply: "", search: { scope: "visibility", query: "Mercury", days: 30, location: { name: "New York City, New York, US", lat: 40.71, lon: -74.01 } }, actions: [] }));
+  assert.equal(parsedObjLoc.search?.lat, 40.71);
+  assert.equal(parsedObjLoc.search?.lon, -74.01);
+  assert.equal(parsedObjLoc.search?.location, "New York City, New York, US");
+
+  const inAppCtx = { location: testSettings.location, timeIso: nowRef.toISOString(), optics: { mode: "naked_eye", bortle: 9 } };
+  const visOmit = await executeBackendSearch({ scope: "visibility", query: "Mercury", days: 20, useLightSettings: false, skyContext: inAppCtx, fetchFn: mockNoNet });
+  assert.equal(visOmit.location, "New York City, New York, US");
+  const visDef = await executeBackendSearch({ scope: "visibility", query: "Mercury", days: 20, location: "default", useLightSettings: false, skyContext: inAppCtx, fetchFn: mockNoNet });
+  assert.equal(visDef.location, "São Paulo, São Paulo, BR");
+  assert.equal(visDef.plannerQuery?.location, "default");
+  const visCasa = await executeBackendSearch({ scope: "visibility", query: "Mercury", days: 20, location: "Casa", useLightSettings: false, skyContext: inAppCtx, fetchFn: mockNoNet });
+  assert.equal(visCasa.location, "Casa");
+  assert.equal(visCasa.plannerQuery?.location, "Casa");
+  const visUnk = await executeBackendSearch({ scope: "visibility", query: "Mercury", days: 20, location: "Zyxwvutlandia Nowhereville", useLightSettings: false, skyContext: inAppCtx, fetchFn: mockNoNet });
+  assert.equal(visUnk.location, "New York City, New York, US");
+  assert.ok(visUnk.locationNote && visUnk.locationNote.includes("Zyxwvutlandia Nowhereville"));
+
+  // Pass-1 co-emitted set_location carries into scope:"visibility" when search.location is omitted
+  let passIdx = 0;
+  const carryTurn = await runKinChatTurn(
+    { kinId: "kin_a", kinName: "Leo", userMessage: "Check Mercury in São Paulo", skyContext: inAppCtx },
+    {
+      fetchFn: mockNoNet,
+      askFn: async () => {
+        passIdx++;
+        if (passIdx === 1) {
+          return JSON.stringify({
+            reply: "",
+            search: { scope: "visibility", query: "Mercury", days: 20, useLightSettings: false },
+            actions: [{ type: "set_location", query: "São Paulo, Brazil" }]
+          });
+        }
+        return JSON.stringify({ reply: "Checked São Paulo!", search: null, actions: [] });
+      }
+    }
+  );
+  assert.equal(carryTurn.passes, 2);
+  assert.equal(carryTurn.searchUsed?.location, "São Paulo, São Paulo, BR");
+  assert.equal(carryTurn.searchUsed?.plannerQuery?.location, "São Paulo, São Paulo, BR");
+  assert.equal(carryTurn.searchUsed?.plannerQuery?.lat, -23.55);
+
+  const promptLoc = buildStructuredAskPrompt({ kinName: "Leo", userMessage: "When is Mercury up?", allowSearch: true });
+  assert.ok(promptLoc.includes('"location?":"city|preset|default|current"') && promptLoc.includes('"location":"city|preset|default|current"'));
+
+  // Verify standalone-sensitive anchor count in screen/app.js stays untouched
+  const appSrc = fs.readFileSync(path.join(ROOT, "screen/app.js"), "utf8");
+  assert.equal((appSrc.match(/\[c\.n, c\.s, c\.c\]/g) || []).length, 3, "screen/app.js must preserve 3 [c.n, c.s, c.c] standalone transform anchors");
 });
 
 if (!process.exitCode) {
