@@ -463,9 +463,9 @@ function localizedDisplayName(obj) {
 /** Lookup Trivia For Object @param {*} obj @returns {*} */
 function lookupTriviaForObject(obj) {
  if (!obj) return null;
- const name = objectDisplayName(obj), idSpaced = typeof obj.id === "string" ? obj.id.replace(/^(NGC|IC)0*(\d)/i, "$1 $2") : "";
- const base = catalogs.trivia[name] || (obj.messier ? catalogs.trivia[obj.messier] : null) || (obj.id ? catalogs.trivia[obj.id] : null) || (idSpaced ? catalogs.trivia[idSpaced] : null) || (obj.name ? catalogs.trivia[obj.name] : null) || null;
- const locText = localizeTrivia([name, obj.messier, obj.id, idSpaced, obj.name, obj.kind === "constellation" ? obj.id : null]);
+ const name = objectDisplayName(obj), idSpaced = typeof obj.id === "string" ? obj.id.replace(/^(NGC|IC)0*(\d)/i, "$1 $2") : "", hipKey = obj.hip ? `HIP ${obj.hip}` : null;
+ const base = catalogs.trivia[name] || (obj.messier ? catalogs.trivia[obj.messier] : null) || (obj.id ? catalogs.trivia[obj.id] : null) || (idSpaced ? catalogs.trivia[idSpaced] : null) || (obj.name ? catalogs.trivia[obj.name] : null) || (obj.bf ? catalogs.trivia[obj.bf] : null) || (hipKey ? catalogs.trivia[hipKey] : null) || null;
+ const locText = localizeTrivia([name, obj.messier, obj.id, idSpaced, obj.name, obj.bf, hipKey, obj.kind === "constellation" ? obj.id : null]);
  if (locText) return { ...(base || {}), t: locText };
  return base;
 }
