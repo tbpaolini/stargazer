@@ -70,8 +70,9 @@ jobs:
             exit 0
           fi
           curl -fsSL https://downloads.kinusercontent.com/workshop/kin.mjs -o /tmp/kin.mjs
-          git worktree add --detach /tmp/kindroid-deploy refs/heads/kindroid
-          trap 'git worktree remove --force /tmp/kindroid-deploy || true' EXIT
+          rm -rf /tmp/kindroid-deploy
+          git clone --single-branch --branch kindroid --depth 1 "file://${GITHUB_WORKSPACE}" /tmp/kindroid-deploy
+          trap 'rm -rf /tmp/kindroid-deploy || true' EXIT
           cd /tmp/kindroid-deploy
           max_attempts=3
           for attempt in $(seq 1 "$max_attempts"); do
@@ -81,13 +82,14 @@ jobs:
               exit 0
             else
               rc=$?
-              echo "::warning::Attempt ${attempt}/${max_attempts} failed (exit ${rc}):"
+              summary=$(printf '%s' "$out" | tr '\r\n' ' ' | cut -c1-500)
+              echo "::warning::Attempt ${attempt}/${max_attempts} failed (exit ${rc}): ${summary}"
               echo "$out"
               if [ "$attempt" -lt "$max_attempts" ]; then
                 echo "Retrying in 15s..."
                 sleep 15
               else
-                echo "::error::Kindroid deploy failed after ${max_attempts} attempts (last exit ${rc})."
+                echo "::error::Kindroid deploy failed after ${max_attempts} attempts (last exit ${rc}): ${summary}"
                 exit "$rc"
               fi
             fi
