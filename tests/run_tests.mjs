@@ -3297,7 +3297,8 @@ await test("49. v1.9.1 Static Undefined-Identifier Guard, Renderer hitTest/_draw
     "requestAnimationFrame", "cancelAnimationFrame", "queueMicrotask", "structuredClone", "atob", "btoa",
     "encodeURIComponent", "decodeURIComponent", "encodeURI", "decodeURI", "parseInt", "parseFloat", "isNaN",
     "isFinite", "globalThis", "process", "Buffer", "getComputedStyle", "matchMedia", "ResizeObserver",
-    "IntersectionObserver", "MutationObserver", "CSS", "HTMLElement", "Node", "Element", "Path2D", "WebSocket"
+    "IntersectionObserver", "MutationObserver", "CSS", "HTMLElement", "Node", "Element", "Path2D", "WebSocket",
+    "AbortSignal", "this", "arguments"
   ]);
   const stripCode = (src) => {
     let out = "";
@@ -3378,6 +3379,16 @@ await test("49. v1.9.1 Static Undefined-Identifier Guard, Renderer hitTest/_draw
   }
   const importErrors = [];
   const callErrors = [];
+  const memberErrors = [];
+  const findUndeclaredMemberAccesses = (code, rel, decls) => {
+    const errs = [];
+    for (const m of code.matchAll(/(?:^|[;\n{},=\s!?:(&|+\-*/%\[])([A-Za-z_$][\w$]*)\s*\??\.\s*[A-Za-z_$]/g)) {
+      const name = m[1];
+      if (JS_GLOBALS.has(name) || decls.has(name)) continue;
+      errs.push(`${rel}: undeclared member access ${name}.`);
+    }
+    return errs;
+  };
   for (const fp of jsFiles) {
     const raw = fs.readFileSync(fp, "utf8");
     const rel = path.relative(ROOT, fp);
@@ -3407,10 +3418,16 @@ await test("49. v1.9.1 Static Undefined-Identifier Guard, Renderer hitTest/_draw
     const code = stripCode(raw);
     for (const m of code.matchAll(/\b(?:function|class)\s+([A-Za-z_$][\w$]*)/g)) decls.add(m[1]);
     for (const m of code.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)/g)) decls.add(m[1]);
-    // Collect comma-separated declarations (`const a = ..., b = ...`)
+    // Collect comma-separated declarations (`const a = ..., b = ...` or `let a, b;`)
     for (const m of code.matchAll(/,\s*([A-Za-z_$][\w$]*)\s*=/g)) decls.add(m[1]);
-    // Collect single- and multi-line destructured bindings (`const { a, b } = ...` or `const [a, b] = ...`)
-    for (const m of code.matchAll(/\b(?:const|let|var)\s*[\[{]([\s\S]{1,1200}?)[\]}]\s*=/g)) {
+    for (const m of code.matchAll(/\b(?:const|let|var)\s+([^;=\n]+);/g)) {
+      for (const part of m[1].split(",")) {
+        const clean = part.trim();
+        if (/^[A-Za-z_$][\w$]*$/.test(clean)) decls.add(clean);
+      }
+    }
+    // Collect single- and multi-line destructured bindings (`const { a, b } = ...`, `const a = 1, [b, ...rest] = ...`, `const [a, b] of ...`)
+    for (const m of code.matchAll(/(?:\b(?:const|let|var)\s+|,\s*)[\[{]([\s\S]{1,1200}?)[\]}]\s*(?:=|\bof\b|\bin\b)/g)) {
       for (const id of m[1].matchAll(/\b([A-Za-z_$][\w$]*)\b/g)) decls.add(id[1]);
     }
     for (const m of code.matchAll(/\b([A-Za-z_$][\w$]*)\s*=>/g)) decls.add(m[1]);
@@ -3436,9 +3453,13 @@ await test("49. v1.9.1 Static Undefined-Identifier Guard, Renderer hitTest/_draw
       if (nextTok.startsWith("{")) continue;
       callErrors.push(`${rel}: undeclared call ${name}()`);
     }
+    memberErrors.push(...findUndeclaredMemberAccesses(code, rel, decls));
   }
+  const memberSelfCheck = findUndeclaredMemberAccesses(stripCode("function f() { child.stdin.on('error', () => {}); }"), "self-check.js", new Set(["f"]));
+  assert.ok(memberSelfCheck.some((e) => e.includes("child.")), `Expected member-access guard to catch undeclared child.stdin, got: ${JSON.stringify(memberSelfCheck)}`);
   assert.deepEqual(importErrors, [], `Broken imports detected:\n${importErrors.join("\n")}`);
   assert.deepEqual(callErrors, [], `Undeclared function calls detected:\n${callErrors.join("\n")}`);
+  assert.deepEqual(memberErrors, [], `Undeclared member accesses detected:\n${memberErrors.join("\n")}`);
 
   // 2. Regression test: handleSkyEvents({ target: "Moon" }) must not throw ReferenceError: moonPosition is not defined
   const moonEvRes = await handleSkyEvents({ target: "Moon", days: 7 });
