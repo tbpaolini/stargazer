@@ -348,7 +348,8 @@ window.addEventListener("message", async (ev) => {
     } else if (msg.kin === "kins") {
       reply({ kin: "kins", id, ok: true, kins: [{ id: "kin_leo", name: "Leo", groups: [] }, { id: "kin_fern", name: "Fernigan", groups: [] }], current: "kin_leo" });
     } else if (msg.kin === "avatar") {
-      reply({ kin: "avatar", id, ok: false, body: null });
+      const png1x1 = new Uint8Array([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,248,15,4,0,9,251,3,253,167,183,229,129,0,0,0,0,73,69,78,68,174,66,96,130]);
+      reply({ kin: "avatar", id, ok: true, body: new Blob([png1x1], { type: "image/png" }) });
     } else if (msg.kin === "action") {
       const r = await fetch("/__vfs/action", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(msg) });
       const d = await r.json();
@@ -973,6 +974,63 @@ async function run() {
         return { x: r.x, y: r.y, w: r.width, h: r.height };
       `);
       assert.ok(bubbleRect && bubbleRect.x >= 0 && bubbleRect.x + bubbleRect.w <= 1280, `Minimized bubble must be fully onscreen, got ${JSON.stringify(bubbleRect)}`);
+
+      // Verify native dragstart is cancelled, child pointer-events are disabled, and avatar <img> disables dragging
+      await waitFor('Boolean(document.querySelector(".kin-bubble:not(.hidden) img"))', 4000, "minimized bubble avatar img");
+      const dragGuard = await evalScreen(`
+        const b = document.querySelector(".kin-bubble:not(.hidden)");
+        const dragEv = new Event("dragstart", { bubbles: true, cancelable: true });
+        b.dispatchEvent(dragEv);
+        const childPointerEvents = Array.from(b.children).map((el) => getComputedStyle(el).pointerEvents);
+        const existingImg = b.querySelector("img");
+        return {
+          dragCancelled: dragEv.defaultPrevented,
+          bubbleWebkitUserDrag: getComputedStyle(b).webkitUserDrag,
+          childPointerEvents,
+          imgDraggable: existingImg ? existingImg.draggable : null,
+          imgWebkitUserDrag: existingImg ? getComputedStyle(existingImg).webkitUserDrag : null,
+        };
+      `);
+      assert.equal(dragGuard.dragCancelled, true, "Minimized bubble must cancel dragstart");
+      assert.equal(dragGuard.bubbleWebkitUserDrag, "none", "Minimized bubble must set -webkit-user-drag:none");
+      assert.ok(dragGuard.childPointerEvents.length > 0 && dragGuard.childPointerEvents.every((pe) => pe === "none"), `Expected all .kin-bubble children to have pointer-events:none, got ${JSON.stringify(dragGuard.childPointerEvents)}`);
+      assert.equal(dragGuard.imgDraggable, false, "Avatar <img> inside minimized bubble must have draggable=false");
+      assert.equal(dragGuard.imgWebkitUserDrag, "none", "Avatar <img> inside minimized bubble must set -webkit-user-drag:none");
+
+      // Real desktop mouse drag across viewport moves & edge-snaps bubble without expanding detached box
+      const startX = Math.round(bubbleRect.x + bubbleRect.w / 2);
+      const startY = Math.round(bubbleRect.y + bubbleRect.h / 2);
+      const onRightHalf = startX >= 640;
+      const targetX = onRightHalf ? 120 : 1160;
+      await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: startX, y: startY });
+      await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: startX, y: startY, button: "left", buttons: 1, clickCount: 1 });
+      for (let i = 1; i <= 6; i++) {
+        const mx = Math.round(startX + ((targetX - startX) * i) / 6);
+        await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: mx, y: startY, button: "left", buttons: 1 });
+        await sleep(20);
+      }
+      await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: targetX, y: startY, button: "left", buttons: 0, clickCount: 1 });
+      await sleep(320); // allow edge-snap transition + clear suppressClickUntil (260ms)
+      const afterDrag = await evalScreen(`
+        const b = document.querySelector(".kin-bubble:not(.hidden)");
+        const r = b ? b.getBoundingClientRect() : null;
+        const expanded = Boolean(document.querySelector(".kin-detached-box:not(.hidden)"));
+        return { rect: r ? { x: r.x, y: r.y, w: r.width, h: r.height } : null, expanded };
+      `);
+      assert.equal(afterDrag.expanded, false, "Mouse-dragging minimized bubble must NOT expand detached chat");
+      assert.ok(afterDrag.rect, "Minimized bubble must remain visible after drag");
+      if (onRightHalf) {
+        assert.ok(afterDrag.rect.x < 120, `Expected bubble snapped to left edge after drag, got x=${afterDrag.rect.x}`);
+      } else {
+        assert.ok(afterDrag.rect.x + afterDrag.rect.w > 1160, `Expected bubble snapped to right edge after drag, got x=${afterDrag.rect.x}`);
+      }
+
+      // Short mouse click after suppressClickUntil must still expand detached chat, then re-minimize
+      await clickAt(Math.round(afterDrag.rect.x + afterDrag.rect.w / 2), Math.round(afterDrag.rect.y + afterDrag.rect.h / 2));
+      await waitFor('Boolean(document.querySelector(".kin-detached-box:not(.hidden)"))', 4000, "short mouse click expands detached chat");
+      await evalScreen(`document.querySelector(".kin-detached-box button[title*='Minimize']").click();`);
+      await waitFor('Boolean(document.querySelector(".kin-bubble:not(.hidden)"))', 4000, "re-minimize detached chat bubble");
+
       await evalScreen(`document.getElementById("btn-night-vision").click();`);
       await sleep(120);
       await snapShot("04_night_vision_bubble");

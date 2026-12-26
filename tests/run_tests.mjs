@@ -4775,6 +4775,19 @@ await test("65. v1.9.0 / Pack v1.15.0: Trivia \\n\\n, Event/Planner i18n, Mercur
   assert.ok(promptWithVis.length <= 7800 && (promptWithVis.includes("plannerQuery") || promptWithVis.includes("startLocal")));
 });
 
+await test("66. Minimized Kin Bubble Desktop Mouse Drag Disables Native Image Drag", async () => {
+  const kinCompanionSrc = fs.readFileSync(path.join(ROOT, "screen/kin_companion.js"), "utf8");
+  const stylesSrc = fs.readFileSync(path.join(ROOT, "screen/styles.css"), "utf8");
+
+  assert.ok(kinCompanionSrc.includes("img.draggable = false;"), "renderAvatarInto must set img.draggable = false");
+  assert.ok(kinCompanionSrc.includes('bubbleNode.addEventListener("dragstart", (ev) => ev.preventDefault());'), "attachBubbleDrag must prevent dragstart");
+  assert.ok(kinCompanionSrc.includes('if (ev.pointerType === "mouse") ev.preventDefault();'), "attachBubbleDrag must prevent default on mouse pointerdown");
+
+  assert.match(stylesSrc, /\.kin-bubble\{[^}]*-webkit-user-drag:none[^}]*\}/, ".kin-bubble must set -webkit-user-drag:none");
+  assert.ok(stylesSrc.includes(".kin-bubble img{-webkit-user-drag:none}"), ".kin-bubble img must set -webkit-user-drag:none");
+  assert.ok(stylesSrc.includes(".kin-bubble>*{pointer-events:none}"), ".kin-bubble>* must set pointer-events:none");
+});
+
 if (!process.exitCode) {
   console.log(`\nALL ${passed} TESTS PASSED!`);
 }

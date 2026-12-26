@@ -184,7 +184,13 @@ export function createKinCompanion(host) {
  }
  return url;
  }
- function renderAvatarInto(box, kinId) {
+ /**
+ * Render a Kin or built-in AI assistant avatar inside `box`.
+ * Disables native HTML image dragging so desktop mouse drags move parent bubbles instead.
+ * @param {HTMLElement|null} box Target avatar container.
+ * @param {string|null} kinId Kin or built-in assistant ID.
+ */
+function renderAvatarInto(box, kinId) {
  if (!box) return;
  box.replaceChildren();
  if (isAiAssistantId(kinId)) {
@@ -197,6 +203,7 @@ export function createKinCompanion(host) {
 	const img = document.createElement("img");
 	img.src = url;
 	img.alt = name;
+	img.draggable = false;
 	img.style.cssText = "width:100%;height:100%;border-radius:50%;object-fit:cover;";
 	box.appendChild(img);
  } else {
@@ -556,12 +563,20 @@ export function createKinCompanion(host) {
  };
  placeSide(leftSlots, true); placeSide(rightSlots, false);
  }
- function attachBubbleDrag(det) {
+ /**
+ * Attach pointer-based drag and horizontal edge-snapping behavior to a minimized Kin bubble.
+ * Cancels native dragstart and mouse pointerdown defaults so desktop browsers do not hijack
+ * the gesture to drag the avatar image, while preserving short clicks (<= 6px) to expand.
+ * @param {object} det Detached chat state object holding `bubbleEl`, `side`, `y`, and `suppressClickUntil`.
+ */
+function attachBubbleDrag(det) {
  const bubbleNode = det.bubbleEl;
  if (!bubbleNode) return;
  let dragging = false, moved = false, startX = 0, startY = 0, origL = 0, origT = 0;
+ bubbleNode.addEventListener("dragstart", (ev) => ev.preventDefault());
  bubbleNode.addEventListener("pointerdown", (ev) => {
 	if (ev.button !== 0 && ev.pointerType === "mouse") return;
+	if (ev.pointerType === "mouse") ev.preventDefault();
 	dragging = true; moved = false; startX = ev.clientX; startY = ev.clientY;
 	origL = parseFloat(bubbleNode.style.left) || 8; origT = parseFloat(bubbleNode.style.top) || 66;
 	try { bubbleNode.setPointerCapture(ev.pointerId); } catch {}
