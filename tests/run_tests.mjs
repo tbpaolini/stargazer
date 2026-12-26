@@ -4501,6 +4501,68 @@ await test("63. UTF-8 Pipe Chunk Safety, 12/12 Language Packs, Partial Repair St
   assert.ok(appSrc.includes("Math.max(reportedFailed, Math.max(0, packCodes.length - doneCnt))"), "downloadAllLanguagePacksUi must surface missing packs as partial failure");
 });
 
+await test("64. Live Kindroid Audit Fixes: Non-Shallow Bundle, Fast-Fail Bridge, Instant Kins UI, Planner Sync, Temp/Alias/Pin/Unload & Stale Jobs", async () => {
+  const { localizeCityRecord } = await import("../screen/i18n.js");
+  const { filesLs, filesRm } = await import("../backend/kin_cli.js");
+
+  // 1. localizeCityRecord(null) matches full non-null return key shape (incl. name)
+  const nullCity = localizeCityRecord(null);
+  const fullCity = localizeCityRecord({ n: "Tokyo", s: "Tokyo", c: "JP", cn: "Japan" });
+  assert.deepEqual(Object.keys(nullCity).sort(), Object.keys(fullCity).sort(), "localizeCityRecord(null) keys must match non-null shape");
+  assert.equal(nullCity.name, "");
+
+  // 2. pruneStaleJobFiles handles decimal req_<Date.now()> & base-36 res_*; runOrchestrator drops >30m abandoned req_*
+  const nowMs = Date.now(), staleMs = nowMs - 45 * 60000;
+  const freshReq = `jobs/req_${nowMs}_fresh64.json`;
+  const staleReq = `jobs/req_${staleMs}_stale64.json`;
+  const staleRes = `jobs/res_${staleMs.toString(36)}_oldres64.json`;
+  const abandonedReq = `jobs/req_${nowMs}_abandoned64.json`;
+  try {
+    await filesPut(freshReq, { jobId: "fresh64", type: "ping", payload: {}, createdAtMs: nowMs });
+    await filesPut(staleReq, { jobId: "stale64", type: "ping", payload: {}, createdAtMs: staleMs });
+    await filesPut(staleRes, { jobId: "oldres64", ok: true, finishedAtMs: staleMs });
+    await pruneStaleJobFiles(nowMs, 100);
+    const afterPrune = await filesLs("jobs");
+    assert.ok(afterPrune.includes(freshReq), "Fresh decimal req_* must NOT be pruned");
+    assert.equal(afterPrune.includes(staleReq), false, "Stale >30m decimal req_* must be pruned");
+    assert.equal(afterPrune.includes(staleRes), false, "Stale >30m base-36 res_* must be pruned");
+
+    await filesPut(abandonedReq, { jobId: "abandoned64", type: "ping", payload: {}, createdAtMs: staleMs });
+    await runOrchestrator({ trigger: "action", action: "process_queue" }, { sliceBudgetMs: 8000, idleGraceMs: 400, pollIntervalMs: 100, skipKinEnd: true });
+    const afterOrch = await filesLs("jobs");
+    assert.equal(afterOrch.includes(abandonedReq), false, "Abandoned req_* older than 30m must be removed by orchestrator");
+    assert.equal(afterOrch.includes("jobs/res_abandoned64.json"), false, "Abandoned req_* must NOT be executed");
+  } finally {
+    for (const p of [freshReq, staleReq, staleRes, abandonedReq, "jobs/res_fresh64.json", "jobs/res_abandoned64.json"]) {
+      await filesRm(p).catch(() => {});
+    }
+  }
+
+  // 3. Static checks across CI workflow, bridge, companion, planner, app.js & renderer.js
+  const yml = fs.readFileSync(path.join(ROOT, ".github", "workflows", "sync-kindroid.yml"), "utf8");
+  assert.ok(yml.includes("--single-branch --branch kindroid --no-local") && !yml.includes("--depth 1"), "sync-kindroid.yml must clone full single-branch kindroid history (no --depth 1)");
+  assert.ok(yml.includes("bundle create -q /tmp/kindroid-verify.bundle --all") && yml.includes('"$rc" -eq 75'), "sync-kindroid.yml must pre-verify bundle unpack and only retry exit 75");
+
+  const bridgeSrc = fs.readFileSync(path.join(ROOT, "screen", "kin_bridge.js"), "utf8");
+  assert.ok(bridgeSrc.includes("fatalWakeError") && bridgeSrc.includes("{ timeoutMs = 180000 }"), "kin_bridge.js must fast-fail fatal wake errors and support custom submitMailboxJob timeoutMs");
+  assert.ok(bridgeSrc.includes('submitMailboxJob("refresh_weather", { lat: cLat, lon: cLon, plannerOnly: true }, null, { timeoutMs:'), "fetchPlannerWeather must pass bounded timeoutMs inside Kindroid");
+
+  const compSrc = fs.readFileSync(path.join(ROOT, "screen", "kin_companion.js"), "utf8");
+  assert.ok(compSrc.includes("function populateKinSelect()") && compSrc.includes("ensureAvatar(activeKinId).catch("), "kin_companion.js must render immediately without blocking on ensureAvatar/kin_list_kins");
+  assert.ok(compSrc.includes("refreshKins({ withGroups: true, fallbackBackend: !hostRes.ok }).catch("), "kin_companion.js open() must run group/backend refresh asynchronously");
+
+  const plannerSrc = fs.readFileSync(path.join(ROOT, "screen", "visibility_planner_ui.js"), "utf8");
+  assert.ok(plannerSrc.includes("opticsUserEdited") && plannerSrc.includes("if (!editingId && !opticsUserEdited && !lastScan) qf.els.opticsSel.value"), "visibility_planner_ui.js must sync optics to HUD mode until edited");
+
+  const appSrc = fs.readFileSync(path.join(ROOT, "screen", "app.js"), "utf8");
+  assert.ok(appSrc.includes('addCell(t("info.spectral"), `${colorLabel}${obj.spect ? " (" + obj.spect + ")" : ""}${tempText !== "—" ? " • " + tempText : ""}`)') && !appSrc.includes('addCell(t("info.distance"), `${tempText}'), "Star temperature must be under Spectral Type, not Distance");
+  assert.ok(appSrc.includes("function filterDisplayAliases(") && appSrc.includes("flushPendingSaves"), "app.js must deduplicate localized aliases and flush debounced saves on unload/hide");
+  assert.ok(appSrc.includes('t("preset.edit_aria", { name: locPresetName })') && appSrc.includes('t("preset.delete_aria", { name: locPresetName })'), "Preset aria-labels must use localized preset name");
+
+  const renSrc = fs.readFileSync(path.join(ROOT, "screen", "renderer.js"), "utf8");
+  assert.ok(renSrc.includes("Math.hypot(labelQueue[qi].ax - pt.x, labelQueue[qi].ay - pt.y) < 4"), "renderer.js must deduplicate base label when cyan pin marker occupies the same anchor");
+});
+
 if (!process.exitCode) {
   console.log(`\nALL ${passed} TESTS PASSED!`);
 }

@@ -70,9 +70,13 @@ jobs:
             exit 0
           fi
           curl -fsSL https://downloads.kinusercontent.com/workshop/kin.mjs -o /tmp/kin.mjs
-          rm -rf /tmp/kindroid-deploy
-          git clone --single-branch --branch kindroid --depth 1 "file://${GITHUB_WORKSPACE}" /tmp/kindroid-deploy
-          trap 'rm -rf /tmp/kindroid-deploy || true' EXIT
+          rm -rf /tmp/kindroid-deploy /tmp/kindroid-verify.bundle /tmp/kindroid-verify-unpack
+          git clone --single-branch --branch kindroid --no-local "${GITHUB_WORKSPACE}" /tmp/kindroid-deploy
+          trap 'rm -rf /tmp/kindroid-deploy /tmp/kindroid-verify.bundle /tmp/kindroid-verify-unpack || true' EXIT
+          git -C /tmp/kindroid-deploy bundle create -q /tmp/kindroid-verify.bundle --all
+          git clone -q /tmp/kindroid-verify.bundle /tmp/kindroid-verify-unpack
+          test -f /tmp/kindroid-verify-unpack/kin.json
+          rm -rf /tmp/kindroid-verify.bundle /tmp/kindroid-verify-unpack
           cd /tmp/kindroid-deploy
           max_attempts=3
           for attempt in $(seq 1 "$max_attempts"); do
@@ -85,11 +89,11 @@ jobs:
               summary=$(printf '%s' "$out" | tr '\r\n' ' ' | cut -c1-500)
               echo "::warning::Attempt ${attempt}/${max_attempts} failed (exit ${rc}): ${summary}"
               echo "$out"
-              if [ "$attempt" -lt "$max_attempts" ]; then
-                echo "Retrying in 15s..."
+              if [ "$rc" -eq 75 ] && [ "$attempt" -lt "$max_attempts" ]; then
+                echo "Retryable failure (exit 75); retrying in 15s..."
                 sleep 15
               else
-                echo "::error::Kindroid deploy failed after ${max_attempts} attempts (last exit ${rc}): ${summary}"
+                echo "::error::Kindroid deploy failed after ${attempt} attempt(s) (exit ${rc}): ${summary}"
                 exit "$rc"
               fi
             fi
