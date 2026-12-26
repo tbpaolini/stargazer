@@ -2,22 +2,27 @@
 import { kinKins, kinAsk, kinAiChatCompletion, filesGetJson, filesPut, debugLog } from "./kin_cli.js";
 import { loadAllCatalogs, searchCelestialObjects, attachDynamicComets } from "./catalog_loader.js";
 import { getCachedEvents } from "./events_updater.js";
-import { buildUnifiedEvents, searchEvents } from "../screen/events_engine.js";
+import { fetchAndCacheWeather, selectWeatherFromPayload, lookupTimezoneForCoords } from "./weather.js";
+import { buildUnifiedEvents, searchEvents, resolveIanaOffsetMinutes, formatDateTimeInTz, formatUtcOffset } from "../screen/events_engine.js";
+import { checkReminderFeasibility } from "../screen/reminder_feasibility.js";
+import { findUpcomingWindows, buildVisibilityQueryFromInput } from "../screen/planner_engine.js";
 import { searchCitiesWithFuzzy, normalizeSearchText } from "../screen/search_utils.js";
 import { getAiAssistant, DEFAULT_AI_PERSONALITY } from "../screen/ai_assistants.js";
 import { MIN_AI_MAX_TOKENS, MAX_AI_MAX_TOKENS, FILTER_KEYS, optNum as toFiniteNum } from "../screen/shared_utils.js";
 import { loadKinSettings } from "./chat_store.js";
 const PROMPT_MAX_CHARS = 7800;
-const VALID_SCOPES = new Set(["objects", "events", "cities", "log"]);
+const VALID_SCOPES = new Set(["objects", "events", "cities", "log", "visibility"]);
 const EMPTY_SEARCH_TERMS = new Set(["null", "none", "n/a", "na", "undefined", "-", "nil"]);
 const VALID_ACTIONS = new Set([
  "slew", "select_object", "jump_event", "set_location", "set_time", "playback",
- "pin", "follow", "toggle_filter", "set_optics", "log_object", "manage_reminder"
+ "pin", "follow", "toggle_filter", "set_optics", "log_object", "manage_reminder",
+ "find_visibility_windows"
 ]);
 const EQUIP_MODES = new Set(["naked_eye", "amateur", "long_exposure"]);
 const REM_TRIGGERS = new Set(["object_best_vis", "event_before", "event_best_vis", "visible_count"]);
 const REM_CATS = new Set(["any", "planets", "dsos", "events"]);
-const BASE_ACTION_SPEC = `{"type":"slew","az":0..360,"alt":-85..89,"fov":5..120}; {"type":"select_object","query":"..."}; {"type":"jump_event","query":"...","bestLocation?":true}; {"type":"set_location","name":"...","lat":0,"lon":0}|{"type":"set_location","query":"..."}; {"type":"set_time","iso":"..."}|{"type":"set_time","live":true}; {"type":"playback","speed":±0..86400}; {"type":"follow","query":"..."}|{"type":"follow","stop":true}; {"type":"pin","query":"...","remove?":true}|{"type":"pin","clearAll":true}; {"type":"toggle_filter","lightPollution|daylight|weather|constellations|constellationLabels|starLabels|dsos|planets|events|milkyWay|horizon|altAzGrid|eqGrid|ecliptic|nightVision":bool}; {"type":"set_optics","equipmentMode":"naked_eye"|"amateur"|"long_exposure","bortle":1..9,"fovReticleDeg":0..20,"manualMagLimit":null|1..14}; {"type":"log_object","query":"...","favorite?":bool,"observed?":bool}`;
+const CARDINAL_DIRS = new Set(["N", "NE", "E", "SE", "S", "SW", "W", "NW"]);
+const BASE_ACTION_SPEC = `{"type":"slew","az":0..360,"alt":-85..89,"fov":5..120}; {"type":"select_object","query":"..."}; {"type":"jump_event","query":"...","bestLocation?":true}; {"type":"set_location","name":"...","lat":0,"lon":0}|{"type":"set_location","query":"..."}; {"type":"set_time","iso":"..."}|{"type":"set_time","live":true}; {"type":"playback","speed":±0..86400}; {"type":"follow","query":"..."}|{"type":"follow","stop":true}; {"type":"pin","query":"...","remove?":true}|{"type":"pin","clearAll":true}; {"type":"toggle_filter","lightPollution|daylight|weather|constellations|constellationLabels|starLabels|dsos|planets|events|milkyWay|horizon|altAzGrid|eqGrid|ecliptic|nightVision":bool}; {"type":"set_optics","equipmentMode":"naked_eye"|"amateur"|"long_exposure","bortle":1..9,"fovReticleDeg":0..20,"manualMagLimit":null|1..14}; {"type":"log_object","query":"...","favorite?":bool,"observed?":bool}; {"type":"find_visibility_windows","query":"...","triggerType?":"object_best_vis|event_best_vis|event_before|visible_count","days?":90,"timeWindowStart?":"HH:MM","timeWindowEnd?":"HH:MM","skyRegionPreset?":"N..NW","minAlt?":10,"useLightSettings?":true}`;
 const REM_ACTION_SPEC = `{"type":"manage_reminder","mode":"create"|"cancel","id?":"...","title?":"...","triggerType?":"object_best_vis"|"event_before"|"event_best_vis"|"visible_count","query?":"...","leadMinutes?":60,"category?":"any|planets|dsos|events","minCount?":1,"delivery?":"soon|now|memory","recurrence?":"once|always","timeWindowStart?":"HH:MM","timeWindowEnd?":"HH:MM"}`;
 const REM_DELIVS = new Set(["soon", "now", "memory"]);
 /** Escape raw unescaped control characters (`\n`, `\r`, `\t`) appearing inside JSON str literals @param {str} jsonStr Candidate JSON substring @returns {str} Repaired JSON str */
@@ -276,6 +281,45 @@ export function sanitizeKinAction(a, { allowReminders = true } = {}) {
 	if (twStart && twEnd) { out.timeWindowStart = twStart; out.timeWindowEnd = twEnd; }
 	return out;
  }
+ if (t === "find_visibility_windows") {
+	const rawTrig = String(a.triggerType || "").trim();
+	const rawQ = String(a.query || a.target || a.event || "").trim().slice(0, 120);
+	const minC = toFiniteNum(a.minCount);
+	const trig = REM_TRIGGERS.has(rawTrig)
+	 ? rawTrig
+	 : (a.event ? "event_best_vis" : (!rawQ && (REM_CATS.has(a.category) || minC !== null)) ? "visible_count" : "object_best_vis");
+	if (trig !== "visible_count" && !rawQ) return null;
+	const out = { type: t, triggerType: trig };
+	if (rawQ) out.query = rawQ;
+	if (a.matchMode === "all" || a.matchMode === "any" || a.matchMode === "at_least") out.matchMode = a.matchMode;
+	const mMin = toFiniteNum(a.matchMinCount);
+	if (mMin !== null) out.matchMinCount = Math.max(1, Math.min(10, Math.round(mMin)));
+	const lead = toFiniteNum(a.leadMinutes);
+	if (lead !== null) out.leadMinutes = Math.max(5, Math.min(720, Math.round(lead)));
+	if (REM_CATS.has(a.category)) out.category = a.category;
+	if (minC !== null) out.minCount = Math.max(1, Math.min(50, Math.round(minC)));
+	const days = toFiniteNum(a.scanDays ?? a.days);
+	if (days !== null) out.scanDays = Math.max(1, Math.min(365, Math.round(days)));
+	const maxW = toFiniteNum(a.maxWindows);
+	if (maxW !== null) out.maxWindows = Math.max(1, Math.min(10, Math.round(maxW)));
+	if (typeof a.useLightSettings === "boolean") out.useLightSettings = a.useLightSettings;
+	const eq = String(a.equipmentMode || a.equipment || "").trim();
+	if (EQUIP_MODES.has(eq)) out.equipmentMode = eq;
+	const bortle = toFiniteNum(a.bortle);
+	if (bortle !== null) out.bortle = Math.max(1, Math.min(9, Math.round(bortle)));
+	if (typeof a.location === "string" && a.location.trim()) out.location = a.location.trim().slice(0, 80);
+	const twStart = typeof a.timeWindowStart === "string" && /^\d{1,2}:\d{2}$/.test(a.timeWindowStart.trim()) ? a.timeWindowStart.trim() : null;
+	const twEnd = typeof a.timeWindowEnd === "string" && /^\d{1,2}:\d{2}$/.test(a.timeWindowEnd.trim()) ? a.timeWindowEnd.trim() : null;
+	if (twStart && twEnd) { out.timeWindowStart = twStart; out.timeWindowEnd = twEnd; }
+	const preset = String(a.skyRegionPreset || "").trim().toUpperCase();
+	if (CARDINAL_DIRS.has(preset)) out.skyRegionPreset = preset;
+	const azMin = toFiniteNum(a.azMin), azMax = toFiniteNum(a.azMax), minAlt = toFiniteNum(a.minAlt), maxAlt = toFiniteNum(a.maxAlt);
+	if (azMin !== null) out.azMin = ((azMin % 360) + 360) % 360;
+	if (azMax !== null) out.azMax = ((azMax % 360) + 360) % 360;
+	if (minAlt !== null) out.minAlt = Math.max(0, Math.min(90, minAlt));
+	if (maxAlt !== null) out.maxAlt = Math.max(0, Math.min(90, maxAlt));
+	return out;
+ }
  return null;
 }
 /** Query Kindroid CLI for attached Kins and group chats, updating `cache/kins.json` @returns {Promise<{kins:Array<obj>}>} Attached Kins list */
@@ -322,7 +366,7 @@ export function buildStructuredAskPrompt({ kinName = "Kin", userMessage = "", th
  const buildWith = (hist, ctx, sr) => {
 	const ctxObj = { sky: ctx, thread: threadKind === "subject" && threadMeta ? threadMeta : { kind: "main" }, recent: hist, ...(sr ? { searchResults: sr } : {}) };
 	const searchInst = allowSearch
-	 ? `Need data not in CONTEXT? Return {"reply":"","search":{"scope":"objects|events|cities|log","query":"term","days":30},"actions":[]} (scope:"log" accepts "all"|"observed"|"favorites"|"pinned" or name).`
+	 ? `Need data not in CONTEXT? Return {"reply":"","search":{"scope":"objects|events|cities|log|visibility","query":"term","days":30},"actions":[]} (scope:"log" accepts "all"|"observed"|"favorites"|"pinned"|name; scope:"visibility" computes upcoming windows, optional days:90, triggerType, timeWindowStart/End, skyRegionPreset, minAlt, useLightSettings, equipment, bortle, location).`
 	 : `Use "searchResults" in CONTEXT, set "search":null, and write your final reply.`;
 	return [
 	 `ROLE & TASK: You are ${kinName} in Stargazer (3D planetarium). Reply warmly and concisely in character using CONTEXT JSON.`,
@@ -340,25 +384,60 @@ export function buildStructuredAskPrompt({ kinName = "Kin", userMessage = "", th
 	prompt = buildWith(recentHist.slice(-2), fitted, searchResults);
  }
  if (prompt.length > PROMPT_MAX_CHARS) {
-	const slimSr = searchResults ? { scope: searchResults.scope, query: searchResults.query, count: searchResults.count, items: (searchResults.items || []).slice(0, 5) } : null;
+	const slimSr = searchResults ? { scope: searchResults.scope, query: searchResults.query, count: searchResults.count, items: (searchResults.items || []).slice(0, 5), ...(searchResults.feasibility ? { feasibility: searchResults.feasibility } : {}) } : null;
 	prompt = buildWith([], fitContextToBudget(safeCtx, 1200), slimSr);
  }
  if (prompt.length > PROMPT_MAX_CHARS) {
-	prompt = buildWith([], { location: safeCtx.location, timeIso: safeCtx.timeIso }, searchResults ? { scope: searchResults.scope, query: searchResults.query, items: (searchResults.items || []).slice(0, 3) } : null);
+	prompt = buildWith([], { location: safeCtx.location, timeIso: safeCtx.timeIso }, searchResults ? { scope: searchResults.scope, query: searchResults.query, items: (searchResults.items || []).slice(0, 3), ...(searchResults.feasibility ? { feasibility: searchResults.feasibility } : {}) } : null);
  }
  return prompt;
 }
-/** Extract the first balanced JSON obj from a Kin reply str and clamp action params @param {str} rawText Raw stdout from `kin ask` @returns {{reply:str,search:obj|null,actions:Array<obj>,rawFallback:bool}} Parsed reply envelope */
+/** Normalize a 2-step search scope alias (`"windows"` / `"vis"` -> `"visibility"`).
+ * @param {string} rawScope Raw scope string from model JSON
+ * @returns {string} Canonical scope name
+ */
+function normalizeSearchScope(rawScope) {
+ const low = String(rawScope || "objects").trim().toLowerCase();
+ if (low === "windows" || low === "vis") return "visibility";
+ return VALID_SCOPES.has(low) ? low : "objects";
+}
+/** Extract the first balanced JSON obj from a Kin reply str, normalize optional search options, and clamp action params
+ * @param {string} rawText Raw stdout from `kin ask` or AI completion
+ * @param {{allowReminders?:boolean}} [opts] Toggle `manage_reminder` action support
+ * @returns {{reply:string,search:object|null,actions:Array<object>,rawFallback:boolean}} Parsed reply envelope
+ */
 export function parseKinJsonReply(rawText, { allowReminders = true } = {}) {
  const raw = String(rawText || "").trim();
  if (!raw) return { reply: "", search: null, actions: [], rawFallback: true };
  const cleaned = raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
  const obj = extractFirstJsonObject(cleaned);
  if (obj && typeof obj === "object" && !Array.isArray(obj)) {
-	const rawScope = String(obj.search?.scope || "objects").toLowerCase();
-	const qRaw = typeof obj.search?.query === "string" ? obj.search.query.trim().slice(0, 120) : "";
-	const q = qRaw && !EMPTY_SEARCH_TERMS.has(qRaw.toLowerCase()) ? qRaw : "";
-	const search = q ? { scope: VALID_SCOPES.has(rawScope) ? rawScope : "objects", query: q, days: Math.max(1, Math.min(365, Number(obj.search.days) || 30)) } : null;
+	const scope = normalizeSearchScope(obj.search?.scope);
+	const rawQuery = typeof obj.search?.query === "string"
+	 ? obj.search.query
+	 : typeof obj.search?.target === "string"
+		? obj.search.target
+		: typeof obj.search?.event === "string"
+		 ? obj.search.event
+		 : "";
+	const qTrim = rawQuery.trim().slice(0, 120);
+	const qValid = qTrim && !EMPTY_SEARCH_TERMS.has(qTrim.toLowerCase()) ? qTrim : "";
+	let search = null;
+	if (scope === "visibility" && (qValid || obj.search?.triggerType === "visible_count" || REM_CATS.has(obj.search?.category) || toFiniteNum(obj.search?.minCount) !== null)) {
+	 const vis = sanitizeKinAction({
+		type: "find_visibility_windows",
+		...obj.search,
+		query: qValid,
+		scanDays: obj.search?.scanDays ?? obj.search?.days ?? 90
+	 });
+	 if (vis) {
+		const { type: _t, ...visOpts } = vis;
+		const labelQ = qValid || `${vis.minCount || 3}+ ${vis.category || "any"}`;
+		search = { scope: "visibility", query: labelQ, days: vis.scanDays || 90, ...visOpts };
+	 }
+	} else if (qValid) {
+	 search = { scope, query: qValid, days: Math.max(1, Math.min(365, Number(obj.search.days) || 30)) };
+	}
 	const actions = Array.isArray(obj.actions) ? obj.actions.map((a) => sanitizeKinAction(a, { allowReminders })).filter(Boolean).slice(0, 6) : [];
 	return { reply: typeof obj.reply === "string" ? normalizeReplyNewlines(obj.reply) : "", search, actions, rawFallback: false };
  }
@@ -369,11 +448,116 @@ export function parseKinJsonReply(rawText, { allowReminders = true } = {}) {
  }
  return { reply: normalizeReplyNewlines(cleaned), search: null, actions: [], rawFallback: true };
 }
-/** Execute a scoped backend catalog/event/city search requested by a Kin during Pass 1 @param {obj} opts Search scope, query, horizon days and skyContext @returns {Promise<{scope:str,query:str,count:num,items:Array<obj>}>} Matching items */
-export async function executeBackendSearch({ scope = "objects", query = "", days = 30, skyContext = {} }) {
+/** Execute a scoped backend catalog, event, city, observing-log, or visibility-window search requested during Pass 1.
+ * For `scope: "visibility"` (or `"windows"`), reuses `buildVisibilityQueryFromInput`, `checkReminderFeasibility`,
+ * cached/fetched weather, and `findUpcomingWindows`, returning compact local-time windows plus a `plannerQuery`
+ * descriptor so the Screen UI can render a one-tap "Open Visibility Planner" button below the organic reply.
+ * @param {object} searchOpts Scope, query, horizon days, optional visibility overrides, `skyContext`, and `fetchFn`
+ * @returns {Promise<object>} Search result payload fed back into Pass 2
+ */
+export async function executeBackendSearch(searchOpts = {}) {
+ const { scope = "objects", query = "", days = 30, skyContext = {}, fetchFn = fetch } = searchOpts;
+ const sc = normalizeSearchScope(scope);
  const q = String(query || "").trim().slice(0, 120);
- if (!q) return { scope, query: q, count: 0, items: [] };
- const sc = VALID_SCOPES.has(String(scope || "").toLowerCase()) ? String(scope).toLowerCase() : "objects";
+ if (!q && !(sc === "visibility" && (searchOpts.triggerType === "visible_count" || REM_CATS.has(searchOpts.category)))) {
+	return { scope: sc, query: q, count: 0, items: [] };
+ }
+ if (sc === "visibility") {
+	const safeCtx = skyContext && typeof skyContext === "object" ? skyContext : {};
+	const refDate = safeCtx.timeIso ? new Date(safeCtx.timeIso) : new Date();
+	const validDate = Number.isNaN(refDate.getTime()) ? new Date() : refDate;
+	const startMs = validDate.getTime();
+	const settings = (await filesGetJson("state/settings.json")) || {};
+	const wantCustomLoc = Boolean(typeof searchOpts.location === "string" && searchOpts.location.trim());
+	const cats = await loadAllCatalogs({ includeAmateurStars: true, includeAmateurDso: true, includeCities: wantCustomLoc, autoDownload: false, settings, fetchFn });
+	const dyn = await getCachedEvents();
+	attachDynamicComets(cats, dyn, validDate);
+	let loc = {
+	 name: safeCtx.location?.name || settings?.location?.name || "Active Location",
+	 lat: Number.isFinite(safeCtx.location?.lat) ? safeCtx.location.lat : (Number.isFinite(settings?.location?.lat) ? settings.location.lat : 0),
+	 lon: Number.isFinite(safeCtx.location?.lon) ? safeCtx.location.lon : (Number.isFinite(settings?.location?.lon) ? settings.location.lon : 0),
+	 tz: safeCtx.location?.tz || settings?.location?.tz || null,
+	 bortle: toFiniteNum(searchOpts.bortle) ?? toFiniteNum(safeCtx.optics?.bortle) ?? toFiniteNum(safeCtx.location?.bortle) ?? toFiniteNum(settings?.bortle) ?? 5
+	};
+	if (wantCustomLoc) {
+	 const hitCity = searchCitiesWithFuzzy(cats.cities, searchOpts.location.trim(), { limit: 1 }).results[0];
+	 if (hitCity) {
+		loc = {
+		 name: [hitCity.n, hitCity.s && hitCity.s !== hitCity.n ? hitCity.s : "", hitCity.c].filter(Boolean).join(", "),
+		 lat: hitCity.lat, lon: hitCity.lon, tz: hitCity.tz || null,
+		 bortle: toFiniteNum(searchOpts.bortle) ?? hitCity.b ?? loc.bortle
+		};
+	 }
+	}
+	if (!loc.tz) {
+	 try {
+		const resolvedTz = await lookupTimezoneForCoords(loc.lat, loc.lon, { fetchFn });
+		if (resolvedTz) loc.tz = resolvedTz;
+	 } catch {}
+	}
+	const eqMode = searchOpts.equipmentMode || searchOpts.equipment || safeCtx.optics?.mode || settings?.equipmentMode || "naked_eye";
+	const searchFn = (term, c, d, l) => searchCelestialObjects(term, c, d, 1, { lat: l.lat, lon: l.lon })[0] || null;
+	const visQuery = buildVisibilityQueryFromInput(
+	 { ...searchOpts, query: q, scanDays: searchOpts.scanDays ?? days ?? 90, maxWindows: searchOpts.maxWindows ?? 5, equipment: eqMode, bortle: loc.bortle },
+	 { settings, catalogs: cats, loc, equipmentMode: eqMode, nowMs: startMs, searchObjectsFn: searchFn }
+	);
+	const feas = checkReminderFeasibility(visQuery, { loc: visQuery.locationSpec.snapshot, bortle: visQuery.bortle, equipmentMode: visQuery.equipmentMode, cats, dynamicEvents: dyn, nowMs: startMs });
+	let weatherPayload = null;
+	if (feas.ok && visQuery.useLightSettings) {
+	 try { weatherPayload = await fetchAndCacheWeather(loc.lat, loc.lon, { forceRefresh: false, fetchFn }); } catch { weatherPayload = null; }
+	}
+	const scan = feas.ok
+	 ? findUpcomingWindows(visQuery, { maxWindows: visQuery.maxWindows, scanDays: visQuery.scanDays, nowMs: startMs, settings, cats, dynamicEvents: dyn, weatherPayload, selectWeatherFn: selectWeatherFromPayload, searchObjectsFn: searchFn })
+	 : { location: loc, windows: [], scanDays: visQuery.scanDays };
+	const items = scan.windows.map((w) => {
+	 const pDt = new Date(w.peakMs ?? w.startMs);
+	 const offMin = loc.tz ? (resolveIanaOffsetMinutes(loc.tz, pDt) ?? 0) : (Number.isFinite(settings?.userTzOffsetMin) ? settings.userTzOffsetMin : 0);
+	 const tzLbl = formatUtcOffset(offMin);
+	 const tgt = w.matchedTargets?.[0];
+	 return {
+		startLocal: `${formatDateTimeInTz(new Date(w.startMs), offMin, { includeDate: true, includeTime: true, includeYear: true })} ${tzLbl}`,
+		peakLocal: formatDateTimeInTz(pDt, offMin, { includeDate: false, includeTime: true }),
+		endLocal: formatDateTimeInTz(new Date(w.endMs), offMin, { includeDate: false, includeTime: true }),
+		durationHours: Number(Number(w.durationHours || 1).toFixed(1)),
+		detail: w.detail,
+		...(tgt && Number.isFinite(tgt.alt) ? { altDeg: Math.round(tgt.alt), compass: tgt.compass || "" } : {}),
+		cloudPct: w.cloudPct ?? null,
+		weatherModel: w.cloudPct != null ? "forecast" : "clear_sky"
+	 };
+	});
+	// Build a sanitized planner button payload for the Screen UI to render below the organic chat reply
+	const plannerQuery = sanitizeKinAction({
+	 type: "find_visibility_windows",
+	 triggerType: visQuery.triggerType,
+	 ...(visQuery.triggerType === "visible_count" ? { category: visQuery.category, minCount: visQuery.minCount } : { query: visQuery.targetQuery || q }),
+	 ...(visQuery.triggerType === "object_best_vis" && visQuery.targets.length > 1 ? { matchMode: visQuery.matchMode, matchMinCount: visQuery.matchMinCount } : {}),
+	 ...(visQuery.triggerType === "event_before" ? { leadMinutes: visQuery.leadMinutes } : {}),
+	 scanDays: visQuery.scanDays,
+	 maxWindows: visQuery.maxWindows,
+	 useLightSettings: visQuery.useLightSettings,
+	 equipmentMode: visQuery.equipmentMode,
+	 bortle: visQuery.bortle,
+	 ...(wantCustomLoc ? { location: searchOpts.location.trim() } : {}),
+	 ...(searchOpts.timeWindowStart && searchOpts.timeWindowEnd ? { timeWindowStart: searchOpts.timeWindowStart, timeWindowEnd: searchOpts.timeWindowEnd } : {}),
+	 ...(searchOpts.skyRegionPreset ? { skyRegionPreset: searchOpts.skyRegionPreset } : {}),
+	 ...(toFiniteNum(searchOpts.azMin) !== null ? { azMin: searchOpts.azMin } : {}),
+	 ...(toFiniteNum(searchOpts.azMax) !== null ? { azMax: searchOpts.azMax } : {}),
+	 ...(toFiniteNum(searchOpts.minAlt) !== null ? { minAlt: searchOpts.minAlt } : {}),
+	 ...(toFiniteNum(searchOpts.maxAlt) !== null ? { maxAlt: searchOpts.maxAlt } : {})
+	});
+	return {
+	 scope: "visibility",
+	 query: visQuery.title || q,
+	 count: items.length,
+	 location: loc.name,
+	 bortle: visQuery.bortle,
+	 equipmentMode: visQuery.equipmentMode,
+	 scanDays: scan.scanDays,
+	 items,
+	 feasibility: { ok: feas.ok, hardErrors: feas.hardErrors, softWarnings: feas.softWarnings },
+	 plannerQuery
+	};
+ }
  if (sc === "log") {
 	const doc = (await filesGetJson("state/observing_log.json")) || {};
 	const observed = Array.isArray(doc.observed) ? doc.observed : [];
@@ -432,7 +616,7 @@ export function buildAiAssistantMessages({
  delete safeCtx.reminders;
  const persona = String(personality || DEFAULT_AI_PERSONALITY).trim().slice(0, 800);
  const searchRule = allowSearch
-	? `If you need catalog/event/city/log details not in SKY_CONTEXT, respond ONLY with {"reply":"","search":{"scope":"objects|events|cities|log","query":"term","days":30},"actions":[]} (scope:"log" accepts "all"|"observed"|"favorites"|"pinned" or name). Otherwise set "search":null (never set search.query to "null" or "none").`
+	? `If you need catalog/event/city/log/visibility-window details not in SKY_CONTEXT, respond ONLY with {"reply":"","search":{"scope":"objects|events|cities|log|visibility","query":"term","days":30},"actions":[]} (scope:"log" accepts "all"|"observed"|"favorites"|"pinned"|name; scope:"visibility" computes real upcoming windows and accepts optional days:90, triggerType, timeWindowStart/End, skyRegionPreset, minAlt, useLightSettings, equipment, bortle, location). Otherwise set "search":null (never set search.query to "null" or "none").`
 	: `Use "searchResults" in SKY_CONTEXT below, set "search":null, and write your final reply.`;
  const roleGuide = isExpert
 	? `You are ${name} inside Stargazer (a 3D planetarium). Give insightful, scientifically accurate astronomy guidance—including equipment/Bortle suitability, observing strategy, and astrophysical context when helpful—while staying concise and grounded in SKY_CONTEXT. Never invent reminders (built-in assistants cannot create Kin reminders; gently suggest switching to a Kin if asked).`
@@ -440,7 +624,7 @@ export function buildAiAssistantMessages({
  const systemPrompt = [
 	roleGuide,
 	`PERSONALITY: ${persona}`,
-	`OUTPUT FORMAT: Return ONLY the raw JSON object starting with { and ending with } (no prose before/after the JSON, no markdown code fences around the JSON). Inside "reply", use standard JSON \\n for line breaks (never literal /n); basic Markdown (**bold**, *italic*, bullets) is supported. Schema: {"reply":"string","search":null|{"scope":"objects|events|cities|log","query":"string","days":30},"actions":[]}.`,
+	`OUTPUT FORMAT: Return ONLY the raw JSON object starting with { and ending with } (no prose before/after the JSON, no markdown code fences around the JSON). Inside "reply", use standard JSON \\n for line breaks (never literal /n); basic Markdown (**bold**, *italic*, bullets) is supported. Schema: {"reply":"string","search":null|{"scope":"objects|events|cities|log|visibility","query":"string","days":30},"actions":[]}.`,
 	searchRule,
 	`OPTIONAL ACTIONS (max 6, only when helpful or requested): Each action MUST be a flat object with "type" (never nest under the action name), e.g. {"type":"set_time","iso":"..."} or {"type":"select_object","query":"Sirius"}. Allowed schemas: ${BASE_ACTION_SPEC}.`
  ].join("\n\n");
@@ -505,8 +689,8 @@ export async function runKinChatTurn(payload = {}, { askFn = kinAsk, fetchFn = f
 	);
  }
  const parsed1 = parseKinJsonReply(await callPass(null, true), { allowReminders });
- if (parsed1.search?.query) {
-	const searchResults = await executeBackendSearch({ scope: parsed1.search.scope, query: parsed1.search.query, days: parsed1.search.days, skyContext });
+ if (parsed1.search?.query || (parsed1.search?.scope === "visibility" && parsed1.search?.triggerType === "visible_count")) {
+	const searchResults = await executeBackendSearch({ ...parsed1.search, skyContext, fetchFn });
 	const parsed2 = parseKinJsonReply(await callPass(searchResults, false), { allowReminders });
 	return { reply: parsed2.reply || parsed1.reply || "Done!", actions: parsed2.actions.length ? parsed2.actions : parsed1.actions, searchUsed: searchResults, passes: 2 };
  }

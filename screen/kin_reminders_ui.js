@@ -139,7 +139,8 @@ export function createRemindersUi({ container, host, getActiveKin, getKins = () 
 	const rem = {
 		...fields, id: editingId || uid(), enabled: true, status: "active", expiredAtMs: null,
 		createdAtMs: editingId ? (reminders.find((x) => x.id === editingId)?.createdAtMs || Date.now()) : Date.now(),
-		kinId: getFormTargetKin()?.id || null, title: buildAutoQueryTitle(fields).slice(0, 80),
+		// Keep persisted Kin reminder titles strictly canonical English for backend `kin tell` isolation
+		kinId: getFormTargetKin()?.id || null, title: buildAutoQueryTitle(fields, { canonical: true }).slice(0, 80),
 		recurrence: rec, remainingCount: rec === "count" ? Math.max(1, Number(recCountInp.value) || 5) : null,
 		untilIso: rec === "until_date" ? recUntilInp.value : null,
 		delivery: isGroup && delivSel.value === "now" ? "soon" : delivSel.value,
@@ -205,9 +206,12 @@ export function createRemindersUi({ container, host, getActiveKin, getKins = () 
 		const av = mk("div", "kin-rem-avatar"), avUrl = rKin?.id ? getAvatarUrl(rKin.id) : null;
 		if (avUrl) av.appendChild(el("img", { src: avUrl, alt: rKinName }));
 		else { av.textContent = rKinName.slice(0, 1).toUpperCase(); if (rKin?.id) ensureAvatar(rKin.id).then((u) => { if (u && av.isConnected) av.replaceChildren(el("img", { src: u, alt: rKinName })); }).catch(() => {}); }
+		// Localize auto-generated reminder titles at render time while preserving custom titles verbatim
+		const remCanonAuto = buildAutoQueryTitle(r, { canonical: true });
+		const remDispTitle = !r.title || r.title === remCanonAuto ? buildAutoQueryTitle(r) : r.title;
 		card.append(
 		el("div", { class: "kin-rem-kin-row" }, av, mk("span", "muted-small kin-rem-kin-meta", `${rKinName} • ${destChat}`)),
-		el("div", { class: "coord-row row-between" }, mk("strong", null, `${r.title || r.targetQuery || r.eventQuery || r.triggerType}${r.targets?.length > 1 ? ` (${r.matchMode === "any" ? t("kin.rem_match_any") : r.matchMode === "at_least" ? `>=${r.matchMinCount}` : t("kin.rem_match_all")})` : ""}`), mk("span", "muted-small", pendingText ? t("kin.rem_syncing") : isExp ? t("kin.rem_expired") : r.enabled ? t("kin.rem_active") : t("kin.rem_paused")))
+		el("div", { class: "coord-row row-between" }, mk("strong", null, `${remDispTitle || r.targetQuery || r.eventQuery || r.triggerType}${r.targets?.length > 1 ? ` (${r.matchMode === "any" ? t("kin.rem_match_any") : r.matchMode === "at_least" ? `>=${r.matchMinCount}` : t("kin.rem_match_all")})` : ""}`), mk("span", "muted-small", pendingText ? t("kin.rem_syncing") : isExp ? t("kin.rem_expired") : r.enabled ? t("kin.rem_active") : t("kin.rem_paused")))
 		);
 		if (pendingText) { card.appendChild(el("div", { class: "kin-rem-pending-row" }, mk("span", "vis-spinner"), mk("span", "muted-small", pendingText))); listBox.appendChild(card); continue; }
 		const twLbl = formatTimeWindowLabel(r.timeWindow), delivLbl = r.delivery === "now" ? t("kin.rem_deliv_exact") : r.delivery === "memory" ? t("kin.rem_deliv_mem") : t("kin.rem_deliv_1h");
@@ -218,7 +222,7 @@ export function createRemindersUi({ container, host, getActiveKin, getKins = () 
 		);
 		if (isExp && r.expiredAtMs > 0) { const dl = Math.max(0, Math.ceil((EXPIRED_RETENTION_MS - (nowMs - Number(r.expiredAtMs))) / 86400000)); card.appendChild(mk("div", "muted-small", t("kin.rem_auto_del", { days: dl }))); }
 		const delBtn = mkBtn("mini-btn danger", t("hud.delete"), async () => {
-		if (await host.showConfirmDialog({ title: t("kin.rem_del_title"), message: t("kin.rem_del_body", { title: r.title || r.targetQuery || r.eventQuery || r.triggerType }), confirmLabel: t("hud.delete"), danger: true })) {
+		if (await host.showConfirmDialog({ title: t("kin.rem_del_title"), message: t("kin.rem_del_body", { title: remDispTitle || r.targetQuery || r.eventQuery || r.triggerType }), confirmLabel: t("hud.delete"), danger: true })) {
 			await runCardMutation(r.id, t("kin.rem_deleting"), null, t("kin.rem_deleted"), reminders.filter((x) => x.id !== r.id));
 		}
 		});

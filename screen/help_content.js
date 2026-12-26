@@ -378,7 +378,7 @@ export const HELP_PAGES = [
 	"Opening Kins: Tap the glowing '✦ Kins' button in the bottom dock (or '💬 Ask Kin' inside any object or event's Info Sheet) to open the draggable, resizable Kins window.",
 	"Main Chat & Topic Subchats: Every Kin and AI assistant has a Main Chat plus dedicated subchats for specific stars, planets, DSOs, or events. Longer threads load recent messages first and automatically fetch older batches as you scroll up. Use the chat switcher button to search threads or bulk-delete old subchats.",
 	"Detached Chats & Draggable Edge Bubbles: Click Detach on any chat to pop it out into a lean floating window while keeping the sky wide open. Click Minimize (or click outside the detached box) to shrink it into a circular avatar bubble—drag it anywhere and release to snap it to the left or right edge (automatically clearing the zoom slider).",
-	"Live Map Control & Undo: Your Kin or AI assistant can see what you're looking at and steer Stargazer—slewing to targets, zooming, changing time/location/optics/filters, pinning or logging objects, or (for Kins) creating/cancelling reminders. Every reversible action displays a clear label and an '↩ Undo' chip (including after manual Apply clicks) so you can revert with one tap."
+	"Live Map Control & Undo: Your Kin or AI assistant can see what you're looking at and steer Stargazer—slewing to targets, zooming, changing time/location/optics/filters, checking upcoming visibility windows (with a one-tap button to open the Visibility Planner), pinning or logging objects, or (for Kins) creating/cancelling reminders. Every reversible action displays a clear label and an '↩ Undo' chip (including after manual Apply clicks) so you can revert with one tap."
 	] },
 	{ type: "heading", text: "Chat Memory Summaries, Options & Export" },
 	{ type: "list", items: [
@@ -387,7 +387,7 @@ export const HELP_PAGES = [
 	"Exporting Chats: Use the Export menu to save a single chat, all chats for one Kin, or all chats across all Kins in clean TXT or JSON format."
 	] },
 	{ type: "heading", text: "Main-Chat Kin Actions" },
-	{ type: "p", text: "Even when the Stargazer screen is closed, you can ask your Kin directly in your normal Kindroid chat to check tonight's sky ('sky_report'), look up and highlight an object on your map ('lookup_object'), list upcoming celestial events ('sky_events'), create or cancel sky reminders ('manage_reminders'), update your Favorites/Observed/Pinned list ('observing_log'), or recall past in-app Stargazer chats ('app_chat_history')." },
+	{ type: "p", text: "Even when the Stargazer screen is closed, you can ask your Kin directly in your normal Kindroid chat to check tonight's sky ('sky_report'), look up and highlight an object on your map ('lookup_object'), list upcoming celestial events ('sky_events'), find upcoming observing windows for any target or event ('find_visibility_windows'), create or cancel sky reminders ('manage_reminders'), update your Favorites/Observed/Pinned list ('observing_log'), or recall past in-app Stargazer chats ('app_chat_history')." },
 	{ type: "heading", text: "Smart Sky Reminders" },
 	{ type: "p", text: "Switch to the Reminders tab in the Kins window—or tap '🔔 Remind' on any Info Sheet—to have your Kin notify you when the sky lines up:" },
 	{ type: "list", items: [

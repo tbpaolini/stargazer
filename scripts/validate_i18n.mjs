@@ -23,6 +23,22 @@ const DIST_PACK = fs.existsSync(path.join(ROOT, "dist_pack")) ? path.join(ROOT, 
 const sha256 = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
 const extractPlaceholders = (str) => [...new Set(String(str || "").match(/\{[a-zA-Z0-9_]+\}/g) || [])].sort();
 const NON_WESTERN_DIGITS = /[\u0660-\u0669\u06F0-\u06F9\u0966-\u096F]/;
+const BARE_SINGLE_NEWLINE_RE = /(?:^|[^\n])\n(?!\n)/;
+
+/**
+ * Validate that a trivia string uses plain-text `\n\n` paragraph spacing exclusively
+ * (no CR characters, bare single `\n` breaks, triple+ newlines, or leading/trailing whitespace).
+ * @param {string} text Decoded trivia string
+ * @param {string} label Diagnostic label for error reporting
+ * @param {(msg: string) => void} failFn Error collector callback
+ */
+function checkTriviaParagraphSpacing(text, label, failFn) {
+  if (typeof text !== "string") return;
+  if (/\r/.test(text)) failFn(`${label} contains raw carriage return (\\r)`);
+  if (BARE_SINGLE_NEWLINE_RE.test(text)) failFn(`${label} contains bare single newline (\\n) instead of \\n\\n`);
+  if (/\n{3,}/.test(text)) failFn(`${label} contains 3+ consecutive newlines`);
+  if (text !== text.trim()) failFn(`${label} contains leading or trailing whitespace`);
+}
 
 const langs = PACK_CONFIG.languages || {};
 const codes = Object.keys(langs);
@@ -125,6 +141,7 @@ for (const code of codes) {
   triviaEntries.forEach((ent, ti) => {
     if (TRIVIA_BAD_RE.test(ent)) fail(`${code}: trivia[${ti}] contains raw markup, hatnote, empty parens, or citation tag`);
     if (TRIVIA_IPA_RE.test(ent)) fail(`${code}: trivia[${ti}] contains stray IPA transcription`);
+    checkTriviaParagraphSpacing(ent, `${code}: trivia[${ti}]`, fail);
   });
 
   // Check exact 1:1 Help Glossary parity (45 entries, zero missing, zero stale keys)
@@ -179,6 +196,29 @@ for (const code of codes) {
   }
 
   console.log(`PASS: ${code} (${spec.nativeName}, ${spec.dir}) — ${Object.keys(ui).length} UI, ${Object.keys(cons).length} con, ${countryCount}/${stateCount}/${cityCount} loc, ${Object.keys(helpPages).length} help, ${Object.keys(pack.trivia?.entries || {}).length} trivia, ${(gzBuf.byteLength / 1024).toFixed(1)} KB gz`);
+}
+
+// Validate English expanded trivia pack (trivia.tsv.gz) paragraph spacing after unescaping `\\n`
+const triviaTsvGzPath = path.join(DIST_PACK, "trivia.tsv.gz");
+if (!fs.existsSync(triviaTsvGzPath)) {
+  fail(`missing ${triviaTsvGzPath}`);
+} else {
+  const tsvText = zlib.gunzipSync(fs.readFileSync(triviaTsvGzPath)).toString("utf8");
+  const rows = tsvText.split(/\r?\n/);
+  let checkedRows = 0;
+  for (let i = 1; i < rows.length; i++) {
+    if (!rows[i]) continue;
+    const cols = rows[i].split("\t");
+    const rowKey = cols[0] || `row#${i}`;
+    if (cols[1] !== undefined) {
+      checkTriviaParagraphSpacing(cols[1].replace(/\\n/g, "\n"), `trivia.tsv[${rowKey}].trivia`, fail);
+      checkedRows++;
+    }
+    if (cols[4]) {
+      checkTriviaParagraphSpacing(cols[4].replace(/\\n/g, "\n"), `trivia.tsv[${rowKey}].kin_trivia`, fail);
+    }
+  }
+  console.log(`PASS: trivia.tsv.gz paragraph spacing checked (${checkedRows} entries)`);
 }
 
 if (errors > 0) {

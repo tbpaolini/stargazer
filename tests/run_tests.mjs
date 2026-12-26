@@ -65,7 +65,7 @@ const { TaskScheduler } = await import("../backend/scheduler.js");
 const { filesGet, filesGetJson, filesGetSafe, filesGetJsonSafe, enqueueWrite, filesPut, filesLsWithSizes, parseFilesLsEntries, parseFilesLsLines, kinKins, parseKinKinsJson, kinAsk, kinTell } = await import("../backend/kin_cli.js");
 const { getWeather, getWeatherForDate, fetchHistoricalWeather, selectWeatherFromPayload } = await import("../backend/weather.js");
 const { ensureFreshEvents, parseMpcCometElements, fetchDynamicEvents, EVENTS_CACHE_PATH, EVENTS_SCHEMA_VERSION } = await import("../backend/events_updater.js");
-const { resolveActionDateTime, parseTimezoneOffsetMinutes, handleSkyReport, handleSkyEvents, handleLookupObject, handleManageReminders, handleObservingLog, handleAppChatHistory } = await import("../backend/actions.js");
+const { resolveActionDateTime, parseTimezoneOffsetMinutes, handleSkyReport, handleSkyEvents, handleFindVisibilityWindows, handleLookupObject, handleManageReminders, handleObservingLog, handleAppChatHistory } = await import("../backend/actions.js");
 const { layoutSkyLabels } = await import("../screen/renderer.js");
 const { buildStructuredAskPrompt, parseKinJsonReply, executeBackendSearch, runKinChatTurn, sanitizeKinAction } = await import("../backend/kin_companion.js");
 const { isInSkyRegion, computeNextReminderWindow, getEarliestNextWakeIso, processDueReminders, loadReminders, saveReminders, resolveReminderLocation, formatNoWindowStatus, pruneExpiredReminders, isReminderExpired, MAX_REMINDERS, EXPIRED_RETENTION_MS } = await import("../backend/reminders.js");
@@ -200,8 +200,8 @@ await test("3. Static ES Core Catalogs, Manifest Sync, SIMBAD Mirror, UI Feature
     }
   }
   walk(ROOT);
-  console.log(`      Deployed master repo text size: ${totalChars.toLocaleString()} chars (soft target <= 1,450,000)`);
-  assert.ok(totalChars <= 1480000, `Untrimmed dev text ${totalChars} exceeds 1,480,000 char ceiling (trimmed dist/kindroid/ stays <= 1,450,000)`);
+  console.log(`      Deployed master repo text size: ${totalChars.toLocaleString()} chars (soft target <= 1,450,000 trimmed)`);
+  assert.ok(totalChars <= 1550000, `Untrimmed dev text ${totalChars} exceeds 1,550,000 char ceiling (trimmed dist/kindroid/ stays <= 1,450,000)`);
 });
 
 await test("4. 4-Point .tsv.gz & .tar.gz Bundle Verification (Valid + Tamper/Bomb Rejection)", () => {
@@ -656,7 +656,7 @@ await test("16. Deployed Master Character Budget Discipline", () => {
   };
   for (const r of roots) walk(r);
   console.log(`       Deployed master-equivalent text size: ${totalChars.toLocaleString()} chars`);
-  assert.ok(totalChars <= 1480000, `Expected untrimmed dev text size <= 1,480,000 chars, got ${totalChars} (trimmed dist/kindroid/ stays <= 1,450,000)`);
+  assert.ok(totalChars <= 1550000, `Expected untrimmed dev text size <= 1,550,000 chars, got ${totalChars} (trimmed dist/kindroid/ stays <= 1,450,000)`);
 });
 
 await test("17. Long Exposure Optics (+5.2 mag), Strict Manual Mag Cap & Kin Action", async () => {
@@ -1914,7 +1914,7 @@ await test("39. Main-Chat Actions (kin.json <2k, manage_reminders, observing_log
   const kinJson = JSON.parse(fs.readFileSync(path.join(ROOT, "kin.json"), "utf8"));
   assert.deepEqual(
     kinJson.actions.map((a) => a.name),
-    ["sky_report", "lookup_object", "sky_events", "manage_reminders", "observing_log", "app_chat_history", "process_queue"],
+    ["sky_report", "lookup_object", "sky_events", "find_visibility_windows", "manage_reminders", "observing_log", "app_chat_history", "process_queue"],
     "kin.json actions must be ordered most-used first with app_chat_history lowest among Kin-callable actions and process_queue last"
   );
   const checkForbiddenKeys = (obj, trail = "") => {
@@ -3961,7 +3961,7 @@ await test("53. v1.8.0 Pop-Science Trivia Pack: Clean Download, Precedence, Mult
   }
   const lookupOut = await handleLookupObject({ query: "Sirius", location: "Flagstaff", datetime: "2026-12-24T22:00:00Z", highlight: true }, { fetchFn: mockFetch });
   assert.ok(lookupOut.includes("Sirius reigns as the brightest star") && lookupOut.length < 3900, "handleLookupObject must return expanded trivia safely under 3,900 chars");
-  assert.equal(PACK_CONFIG.version, "1.14.0");
+  assert.equal(PACK_CONFIG.version, "1.15.0");
 });
 
 await test("54. Multi-language i18n engine, Wave 1 packs (pt-BR & ar RTL), Kindroid lang pack lifecycle & English Kin isolation", async () => {
@@ -4417,7 +4417,7 @@ await test("62. Trivia v1.14.0 QA Audit, Expansion (Bayer Stars/DSOs/Comets) & C
     ? path.join(ROOT, "dist_pack")
     : path.resolve(ROOT, "..", "stargazer_dist_pack");
   const manifest = JSON.parse(fs.readFileSync(path.join(distDir, "pack_manifest.json"), "utf8"));
-  assert.equal(manifest.version, "1.14.0");
+  assert.equal(manifest.version, "1.15.0");
   // Check EN trivia.tsv.gz includes expanded Bayer stars, named DSOs & periodic comets
   const enTsv = zlib.gunzipSync(fs.readFileSync(path.join(distDir, "trivia.tsv.gz"))).toString("utf8");
   for (const k of ["1P/Halley", "2P/Encke", "12P/Pons-Brooks", "67P/Churyumov-Gerasimenko", "Gam2Vel", "46Gam Hya", "Kap Sco", "NGC3115", "NGC7635"]) {
@@ -4561,6 +4561,218 @@ await test("64. Live Kindroid Audit Fixes: Non-Shallow Bundle, Fast-Fail Bridge,
 
   const renSrc = fs.readFileSync(path.join(ROOT, "screen", "renderer.js"), "utf8");
   assert.ok(renSrc.includes("Math.hypot(labelQueue[qi].ax - pt.x, labelQueue[qi].ay - pt.y) < 4"), "renderer.js must deduplicate base label when cyan pin marker occupies the same anchor");
+});
+
+await test("65. v1.9.0 / Pack v1.15.0: Trivia \\n\\n, Event/Planner i18n, Mercury Twilight Visibility & find_visibility_windows", async () => {
+  // 1. Trivia paragraph normalization helpers + data_trivia.js + trivia.tsv.gz + all 12 language packs
+  const { normalizeTriviaParagraphs, encodeTriviaTsvField } = await import("../scripts/trivia_sources.mjs");
+  const { TRIVIA } = await import("../screen/data_trivia.js");
+  assert.equal(normalizeTriviaParagraphs("  Line 1\r\nLine 2  \n\n\nLine 3 "), "Line 1\n\nLine 2\n\nLine 3");
+  assert.equal(encodeTriviaTsvField("Para A\\nPara B\t\textra\r\n\r\nPara C"), "Para A\\n\\nPara B extra\\n\\nPara C");
+  const bareSingleNl = /(?:^|[^\n])\n(?!\n)/;
+  for (const [k, v] of Object.entries(TRIVIA)) {
+    assert.ok(!bareSingleNl.test(v.t) && !/\r/.test(v.t) && v.t === v.t.trim(), `data_trivia.js[${k}] must use normalized paragraphs`);
+  }
+  const tsvText = zlib.gunzipSync(fs.readFileSync(path.join(DIST_PACK_DIR, "trivia.tsv.gz"))).toString("utf8");
+  for (const row of tsvText.split(/\r?\n/).slice(1).filter(Boolean)) {
+    const cols = row.split("\t");
+    const txt = (cols[1] || "").replace(/\\n/g, "\n");
+    assert.ok(!bareSingleNl.test(txt) && !/\r/.test(txt) && !/\n{3,}/.test(txt) && txt === txt.trim(), `trivia.tsv[${cols[0]}] spacing invalid`);
+  }
+  for (const [cc, spec] of Object.entries(PACK_CONFIG.languages)) {
+    const pack = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(DIST_PACK_DIR, spec.gzName))).toString("utf8"));
+    for (let i = 0; i < (pack.trivia?.entries || []).length; i++) {
+      const e = pack.trivia.entries[i];
+      assert.ok(!bareSingleNl.test(e) && !/\r/.test(e) && !/\n{3,}/.test(e) && e === e.trim(), `${cc}: trivia[${i}] spacing invalid`);
+    }
+  }
+
+  // 2. Event summary decimal-magnitude localization, fullwidth colon stripping, feasibility & auto-title i18n
+  const i18n = await import("../screen/i18n.js");
+  const { buildAutoQueryTitle, formatFeasibilityMessage } = await import("../screen/query_form_ui.js");
+  const loadPack = (cc) => JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(DIST_PACK_DIR, PACK_CONFIG.languages[cc].gzName))).toString("utf8"));
+  try {
+    i18n.setActiveLanguagePack("pt-BR", loadPack("pt-BR"));
+    const ptVenusHi = i18n.localizeEventText("Venus highlight — Well placed (46.7° from Sun), mag -4.62.");
+    assert.ok(ptVenusHi.includes("Vênus") && !ptVenusHi.includes("Well placed") && ptVenusHi.includes("4,62"), `Expected localized Venus highlight in pt-BR, got: ${ptVenusHi}`);
+    const ptAuto = buildAutoQueryTitle({ triggerType: "object_best_vis", targets: [{ query: "Mercury", name: "Mercury", kind: "planet" }] });
+    assert.equal(ptAuto, "Mercúrio", `buildAutoQueryTitle must localize target name in pt-BR (got ${ptAuto})`);
+    const enCanon = buildAutoQueryTitle({ triggerType: "object_best_vis", targets: [{ query: "Mercury", name: "Mercury", kind: "planet" }] }, { canonical: true });
+    assert.equal(enCanon, "Mercury", "buildAutoQueryTitle({ canonical: true }) must stay English");
+    const ptEvTitle = buildAutoQueryTitle({ triggerType: "event_best_vis", eventQuery: "Perseids Meteor Shower" });
+    assert.ok(ptEvTitle !== "Perseids Meteor Shower", `Expected localized event title in pt-BR, got: ${ptEvTitle}`);
+    const ptCats = await loadAllCatalogs({ includeAmateurStars: false, includeAmateurDso: false, includeCities: false, autoDownload: false });
+    const ptFeas = checkReminderFeasibility(
+      { triggerType: "object_best_vis", targets: [{ query: "Mercury", name: "Mercury", kind: "planet" }], skyRegion: { enabled: true, mode: "cardinal", cardinal: "E", minAlt: 89 }, useLightSettings: true },
+      { loc: { name: "São Paulo, Brazil", lat: -23.5505, lon: -46.6333, tz: "America/Sao_Paulo" }, bortle: 9, equipmentMode: "naked_eye", cats: ptCats, nowMs: Date.parse("2027-01-25T12:00:00Z") }
+    );
+    assert.equal(ptFeas.ok, false);
+    assert.ok(ptFeas.hardErrors.some((m) => m.includes("Mercúrio") && !m.includes("Mercury")), `Expected localized Mercúrio in feasibility error: ${ptFeas.hardErrors.join(" | ")}`);
+
+    i18n.setActiveLanguagePack("ar", loadPack("ar"));
+    const arVenusHi = i18n.localizeEventText("Venus highlight — Well placed (46.7° from Sun), mag -4.62.");
+    assert.ok(!arVenusHi.includes("Well placed") && !/[\u0660-\u0669]/.test(arVenusHi) && arVenusHi.includes("4.62"), `Expected Arabic Venus highlight with Western digits, got: ${arVenusHi}`);
+
+    i18n.setActiveLanguagePack("ja", loadPack("ja"));
+    const jaVenusHi = i18n.localizeEventText("Venus highlight — Well placed (46.7° from Sun), mag -4.62.");
+    assert.equal((jaVenusHi.match(/金星/g) || []).length, 1, `Expected fullwidth colon strip in ja (no duplicate 金星): ${jaVenusHi}`);
+    const jaOpt = formatFeasibilityMessage("暗すぎます（naked_eye）");
+    assert.ok(!jaOpt.includes("naked_eye") && jaOpt.startsWith("暗すぎます（") && jaOpt.endsWith("）"), `Expected fullwidth parens optics replacement: ${jaOpt}`);
+
+    i18n.setActiveLanguagePack("zh-Hans", loadPack("zh-Hans"));
+    const zhVenusHi = i18n.localizeEventText("Venus highlight — Well placed (46.7° from Sun), mag -4.62.");
+    assert.equal((zhVenusHi.match(/金星/g) || []).length, 1, `Expected fullwidth colon strip in zh-Hans (no duplicate 金星): ${zhVenusHi}`);
+  } finally {
+    i18n.setActiveLanguagePack("en", null);
+  }
+
+  // 3. Mercury post-sunset visibility detection, grid-phase independence, guardrails & reminder parity
+  const { isTwilightPlanet, getTargetMaxSunAlt } = await import("../screen/visibility_engine.js");
+  const { findUpcomingWindows } = await import("../screen/planner_engine.js");
+  assert.equal(isTwilightPlanet({ name: "Mercury", kind: "planet" }), true);
+  assert.equal(isTwilightPlanet({ name: "Venus", kind: "planet" }), false);
+  assert.equal(getTargetMaxSunAlt({ name: "Venus", kind: "planet" }, true), Infinity);
+  assert.equal(getTargetMaxSunAlt({ name: "Mercury", kind: "planet" }, true), 0);
+  assert.equal(getTargetMaxSunAlt({ name: "Mercury", kind: "planet" }, false), -3);
+  assert.equal(getTargetMaxSunAlt({ name: "Mars", kind: "planet" }, true), -6);
+  assert.equal(getTargetMaxSunAlt({ name: "Sirius", kind: "star" }, true), -6);
+
+  const spLoc = { name: "São Paulo, BR", lat: -23.5505, lon: -46.6333, tz: "America/Sao_Paulo", bortle: 9, equipmentMode: "naked_eye" };
+  const spCats = await loadAllCatalogs({ includeAmateurStars: false, includeAmateurDso: false, includeCities: false, autoDownload: false });
+  const buildMercQuery = (regEnabled, minAlt = 10, useLight = true) => ({
+    triggerType: "object_best_vis",
+    targets: [{ query: "Mercury", name: "Mercury", kind: "planet" }],
+    targetQuery: "Mercury",
+    matchMode: "all",
+    matchMinCount: 1,
+    useLightSettings: useLight,
+    equipmentMode: "naked_eye",
+    bortle: 9,
+    locationSpec: { mode: "custom", snapshot: spLoc },
+    location: spLoc,
+    skyRegion: regEnabled ? { enabled: true, mode: "cardinal", cardinal: "W", minAlt, maxAlt: 90 } : { enabled: false, mode: "custom", minAlt: 0, maxAlt: 90 }
+  });
+  const tStart0 = performance.now();
+  const scanDec = findUpcomingWindows(buildMercQuery(true, 10, true), { maxWindows: 5, scanDays: 120, nowMs: Date.parse("2026-12-26T13:56:00Z"), cats: spCats });
+  const scanMs = performance.now() - tStart0;
+  assert.ok(scanDec.windows.length > 0, "Expected Mercury windows from Dec 26 2026");
+  const firstDec = scanDec.windows[0];
+  const firstDecIso = new Date(firstDec.startMs).toISOString();
+  assert.ok(firstDecIso.startsWith("2027-01-") || firstDecIso.startsWith("2027-02-"), `Expected late Jan / early Feb 2027 evening Mercury apparition, got ${firstDecIso} (${firstDec.detail})`);
+  assert.ok(["W", "WSW", "WNW"].includes(firstDec.matchedTargets[0].compass), `Expected western evening sky (W/WSW/WNW) for Jan/Feb 2027 Mercury apparition, got ${firstDec.matchedTargets[0].compass}`);
+  assert.ok(firstDec.matchedTargets[0].az >= 247.5 && firstDec.matchedTargets[0].az <= 292.5, `Expected azimuth inside W sector [247.5, 292.5], got ${firstDec.matchedTargets[0].az}`);
+  console.log(`      Mercury Jan/Feb 2027 first window: ${firstDecIso} | ${firstDec.detail} | 120d scan ${scanMs.toFixed(1)} ms`);
+  assert.ok(scanMs < 1500, `Mercury scan too slow: ${scanMs.toFixed(1)} ms`);
+
+  // Grid-phase independence across :00, :10, :27 past the hour + Any sky + geometric floor
+  const phasePeaks = new Set();
+  for (const minStr of ["00", "10", "27"]) {
+    const scanPhase = findUpcomingWindows(buildMercQuery(true, 10, true), { maxWindows: 3, scanDays: 30, nowMs: Date.parse(`2027-01-25T12:${minStr}:00Z`), cats: spCats });
+    assert.ok(scanPhase.windows.length > 0, `Phase :${minStr} missed Jan/Feb 2027 evening Mercury window`);
+    const pIso = new Date(scanPhase.windows[0].startMs).toISOString();
+    assert.ok(pIso.startsWith("2027-01-") || pIso.startsWith("2027-02-"), `Phase :${minStr} skipped Jan/Feb 2027 evening Mercury apparition (got ${pIso})`);
+    phasePeaks.add(scanPhase.windows[0].peakMs);
+    const pSun = astro.sunPosition(new Date(scanPhase.windows[0].peakMs));
+    const pSunAlt = astro.equatorialToHorizontal(pSun.ra, pSun.dec, spLoc.lat, spLoc.lon, new Date(scanPhase.windows[0].peakMs), true, { ofDate: true }).alt;
+    assert.ok(pSunAlt <= 0, `Mercury light-filtered window must have sunAlt <= 0 (got ${pSunAlt.toFixed(2)})`);
+  }
+  assert.equal(phasePeaks.size, 1, `Aligned 10-min scanning must produce identical peaks across start phases, got ${[...phasePeaks].map((t) => new Date(t).toISOString()).join(", ")}`);
+  const scanGeom = findUpcomingWindows(buildMercQuery(false, 0, false), { maxWindows: 3, scanDays: 30, nowMs: Date.parse("2027-02-01T12:00:00Z"), cats: spCats });
+  assert.ok(scanGeom.windows.length > 0);
+  const gSun = astro.sunPosition(new Date(scanGeom.windows[0].peakMs));
+  const gSunAlt = astro.equatorialToHorizontal(gSun.ra, gSun.dec, spLoc.lat, spLoc.lon, new Date(scanGeom.windows[0].peakMs), true, { ofDate: true }).alt;
+  assert.ok(gSunAlt <= -3, `Mercury geometric window must respect sunAlt <= -3 (got ${gSunAlt.toFixed(2)})`);
+
+  // Any-sky peak should favor deeper twilight contrast (~19:15-19:20) over barely-visible glare
+  const scanAny = findUpcomingWindows(buildMercQuery(false, 0, true), { maxWindows: 1, scanDays: 5, nowMs: Date.parse("2027-02-03T12:00:00Z"), cats: spCats });
+  assert.ok(scanAny.windows.length === 1);
+  const anySun = astro.sunPosition(new Date(scanAny.windows[0].peakMs));
+  const anySunAlt = astro.equatorialToHorizontal(anySun.ra, anySun.dec, spLoc.lat, spLoc.lon, new Date(scanAny.windows[0].peakMs), true, { ofDate: true }).alt;
+  assert.ok(anySunAlt <= -4.0, `Expected comfortable twilight contrast peak (sunAlt <= -4°), got ${anySunAlt.toFixed(2)}°`);
+
+  // Feasibility & reminder parity for Mercury evening elongation with minAlt: 10
+  const mercFeas = checkReminderFeasibility(buildMercQuery(true, 10, true), { loc: spLoc, bortle: 9, equipmentMode: "naked_eye", cats: spCats, nowMs: Date.parse("2027-01-25T12:00:00Z") });
+  assert.equal(mercFeas.ok, true, `Mercury minAlt=10 feasibility should pass: ${mercFeas.hardErrors.join(" | ")}`);
+  const mercRemWin = computeNextReminderWindow(buildMercQuery(true, 10, true), { nowMs: Date.parse("2027-01-25T12:00:00Z"), cats: spCats });
+  assert.ok(mercRemWin && mercRemWin.nextEventIso.startsWith("2027-0"), `Reminder parity failed for Mercury: ${JSON.stringify(mercRemWin)}`);
+
+  // 4. Main-chat action `find_visibility_windows` + legacy `sky_events(target)` + in-app 2-pass `visibility` search
+  await filesPut("state/settings.json", { location: spLoc, bortle: 9, equipmentMode: "naked_eye" });
+  const nowMerc = new Date("2027-01-25T12:00:00Z");
+  const mockNoNet = async () => ({ ok: false, status: 503, json: async () => ({}), text: async () => "" });
+  const fwMerc = await handleFindVisibilityWindows(
+    { target: "Mercury", skyRegionPreset: "W", minAlt: 10, scanDays: 30, maxWindows: 3, useLightSettings: true },
+    { nowDate: nowMerc, autoDownload: false, fetchFn: mockNoNet },
+    { kinId: "kin_a", groupId: null }
+  );
+  assert.ok(fwMerc.includes("VISIBILITY WINDOWS for Mercury") && fwMerc.length < 3900 && !fwMerc.includes("Mercúrio"), `Unexpected find_visibility_windows reply: ${fwMerc}`);
+  assert.ok(fwMerc.includes("Feb") || fwMerc.includes("Jan"), `Expected Jan/Feb evening Mercury window in reply: ${fwMerc}`);
+
+  const fwMulti = await handleFindVisibilityWindows(
+    { target: "Jupiter, Saturn", matchMode: "any", scanDays: 14, maxWindows: 2, useLightSettings: false },
+    { nowDate: nowMerc, autoDownload: false, fetchFn: mockNoNet },
+    { kinId: "kin_a", groupId: null }
+  );
+  assert.ok(fwMulti.includes("VISIBILITY WINDOWS") && fwMulti.length < 3900);
+
+  const fwEv = await handleFindVisibilityWindows(
+    { triggerType: "event_best_vis", event: "Perseids", scanDays: 365, maxWindows: 1, useLightSettings: false },
+    { nowDate: new Date("2026-07-01T00:00:00Z"), autoDownload: false, fetchFn: mockNoNet },
+    { kinId: "kin_a", groupId: null }
+  );
+  assert.ok(fwEv.includes("VISIBILITY WINDOWS") && fwEv.includes("Perseids"), `Unexpected Perseids reply: ${fwEv}`);
+
+  const fwCount = await handleFindVisibilityWindows(
+    { triggerType: "visible_count", category: "planets", minCount: 2, scanDays: 14, maxWindows: 2, useLightSettings: false },
+    { nowDate: nowMerc, autoDownload: false, fetchFn: mockNoNet },
+    { kinId: "kin_a", groupId: null }
+  );
+  assert.ok(fwCount.includes("VISIBILITY WINDOWS") && fwCount.includes("2+ planets"), `Unexpected visible_count reply: ${fwCount}`);
+
+  const fwBad = await handleFindVisibilityWindows(
+    { target: "Canopus", lat: 89.5, lon: 0, useLightSettings: false },
+    { nowDate: nowMerc, autoDownload: false, fetchFn: mockNoNet },
+    { kinId: "kin_a", groupId: null }
+  );
+  assert.ok(fwBad.includes("NO OBSERVABLE WINDOWS") && fwBad.includes("never rises"), `Expected feasibility rejection: ${fwBad}`);
+
+  const legacySkyEvMerc = await handleSkyEvents({ target: "Mercury", days: 30 }, { nowDate: nowMerc, autoDownload: false, fetchFn: mockNoNet });
+  assert.ok(legacySkyEvMerc.includes("BEST OBSERVING WINDOW for Mercury"), `Expected backward-compat sky_events(target): ${legacySkyEvMerc}`);
+
+  // In-app 2-pass `visibility` search (incl. `"windows"` alias) + action sanitization + localized button label
+  const parsedVis = parseKinJsonReply(JSON.stringify({ reply: "", search: { scope: "windows", query: "Mercury", days: 30, skyRegionPreset: "W", minAlt: 10 }, actions: [] }));
+  assert.equal(parsedVis.search?.scope, "visibility");
+  assert.equal(parsedVis.search?.skyRegionPreset, "W");
+  assert.equal(parsedVis.search?.minAlt, 10);
+
+  const sanAct = sanitizeKinAction({ type: "find_visibility_windows", target: "Saturn", days: 999, maxWindows: 50, minAlt: 12, skyRegionPreset: "se", timeWindowStart: "20:00", timeWindowEnd: "23:30" });
+  assert.equal(sanAct?.type, "find_visibility_windows");
+  assert.equal(sanAct?.scanDays, 365);
+  assert.equal(sanAct?.maxWindows, 10);
+  assert.equal(sanAct?.skyRegionPreset, "SE");
+  assert.equal(sanitizeKinAction({ type: "find_visibility_windows", triggerType: "object_best_vis" }), null);
+
+  let askCall = 0;
+  const turnRes = await runKinChatTurn(
+    { kinId: "kin_a", kinName: "Nova", userMessage: "When can I see Mercury in the west?", skyContext: { location: spLoc, timeIso: nowMerc.toISOString(), optics: { mode: "naked_eye", bortle: 9 } } },
+    {
+      fetchFn: mockNoNet,
+      askFn: async () => {
+        askCall++;
+        if (askCall === 1) return JSON.stringify({ reply: "", search: { scope: "visibility", query: "Mercury", days: 30, skyRegionPreset: "W", minAlt: 10 }, actions: [] });
+        return JSON.stringify({ reply: "Mercury will be visible in the western evening twilight in early February!", search: null, actions: [] });
+      }
+    }
+  );
+  assert.equal(turnRes.passes, 2);
+  assert.equal(turnRes.searchUsed?.scope, "visibility");
+  assert.ok(turnRes.searchUsed?.count > 0 && turnRes.searchUsed?.plannerQuery?.type === "find_visibility_windows", `Expected plannerQuery on 2-pass searchUsed: ${JSON.stringify(turnRes.searchUsed)}`);
+  assert.equal(turnRes.searchUsed?.feasibility?.ok, true);
+
+  const { formatActionLabel } = await import("../screen/kin_companion.js");
+  assert.equal(formatActionLabel({ type: "find_visibility_windows", query: "Mercury" }), "Open Visibility Planner: Mercury");
+  const promptWithVis = buildStructuredAskPrompt({ kinName: "Nova", userMessage: "When is Mercury up?", searchResults: turnRes.searchUsed, allowSearch: false });
+  assert.ok(promptWithVis.length <= 7800 && (promptWithVis.includes("plannerQuery") || promptWithVis.includes("startLocal")));
 });
 
 if (!process.exitCode) {

@@ -171,7 +171,42 @@ const CURATED_CONSTELLATIONS = {
   "Virgo": { t: "The Maiden — the second-largest constellation, anchored by brilliant blue-white Spica and encompassing the massive Virgo Cluster of galaxies (including M87 and M104).", w: "Virgo_(constellation)" }
 };
 
-/** Sanitize Tsv @param {*} val @returns {*} */
+/**
+ * Normalize multi-paragraph trivia text to plain-text `\n\n` breaks.
+ * Converts CRLF/CR to LF, trims stray horizontal spaces around newlines,
+ * collapses any single or repeated newline run into `\n\n`, and trims outer whitespace.
+ * @param {string} val Raw trivia text
+ * @returns {string} Trivia text with consistent `\n\n` paragraph separation
+ */
+export function normalizeTriviaParagraphs(val) {
+  return String(val ?? "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/[ \t]*\n[ \t]*/g, "\n")
+    .replace(/\n+/g, "\n\n")
+    .trim();
+}
+
+/**
+ * Encode a trivia text field for single-line TSV storage while preserving `\n\n` paragraph breaks.
+ * Tabs and redundant spaces on each line are collapsed, and newlines are escaped as literal `\\n`.
+ * @param {string} val Raw trivia text (plain newlines or literal `\\n` sequences)
+ * @returns {string} TSV-safe trivia text with paragraph breaks encoded as `\\n\\n`
+ */
+export function encodeTriviaTsvField(val) {
+  const unescaped = String(val ?? "").replace(/\\r\\n|\\n/g, "\n");
+  return normalizeTriviaParagraphs(unescaped)
+    .split("\n\n")
+    .map((p) => p.replace(/[\t ]+/g, " ").trim())
+    .filter(Boolean)
+    .join("\\n\\n");
+}
+
+/**
+ * Collapse tabs, newlines, and repeated spaces for single-line TSV metadata columns
+ * (`key`, `wiki`, `simbad`).
+ * @param {string} val Raw single-line field value
+ * @returns {string} Sanitized single-line TSV value
+ */
 function sanitizeTsv(val) {
   return String(val ?? "").replace(/[\t\r\n]+/g, " ").replace(/\s+/g, " ").trim();
 }
@@ -395,10 +430,10 @@ export async function compileExpandedTriviaTsv({
   /** @type {Map<string, {t: string, w: string, s: string}>} */
   const entries = new Map();
   for (const [k, v] of Object.entries(coreTrivia || {})) {
-    entries.set(k, { t: sanitizeTsv(v.t), w: sanitizeTsv(v.w), s: sanitizeTsv(v.s) });
+    entries.set(k, { t: normalizeTriviaParagraphs(v.t), w: sanitizeTsv(v.w), s: sanitizeTsv(v.s) });
   }
   for (const [k, v] of Object.entries(CURATED_EVENTS)) {
-    if (!entries.has(k)) entries.set(k, { t: sanitizeTsv(v.t), w: sanitizeTsv(v.w), s: sanitizeTsv(v.s) });
+    if (!entries.has(k)) entries.set(k, { t: normalizeTriviaParagraphs(v.t), w: sanitizeTsv(v.w), s: sanitizeTsv(v.s) });
   }
 
   // Collect work items to enrich from Wikipedia (skipping already-curated keys)
@@ -409,7 +444,7 @@ export async function compileExpandedTriviaTsv({
     if (!c?.name || entries.has(c.name)) continue;
     const curated = CURATED_CONSTELLATIONS[c.name];
     if (curated) {
-      const rec = { t: sanitizeTsv(curated.t), w: sanitizeTsv(curated.w), s: "" };
+      const rec = { t: normalizeTriviaParagraphs(curated.t), w: sanitizeTsv(curated.w), s: "" };
       entries.set(c.name, rec);
       if (c.id && !entries.has(c.id)) entries.set(c.id, rec);
       continue;
@@ -502,7 +537,7 @@ export async function compileExpandedTriviaTsv({
         continue;
       }
     }
-    const rec = { t: sanitizeTsv(t.fallback()), w: "", s: t.simbad };
+    const rec = { t: normalizeTriviaParagraphs(t.fallback()), w: "", s: t.simbad };
     entries.set(t.key, rec);
     if (t.altKey && !entries.has(t.altKey)) entries.set(t.altKey, rec);
   }
@@ -513,7 +548,7 @@ export async function compileExpandedTriviaTsv({
 
   const lines = ["key\ttrivia\twiki\tsimbad"];
   for (const [k, v] of entries.entries()) {
-    lines.push(`${sanitizeTsv(k)}\t${sanitizeTsv(v.t)}\t${sanitizeTsv(v.w)}\t${sanitizeTsv(v.s)}`);
+    lines.push(`${sanitizeTsv(k)}\t${encodeTriviaTsvField(v.t)}\t${sanitizeTsv(v.w)}\t${sanitizeTsv(v.s)}`);
   }
   return { tsv: lines.join("\n") + "\n", count: entries.size, wikiHits };
 }

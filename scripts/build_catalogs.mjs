@@ -13,7 +13,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { compileExpandedTriviaTsv } from "./trivia_sources.mjs";
+import { compileExpandedTriviaTsv, normalizeTriviaParagraphs } from "./trivia_sources.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -1203,6 +1203,10 @@ async function main() {
   const dsoOut = buildDsos(ngcBuf);
   const citiesTsv = buildCities(citiesZipBuf, admin1Buf, countryInfoBuf);
   const coreTrivia = buildTrivia();
+  // Ensure every core trivia entry uses normalized `\n\n` paragraph breaks before packing
+  for (const entry of Object.values(coreTrivia)) {
+    if (entry && typeof entry.t === "string") entry.t = normalizeTriviaParagraphs(entry.t);
+  }
   console.log("[build] Compiling expanded downloadable trivia pack (Wikipedia REST + curated fallbacks)...");
   const triviaRes = await compileExpandedTriviaTsv({
     coreTrivia,
