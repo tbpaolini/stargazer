@@ -4420,9 +4420,7 @@ await test("62. Trivia v1.14.0 QA Audit, Expansion (Bayer Stars/DSOs/Comets) & C
 await test("63. UTF-8 Pipe Chunk Safety, 12/12 Language Packs, Partial Repair Status & Backup/Events Button UX", async () => {
   // 1. Multi-byte UTF-8 split mid-character across stdout chunks must decode losslessly
   const os = await import("node:os");
-  const { spawn } = await import("node:child_process");
   const { execKinRaw } = await import("../backend/kin_cli.js");
-  assert.equal(typeof execKinRaw, "function");
   const { ensureLanguagePacks, ensurePackFiles, sha256Hex } = await import("../backend/pack_manager.js");
   const sampleUnit = "العربية हिन्दी 日本語 한국어 Русский 简体中文 ★ ";
   const expected = sampleUnit.repeat(4000);
@@ -4432,20 +4430,14 @@ await test("63. UTF-8 Pipe Chunk Safety, 12/12 Language Packs, Partial Repair St
   // Split directly inside a 3-byte UTF-8 character across multiple stdout.write calls
   const writerCode = `const b = Buffer.from(${JSON.stringify(expected)}, "utf8"); for (let i = 0; i < b.length; i += 65537) process.stdout.write(b.subarray(i, i + 65537));`;
   fs.writeFileSync(tmpScript, writerCode, "utf8");
-  // Spawn via execKinRaw using a temporary kin.mjs? Even cleaner: verify execKinRaw source uses Buffer.concat + also run direct child_process check matching execKinRaw
   const kinCliSrc = fs.readFileSync(path.join(ROOT, "backend", "kin_cli.js"), "utf8");
   assert.ok(kinCliSrc.includes("Buffer.concat(outChunks).toString(\"utf8\")"), "execKinRaw must buffer raw stdout chunks before UTF-8 decode");
   assert.ok(kinCliSrc.includes("Buffer.concat(errChunks).toString(\"utf8\")"), "execKinRaw must buffer raw stderr chunks before UTF-8 decode");
   try {
-    const out = await new Promise((resolve, reject) => {
-      const chunks = [];
-      const child = spawn(process.execPath, [tmpScript], { stdio: ["ignore", "pipe", "pipe"] });
-      child.stdout.on("data", (d) => chunks.push(Buffer.isBuffer(d) ? d : Buffer.from(d)));
-      child.on("error", reject);
-      child.on("close", (code) => code === 0 ? resolve(Buffer.concat(chunks).toString("utf8")) : reject(new Error(`exit ${code}`)));
-    });
-    assert.equal(out.includes("\uFFFD"), false, "Buffered UTF-8 decode must contain zero replacement chars");
-    assert.equal(sha256Hex(out), expectedHash, "Buffered UTF-8 decode must match exact SHA-256");
+    const cliRes = await execKinRaw([tmpScript], null, 15000, { cmd: process.execPath, prefixArgs: [] });
+    assert.equal(cliRes.code, 0, `execKinRaw must exit 0, got ${cliRes.code}: ${cliRes.stderr}`);
+    assert.equal(cliRes.stdout.includes("\uFFFD"), false, "execKinRaw buffered UTF-8 decode must contain zero replacement chars");
+    assert.equal(sha256Hex(cliRes.stdout), expectedHash, "execKinRaw buffered UTF-8 decode must match exact SHA-256");
   } finally {
     try { fs.unlinkSync(tmpScript); } catch {}
   }

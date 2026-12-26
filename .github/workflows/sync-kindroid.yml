@@ -73,4 +73,22 @@ jobs:
           git worktree add --detach /tmp/kindroid-deploy refs/heads/kindroid
           trap 'git worktree remove --force /tmp/kindroid-deploy || true' EXIT
           cd /tmp/kindroid-deploy
-          node /tmp/kin.mjs send .
+          max_attempts=3
+          for attempt in $(seq 1 "$max_attempts"); do
+            echo "=== Kindroid deploy attempt ${attempt}/${max_attempts} (commit $(git rev-parse --short HEAD)) ==="
+            if out=$(node /tmp/kin.mjs send . 2>&1); then
+              echo "$out"
+              exit 0
+            else
+              rc=$?
+              echo "::warning::Attempt ${attempt}/${max_attempts} failed (exit ${rc}):"
+              echo "$out"
+              if [ "$attempt" -lt "$max_attempts" ]; then
+                echo "Retrying in 15s..."
+                sleep 15
+              else
+                echo "::error::Kindroid deploy failed after ${max_attempts} attempts (last exit ${rc})."
+                exit "$rc"
+              fi
+            fi
+          done
