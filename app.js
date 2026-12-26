@@ -460,6 +460,17 @@ function localizedDisplayName(obj) {
  const loc = localizeObjectName(obj);
  return loc || objectDisplayName(obj);
 }
+/** Deduplicate aliases against the localized display name while keeping the canonical English name when distinct. */
+function filterDisplayAliases(obj, rawAliases, dispName) {
+ const dispNorm = normalizeSearchText(dispName), seen = new Set(dispNorm ? [dispNorm] : []), out = [];
+ const canon = obj?.name ? String(obj.name).trim() : "";
+ if (canon && !seen.has(normalizeSearchText(canon))) { seen.add(normalizeSearchText(canon)); out.push(canon); }
+ for (const a of rawAliases || []) {
+  const n = normalizeSearchText(a);
+  if (n && !seen.has(n)) { seen.add(n); out.push(a); }
+ }
+ return out;
+}
 /** Lookup Trivia For Object @param {*} obj @returns {*} */
 function lookupTriviaForObject(obj) {
  if (!obj) return null;
@@ -894,16 +905,11 @@ async function loadSavedOrSampleState() {
 }
 let saveTimer = null;
 let saveLogTimer = null;
-/** Debounce-persist user settings to `state/settings.json`, aborted when boot read failed @returns {void} */
-function scheduleSaveSettings() {
- if (isEmbeddedInKindroid() && storageGuard.settingsReadFailed) {
-	showToast(t("toast.settings_read_failed"));
-	return;
- }
- clearTimeout(saveTimer);
- saveTimer = setTimeout(() => {
-	if (isEmbeddedInKindroid() && storageGuard.settingsReadFailed) return;
-	writeKinFile("state/settings.json", {
+/** Immediately persist current settings to `state/settings.json` unless boot read failed. */
+function persistSettingsNow() {
+ if (isEmbeddedInKindroid() && storageGuard.settingsReadFailed) return;
+ clearTimeout(saveTimer); saveTimer = null;
+ writeKinFile("state/settings.json", {
 	 location: state.location,
 	 defaultLocation: state.defaultLocation,
 	 alwaysOpenDefaultLocation: state.alwaysOpenDefaultLocation,
@@ -926,8 +932,31 @@ function scheduleSaveSettings() {
 		useCustomBaseUrl: Boolean(state.packSource?.useCustomBaseUrl),
 		customBaseUrl: String(state.packSource?.customBaseUrl || "").trim()
 	 }
-	});
- }, 350);
+ });
+}
+/** Immediately persist `favorites`, `observed`, and `pinned` unless boot read failed. */
+function persistObservingLogNow() {
+ if (isEmbeddedInKindroid() && storageGuard.logReadFailed) return;
+ clearTimeout(saveLogTimer); saveLogTimer = null;
+ writeKinFile("state/observing_log.json", {
+	 favorites: state.log.favorites,
+	 observed: state.log.observed,
+	 pinned: state.pinnedObjects
+ });
+}
+/** Flush any pending debounced settings or observing log saves before unload/hide. */
+function flushPendingSaves() {
+ if (saveTimer) persistSettingsNow();
+ if (saveLogTimer) persistObservingLogNow();
+}
+/** Debounce-persist user settings to `state/settings.json`, aborted when boot read failed @returns {void} */
+function scheduleSaveSettings() {
+ if (isEmbeddedInKindroid() && storageGuard.settingsReadFailed) {
+	showToast(t("toast.settings_read_failed"));
+	return;
+ }
+ clearTimeout(saveTimer);
+ saveTimer = setTimeout(persistSettingsNow, 350);
 }
 /** Debounce-persist `favorites`, `observed` and `pinned` to `state/observing_log.json`, aborted when boot read failed @returns {void} */
 function saveObservingLog() {
@@ -936,14 +965,7 @@ function saveObservingLog() {
 	return;
  }
  clearTimeout(saveLogTimer);
- saveLogTimer = setTimeout(() => {
-	if (isEmbeddedInKindroid() && storageGuard.logReadFailed) return;
-	writeKinFile("state/observing_log.json", {
-	 favorites: state.log.favorites,
-	 observed: state.log.observed,
-	 pinned: state.pinnedObjects
-	});
- }, 450);
+ saveLogTimer = setTimeout(persistObservingLogNow, 450);
 }
 /** Pick Hourly Weather @param {*} hourly @param {*} targetMs @param {*} isHistorical @param {*} isForecast @returns {*} */
 function pickHourlyWeather(hourly, targetMs, isHistorical, isForecast) {
@@ -1303,7 +1325,7 @@ function updateInfoSheet() {
 		: obj.kind === "moon" ? moonRiseTransitSet(date, state.location.lat, state.location.lon) : riseTransitSet(resolvedPos.ra, resolvedPos.dec, state.location.lat, state.location.lon, date);
 	const codes = [obj.messier, obj.id && obj.id !== objectDisplayName(obj) ? obj.id : "", obj.hip ? `HIP ${obj.hip}` : "", obj.hr ? `HR ${obj.hr}` : "", obj.bf].filter(Boolean).join(" • ");
 	$("info-codes").textContent = codes || (obj.con ? t("info.constellation_prefix", { con: obj.con }) : t("info.solar_system"));
-	const aliases = getObjectAliases(obj, { includeCodes: false }), altsEl = $("info-alts");
+	const aliases = filterDisplayAliases(obj, getObjectAliases(obj, { includeCodes: false }), localizedDisplayName(obj)), altsEl = $("info-alts");
 	if (aliases.length > 0) { altsEl.textContent = t("info.also_known_as", { names: aliases.slice(0, 8).join(", ") }); altsEl.classList.remove("hidden"); } else { altsEl.textContent = ""; altsEl.classList.add("hidden"); }
 	const swatch = $("info-swatch"); let colorLabel = t("info.color_neutral"), tempText = "—";
 	if (obj.kind === "star") { const rgb = bvToRgb(obj.bv); colorLabel = localizeStarColor(rgb.label); tempText = `${formatLocaleNumber(bvToKelvin(obj.bv))} K`; swatch.style.background = rgb.hex; }
@@ -1320,8 +1342,8 @@ function updateInfoSheet() {
 	addCell(`${t("info.rise_set")} (${tzLbl})`, rts.circumpolar ? t("info.circumpolar") : rts.neverRises ? t("info.never_rises") : `${fmtT(rts.rise)} / ${fmtT(rts.set)}`);
 	addCell(`${t("info.transit")} (${tzLbl})`, fmtT(rts.transit));
 	if (obj.kind === "star") {
-		addCell(t("info.spectral"), `${colorLabel}${obj.spect ? " (" + obj.spect + ")" : ""}`);
-		addCell(t("info.distance"), `${tempText} • ${Number.isFinite(obj.distPc) ? `${formatLocaleNumber(obj.distPc * 3.26156, { maximumFractionDigits: 1 })} ${t("info.unit_ly")}` : "—"}`);
+		addCell(t("info.spectral"), `${colorLabel}${obj.spect ? " (" + obj.spect + ")" : ""}${tempText !== "—" ? " • " + tempText : ""}`);
+		addCell(t("info.distance"), Number.isFinite(obj.distPc) ? `${formatLocaleNumber(obj.distPc * 3.26156, { maximumFractionDigits: 1 })} ${t("info.unit_ly")}` : "—");
 		if (Number.isFinite(obj.distPc) && obj.distPc > 0 && obj.distPc < 10000) addCell(t("info.parallax"), `${formatLocaleNumber(1000 / obj.distPc, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} mas`);
 	} else if (obj.kind === "dso") {
 		addCell(t("info.type"), `${localizeObjectType(obj.type)}${obj.hubble ? ` (${obj.hubble})` : ""}${obj.con ? ` • ${obj.con}` : ""}`);
@@ -1488,7 +1510,8 @@ function renderObjectSearchResults(q) {
  }
  for (const item of matches) {
 	const o = item.obj, nameStr = localizedDisplayName(o);
-	const aliasHint = item.aliases?.length ? ` • ${t("info.aka")} ${item.aliases.slice(0, 2).join(", ")}` : "";
+	const dispAliases = filterDisplayAliases(o, item.aliases, nameStr);
+	const aliasHint = dispAliases.length ? ` • ${t("info.aka")} ${dispAliases.slice(0, 2).join(", ")}` : "";
 	const magStr = Number.isFinite(o.mag) ? ` • ${t("ui.mag_short")} ${o.mag.toFixed(1)}` : "";
 	const visTag = item.visible ? "" : ` • ${localizeEventText(item.reason)}`;
 	const cls = `list-item${!item.visible ? " search-item-hidden" : item.intense ? " search-item-intense" : ""}`;
@@ -1752,15 +1775,16 @@ function renderPresets() {
 	 if (p.lightSettings) applyLightSettings(p.lightSettings); else if (Number.isFinite(p.bortle)) state.bortle = p.bortle;
 	 onLocationChanged(); showToast(`${t("ui.switched_to")}: ${localizeLocationString(p.name)}`);
 	});
-	const editBtn = mkBtn("mini-btn", "✎", () => { editingPresetIndex = i; renderPresets(); }, { title: t("loc.edit_preset_title"), "aria-label": t("preset.edit_aria", { name: p.name }) });
+	const locPresetName = localizeLocationString(p.name);
+	const editBtn = mkBtn("mini-btn", "✎", () => { editingPresetIndex = i; renderPresets(); }, { title: t("loc.edit_preset_title"), "aria-label": t("preset.edit_aria", { name: locPresetName }) });
 	const delBtn = mkBtn("mini-btn danger", "✕", async () => {
-	 if (!(await showConfirmDialog({ title: t("preset.delete_title"), message: t("preset.delete_msg", { name: p.name }), confirmLabel: t("hud.delete"), danger: true }))) return;
+	 if (!(await showConfirmDialog({ title: t("preset.delete_title"), message: t("preset.delete_msg", { name: locPresetName }), confirmLabel: t("hud.delete"), danger: true }))) return;
 	 state.presets.splice(i, 1);
 	 if (editingPresetIndex === i) editingPresetIndex = -1; else if (editingPresetIndex > i) editingPresetIndex--;
 	 scheduleSaveSettings(); renderPresets();
 	 if (isPanelOpen($("location-popover"))) renderLocationPopover();
-	 showToast(t("preset.deleted", { name: p.name }));
-	}, { title: t("preset.delete_title"), "aria-label": t("preset.delete_aria", { name: p.name }) });
+	 showToast(t("preset.deleted", { name: locPresetName }));
+	}, { title: t("preset.delete_title"), "aria-label": t("preset.delete_aria", { name: locPresetName }) });
 	list.appendChild(el("div", { class: "preset-row" }, selectBtn, el("div", { style: "display:flex;gap:4px;flex-shrink:0;" }, editBtn, delBtn)));
  }
 }
@@ -2531,6 +2555,8 @@ function bindEvents() {
 	} catch (err) { $("pack-status-text").textContent = t("toast.delete_failed", { err: err.message }); showToast(t("toast.delete_failed", { err: err.message })); }
 	finally { packOpState = null; syncPackActionButtons(); setStatusStrip(""); }
  });
+ window.addEventListener("pagehide", flushPendingSaves);
+ document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushPendingSaves(); });
 }
 let lastFrameMs = performance.now();
 let lastEphemerisMs = 0;

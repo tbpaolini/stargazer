@@ -25,7 +25,7 @@ const waitNextFrame = () => new Promise((r) => (typeof requestAnimationFrame ===
 /** Create and mount the floating Visibility Planner & Watchlists window. */
 export function createVisibilityPlanner(host) {
  let watchlists = [], activeTab = "finder", editingId = null, lastScan = null, lastQuery = null;
- let titleUserEdited = false, scanRequestId = 0, watchScanInFlight = false;
+ let titleUserEdited = false, opticsUserEdited = false, scanRequestId = 0, watchScanInFlight = false;
  const closeBtn = mkBtn("icon-btn", "✕", () => close(), { id: "planner-close-btn", title: t("planner.close_title"), "data-i18n-title": "planner.close_title", "aria-label": t("planner.close_title"), "data-i18n-aria": "planner.close_title" });
  const head = el("div", { id: "planner-drag-handle", class: "drawer-header sheet-header", title: t("ui.drag_to_move") },
 	el("div", { class: "obj-title-wrap" }, el("span", { class: "drag-grip", "aria-hidden": "true", text: "⋮⋮" }), el("span", { class: "planner-head-icon", "aria-hidden": "true", text: "✦" }), el("h2", { class: "help-win-title planner-head-title", "data-i18n": "planner.title", text: t("planner.title") })),
@@ -41,7 +41,7 @@ export function createVisibilityPlanner(host) {
  const feasBox = el("div", { id: "pl-feas-box", class: "planner-feas hidden" });
  const scanBtn = mkBtn("mini-btn accent", t("planner.find_btn"), () => runScan(null, { scroll: true }), { id: "btn-pl-scan", "data-i18n": "planner.find_btn" });
  const saveWlBtn = mkBtn("mini-btn", t("planner.save_wl"), null, { id: "btn-pl-save-wl" });
- const cancelEditBtn = mkBtn("mini-btn hidden", t("planner.cancel_edit"), () => { editingId = null; titleUserEdited = false; clearFeasBox(); resultsHeader.classList.add("hidden"); resultsBox.replaceChildren(); lastScan = null; syncButtons(); }, { id: "btn-pl-cancel-edit" });
+ const cancelEditBtn = mkBtn("mini-btn hidden", t("planner.cancel_edit"), () => { editingId = null; titleUserEdited = false; opticsUserEdited = false; clearFeasBox(); resultsHeader.classList.add("hidden"); resultsBox.replaceChildren(); lastScan = null; syncButtons(); }, { id: "btn-pl-cancel-edit" });
  const resultsHeader = el("div", { class: "planner-res-head hidden" }), resultsBox = el("div", { id: "pl-results", class: "list-stack" });
  const clearFeasBox = () => { feasBox.replaceChildren(); feasBox.classList.add("hidden"); };
  const showFeasReport = (hardErrors = [], softWarnings = []) => {
@@ -206,7 +206,8 @@ export function createVisibilityPlanner(host) {
 	tabWatchBtn.textContent = t("planner.tab_watchlists", { count: watchlists.length });
 	if (activeTab === "watch") renderWatchlists();
  };
- const open = (tab = "finder") => { if (typeof window !== "undefined" && window.innerWidth < 600) { host?.closeAllDrawers?.(); host?.closeFloatingSheets?.("planner-panel"); } qf.renderObjectRows(); qf.sync(); syncButtons(); switchTab(tab); host.setPanelOpen(win, true); host.windowManager?.bringToFront?.(win); };
+ qf.els.opticsSel.addEventListener("change", () => { opticsUserEdited = true; });
+ const open = (tab = "finder") => { if (typeof window !== "undefined" && window.innerWidth < 600) { host?.closeAllDrawers?.(); host?.closeFloatingSheets?.("planner-panel"); } if (!editingId && !opticsUserEdited && !lastScan) qf.els.opticsSel.value = host.getState().equipmentMode || "naked_eye"; qf.renderObjectRows(); qf.sync(); syncButtons(); switchTab(tab); host.setPanelOpen(win, true); host.windowManager?.bringToFront?.(win); };
  const close = () => { scanRequestId++; scanBtn.disabled = false; host.setPanelOpen(win, false); };
  const isOpen = () => Boolean(host.isPanelOpen?.(win));
  async function openForSubject(obj) {
@@ -234,7 +235,7 @@ export function createVisibilityPlanner(host) {
 	const st = host.getState(), feas = checkReminderFeasibility(q, { loc: q.locationSpec.snapshot, bortle: q.bortle, equipmentMode: q.equipmentMode, cats: host.getCatalogs(), dynamicEvents: st.dynamicEvents, nowMs: Date.now() });
 	showFeasReport(feas.hardErrors, feas.softWarnings);
 	if (feas.hardErrors.length) { scrollTo(feasBox); return; }
-	if (editingId) { const i = watchlists.findIndex((w) => w.id === editingId); if (i >= 0) watchlists[i] = { ...watchlists[i], ...q, id: editingId, updatedAtMs: Date.now() }; editingId = null; }
+	if (editingId) { const i = watchlists.findIndex((w) => w.id === editingId); if (i >= 0) watchlists[i] = { ...watchlists[i], ...q, id: editingId, updatedAtMs: Date.now() }; editingId = null; opticsUserEdited = false; }
 	else {
 		if (watchlists.length >= MAX_WATCHLISTS) { host.showToast?.(t("planner.wl_limit", { max: MAX_WATCHLISTS })); return; }
 		const match = lastScan && lastQuery?.title === q.title;

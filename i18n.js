@@ -2075,7 +2075,7 @@ export function localizeCityName(cityName) {
  * @returns {{city:string, state:string, country:string, cc:string, displayName:string, regionLabel:string}}
  */
 export function localizeCityRecord(city) {
- if (!city) return { city: "", state: "", country: "", cc: "", displayName: "", regionLabel: "" };
+ if (!city) return { name: "", city: "", state: "", country: "", cc: "", displayName: "", regionLabel: "" };
  const locCity = localizeCityName(city.n || "");
  const rawState = city.s && city.s !== city.n ? city.s : "";
  const locState = rawState ? localizeStateName(rawState) : "";
