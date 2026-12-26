@@ -118,8 +118,13 @@ for (const code of codes) {
   const objAliasesCnt = Object.keys(pack.objects?.aliases || {}).length;
   if (objNamesCnt !== 124) fail(`${code}: expected 124 objects.names entries, got ${objNamesCnt}`);
   if (objAliasesCnt !== 15) fail(`${code}: expected 15 objects.aliases entries, got ${objAliasesCnt}`);
-  (pack.trivia?.entries || []).forEach((ent, ti) => {
-    if (/\[\d+\]|<\/?ref|\{\{/.test(ent)) fail(`${code}: trivia[${ti}] contains raw markup or citation`);
+  const triviaEntries = pack.trivia?.entries || [];
+  if (triviaEntries.length < 1062) fail(`${code}: expected at least 1062 trivia entries (locale-only extras allowed), got ${triviaEntries.length}`);
+  const TRIVIA_BAD_RE = /\[\d+\]|<\/?ref|\{\{|\[\[|\]\]|\[(?:carece de fontes|citation needed|cita requerida|réf\.?\s*nécessaire|beleg fehlt|senza fonte|источник не указан|来源请求|要出典|출처 필요|butuh rujukan|स्रोत आवश्यक|بحاجة لمصدر|\*|\s*؟\s*)\]|लेख देखिये|وبالجدول أدناه|\(\s*\)/i;
+  const TRIVIA_IPA_RE = /\/[^/\n]{1,45}[ˈˌɪʊəɛɔɑæθðʃʒŋɲʎʁɾ][^/\n]{0,45}\//;
+  triviaEntries.forEach((ent, ti) => {
+    if (TRIVIA_BAD_RE.test(ent)) fail(`${code}: trivia[${ti}] contains raw markup, hatnote, empty parens, or citation tag`);
+    if (TRIVIA_IPA_RE.test(ent)) fail(`${code}: trivia[${ti}] contains stray IPA transcription`);
   });
 
   // Check exact 1:1 Help Glossary parity (45 entries, zero missing, zero stale keys)

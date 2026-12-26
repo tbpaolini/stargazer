@@ -3940,7 +3940,7 @@ await test("53. v1.8.0 Pop-Science Trivia Pack: Clean Download, Precedence, Mult
   }
   const lookupOut = await handleLookupObject({ query: "Sirius", location: "Flagstaff", datetime: "2026-12-24T22:00:00Z", highlight: true }, { fetchFn: mockFetch });
   assert.ok(lookupOut.includes("Sirius reigns as the brightest star") && lookupOut.length < 3900, "handleLookupObject must return expanded trivia safely under 3,900 chars");
-  assert.equal(PACK_CONFIG.version, "1.13.0");
+  assert.equal(PACK_CONFIG.version, "1.14.0");
 });
 
 await test("54. Multi-language i18n engine, Wave 1 packs (pt-BR & ar RTL), Kindroid lang pack lifecycle & English Kin isolation", async () => {
@@ -4389,6 +4389,32 @@ await test("61. Final Polish: Labeled Counts, Pack/Lang Button Guards, Star Colo
   const { createChatStore } = await import("../screen/kin_chat_store.js");
   const emptyList = createChatStore().listChatsForKin("k_unloaded");
   assert.ok(Array.isArray(emptyList.allFilteredKeys) && emptyList.allFilteredKeys.length === 0, "listChatsForKin must return allFilteredKeys: [] when index is unloaded");
+});
+
+await test("62. Trivia v1.14.0 QA Audit, Expansion (Bayer Stars/DSOs/Comets) & Cultural Localization", async () => {
+  const distDir = fs.existsSync(path.join(ROOT, "dist_pack", "pack_manifest.json"))
+    ? path.join(ROOT, "dist_pack")
+    : path.resolve(ROOT, "..", "stargazer_dist_pack");
+  const manifest = JSON.parse(fs.readFileSync(path.join(distDir, "pack_manifest.json"), "utf8"));
+  assert.equal(manifest.version, "1.14.0");
+  // Check EN trivia.tsv.gz includes expanded Bayer stars, named DSOs & periodic comets
+  const enTsv = zlib.gunzipSync(fs.readFileSync(path.join(distDir, "trivia.tsv.gz"))).toString("utf8");
+  for (const k of ["1P/Halley", "2P/Encke", "12P/Pons-Brooks", "67P/Churyumov-Gerasimenko", "Gam2Vel", "46Gam Hya", "Kap Sco", "NGC3115", "NGC7635"]) {
+    assert.ok(enTsv.includes(`\n${k}\t`), `EN trivia.tsv.gz must include ${k}`);
+  }
+  // Check pt-BR covers all 27 Flag of Brazil stars with zero [carece de fontes]
+  const ptPack = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(distDir, "lang_pt-BR.json.gz"))).toString("utf8"));
+  assert.ok(ptPack.trivia.entries.length >= 1062);
+  assert.equal(ptPack.trivia.entries.some((e) => /carece de fontes/i.test(e)), false, "pt-BR must have zero [carece de fontes]");
+  const flagKeys = ["procyon", "alphard", "46gam hya", "sirius", "mirzam", "muliphein", "wezen", "adhara", "canopus", "spica", "acrux", "mimosa", "gacrux", "imai", "ginan", "atria", "bet tra", "gam tra", "antares", "graffias", "larawag", "sargas", "iot1sco", "kap sco", "shaula", "xamidimura", "polaris australis"];
+  for (const fk of flagKeys) {
+    const idx = ptPack.trivia.keys[fk];
+    assert.ok(idx !== undefined, `pt-BR trivia missing Flag of Brazil star key "${fk}"`);
+    assert.ok(/bandeira/i.test(ptPack.trivia.entries[idx]), `pt-BR trivia for "${fk}" must mention Bandeira do Brasil`);
+  }
+  // Check app.js lookupTriviaForObject includes obj.bf & HIP fallback
+  const appSrc = fs.readFileSync(path.join(ROOT, "screen", "app.js"), "utf8");
+  assert.ok(appSrc.includes("obj.bf ? catalogs.trivia[obj.bf]") && appSrc.includes("obj.bf, hipKey"), "lookupTriviaForObject must check obj.bf and HIP fallback");
 });
 
 if (!process.exitCode) {
