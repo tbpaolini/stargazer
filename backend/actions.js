@@ -1,15 +1,16 @@
 import { filesGetJson, filesGetJsonSafe, filesPut, enqueueWrite } from "./kin_cli.js";
 import { loadAllCatalogs, resolveLocation, searchCelestialObjects, attachDynamicComets } from "./catalog_loader.js";
-import { getWeatherForDate, fetchAndCacheWeather, lookupTimezoneForCoords } from "./weather.js";
+import { getWeatherForDate, fetchAndCacheWeather, selectWeatherFromPayload, lookupTimezoneForCoords } from "./weather.js";
 import { getCachedEvents } from "./events_updater.js";
 import { REMINDERS_PATH, loadReminders, computeNextReminderWindow, getEarliestNextWakeIso, isReminderExpired, MAX_REMINDERS, formatNoWindowStatus } from "./reminders.js";
 import { loadChatIndex, loadChatDoc } from "./chat_store.js";
 import { pickEarliestWakeIso, computeUnifiedNextWakeIso } from "./orchestrator.js";
 import { PACK_CONFIG } from "../screen/pack_config.js";
-import { resolveIanaOffsetMinutes, formatUtcOffset } from "../screen/events_engine.js";
+import { resolveIanaOffsetMinutes, formatDateTimeInTz, formatUtcOffset } from "../screen/events_engine.js";
 import { getObjectAliases, normalizeSearchText } from "../screen/search_utils.js";
 import { checkReminderFeasibility } from "../screen/reminder_feasibility.js";
 import { resolveObjEqAt } from "../screen/visibility_engine.js";
+import { findUpcomingWindows, buildVisibilityQueryFromInput } from "../screen/planner_engine.js";
 import { normalizeTimeWindow, formatTimeWindowLabel, parseTimeMinutes, objectKey } from "../screen/shared_utils.js";
 import {
 equatorialToHorizontal,
@@ -347,27 +348,36 @@ return lines.join("\n").slice(0, 3900);
 }
 export async function handleSkyEvents(input = {}, deps = {}, ctx = {}) {
 const hasTarget = Boolean(input.target && String(input.target).trim());
-const { catalogs, dynamicEvents: dynamic, date, tzFallbackUtc, loc } = await loadContext(input, deps, { includeAmateurStars: hasTarget, includeAmateurDso: hasTarget, needWeather: false });
+const { settings, catalogs, dynamicEvents: dynamic, date, tzFallbackUtc, loc, equipmentMode } = await loadContext(input, deps, { includeAmateurStars: hasTarget, includeAmateurDso: hasTarget, needWeather: false });
 const days = Math.max(1, Math.min(180, Number(input.days) || 30));
 if (hasTarget) {
-const matches = searchCelestialObjects(input.target, catalogs, date, 1);
-if (!matches.length) return `Could not find target "${input.target}" to compute its best observing window.`;
-const obj = matches[0], isSun = obj.kind === "sun";
-let best = null;
-for (let h = 0; h <= days * 24; h += 1) {
-const dt = new Date(date.getTime() + h * 3600000);
-if (!isSun) {
-const sun = sunPosition(dt);
-if (equatorialToHorizontal(sun.ra, sun.dec, loc.lat, loc.lon, dt, true, { ofDate: true }).alt > -10) continue;
+const searchFn = (q, c, d, l) => searchCelestialObjects(q, c, d, 1, { lat: l.lat, lon: l.lon })[0] || null;
+const hit = searchFn(input.target, catalogs, date, loc);
+if (!hit) return `Could not find target "${input.target}" to compute its best observing window.`;
+const query = buildVisibilityQueryFromInput(
+{ triggerType: "object_best_vis", target: input.target, useLightSettings: true, scanDays: days, maxWindows: 1 },
+{ settings, catalogs, loc, equipmentMode, nowMs: date.getTime(), searchObjectsFn: searchFn }
+);
+const scan = findUpcomingWindows(query, {
+maxWindows: 1,
+scanDays: days,
+nowMs: date.getTime() - 60000,
+settings,
+cats: catalogs,
+dynamicEvents: dynamic,
+weatherPayload: null,
+selectWeatherFn: selectWeatherFromPayload,
+searchObjectsFn: searchFn
+});
+const label = hit.name || hit.messier || hit.id || input.target;
+if (!scan.windows.length) {
+return `${label} has no observable window from ${loc.name} within the next ${days} days under Bortle ${loc.bortle} (${equipmentMode}).`;
 }
-const pos = resolveObjEqAt(obj, dt, loc) || obj;
-const tH = equatorialToHorizontal(pos.ra, pos.dec, loc.lat, loc.lon, dt, true, { ofDate: obj.kind === "sun" || obj.kind === "moon" });
-if (tH.alt > 15 && (!best || tH.alt > best.alt)) best = { dt, alt: tH.alt, az: tH.az, compass: tH.compass };
-}
-const label = obj.name || obj.messier || obj.id || input.target;
-return best
-? `BEST OBSERVING WINDOW for ${label} from ${loc.name}: ${fmtDateShort(best.dt)} — Altitude ${best.alt.toFixed(1)}° ${best.compass}${isSun ? "" : " in dark sky"}.`
-: `${label} does not rise above 15°${isSun ? "" : " in dark skies"} from ${loc.name} within the next ${days} days.`;
+const w = scan.windows[0];
+const peakDt = new Date(w.peakMs ?? w.startMs);
+const tgt = w.matchedTargets?.[0];
+const altTxt = tgt && Number.isFinite(tgt.alt) ? `${tgt.alt.toFixed(1)}° ${tgt.compass || ""}`.trim() : "";
+return `BEST OBSERVING WINDOW for ${label} from ${loc.name}: ${fmtDateShort(peakDt)}${altTxt ? ` — Altitude ${altTxt}` : ""} (${Number(w.durationHours || 1).toFixed(1)}h window; ${w.detail}).`;
 }
 const ev = upcomingEvents(date, days, loc.lat, loc.lon), startMs = date.getTime(), endMs = startMs + days * 86400000;
 const lines = [`UPCOMING SKY EVENTS — ${loc.name} (Next ${days} days from ${date.toISOString().slice(0, 10)})`, ...(tzFallbackUtc ? ["Timezone Note: Location timezone unavailable — using UTC."] : [])];
@@ -386,6 +396,110 @@ if (brightComets.length) lines.push(`Active Bright Comets (COBS): ${brightComets
 if (ev.seasons.length) lines.push(`Seasonal Events: ${ev.seasons.map((s) => `${s.name} (${s.date.toISOString().slice(0, 10)})`).join(", ")}`);
 const topPlanets = ev.planets.filter((p) => p.elongationDeg >= 15).sort((a, b) => a.mag - b.mag).slice(0, 5);
 lines.push(`Planetary Highlights Now: ${topPlanets.map((p) => `${p.name} (mag ${p.mag}, ${p.note}, Alt ${p.alt}° ${p.compass})`).join("; ")}`);
+return lines.join("\n").slice(0, 3900);
+}
+function formatEnglishWindowRange(win, offsetMin, tzLabel) {
+const sDt = new Date(win.startMs), pDt = new Date(win.peakMs ?? win.startMs), eDt = new Date(win.endMs);
+const sDate = formatDateTimeInTz(sDt, offsetMin, { includeDate: true, includeTime: false, includeYear: true });
+const eDate = formatDateTimeInTz(eDt, offsetMin, { includeDate: true, includeTime: false, includeYear: true });
+const startStr = formatDateTimeInTz(sDt, offsetMin, { includeDate: true, includeTime: true, includeYear: true });
+const endStr = formatDateTimeInTz(eDt, offsetMin, { includeDate: sDate !== eDate, includeTime: true, includeYear: sDate !== eDate });
+const peakNote = win.peakMs && Math.abs(win.peakMs - win.startMs) > 60000
+? `, peak ${formatDateTimeInTz(pDt, offsetMin, { includeDate: false, includeTime: true })}`
+: "";
+return `${startStr} – ${endStr} ${tzLabel}${peakNote}`;
+}
+export async function handleFindVisibilityWindows(input = {}, deps = {}, ctx = {}) {
+const { settings, catalogs, dynamicEvents, date, loc, equipmentMode } = await loadContext(input, deps, {
+includeAmateurStars: true,
+includeAmateurDso: true,
+needWeather: false
+});
+if (!loc.tz) {
+try {
+const resolvedTz = await lookupTimezoneForCoords(loc.lat, loc.lon, { fetchFn: deps.fetchFn || fetch });
+if (resolvedTz) loc.tz = resolvedTz;
+} catch {}
+}
+const startMs = date.getTime();
+const searchFn = (q, c, d, l) => searchCelestialObjects(q, c, d, 1, { lat: l.lat, lon: l.lon })[0] || null;
+const query = buildVisibilityQueryFromInput(input, { settings, catalogs, loc, equipmentMode, nowMs: startMs, searchObjectsFn: searchFn });
+const locSnap = query.locationSpec.snapshot;
+const tzMode = input.timezone || (loc.tz ? "location" : (settings?.userTzOffsetMin !== undefined ? "user" : "utc"));
+const tzInfo = (() => {
+try { return parseTimezoneOffsetMinutes(tzMode, settings, loc, null, date); }
+catch { return { offsetMin: 0, label: "UTC" }; }
+})();
+const feas = checkReminderFeasibility(query, {
+loc: locSnap,
+bortle: query.bortle,
+equipmentMode: query.equipmentMode,
+cats: catalogs,
+dynamicEvents,
+nowMs: startMs
+});
+if (!feas.ok) {
+const lines = [
+`NO OBSERVABLE WINDOWS for ${query.title} — ${loc.name}:`,
+...feas.hardErrors.map((e) => `- ${e}`),
+...feas.softWarnings.map((w) => `Note: ${w}`)
+];
+return lines.join("\n").slice(0, 3900);
+}
+let weatherPayload = null;
+if (query.useLightSettings) {
+try {
+weatherPayload = await fetchAndCacheWeather(loc.lat, loc.lon, { forceRefresh: false, fetchFn: deps.fetchFn || fetch });
+} catch {
+weatherPayload = null;
+}
+}
+const scan = findUpcomingWindows(query, {
+maxWindows: query.maxWindows,
+scanDays: query.scanDays,
+nowMs: startMs,
+settings,
+cats: catalogs,
+dynamicEvents,
+weatherPayload,
+selectWeatherFn: selectWeatherFromPayload,
+searchObjectsFn: searchFn
+});
+const equipLbl = query.equipmentMode === "long_exposure" ? "Long Exposure" : query.equipmentMode === "amateur" ? "Amateur Optics" : "Naked Eye";
+const twLbl = formatTimeWindowLabel(query.timeWindow);
+const regLbl = query.skyRegion?.enabled
+? (query.skyRegion.mode === "cardinal"
+? `Sky: ${query.skyRegion.cardinal}, min alt ${query.skyRegion.minAlt}°`
+: `Sky: Az ${query.skyRegion.minAz ?? 0}°–${query.skyRegion.maxAz ?? 360}°, alt ${query.skyRegion.minAlt ?? 0}°–${query.skyRegion.maxAlt ?? 90}°`)
+: "";
+const metaParts = [`Bortle ${query.bortle}`, equipLbl, query.useLightSettings ? "filters ON" : "geometric only", `${scan.scanDays}d scan`, ...(twLbl ? [`window ${twLbl}`] : []), ...(regLbl ? [regLbl] : [])];
+if (!scan.windows.length) {
+const lines = [
+`NO WINDOWS FOUND for ${query.title} — ${loc.name} (${metaParts.join(", ")}).`,
+...feas.softWarnings.map((w) => `Note: ${w}`)
+];
+return lines.join("\n").slice(0, 3900);
+}
+const lines = [
+`VISIBILITY WINDOWS for ${query.title} — ${loc.name} (${scan.windows.length} found; ${metaParts.join(", ")}):`
+];
+scan.windows.forEach((w, idx) => {
+const winTz = (() => {
+try {
+const p = parseTimezoneOffsetMinutes(tzMode, settings, loc, weatherPayload, new Date(w.peakMs ?? w.startMs));
+return { offsetMin: p.offsetMin, label: p.label };
+} catch { return tzInfo; }
+})();
+const whenTxt = formatEnglishWindowRange(w, winTz.offsetMin, winTz.label);
+const wxTxt = !query.useLightSettings
+? "filters off"
+: w.cloudPct != null
+? `${w.cloudPct}% clouds`
+: "clear-sky model";
+const durTxt = `${Number(w.durationHours || 1).toFixed(1)}h`;
+lines.push(`${idx + 1}. ${whenTxt} — ${w.detail} (${durTxt}, ${wxTxt})`);
+});
+if (feas.softWarnings.length) lines.push(...feas.softWarnings.map((w) => `Note: ${w}`));
 return lines.join("\n").slice(0, 3900);
 }
 async function computeMergedWakeIso(reminders, nowMs) {

@@ -3,12 +3,13 @@
 import fs from "node:fs";
 import { kinEnd, debugLog } from "./kin_cli.js";
 import { writeDebugLog } from "./debug_logger.js";
-import { handleSkyReport, handleLookupObject, handleSkyEvents, handleManageReminders, handleObservingLog, handleAppChatHistory } from "./actions.js";
+import { handleSkyReport, handleLookupObject, handleSkyEvents, handleFindVisibilityWindows, handleManageReminders, handleObservingLog, handleAppChatHistory } from "./actions.js";
 import { runOrchestrator, computeUnifiedNextWakeIso } from "./orchestrator.js";
 const KIN_ACTION_HANDLERS = {
 sky_report: handleSkyReport,
 lookup_object: handleLookupObject,
 sky_events: handleSkyEvents,
+find_visibility_windows: handleFindVisibilityWindows,
 manage_reminders: handleManageReminders,
 observing_log: handleObservingLog,
 app_chat_history: handleAppChatHistory

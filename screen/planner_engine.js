@@ -1,6 +1,6 @@
 import { buildUnifiedEvents } from "./events_engine.js";
-import { parseUntilMs, lonDeltaDeg, optNum } from "./shared_utils.js";
-import { resolveReminderLocation, computeNextWindow, SCAN_DAYS_BY_TRIGGER } from "./visibility_engine.js";
+import { parseUntilMs, lonDeltaDeg, optNum, parseTimeMinutes, normalizeTimeWindow } from "./shared_utils.js";
+import { SKY_CARDINAL_BOUNDS, resolveReminderLocation, computeNextWindow, SCAN_DAYS_BY_TRIGGER } from "./visibility_engine.js";
 const NEAR_NOW_MS = 90 * 60000, RECENT_PAST_DAYS = 7, FORECAST_MAX_MS = 16 * 86400000;
 export function parseHourlyTimeMs(value) {
 if (typeof value === "number" && Number.isFinite(value)) return value * 1000;
@@ -72,6 +72,135 @@ if (Math.abs(deltaMs) <= NEAR_NOW_MS && Number.isFinite(Number(payload.cloudCove
 return { cloudCoverPct: Number(payload.cloudCoverPct) || 0, isForecast: false, isHistorical: false };
 }
 return null;
+}
+export function buildVisibilityQueryFromInput(
+input = {},
+{ settings = {}, catalogs = null, loc = null, equipmentMode = null, nowMs = Date.now(), searchObjectsFn = null } = {}
+) {
+const validTriggers = new Set(["object_best_vis", "event_best_vis", "event_before", "visible_count"]);
+const validMatchModes = new Set(["all", "any", "at_least"]);
+const validCats = new Set(["any", "planets", "dsos", "events"]);
+const validEquip = new Set(["naked_eye", "amateur", "long_exposure"]);
+const rawTarget = String(input.target ?? input.query ?? "").trim();
+const rawEvent = String(input.event ?? "").trim();
+const reqTrig = String(input.triggerType || "").trim();
+const triggerType = validTriggers.has(reqTrig)
+? reqTrig
+: rawEvent
+? "event_best_vis"
+: (!rawTarget && (input.category || Number.isFinite(Number(input.minCount))))
+? "visible_count"
+: "object_best_vis";
+const effEquip = validEquip.has(input.equipment)
+? input.equipment
+: validEquip.has(input.equipmentMode)
+? input.equipmentMode
+: validEquip.has(equipmentMode)
+? equipmentMode
+: validEquip.has(settings?.equipmentMode)
+? settings.equipmentMode
+: "naked_eye";
+const baseLoc = loc || settings?.location || { name: "Default", lat: 40.71, lon: -74.01, bortle: 5 };
+const rawBortle = optNum(input.bortle);
+const effBortle = Math.max(1, Math.min(9, Math.round(rawBortle ?? optNum(baseLoc.bortle) ?? optNum(settings?.bortle) ?? 5)));
+const locSnap = {
+name: String(baseLoc.name || "Default"),
+lat: Number(baseLoc.lat),
+lon: Number(baseLoc.lon),
+tz: baseLoc.tz || null,
+bortle: effBortle,
+equipmentMode: effEquip
+};
+const targets = [];
+if (triggerType === "object_best_vis" && rawTarget) {
+const refDate = new Date(nowMs);
+for (const part of rawTarget.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 10)) {
+const hit = searchObjectsFn && catalogs ? searchObjectsFn(part, catalogs, refDate, locSnap) : null;
+targets.push(
+hit
+? {
+query: part,
+name: hit.name || hit.messier || hit.id || hit.bf || (hit.hip ? `HIP ${hit.hip}` : part),
+kind: hit.kind || null,
+id: hit.id || hit.messier || (hit.hip ? `HIP ${hit.hip}` : null),
+ra: Number.isFinite(hit.ra) ? hit.ra : null,
+dec: Number.isFinite(hit.dec) ? hit.dec : null,
+mag: Number.isFinite(hit.mag) ? hit.mag : null,
+eventType: hit.eventType || null,
+orbit: hit.orbit || null
+}
+: { query: part, name: part }
+);
+}
+}
+const matchMode = validMatchModes.has(input.matchMode) ? input.matchMode : "all";
+const matchMinCount = Math.max(1, Math.min(Math.max(1, targets.length || 1), Math.round(optNum(input.matchMinCount) ?? Math.max(1, targets.length || 1))));
+const eventQuery = triggerType.startsWith("event_") ? (rawEvent || rawTarget) : "";
+const category = validCats.has(input.category) ? input.category : "any";
+const minCount = Math.max(1, Math.min(50, Math.round(optNum(input.minCount) ?? 3)));
+const leadMinutes = Math.max(5, Math.min(720, Math.round(optNum(input.leadMinutes) ?? 30)));
+const useLightSettings = input.useLightSettings !== false;
+const scanDaysRaw = optNum(input.scanDays ?? input.days);
+const scanDays = Math.max(1, Math.min(365, Math.round(scanDaysRaw ?? 90)));
+const maxWindows = Math.max(1, Math.min(10, Math.round(optNum(input.maxWindows) ?? 5)));
+const twStart = parseTimeMinutes(input.timeWindowStart);
+const twEnd = parseTimeMinutes(input.timeWindowEnd);
+const timeWindow = normalizeTimeWindow(
+twStart !== null && twEnd !== null
+? { enabled: true, startMin: twStart, endMin: twEnd }
+: input.timeWindow
+);
+const presetUpper = String(input.skyRegionPreset || "").trim().toUpperCase();
+const hasPreset = Boolean(presetUpper && SKY_CARDINAL_BOUNDS[presetUpper]);
+const azMin = optNum(input.azMin);
+const azMax = optNum(input.azMax);
+const minAlt = optNum(input.minAlt);
+const maxAlt = optNum(input.maxAlt);
+const hasCustomReg = azMin !== null || azMax !== null || minAlt !== null || maxAlt !== null;
+const skyRegion = hasPreset
+? {
+enabled: true,
+mode: "cardinal",
+cardinal: presetUpper,
+minAlt: minAlt !== null ? Math.max(0, Math.min(90, minAlt)) : 10,
+maxAlt: maxAlt !== null ? Math.max(0, Math.min(90, maxAlt)) : 90
+}
+: hasCustomReg
+? {
+enabled: true,
+mode: "custom",
+minAz: azMin !== null ? azMin : 0,
+maxAz: azMax !== null ? azMax : 360,
+minAlt: minAlt !== null ? Math.max(0, Math.min(90, minAlt)) : 0,
+maxAlt: maxAlt !== null ? Math.max(0, Math.min(90, maxAlt)) : 90
+}
+: { enabled: false, mode: "custom", minAz: 0, maxAz: 360, minAlt: 0, maxAlt: 90 };
+const title = triggerType === "visible_count"
+? `${minCount}+ ${category}`
+: triggerType === "object_best_vis"
+? (targets.map((t) => t.name).join(", ") || "Target")
+: (eventQuery || "Celestial Event");
+return {
+triggerType,
+targets,
+targetQuery: targets[0]?.query || eventQuery,
+matchMode,
+matchMinCount,
+eventQuery,
+category,
+minCount,
+leadMinutes,
+useLightSettings,
+equipmentMode: effEquip,
+locationSpec: { mode: "current", snapshot: locSnap },
+location: { ...locSnap },
+bortle: effBortle,
+timeWindow,
+skyRegion,
+scanDays,
+maxWindows,
+title
+};
 }
 export function findUpcomingWindows(
 query,

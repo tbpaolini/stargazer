@@ -50,6 +50,7 @@ if (act.observed !== undefined && act.favorite === undefined) return act.observe
 return q ? t("kin.act_log", { q }) : t("kin.act_log_obj");
 }
 if (actType === "manage_reminder") return act.mode === "cancel" ? t("kin.act_cancel_rem") : t("kin.act_create_rem");
+if (actType === "find_visibility_windows") return q ? t("kin.act_open_planner_for", { q }) : t("kin.act_open_planner");
 return actType.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 }
 const INLINE_MD_RE = /(`[^`\n]+`|\*\*[^*\n]+?\*\*|\*(?!\s)[^*\n]+?(?<!\s)\*)/g;
@@ -331,7 +332,21 @@ sendChatMessage(kinId, chatId, inp, sb, { retryText: m.retryPrompt, retryWithBoo
 chips.appendChild(retryBtn);
 }
 if (m.searchUsed?.query) { const sc = mk("span", "kin-chip"); appendTextWithNvEmojis(sc, `🔍 ${m.searchUsed.scope}: "${m.searchUsed.query}" (${m.searchUsed.count})`); chips.appendChild(sc); }
+const hasSearchPlannerBtn = Boolean(m.searchUsed?.scope === "visibility" && m.searchUsed?.plannerQuery);
+if (hasSearchPlannerBtn) {
+const pq = m.searchUsed.plannerQuery;
+const pBtn = mkBtn("kin-chip accent", "", () => host.executeUiAction(pq));
+appendTextWithNvEmojis(pBtn, `🔭 ${formatActionLabel(pq)}`);
+chips.appendChild(pBtn);
+}
 for (const act of m.actions || []) {
+if (act.type === "find_visibility_windows") {
+if (hasSearchPlannerBtn) continue;
+const pBtn = mkBtn("kin-chip accent", "", () => host.executeUiAction(act));
+appendTextWithNvEmojis(pBtn, `🔭 ${formatActionLabel(act)}`);
+chips.appendChild(pBtn);
+continue;
+}
 const lbl = formatActionLabel(act), applied = autoApply || Boolean(m.appliedManual);
 chips.appendChild(mkBtn("kin-chip", applied ? `✓ ${lbl}` : t("kin.apply_action", { label: lbl }), async () => {
 const snap = host.captureViewSnapshot(act), receipt = await host.executeUiAction(act);
@@ -374,12 +389,13 @@ const aiConfig = assistant ? (kinSettings.assistants?.[assistant.key] || { perso
 const canonKinName = getAiAssistant(kinId)?.name || kins.find((k) => k.id === kinId)?.name || "Kin";
 const res = await submitMailboxJob("kin_chat_ask", { kinId, kinName: canonKinName, userMessage: text, threadKind: doc.kind || "main", threadMeta: doc.subject || null, history: priorHistory, skyContext: host.getSkyContext(), ...(aiConfig ? { aiConfig } : {}), ...(retryOpts?.retryWithBoost ? { retryWithBoost: true } : {}) });
 const actions = Array.isArray(res?.actions) ? res.actions : []; let undoSnap = null;
-if (actions.length && kinSettings.autoApplyActions !== false) {
-undoSnap = host.captureViewSnapshot(actions); const reminderUndos = [];
-for (const a of actions) { const receipt = await host.executeUiAction(a); if (receipt?.reminderUndo) reminderUndos.push(receipt.reminderUndo); }
+const autoActs = actions.filter((a) => a.type !== "find_visibility_windows");
+if (autoActs.length && kinSettings.autoApplyActions !== false) {
+undoSnap = host.captureViewSnapshot(autoActs); const reminderUndos = [];
+for (const a of autoActs) { const receipt = await host.executeUiAction(a); if (receipt?.reminderUndo) reminderUndos.push(receipt.reminderUndo); }
 if (reminderUndos.length) undoSnap.reminderUndos = reminderUndos;
 }
-const replyText = res?.reply || t("kin.no_response"), searchUsed = res?.searchUsed?.query ? { scope: res.searchUsed.scope, query: res.searchUsed.query, count: res.searchUsed.count || 0 } : null;
+const replyText = res?.reply || t("kin.no_response"), searchUsed = res?.searchUsed?.query ? { scope: res.searchUsed.scope, query: res.searchUsed.query, count: res.searchUsed.count || 0, ...(res.searchUsed.plannerQuery ? { plannerQuery: res.searchUsed.plannerQuery } : {}) } : null;
 try {
 const latest = await chatStore.loadChatDoc(kinId, chatId, { createIfMissing: false, fresh: true });
 if (latest) for (const f of ["summaryText", "summaries", "summarizedUpToMsgId", "summarizedUpToTs", "pendingSummary", "summaryFailCount", "summaryNextRetryAtMs", "summaryPaused"]) if (latest[f] !== undefined) doc[f] = latest[f];

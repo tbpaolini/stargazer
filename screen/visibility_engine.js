@@ -71,6 +71,15 @@ export function isDaytimeObj(obj) {
 const low = String(obj?.name || "").trim().toLowerCase();
 return obj?.kind === "sun" || obj?.kind === "moon" || low === "venus";
 }
+export function isTwilightPlanet(obj) {
+const low = String(obj?.name || obj?.query || "").trim().toLowerCase();
+return low === "mercury" && (!obj?.kind || obj.kind === "planet");
+}
+export function getTargetMaxSunAlt(obj, useLightSettings = true) {
+if (isDaytimeObj(obj)) return Infinity;
+if (isTwilightPlanet(obj)) return useLightSettings ? 0 : -3;
+return -6;
+}
 export function resolveEclipsePeakMs(ev, loc, fallbackMs) {
 const refDt = ev?.date || new Date(fallbackMs);
 if (ev?.eventType === "solar_eclipse") {
@@ -209,7 +218,10 @@ if (target) resolvedTargets.push(target);
 if (!resolvedTargets.length) return null;
 const tw = normalizeTimeWindow(reminder.timeWindow), mode = reminder.matchMode || "all";
 const needed = mode === "any" ? 1 : mode === "at_least" ? Math.max(1, Math.min(resolvedTargets.length, Math.round(Number(reminder.matchMinCount) || 1))) : resolvedTargets.length;
-const stepMs = 30 * 60000, effDays = Math.max(1, Math.min(365, Number(scanDays) || 45));
+const allTwilight = resolvedTargets.every(isTwilightPlanet);
+const stepMs = allTwilight ? 10 * 60000 : 30 * 60000;
+const scanStartMs = allTwilight ? Math.ceil(startMs / stepMs) * stepMs : startMs;
+const effDays = Math.max(1, Math.min(365, Number(scanDays) || 45));
 const evaluateAt = (timeMs) => {
 const dt = new Date(timeMs);
 if (!isDateInTimeWindow(dt, loc, tw)) return null;
@@ -218,22 +230,28 @@ if (reminder.useLightSettings && env.slot && env.cloudPct >= OVERCAST_CLOUD_PCT)
 const matched = [];
 for (const target of resolvedTargets) {
 const isDayObj = isDaytimeObj(target);
-if (!isDayObj && env.sunAlt > -6) continue;
+if (env.sunAlt > getTargetMaxSunAlt(target, Boolean(reminder.useLightSettings))) continue;
 const pos = resolveObjEqAt(target, dt, loc);
 if (!pos) continue;
 const horiz = equatorialToHorizontal(pos.ra, pos.dec, loc.lat, loc.lon, dt, true, { ofDate: target.kind === "sun" || target.kind === "moon" });
 if (!isInSkyRegion(horiz.az, horiz.alt, reminder.skyRegion)) continue;
-if (reminder.useLightSettings && target.kind !== "constellation" && !isDayObj && Number.isFinite(pos.mag) && pos.mag + extinctionMag(horiz.alt) * 0.5 > env.lim.nelm + 0.2) continue;
-matched.push({ target, horiz, pos, isDayObj });
+const effMag = Number.isFinite(pos.mag) ? pos.mag + extinctionMag(horiz.alt) * 0.5 : null;
+if (reminder.useLightSettings && target.kind !== "constellation" && !isDayObj && effMag !== null && effMag > env.lim.nelm + 0.2) continue;
+matched.push({ target, horiz, pos, isDayObj, contrastMargin: effMag !== null ? env.lim.nelm - effMag : null });
 }
 if (matched.length < needed) return null;
 const minAlt = matched.reduce((a, it) => Math.min(a, it.horiz.alt), 90);
 const avgAlt = matched.reduce((a, it) => a + it.horiz.alt, 0) / matched.length;
 const twPen = matched.every((it) => it.isDayObj) ? 0 : Math.max(0, 18 + env.sunAlt) * 0.6;
-return { matched, minAlt, env, score: matched.length * 100 + minAlt * 0.6 + avgAlt * 0.4 - twPen - env.cloudPct * 0.2 };
+let contrastBonus = 0;
+if (reminder.useLightSettings && matched.some((it) => isTwilightPlanet(it.target))) {
+const margins = matched.filter((it) => it.contrastMargin !== null).map((it) => it.contrastMargin);
+if (margins.length) contrastBonus = Math.min(4, Math.max(0, Math.min(...margins))) * 1.6;
+}
+return { matched, minAlt, env, score: matched.length * 100 + minAlt * 0.6 + avgAlt * 0.4 + contrastBonus - twPen - env.cloudPct * 0.2 };
 };
 let best = null;
-for (let timeMs = startMs; timeMs <= startMs + effDays * 86400000; timeMs += stepMs) {
+for (let timeMs = scanStartMs; timeMs <= startMs + effDays * 86400000; timeMs += stepMs) {
 if (best && timeMs - best.timeMs > 10 * 3600000) break;
 const cand = evaluateAt(timeMs);
 if (cand && (!best || cand.score > best.score)) best = { timeMs, ...cand };

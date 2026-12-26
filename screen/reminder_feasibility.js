@@ -1,14 +1,20 @@
-import { t } from "./i18n.js";
+import { t, localizeObjectName, localizeEventText, localizeLocationString } from "./i18n.js";
 import { equatorialToHorizontal, sunPosition, effectiveLimitingMag } from "./astro.js";
 import { buildUnifiedEvents, evaluateEventForLocation, resolveEventPosition, searchEvents } from "./events_engine.js";
 import { searchObjectsWithFuzzy } from "./search_utils.js";
 import { optNum as strictOptNum, parseUntilMs, normalizeTimeWindow, formatTimeWindowLabel } from "./shared_utils.js";
 import {
 SKY_CARDINAL_BOUNDS, isInSkyRegion, normalizeReminderTargets,
-resolveObjEqAt, isDaytimeObj, isDateInTimeWindow, resolveEclipsePeakMs, countVisibleInSkyRegion
+resolveObjEqAt, isDaytimeObj, isTwilightPlanet, getTargetMaxSunAlt, isDateInTimeWindow, resolveEclipsePeakMs, countVisibleInSkyRegion
 } from "./visibility_engine.js";
 export { SKY_CARDINAL_BOUNDS, isInSkyRegion, normalizeReminderTargets };
 const optNum = (val) => { const n = strictOptNum(val); return n === null ? NaN : n; };
+function formatTargetDisplayName(obj) {
+return localizeObjectName(obj) || obj?.name || obj?.query || "";
+}
+function formatLocationDisplayName(loc, fallback) {
+return loc?.name ? localizeLocationString(loc.name) : fallback;
+}
 function estimateObjectMaxAlt(obj, latDeg, nowMs) {
 const isMoving = obj.kind === "sun" || obj.kind === "moon" || obj.kind === "planet" || obj.eventType === "comet";
 if (!isMoving && Number.isFinite(obj.dec)) return 90 - Math.abs(latDeg - obj.dec);
@@ -25,7 +31,8 @@ reminder,
 { loc = { name: t("kin.rem_active_loc"), lat: 35.2, lon: -111.65 }, bortle = 4, equipmentMode = "naked_eye", cats = null, dynamicEvents = null, nowMs = Date.now() } = {}
 ) {
 const hardErrors = [], softWarnings = [], resolvedTargets = [];
-const lat = Number(loc?.lat), lon = Number(loc?.lon), locName = loc.name || `lat ${lat.toFixed(1)}°`;
+const lat = Number(loc?.lat), lon = Number(loc?.lon), locName = formatLocationDisplayName(loc, `lat ${lat.toFixed(1)}°`);
+const locOrThis = formatLocationDisplayName(loc, t("feas.this_loc"));
 if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
 return { ok: false, hardErrors: [t("feas.invalid_coords")], softWarnings, resolvedTargets };
 }
@@ -65,23 +72,27 @@ if (hit?.obj) resolved = { ...hit.obj, query: rt.query, name: hit.obj.name || hi
 }
 if (!resolved) { hardErrors.push(t("feas.obj_not_found", { query: rt.query })); continue; }
 resolvedTargets.push(resolved);
+const dispName = formatTargetDisplayName(resolved);
 const maxAlt = estimateObjectMaxAlt(resolved, lat, nowMs);
 if (maxAlt < reqMinAlt) {
-if (rawTargets.length === 1 || mode === "all") hardErrors.push(t("feas.never_rises", { name: resolved.name, minAlt: reqMinAlt.toFixed(0), loc: locName, maxAlt: maxAlt.toFixed(1) }));
+if (rawTargets.length === 1 || mode === "all") hardErrors.push(t("feas.never_rises", { name: dispName, minAlt: reqMinAlt.toFixed(0), loc: locName, maxAlt: maxAlt.toFixed(1) }));
 } else {
 riseCapable++;
-if (maxAlt < 10) softWarnings.push(t("feas.barely_skims", { name: resolved.name, loc: loc.name || t("feas.this_loc"), maxAlt: maxAlt.toFixed(1) }));
+if (maxAlt < 10) softWarnings.push(t("feas.barely_skims", { name: dispName, loc: locOrThis, maxAlt: maxAlt.toFixed(1) }));
 }
 if (reminder.useLightSettings && Number.isFinite(resolved.mag) && !isDaytimeObj(resolved) && resolved.kind !== "constellation" && resolved.mag > darkLim.nelm + 0.25) {
-softWarnings.push(t("feas.too_faint", { name: resolved.name, mag: resolved.mag.toFixed(1), bortle: effBortle, equip: effEquip, limit: darkLim.nelm.toFixed(1) }));
+softWarnings.push(t("feas.too_faint", { name: dispName, mag: resolved.mag.toFixed(1), bortle: effBortle, equip: effEquip, limit: darkLim.nelm.toFixed(1) }));
 }
 }
-if (!hardErrors.length && riseCapable < needed) hardErrors.push(t("feas.few_rise", { rise: riseCapable, total: rawTargets.length, minAlt: reqMinAlt.toFixed(0), loc: loc.name || t("feas.this_loc"), need: needed }));
+if (!hardErrors.length && riseCapable < needed) hardErrors.push(t("feas.few_rise", { rise: riseCapable, total: rawTargets.length, minAlt: reqMinAlt.toFixed(0), loc: locOrThis, need: needed }));
 if (!hardErrors.length && resolvedTargets.length && (needed > 1 || reminder.skyRegion?.enabled || hasShortUntil || tw.enabled)) {
-const hasFast = resolvedTargets.some((t) => t.kind === "moon" || t.eventType === "comet");
-const dayStep = hasFast ? 1 : (reminder.skyRegion?.enabled || tw.enabled) ? 3 : 5;
-const hourStep = (reminder.skyRegion?.enabled || tw.enabled) ? 0.5 : 1;
+const hasFast = resolvedTargets.some((tgt) => tgt.kind === "moon" || tgt.eventType === "comet");
+const hasTwilight = resolvedTargets.some(isTwilightPlanet);
+const dayStep = (hasFast || hasTwilight) ? 1 : (reminder.skyRegion?.enabled || tw.enabled) ? 3 : 5;
+const hourStep = hasTwilight ? 0.25 : (reminder.skyRegion?.enabled || tw.enabled) ? 0.5 : 1;
+const useLight = Boolean(reminder.useLightSettings);
 const allDay = resolvedTargets.every(isDaytimeObj);
+const maxAllowedSunAlt = Math.max(...resolvedTargets.map((obj) => getTargetMaxSunAlt(obj, useLight)));
 let sawDarkInTw = !tw.enabled || allDay;
 const scanRange = (startDay, endDay) => {
 for (let day = startDay; day <= endDay; day += dayStep) {
@@ -91,11 +102,11 @@ if (hasShortUntil && endDay === horizonDays && tMs > untilMs) continue;
 const dt = new Date(tMs);
 if (!inTw(dt)) continue;
 const s = sunPosition(dt), sunAlt = equatorialToHorizontal(s.ra, s.dec, lat, lon, dt, true, { ofDate: true }).alt;
-if (!allDay && sunAlt > -6) continue;
+if (!allDay && sunAlt > maxAllowedSunAlt) continue;
 sawDarkInTw = true;
 let count = 0;
 for (const obj of resolvedTargets) {
-if (!isDaytimeObj(obj) && sunAlt > -6) continue;
+if (sunAlt > getTargetMaxSunAlt(obj, useLight)) continue;
 const pos = resolveObjEqAt(obj, dt, { lat, lon });
 if (!pos) continue;
 const h = equatorialToHorizontal(pos.ra, pos.dec, lat, lon, dt, true, { ofDate: obj.kind === "sun" || obj.kind === "moon" });
@@ -107,13 +118,15 @@ if (count >= needed) return true;
 return false;
 };
 if (!scanRange(0, horizonDays)) {
-if (hasShortUntil && scanRange(horizonDays, 365)) softWarnings.push(t("feas.no_win_before", { until: reminder.untilIso, loc: loc.name || t("feas.this_loc") }));
-else if (tw.enabled && !sawDarkInTw) hardErrors.push(t("feas.daylight_tw", { tw: formatTimeWindowLabel(tw), name: resolvedTargets[0].name }));
-else hardErrors.push(needed > 1 ? t("feas.no_multi_win", { need: needed, loc: loc.name || t("feas.this_loc") }) : t("feas.never_enters_win", { name: resolvedTargets[0].name, loc: loc.name || t("feas.this_loc") }));
+const firstDispName = formatTargetDisplayName(resolvedTargets[0]);
+if (hasShortUntil && scanRange(horizonDays, 365)) softWarnings.push(t("feas.no_win_before", { until: reminder.untilIso, loc: locOrThis }));
+else if (tw.enabled && !sawDarkInTw) hardErrors.push(t("feas.daylight_tw", { tw: formatTimeWindowLabel(tw), name: firstDispName }));
+else hardErrors.push(needed > 1 ? t("feas.no_multi_win", { need: needed, loc: locOrThis }) : t("feas.never_enters_win", { name: firstDispName, loc: locOrThis }));
 }
 }
 } else if (type === "event_before" || type === "event_best_vis") {
 const q = String(reminder.eventQuery || reminder.targetQuery || "").trim();
+const qDisp = localizeEventText(q);
 if (!q) return { ok: false, hardErrors: [t("feas.enter_event")], softWarnings, resolvedTargets };
 const all = buildUnifiedEvents(new Date(nowMs), { lat, lon, dynamicEvents, startDate: new Date(nowMs - 48 * 3600000), days: horizonDays + 2 });
 const matches = searchEvents(all, q, { limit: 20 }).filter((ev) => {
@@ -121,13 +134,13 @@ const baseMs = ev.date ? ev.date.getTime() : nowMs + 3600000;
 const winH = ev.eventType === "solar_eclipse" ? 2.5 : ev.eventType === "lunar_eclipse" ? 4 : Number(ev.windowHours || 3);
 return baseMs + winH * 3600000 > nowMs && (!hasShortUntil || baseMs <= untilMs);
 });
-if (!matches.length) softWarnings.push(hasShortUntil ? t("feas.no_ev_until", { query: q, until: reminder.untilIso }) : t("feas.no_ev_365", { query: q }));
+if (!matches.length) softWarnings.push(hasShortUntil ? t("feas.no_ev_until", { query: qDisp, until: reminder.untilIso }) : t("feas.no_ev_365", { query: qDisp }));
 else {
 const localMatches = matches.filter((ev) => evaluateEventForLocation(ev, { lat, lon, lim: darkLim, horizonOn: true }).visible);
 if (!localMatches.length) {
 const first = matches[0];
-if (first.eventType === "solar_eclipse" || first.eventType === "lunar_eclipse") hardErrors.push(t("feas.ev_not_vis", { name: first.name, loc: loc.name || t("feas.this_loc") }));
-else softWarnings.push(hasShortUntil ? t("feas.ev_no_elev_until", { query: q, loc: loc.name || t("feas.this_loc"), until: reminder.untilIso }) : t("feas.ev_no_elev_365", { query: q, loc: loc.name || t("feas.this_loc") }));
+if (first.eventType === "solar_eclipse" || first.eventType === "lunar_eclipse") hardErrors.push(t("feas.ev_not_vis", { name: localizeEventText(first.name), loc: locOrThis }));
+else softWarnings.push(hasShortUntil ? t("feas.ev_no_elev_until", { query: qDisp, loc: locOrThis, until: reminder.untilIso }) : t("feas.ev_no_elev_365", { query: qDisp, loc: locOrThis }));
 } else if (reminder.skyRegion?.enabled || tw.enabled) {
 let regionHits = 0, twHits = 0;
 for (const ev of localMatches) {
@@ -137,8 +150,8 @@ twHits++;
 const pos = resolveEventPosition(ev, checkDt, { lat, lon });
 if (!pos || isInSkyRegion(equatorialToHorizontal(pos.ra, pos.dec, lat, lon, checkDt, true).az, equatorialToHorizontal(pos.ra, pos.dec, lat, lon, checkDt, true).alt, reminder.skyRegion)) { regionHits++; break; }
 }
-if (tw.enabled && twHits === 0) hardErrors.push(t("feas.ev_no_tw", { query: q, tw: formatTimeWindowLabel(tw), loc: loc.name || t("feas.this_loc") }));
-else if (regionHits === 0) hardErrors.push(t("feas.ev_no_reg", { query: q, loc: loc.name || t("feas.this_loc") }));
+if (tw.enabled && twHits === 0) hardErrors.push(t("feas.ev_no_tw", { query: qDisp, tw: formatTimeWindowLabel(tw), loc: locOrThis }));
+else if (regionHits === 0) hardErrors.push(t("feas.ev_no_reg", { query: qDisp, loc: locOrThis }));
 }
 }
 } else if (type === "visible_count") {
@@ -164,7 +177,7 @@ if (counts.lightCount > lightMax) lightMax = counts.lightCount;
 }
 }
 const catLbl = cat === "any" ? t("feas.cat_any") : (t(`planner.cat_${cat}`) || cat);
-if (reminder.skyRegion?.enabled && geomMax < minC) hardErrors.push(t("feas.no_count_reg", { count: minC, cat: catLbl, loc: loc.name || t("feas.this_loc"), peak: geomMax }));
+if (reminder.skyRegion?.enabled && geomMax < minC) hardErrors.push(t("feas.no_count_reg", { count: minC, cat: catLbl, loc: locOrThis, peak: geomMax }));
 else if (lightMax < minC) softWarnings.push(t("feas.low_count_sky", { peak: lightMax, count: minC, cat: catLbl, env: reminder.useLightSettings ? t("feas.low_count_env", { bortle: effBortle, equip: effEquip }) : "" }));
 } else if (effBortle >= 8 && effEquip === "naked_eye" && minC > 15) {
 softWarnings.push(t("feas.high_bortle_count", { count: minC, bortle: effBortle }));

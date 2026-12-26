@@ -1149,6 +1149,8 @@ other: "{count} language packs installed locally."
 "kin.act_log_obj": "Log object",
 "kin.act_cancel_rem": "Cancel reminder",
 "kin.act_create_rem": "Create reminder",
+"kin.act_open_planner": "Open Visibility Planner",
+"kin.act_open_planner_for": "Open Visibility Planner: {q}",
 "kin.rem_save_storage_err": "Failed to save reminders to storage.",
 "kin.rem_updating": "Updating reminder…",
 "kin.rem_creating": "Creating & scheduling reminder…",
@@ -1774,14 +1776,28 @@ const mMet = s.match(/^Annual meteor shower peaking around ([\d-]+) \(ZHR ~([\d.
 if (mMet) return t("ev.sum_meteor", { date: mMet[1], zhr: formatLocaleNumber(Number(mMet[2])), speed: formatLocaleNumber(Number(mMet[3])), parent: mMet[4] });
 const mComAct = s.match(/^Active observed comet at ~mag ([^\s(,]+)(?: \(([\d.]+) AU from Earth\))?(?:, perihelion ([\d-]+))?\.$/);
 if (mComAct) {
+const magRaw = mComAct[1];
+const magDec = (magRaw.split(".")[1] || "").length;
+const magFmt = Number.isFinite(Number(magRaw)) ? formatLocaleNumber(Number(magRaw), { minimumFractionDigits: magDec, maximumFractionDigits: Math.max(1, magDec) }) : magRaw;
 const dist = mComAct[2] ? t("ev.sum_comet_dist", { dist: formatLocaleNumber(Number(mComAct[2]), { maximumFractionDigits: 3 }) }) : "";
 const perih = mComAct[3] ? t("ev.sum_comet_perihelion", { date: mComAct[3] }) : "";
-return t("ev.sum_comet_active", { mag: mComAct[1], dist, perihelion: perih });
+return t("ev.sum_comet_active", { mag: magFmt, dist, perihelion: perih });
 }
 const mComPer = s.match(/^Periodic comet \(([^)]+)\) computed from orbital elements \(~mag ([^,]+), nearest perihelion ([\d-]+)\)\.$/);
-if (mComPer) return t("ev.sum_comet_periodic", { desig: mComPer[1], mag: mComPer[2], date: mComPer[3] });
-const mPlHi = s.match(/^([A-Za-z]+) highlight\s*[—-]\s*(.+?), mag ([^\s.]+)\.$/);
-if (mPlHi) return t("ev.sum_planet_hi", { planet: localizeObjectName({ name: mPlHi[1] }), note: localizeEventText(`${mPlHi[1]}: ${mPlHi[2]}`).replace(/^[^:]+:\s*/, ""), mag: mPlHi[3] });
+if (mComPer) {
+const magRaw = mComPer[2];
+const magDec = (magRaw.split(".")[1] || "").length;
+const magFmt = Number.isFinite(Number(magRaw)) ? formatLocaleNumber(Number(magRaw), { minimumFractionDigits: magDec, maximumFractionDigits: Math.max(1, magDec) }) : magRaw;
+return t("ev.sum_comet_periodic", { desig: mComPer[1], mag: magFmt, date: mComPer[3] });
+}
+const mPlHi = s.match(/^([A-Za-z]+) highlight\s*[—-]\s*(.+?), mag ([+-]?\d+(?:\.\d+)?)\.$/);
+if (mPlHi) {
+const magRaw = mPlHi[3];
+const magDec = (magRaw.split(".")[1] || "").length;
+const magFmt = Number.isFinite(Number(magRaw)) ? formatLocaleNumber(Number(magRaw), { minimumFractionDigits: magDec, maximumFractionDigits: Math.max(2, magDec) }) : magRaw;
+const locNote = localizeEventText(`${mPlHi[1]}: ${mPlHi[2]}`).replace(/^[^:：]+[:：]\s*/, "");
+return t("ev.sum_planet_hi", { planet: localizeObjectName({ name: mPlHi[1] }), note: locNote, mag: magFmt });
+}
 const mEcUsno = s.match(/^(.+?) on ([\d-]+) UTC \(USNO ephemeris\)\.$/);
 if (mEcUsno) return t("ev.sum_eclipse_usno", { name: localizeEventText(mEcUsno[1]), date: mEcUsno[2] });
 const mEcNode = s.match(/^(.+?) on ([\d-]+) UTC \(computed from lunar node geometry\)\.$/);
