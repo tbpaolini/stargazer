@@ -263,7 +263,9 @@ button:disabled{opacity:.55;cursor:not-allowed}
 .kin-sm-icon{width:26px;height:26px;font-size:13px}
 .kin-detached-msgs{margin:6px 8px 0;min-height:90px}
 .kin-detached-box .kin-compose{padding:7px 24px 10px 8px}
-.kin-bubble{position:absolute;width:48px;height:48px;padding:0;border-radius:50%;border:2px solid var(--kin-border);background:var(--panel-solid);cursor:grab;touch-action:none;user-select:none;display:flex;align-items:center;justify-content:center;box-shadow:0 6px 20px rgba(0,0,0,.55);transition:left .2s cubic-bezier(.22,1,.36,1),top .2s cubic-bezier(.22,1,.36,1),transform .12s ease}
+.kin-bubble{position:absolute;width:48px;height:48px;padding:0;border-radius:50%;border:2px solid var(--kin-border);background:var(--panel-solid);cursor:grab;touch-action:none;user-select:none;-webkit-user-drag:none;display:flex;align-items:center;justify-content:center;box-shadow:0 6px 20px rgba(0,0,0,.55);transition:left .2s cubic-bezier(.22,1,.36,1),top .2s cubic-bezier(.22,1,.36,1),transform .12s ease}
+.kin-bubble img{-webkit-user-drag:none}
+.kin-bubble>*{pointer-events:none}
 .kin-bubble:active{transform:scale(.94)}
 .kin-bubble.is-dragging{transition:none!important;cursor:grabbing;transform:scale(1.06)}
 .kin-bubble-avatar{width:100%;height:100%;border-radius:50%;overflow:hidden;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:15px;color:var(--kin-text);background:var(--kin-bg)}

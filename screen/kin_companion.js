@@ -185,6 +185,7 @@ if (url) {
 const img = document.createElement("img");
 img.src = url;
 img.alt = name;
+img.draggable = false;
 img.style.cssText = "width:100%;height:100%;border-radius:50%;object-fit:cover;";
 box.appendChild(img);
 } else {
@@ -539,8 +540,10 @@ function attachBubbleDrag(det) {
 const bubbleNode = det.bubbleEl;
 if (!bubbleNode) return;
 let dragging = false, moved = false, startX = 0, startY = 0, origL = 0, origT = 0;
+bubbleNode.addEventListener("dragstart", (ev) => ev.preventDefault());
 bubbleNode.addEventListener("pointerdown", (ev) => {
 if (ev.button !== 0 && ev.pointerType === "mouse") return;
+if (ev.pointerType === "mouse") ev.preventDefault();
 dragging = true; moved = false; startX = ev.clientX; startY = ev.clientY;
 origL = parseFloat(bubbleNode.style.left) || 8; origT = parseFloat(bubbleNode.style.top) || 66;
 try { bubbleNode.setPointerCapture(ev.pointerId); } catch {}

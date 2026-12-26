@@ -4,7 +4,7 @@ import { resolveIanaOffsetMinutes, formatUtcOffset } from "./events_engine.js";
 import { checkReminderFeasibility } from "./reminder_feasibility.js";
 import { resolveReminderLocation } from "./visibility_engine.js";
 import { findUpcomingWindows, buildWindowIcs } from "./planner_engine.js";
-import { searchObjectsWithFuzzy, searchCitiesWithFuzzy } from "./search_utils.js";
+import { searchObjectsWithFuzzy, searchCitiesWithFuzzy, findMatchingPreset } from "./search_utils.js";
 import { OPTICS_LABELS, getOpticsLabel, formatFeasibilityMessage, buildAutoQueryTitle, formatCityEntry, appendQueryFormRows, createQueryForm } from "./query_form_ui.js";
 import { appendTextWithNvEmojis, formatTimeWindowLabel, normalizeTimeWindow, uid, mkOpt, el, mkBtn, mkField } from "./shared_utils.js";
 const WATCHLISTS_PATH = "state/planner_watchlists.json", MAX_WATCHLISTS = 50;
@@ -241,14 +241,39 @@ wlTitleInp.value = ""; clearFeasBox();
 const trig = ["object_best_vis", "event_best_vis", "event_before", "visible_count"].includes(spec.triggerType) ? spec.triggerType : "object_best_vis";
 qf.els.triggerSel.value = trig;
 const st = host.getState(), cats = host.getCatalogs(), refDate = host.getSnapshotDate();
-if (spec.location && typeof spec.location === "string" && spec.location.trim()) {
-host.ensureCitiesLoaded?.();
-const hit = searchCitiesWithFuzzy(host.getCatalogs()?.cities || [], spec.location.trim(), { limit: 1 }).results[0];
-if (hit) {
-const snap = formatCityEntry(hit, st.bortle).item;
+const reqBortle = Number.isFinite(Number(spec.bortle)) ? Math.max(1, Math.min(9, Math.round(Number(spec.bortle)))) : null;
+const objLoc = spec.location && typeof spec.location === "object" && !Array.isArray(spec.location) ? spec.location : null;
+const rawLat = objLoc ? objLoc.lat : spec.lat, rawLon = objLoc ? objLoc.lon : spec.lon;
+const hasCoords = rawLat !== "" && rawLon !== "" && rawLat != null && rawLon != null && Number.isFinite(Number(rawLat)) && Number.isFinite(Number(rawLon));
+const locStr = (typeof spec.location === "string" ? spec.location : (objLoc ? (objLoc.name || objLoc.query || "") : "")).trim();
+const locLow = locStr.toLowerCase();
+if (hasCoords) {
+const lat = Math.max(-90, Math.min(90, Number(rawLat))), lon = Math.max(-180, Math.min(180, Number(rawLon)));
+const name = locStr || t("planner.custom_coords_name", { lat: lat.toFixed(2), lon: lon.toFixed(2) });
+const snap = { name, lat, lon, tz: objLoc?.tz || null, bortle: reqBortle ?? (Number.isFinite(Number(objLoc?.bortle)) ? Number(objLoc.bortle) : st.bortle) };
 qf.setCustomLocation(snap);
 qf.els.locModeSel.value = "custom";
 qf.els.locCustomInp.value = localizeLocationString(snap.name);
+} else if (locLow === "default") {
+qf.els.locModeSel.value = st.defaultLocation ? "default" : "current";
+} else if (!locLow || locLow === "current") {
+qf.els.locModeSel.value = "current";
+} else {
+const pHit = findMatchingPreset(st.presets, locStr);
+if (pHit) {
+qf.els.locModeSel.value = "preset";
+qf.sync();
+qf.els.locPresetSel.value = String(pHit.index);
+} else {
+await host.ensureCitiesLoaded?.();
+const hit = searchCitiesWithFuzzy(host.getCatalogs()?.cities || [], locStr, { limit: 1 }).results[0];
+if (hit) {
+const snap = formatCityEntry(hit, reqBortle ?? st.bortle).item;
+if (reqBortle !== null) snap.bortle = reqBortle;
+qf.setCustomLocation(snap);
+qf.els.locModeSel.value = "custom";
+qf.els.locCustomInp.value = localizeLocationString(snap.name);
+}
 }
 }
 const eqMode = spec.equipmentMode || spec.equipment;

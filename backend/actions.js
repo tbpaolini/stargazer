@@ -1,5 +1,5 @@
 import { filesGetJson, filesGetJsonSafe, filesPut, enqueueWrite } from "./kin_cli.js";
-import { loadAllCatalogs, resolveLocation, searchCelestialObjects, attachDynamicComets } from "./catalog_loader.js";
+import { loadAllCatalogs, resolveLocation, needsCityCatalogForLocation, searchCelestialObjects, attachDynamicComets } from "./catalog_loader.js";
 import { getWeatherForDate, fetchAndCacheWeather, selectWeatherFromPayload, lookupTimezoneForCoords } from "./weather.js";
 import { getCachedEvents } from "./events_updater.js";
 import { REMINDERS_PATH, loadReminders, computeNextReminderWindow, getEarliestNextWakeIso, isReminderExpired, MAX_REMINDERS, formatNoWindowStatus } from "./reminders.js";
@@ -7,7 +7,7 @@ import { loadChatIndex, loadChatDoc } from "./chat_store.js";
 import { pickEarliestWakeIso, computeUnifiedNextWakeIso } from "./orchestrator.js";
 import { PACK_CONFIG } from "../screen/pack_config.js";
 import { resolveIanaOffsetMinutes, formatDateTimeInTz, formatUtcOffset } from "../screen/events_engine.js";
-import { getObjectAliases, normalizeSearchText } from "../screen/search_utils.js";
+import { getObjectAliases, normalizeSearchText, findMatchingPreset } from "../screen/search_utils.js";
 import { checkReminderFeasibility } from "../screen/reminder_feasibility.js";
 import { resolveObjEqAt } from "../screen/visibility_engine.js";
 import { findUpcomingWindows, buildVisibilityQueryFromInput } from "../screen/planner_engine.js";
@@ -173,7 +173,7 @@ async function loadContext(input, deps = {}, opts = {}) {
 const settings = (await filesGetJson("state/settings.json")) || {};
 const needCities = opts.includeCities !== undefined
 ? opts.includeCities
-: Boolean(input.location && String(input.location).trim().toLowerCase() !== "default");
+: needsCityCatalogForLocation(input);
 const catalogs = await loadAllCatalogs({
 includeAmateurStars: opts.includeAmateurStars !== undefined ? opts.includeAmateurStars : true,
 includeAmateurDso: opts.includeAmateurDso !== undefined ? opts.includeAmateurDso : true,
@@ -183,7 +183,7 @@ autoDownload: deps.autoDownload !== false,
 settings,
 fetchFn: deps.fetchFn || fetch
 });
-const loc = resolveLocation(input, settings, catalogs.cities);
+const loc = resolveLocation(input, settings, catalogs.cities, { defaultTo: "default" });
 if (String(input.timezone || "").trim().toLowerCase() === "location" && !loc.tz) {
 const resolvedTz = await lookupTimezoneForCoords(loc.lat, loc.lon, { fetchFn: deps.fetchFn || fetch });
 if (resolvedTz) loc.tz = resolvedTz;
@@ -238,6 +238,7 @@ const modeLabel = equipmentMode === "long_exposure" ? "Long Exposure" : equipmen
 const sunLine = sTimes.polarDay ? "Sun: Polar Day (Midnight Sun — stays above horizon)" : sTimes.polarNight ? `Sun: Polar Night (stays below horizon) | Astro Dusk ${fmtUtcTime(sTimes.astroDusk)} | Astro Dawn ${fmtUtcTime(sTimes.astroDawn)}` : `Sun: Rise ${fmtUtcTime(sTimes.sunrise)} | Set ${fmtUtcTime(sTimes.sunset)} | Astro Dusk ${fmtUtcTime(sTimes.astroDusk)} | Astro Dawn ${fmtUtcTime(sTimes.astroDawn)}`;
 const lines = [
 `SKY REPORT — ${loc.name} (${loc.lat.toFixed(2)}°, ${loc.lon.toFixed(2)}°) at ${fmtDateShort(date)}`,
+...(loc.fallbackNote ? [`Location Note: ${loc.fallbackNote}`] : []),
 ...(tzFallbackUtc ? ["Timezone Note: Location timezone unavailable — using UTC."] : []),
 `Conditions: ${skyState} | Bortle ${loc.bortle} (LP ${useLightPollution ? "ON" : "OFF"}) | Mode: ${modeLabel} | Est. Limiting Mag: ${lim.nelm}`,
 weatherLine, sunLine,
@@ -275,6 +276,7 @@ const lines = [
 `OBJECT: ${label}${codes ? ` [${codes}]` : ""} — ${obj.type || (obj.kind === "star" ? "Star" : obj.kind)}`,
 ...(aliases.length ? [`Also known as: ${aliases.join(", ")}`] : []),
 `Location & Time: ${loc.name} @ ${fmtDateShort(date)}`,
+...(loc.fallbackNote ? [`Location Note: ${loc.fallbackNote}`] : []),
 ...(tzFallbackUtc ? ["Timezone Note: Location timezone unavailable — using UTC."] : []),
 `Status: ${verdict}`,
 `Position: Alt ${horiz.alt.toFixed(1)}°, Az ${horiz.az.toFixed(1)}° (${horiz.compass}) | RA ${formatRa(obj.ra)}, Dec ${formatDec(obj.dec)}`,
@@ -371,16 +373,16 @@ searchObjectsFn: searchFn
 });
 const label = hit.name || hit.messier || hit.id || input.target;
 if (!scan.windows.length) {
-return `${label} has no observable window from ${loc.name} within the next ${days} days under Bortle ${loc.bortle} (${equipmentMode}).`;
+return `${label} has no observable window from ${loc.name} within the next ${days} days under Bortle ${loc.bortle} (${equipmentMode}).${loc.fallbackNote ? ` Location Note: ${loc.fallbackNote}` : ""}`;
 }
 const w = scan.windows[0];
 const peakDt = new Date(w.peakMs ?? w.startMs);
 const tgt = w.matchedTargets?.[0];
 const altTxt = tgt && Number.isFinite(tgt.alt) ? `${tgt.alt.toFixed(1)}° ${tgt.compass || ""}`.trim() : "";
-return `BEST OBSERVING WINDOW for ${label} from ${loc.name}: ${fmtDateShort(peakDt)}${altTxt ? ` — Altitude ${altTxt}` : ""} (${Number(w.durationHours || 1).toFixed(1)}h window; ${w.detail}).`;
+return `BEST OBSERVING WINDOW for ${label} from ${loc.name}: ${fmtDateShort(peakDt)}${altTxt ? ` — Altitude ${altTxt}` : ""} (${Number(w.durationHours || 1).toFixed(1)}h window; ${w.detail}).${loc.fallbackNote ? ` Location Note: ${loc.fallbackNote}` : ""}`;
 }
 const ev = upcomingEvents(date, days, loc.lat, loc.lon), startMs = date.getTime(), endMs = startMs + days * 86400000;
-const lines = [`UPCOMING SKY EVENTS — ${loc.name} (Next ${days} days from ${date.toISOString().slice(0, 10)})`, ...(tzFallbackUtc ? ["Timezone Note: Location timezone unavailable — using UTC."] : [])];
+const lines = [`UPCOMING SKY EVENTS — ${loc.name} (Next ${days} days from ${date.toISOString().slice(0, 10)})`, ...(loc.fallbackNote ? [`Location Note: ${loc.fallbackNote}`] : []), ...(tzFallbackUtc ? ["Timezone Note: Location timezone unavailable — using UTC."] : [])];
 if (ev.moonPhases.length) lines.push(`Moon Phases: ${ev.moonPhases.map((m) => `${m.name} (${m.date.toISOString().slice(0, 16).replace("T", " ")} UTC)`).join(" | ")}`);
 lines.push(ev.showers.length ? `Meteor Showers: ${ev.showers.map((s) => `${s.name} peak ${s.date.toISOString().slice(0, 10)} (ZHR ~${s.zhr}, radiant ${s.radiantAltAtPeak}°, Moon ${s.moonIllumPct}%)`).join("; ")}` : "Meteor Showers: No major peaks in this window.");
 const usnoEclipses = (dynamic?.eclipses || []).filter((e) => { const t = Date.parse(e.dateIso); return Number.isFinite(t) && t >= startMs && t <= endMs; });
@@ -441,6 +443,7 @@ nowMs: startMs
 if (!feas.ok) {
 const lines = [
 `NO OBSERVABLE WINDOWS for ${query.title} — ${loc.name}:`,
+...(loc.fallbackNote ? [`Location Note: ${loc.fallbackNote}`] : []),
 ...feas.hardErrors.map((e) => `- ${e}`),
 ...feas.softWarnings.map((w) => `Note: ${w}`)
 ];
@@ -476,12 +479,14 @@ const metaParts = [`Bortle ${query.bortle}`, equipLbl, query.useLightSettings ? 
 if (!scan.windows.length) {
 const lines = [
 `NO WINDOWS FOUND for ${query.title} — ${loc.name} (${metaParts.join(", ")}).`,
+...(loc.fallbackNote ? [`Location Note: ${loc.fallbackNote}`] : []),
 ...feas.softWarnings.map((w) => `Note: ${w}`)
 ];
 return lines.join("\n").slice(0, 3900);
 }
 const lines = [
-`VISIBILITY WINDOWS for ${query.title} — ${loc.name} (${scan.windows.length} found; ${metaParts.join(", ")}):`
+`VISIBILITY WINDOWS for ${query.title} — ${loc.name} (${scan.windows.length} found; ${metaParts.join(", ")}):`,
+...(loc.fallbackNote ? [`Location Note: ${loc.fallbackNote}`] : [])
 ];
 scan.windows.forEach((w, idx) => {
 const winTz = (() => {
@@ -543,15 +548,25 @@ if (reminders.length >= MAX_REMINDERS) return `Reminder limit (${MAX_REMINDERS})
 const settings = (await filesGetJson("state/settings.json")) || {};
 const trigHint = input.triggerType || (input.event ? "event_before" : (input.category || Number.isFinite(input.minCount)) ? "visible_count" : "object_best_vis");
 const needAmStars = trigHint === "object_best_vis", needAmDso = needAmStars || (trigHint === "visible_count" && (input.category === "dsos" || input.category === "any" || !input.category));
-const catalogs = await loadAllCatalogs({ includeAmateurStars: needAmStars, includeAmateurDso: needAmDso, includeCities: Boolean(input.location && String(input.location).trim().toLowerCase() !== "default"), autoDownload: deps.autoDownload !== false, settings, fetchFn: deps.fetchFn || fetch });
+const catalogs = await loadAllCatalogs({ includeAmateurStars: needAmStars, includeAmateurDso: needAmDso, includeCities: needsCityCatalogForLocation(input), autoDownload: deps.autoDownload !== false, settings, fetchFn: deps.fetchFn || fetch });
 const dynamicEvents = await getCachedEvents();
 attachDynamicComets(catalogs, dynamicEvents);
-const loc = resolveLocation(input, settings, catalogs.cities);
+const loc = resolveLocation(input, settings, catalogs.cities, { defaultTo: "default" });
 if (!loc.tz) { try { loc.tz = await lookupTimezoneForCoords(loc.lat, loc.lon, { fetchFn: deps.fetchFn || fetch }); } catch {} }
 const equipmentMode = ["naked_eye", "amateur", "long_exposure"].includes(input.equipment) ? input.equipment : (settings.equipmentMode || "naked_eye");
-const rawLocQ = normalizeSearchText(input.location || "");
-const presetMatch = rawLocQ && rawLocQ !== "default" ? (settings.presets || []).find((p) => p && normalizeSearchText(p.name).includes(rawLocQ)) : null;
-const locMode = rawLocQ === "default" ? "default" : presetMatch ? "preset" : (rawLocQ || (Number.isFinite(input.lat) && Number.isFinite(input.lon))) ? "custom" : "current";
+const rawLocQ = normalizeSearchText(typeof input.location === "string" ? input.location : "");
+const hasCoords = Number.isFinite(input.lat) && Number.isFinite(input.lon);
+const hasDefLoc = Boolean(settings.defaultLocation && Number.isFinite(Number(settings.defaultLocation.lat)) && Number.isFinite(Number(settings.defaultLocation.lon)));
+const presetMatch = !hasCoords && rawLocQ && rawLocQ !== "default" && rawLocQ !== "current" && !loc.unresolvedQuery ? findMatchingPreset(settings.presets, input.location)?.preset || null : null;
+const locMode = rawLocQ === "current"
+? "current"
+: (rawLocQ === "default" || (!rawLocQ && !hasCoords))
+? (hasDefLoc ? "default" : "current")
+: presetMatch
+? "preset"
+: loc.unresolvedQuery
+? (hasDefLoc ? "default" : "current")
+: "custom";
 const locSnap = { name: loc.name, lat: loc.lat, lon: loc.lon, tz: loc.tz || null, bortle: loc.bortle, equipmentMode };
 const triggerType = trigHint, targets = [];
 if (triggerType === "object_best_vis") {
@@ -596,6 +611,7 @@ return { version: 1, updatedAtMs: Date.now(), reminders: list };
 if (capExceeded) return `Reminder limit (${MAX_REMINDERS}) reached. Cancel an existing reminder first.`;
 const twLbl = formatTimeWindowLabel(rem.timeWindow);
 const parts = [`Created reminder [${rem.id}] "${rem.title}" (${loc.name}${twLbl ? `, ${twLbl}` : ""}, ${delivery}${downgraded ? " — downgraded from 'now' for group/unscoped chat" : ""}).`, rem.nextEventIso ? `Next window: ${fmtDateShort(new Date(rem.nextEventIso))}${rem.detail ? ` (${rem.detail})` : ""}.` : `Status: ${rem.lastStatus}.`];
+if (loc.fallbackNote) parts.push(`Location Note: ${loc.fallbackNote}`);
 if (feas.softWarnings.length) parts.push(`Note: ${feas.softWarnings.join(" ")}`);
 return { text: parts.join(" ").slice(0, 3900), nextIso: await computeMergedWakeIso(finalList, deps.nowDate ? deps.nowDate.getTime() : Date.now()) };
 }

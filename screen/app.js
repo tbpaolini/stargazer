@@ -49,6 +49,7 @@ import { TRIVIA } from "./data_trivia.js";
 import {
 getObjectAliases,
 normalizeSearchText,
+findMatchingPreset,
 searchCitiesWithFuzzy,
 searchObjectsWithFuzzy
 } from "./search_utils.js";
@@ -1953,7 +1954,31 @@ const ev = searchEvents(getUnifiedEvents(snapshot.date), String(act.query).slice
 if (ev) { if (act.bestLocation) { await ensureCitiesLoaded(); const b = findBestViewingLocationAndTime(ev, catalogs.cities); jumpToEventState(ev, b.date, b); } else jumpToEventState(ev, ev.date || snapshot.date); }
 } else if (actType === "set_location") {
 if (Number.isFinite(act.lat) && Number.isFinite(act.lon)) { const lat = Math.max(-90, Math.min(90, act.lat)), lon = Math.max(-180, Math.min(180, act.lon)); state.location = { name: String(act.name || t("planner.custom_coords_name", { lat: lat.toFixed(2), lon: lon.toFixed(2) })).slice(0, 80), lat, lon, tz: null }; onLocationChanged(); }
-else if (act.query || act.name) { await ensureCitiesLoaded(); const c = searchCitiesWithFuzzy(catalogs.cities, String(act.query || act.name).slice(0, 120), { limit: 1 }).results[0]; if (c) { state.location = { name: [c.n, c.s, c.c].filter(Boolean).join(", "), lat: c.lat, lon: c.lon, tz: c.tz || null }; state.bortle = c.b; onLocationChanged(); } }
+else if (act.query || act.name) {
+const rawLoc = String(act.query || act.name).trim(), qLoc = normalizeSearchText(rawLoc);
+if (qLoc === "current") {  }
+else if (qLoc === "default") {
+const def = state.defaultLocation;
+if (def && Number.isFinite(Number(def.lat)) && Number.isFinite(Number(def.lon))) {
+state.location = { name: def.name || "Default Location", lat: Number(def.lat), lon: Number(def.lon), tz: def.tz || null };
+if (def.lightSettings) applyLightSettings(def.lightSettings);
+else if (Number.isFinite(Number(def.bortle))) state.bortle = Math.max(1, Math.min(9, Math.round(Number(def.bortle))));
+onLocationChanged();
+}
+} else {
+const pHit = findMatchingPreset(state.presets, rawLoc)?.preset || null;
+if (pHit) {
+state.location = { name: pHit.name, lat: Number(pHit.lat), lon: Number(pHit.lon), tz: pHit.tz || null };
+if (pHit.lightSettings) applyLightSettings(pHit.lightSettings);
+else if (Number.isFinite(Number(pHit.bortle))) state.bortle = Math.max(1, Math.min(9, Math.round(Number(pHit.bortle))));
+onLocationChanged();
+} else {
+await ensureCitiesLoaded();
+const c = searchCitiesWithFuzzy(catalogs.cities, rawLoc.slice(0, 120), { limit: 1 }).results[0];
+if (c) { state.location = { name: [c.n, c.s, c.c].filter(Boolean).join(", "), lat: c.lat, lon: c.lon, tz: c.tz || null }; state.bortle = c.b; onLocationChanged(); }
+}
+}
+}
 } else if (actType === "set_time") {
 if (act.live) { state.timeLive = true; state.fixedTimeMs = null; state.playbackSpeed = 0; lastEphemerisMs = 0; lastMapEventsMs = 0; syncTimeMachineSpeedUi(); }
 else if (act.iso) { const ms = Date.parse(act.iso); if (Number.isFinite(ms)) applyTimeJump(new Date(ms)); }
@@ -1991,7 +2016,7 @@ if (isPanelOpen($("tonight-panel"))) renderTonightAndLog();
 if (isPanelOpen($("search-panel")) && state.searchTab === "favorites") renderSearchPanel();
 }
 } else if (actType === "manage_reminder") return await kinCompanion?.applyReminderAction?.(act);
-else if (actType === "find_visibility_windows") visibilityPlanner?.openWithQuery?.(act, { autoScan: true });
+else if (actType === "find_visibility_windows") await visibilityPlanner?.openWithQuery?.(act, { autoScan: true });
 }
 function bindEvents() {
 const on = (id, ev, fn) => $(id).addEventListener(ev, fn);

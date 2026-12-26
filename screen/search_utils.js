@@ -114,8 +114,72 @@ if (!fuzzyList.length) return list.slice(0, limit);
 if (list.length < limit) return list.concat(fuzzyList.slice(0, limit - list.length));
 return limit > 1 ? list.slice(0, limit - 1).concat([fuzzyList[0]]) : list.slice(0, limit);
 }
+const COUNTRY_ALIAS_MAP = { uk: "gb", usa: "us", uae: "ae" };
+const ADMIN_CONNECTORS = new Set(["de", "do", "da", "dos", "das", "of", "the", "and", "y", "e", "la", "le", "du"]);
+function cleanCitySegment(str) {
+return normalizeSearchText(str).replace(/[,;/()]+/g, " ").replace(/\s+/g, " ").trim();
+}
+function getAdminInitials(normStr) {
+const words = String(normStr || "").split(/\s+/).filter(Boolean), out = new Set();
+if (words.length < 2) return out;
+out.add(words.map((w) => w[0]).join(""));
+const core = words.filter((w) => !ADMIN_CONNECTORS.has(w));
+if (core.length >= 2) out.add(core.map((w) => w[0]).join(""));
+return out;
+}
+function matchesRegionQualifier(cn, qp) {
+if (!qp) return 0;
+const aliasCc = COUNTRY_ALIAS_MAP[qp] || "";
+if (cn.cc === qp || (aliasCc && cn.cc === aliasCc) || cn.cn === qp || (cn.lcn && cn.lcn === qp) || cn.s === qp || (cn.ls && cn.ls === qp)) return 250;
+if (qp.length >= 2 && qp.length <= 3) {
+if (getAdminInitials(cn.s).has(qp) || (cn.ls && getAdminInitials(cn.ls).has(qp))) return 230;
+}
+if (qp.length === 2) {
+if ((cn.s && cn.s.startsWith(qp)) || (cn.ls && cn.ls.startsWith(qp))) return 200;
+if (cn.s && cn.s[0] === qp[0] && cn.s.includes(qp[1])) return 140;
+if (cn.ls && cn.ls[0] === qp[0] && cn.ls.includes(qp[1])) return 140;
+}
+if (qp.length >= 3) {
+if (cn.cn.includes(qp) || (cn.lcn && cn.lcn.includes(qp)) || cn.s.includes(qp) || (cn.ls && cn.ls.includes(qp))) return 150;
+}
+return 0;
+}
+export function findMatchingPreset(presets, rawQuery) {
+if (!Array.isArray(presets) || !presets.length) return null;
+const q = cleanCitySegment(rawQuery);
+if (!q) return null;
+const firstSeg = cleanCitySegment(String(rawQuery || "").split(/[,;]+/)[0] || "");
+let best = null, bestRank = 0;
+for (let i = 0; i < presets.length; i++) {
+const p = presets[i];
+if (!p || !Number.isFinite(Number(p.lat)) || !Number.isFinite(Number(p.lon))) continue;
+const pNorm = cleanCitySegment(p.name || "");
+if (!pNorm) continue;
+const pFirst = cleanCitySegment(String(p.name || "").split(/[,;]+/)[0] || "");
+let rank = 0;
+if (pNorm === q) rank = 4;
+else if ((pFirst && pFirst === q) || (firstSeg && pNorm === firstSeg) || (firstSeg && pFirst && pFirst === firstSeg)) rank = 3;
+else if (pNorm.startsWith(q)) rank = 2;
+else if (q.length >= 2 && pNorm.includes(q)) rank = 1;
+if (rank > bestRank) { bestRank = rank; best = { preset: p, index: i }; }
+}
+return best;
+}
+function scoreCitySingle(cn, q, tokens) {
+const { n: nNorm, a: aNorm, s: sNorm, cn: cnNorm, cc: ccNorm, ln: lnNorm, ls: lsNorm, lcn: lcnNorm, hay } = cn;
+if (nNorm === q || aNorm === q || (lnNorm && lnNorm === q)) return 1000;
+if (nNorm.startsWith(q) || aNorm.startsWith(q) || (lnNorm && lnNorm.startsWith(q))) return 700;
+if (ccNorm === q) return 600;
+if (nNorm.includes(q) || aNorm.includes(q) || (lnNorm && lnNorm.includes(q))) return 500;
+if (sNorm === q || cnNorm === q || (lsNorm && lsNorm === q) || (lcnNorm && lcnNorm === q)) return 400;
+if (tokens.length > 1 && tokens.every((t) => hay.includes(t))) return 350;
+if (sNorm.startsWith(q) || cnNorm.startsWith(q) || (lsNorm && lsNorm.startsWith(q)) || (lcnNorm && lcnNorm.startsWith(q))) return 300;
+if (sNorm.includes(q) || cnNorm.includes(q) || (lsNorm && lsNorm.includes(q)) || (lcnNorm && lcnNorm.includes(q))) return 200;
+return 0;
+}
 export function searchCitiesWithFuzzy(cities, query = "", { limit = 15 } = {}) {
-const q = normalizeSearchText(query).slice(0, 120);
+const rawStr = String(query || "").slice(0, 120);
+const q = cleanCitySegment(rawStr);
 if (!q) return { results: [], hint: t("cities.hint_empty") };
 if (q.length === 1) return { results: [], hint: t("cities.hint_short") };
 const isNonAscii = /[^\x00-\x7F]/.test(q);
@@ -124,20 +188,42 @@ const exact2 = cities.filter((c) => { const cn = getCityNorm(c); return cn.n ===
 .sort((a, b) => { const an = getCityNorm(a), bn = getCityNorm(b); return ((bn.n === q || bn.a === q || bn.ln === q ? 1 : 0) - (an.n === q || an.a === q || an.ln === q ? 1 : 0)) || (b.p || 0) - (a.p || 0); }).slice(0, limit);
 return { results: exact2, hint: exact2.length ? "" : t("cities.hint_no_code", { query: query.trim() }) };
 }
+const rawParts = rawStr.split(/[,;]+/).map(cleanCitySegment).filter(Boolean);
+if (rawParts.length > 1) {
+for (let idx = 0; idx < rawParts.length; idx++) {
+const primary = rawParts[idx];
+if (!primary || (primary.length < 2 && !/[^\x00-\x7F]/.test(primary))) continue;
+const qualifiers = rawParts.filter((_, i) => i !== idx);
+const pTokens = primary.split(/\s+/).filter(Boolean);
+const segMatches = [];
+for (const c of cities) {
+const cn = getCityNorm(c);
+let base = 0;
+if (cn.n === primary || cn.a === primary || (cn.ln && cn.ln === primary)) base = 1000;
+else if (cn.n.startsWith(primary) || cn.a.startsWith(primary) || (cn.ln && cn.ln.startsWith(primary))) base = 700;
+else if (cn.n.includes(primary) || cn.a.includes(primary) || (cn.ln && cn.ln.includes(primary))) base = 500;
+else if (pTokens.length > 1 && (pTokens.every((tok) => cn.n.includes(tok)) || pTokens.every((tok) => cn.a.includes(tok)) || (cn.ln && pTokens.every((tok) => cn.ln.includes(tok))))) base = 450;
+if (!base) continue;
+let qualScore = 0, qualMatched = 0;
+for (const qp of qualifiers) {
+const qs = matchesRegionQualifier(cn, qp);
+if (qs > 0) { qualScore += qs; qualMatched++; }
+}
+const allQualBonus = qualifiers.length > 0 && qualMatched === qualifiers.length ? 120 : 0;
+segMatches.push({ score: base + qualScore + allQualBonus, qualMatched, pop: c.p || 0, city: c });
+}
+if (segMatches.length) {
+segMatches.sort((a, b) => b.score - a.score || b.qualMatched - a.qualMatched || b.pop - a.pop);
+const out = segMatches.slice(0, limit).map((x) => ({ ...x.city, fuzzy: false }));
+return { results: out, hint: "" };
+}
+}
+}
 const maxDist = q.length >= 5 ? 2 : 1, precise = [], fuzzy = [], tokens = q.split(/\s+/).filter(Boolean);
 for (const c of cities) {
-const { n: nNorm, a: aNorm, s: sNorm, cn: cnNorm, cc: ccNorm, ln: lnNorm, ls: lsNorm, lcn: lcnNorm, hay, fuzzyTerms } = getCityNorm(c);
-let score = 0;
-if (nNorm === q || aNorm === q || (lnNorm && lnNorm === q)) score = 1000;
-else if (nNorm.startsWith(q) || aNorm.startsWith(q) || (lnNorm && lnNorm.startsWith(q))) score = 700;
-else if (ccNorm === q) score = 600;
-else if (nNorm.includes(q) || aNorm.includes(q) || (lnNorm && lnNorm.includes(q))) score = 500;
-else if (sNorm === q || cnNorm === q || (lsNorm && lsNorm === q) || (lcnNorm && lcnNorm === q)) score = 400;
-else if (tokens.length > 1 && tokens.every((t) => hay.includes(t))) score = 350;
-else if (sNorm.startsWith(q) || cnNorm.startsWith(q) || (lsNorm && lsNorm.startsWith(q)) || (lcnNorm && lcnNorm.startsWith(q))) score = 300;
-else if (sNorm.includes(q) || cnNorm.includes(q) || (lsNorm && lsNorm.includes(q)) || (lcnNorm && lcnNorm.includes(q))) score = 200;
+const cn = getCityNorm(c), score = scoreCitySingle(cn, q, tokens);
 if (score > 0) precise.push({ score, pop: c.p || 0, city: c });
-else if (q.length >= 3) { const dist = minFuzzyDistance(q, fuzzyTerms, maxDist); if (dist <= maxDist) fuzzy.push({ dist, pop: c.p || 0, city: c }); }
+else if (q.length >= 3) { const dist = minFuzzyDistance(q, cn.fuzzyTerms, maxDist); if (dist <= maxDist) fuzzy.push({ dist, pop: c.p || 0, city: c }); }
 }
 precise.sort((a, b) => b.score - a.score || b.pop - a.pop); fuzzy.sort((a, b) => a.dist - b.dist || b.pop - a.pop);
 const out = appendFuzzy(precise.slice(0, limit).map((x) => ({ ...x.city, fuzzy: false })), fuzzy.map((f) => ({ ...f.city, fuzzy: true, fuzzyDist: f.dist })), limit);
