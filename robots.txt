@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://tbpaolini.github.io/stargazer/sitemap.xml
