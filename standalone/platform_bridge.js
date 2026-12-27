@@ -17,7 +17,11 @@ function getCfg() {
   return {
     mode: raw.mode === "offline" ? "offline" : "web",
     eventsUrl: raw.eventsUrl || "./data/events.json",
-    packsBaseUrl: String(raw.packsBaseUrl || "./packs").replace(/\/+$/, "")
+    packsBaseUrl: String(raw.packsBaseUrl || "./packs").replace(/\/+$/, ""),
+    buildTime: raw.buildTime || null,
+    commit: raw.commit || null,
+    versionUrl: raw.versionUrl || null,
+    downloadUrl: raw.downloadUrl || null
   };
 }
 

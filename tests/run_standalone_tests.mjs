@@ -644,6 +644,49 @@ await test("8. Offline-Only Update Check: version.json, Build Isolation, Interva
   assert.equal(r3.skipped, undefined);
   assert.equal(fetches, 2, "Interval check after expiry must fetch");
 
+  // 5. Regression: checkForOfflineUpdate() without localCfg must read build metadata & versionUrl from window.__SG_CONFIG__ via getCfg()
+  const prevWindow = globalThis.window;
+  const customVersionUrl = "https://example.invalid/custom/version.json";
+  globalThis.window = {
+    __SG_CONFIG__: {
+      mode: "offline",
+      buildTime: verJson.buildTime,
+      commit: verJson.commit,
+      versionUrl: customVersionUrl,
+      downloadUrl: verJson.downloadUrl
+    }
+  };
+  try {
+    const requestedUrls = [];
+    let remotePayload = { buildTime: verJson.buildTime, commit: verJson.commit, downloadUrl: verJson.downloadUrl };
+    const fetchFn = async (url) => {
+      requestedUrls.push(String(url));
+      return { ok: true, json: async () => remotePayload };
+    };
+
+    const sameRes = await pb.checkForOfflineUpdate({ force: true, fetchFn });
+    assert.equal(sameRes.ok, true);
+    assert.equal(requestedUrls.length, 1);
+    assert.ok(requestedUrls[0].startsWith(`${customVersionUrl}?t=`), `Expected fetch URL to use custom versionUrl, got ${requestedUrls[0]}`);
+    assert.equal(sameRes.updateAvailable, false, "Matching window.__SG_CONFIG__ buildTime and commit must not flag an update");
+    assert.equal(sameRes.localBuildTime, verJson.buildTime);
+    assert.equal(sameRes.localCommit, verJson.commit);
+
+    const newerBuildTime = new Date(Date.parse(verJson.buildTime) + 86400000).toISOString();
+    const newerCommit = verJson.commit === "fffffff" ? "eeeeeee" : "fffffff";
+    remotePayload = { buildTime: newerBuildTime, commit: newerCommit, downloadUrl: verJson.downloadUrl };
+    const newerRes = await pb.checkForOfflineUpdate({ force: true, fetchFn });
+    assert.equal(newerRes.ok, true);
+    assert.equal(requestedUrls.length, 2);
+    assert.ok(requestedUrls[1].startsWith(`${customVersionUrl}?t=`), `Expected fetch URL to use custom versionUrl, got ${requestedUrls[1]}`);
+    assert.equal(newerRes.updateAvailable, true, "Newer remote buildTime with different commit must flag an update");
+    assert.equal(newerRes.localBuildTime, verJson.buildTime);
+    assert.equal(newerRes.localCommit, verJson.commit);
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+  }
+
   pb.__clearStandaloneStorage();
 });
 
