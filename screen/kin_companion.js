@@ -624,7 +624,7 @@ const sendBtn = mkBtn("mini-btn accent", t("kin.send"), () => sendChatMessage(ki
 box.append(head, el("div", { class: "kin-msgs-wrap" }, el("div", { class: "kin-float-date", "aria-hidden": "true" }), msgsEl), el("div", { class: "kin-compose" }, inp, sendBtn), resizer);
 app.appendChild(box);
 const bAvatar = mk("div", "kin-bubble-avatar"), bUnread = mk("span", "kin-bubble-unread hidden");
-const bubble = el("button", { class: "kin-bubble hidden", type: "button", title: `${kinName}: ${detTitle} (${t("ui.drag_to_move")})` }, bAvatar, mk("span", "kin-bubble-badge nv-emoji", subjectBadgeIcon(subjectKind)), bUnread);
+const bubble = el("button", { class: "kin-bubble hidden", type: "button", title: `${kinName}: ${detTitle} (${t("ui.drag_to_move")})` }, bAvatar, mk("span", "kin-bubble-badge", subjectBadgeIcon(subjectKind)), bUnread);
 app.appendChild(bubble);
 const detEntry = { key, kinId, chatId, title: doc.title, subjectKind, minimized: false, unread: false, side: "right", y: null, suppressClickUntil: 0, boxEl: box, boxAvatarEl: avatarBox, msgsEl, inputEl: inp, sendBtn, minBtn, reBtn, titleEl, bubbleEl: bubble, bubbleAvatarEl: bAvatar, unreadEl: bUnread };
 detachedChats.set(key, detEntry); attachBubbleDrag(detEntry); host.makeDraggableResizable(box, head, resizer);
