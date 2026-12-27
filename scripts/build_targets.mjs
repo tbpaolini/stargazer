@@ -642,6 +642,130 @@ function buildKindroid() {
   if (chars > 1450000) throw new Error(`Kindroid build exceeds soft budget (1,450,000): ${chars}`);
 }
 
+const OG_LOCALE_MAP = {
+  "pt-BR": "pt_BR",
+  es: "es_ES",
+  fr: "fr_FR",
+  de: "de_DE",
+  it: "it_IT",
+  ru: "ru_RU",
+  "zh-Hans": "zh_CN",
+  ja: "ja_JP",
+  ko: "ko_KR",
+  id: "id_ID",
+  hi: "hi_IN",
+  ar: "ar_AR"
+};
+
+/**
+ * Resolve a Stargazer language code to an Open Graph `ll_CC` locale tag.
+ * Automatically derives and registers missing codes with a warning so future language packs do not silently drop metadata.
+ * @param {string} code Language pack code from `PACK_CONFIG.languages`
+ * @returns {string} Open Graph locale code
+ */
+function resolveOgLocale(code) {
+  if (OG_LOCALE_MAP[code]) return OG_LOCALE_MAP[code];
+  let derived;
+  if (/^[a-z]{2}-[a-z]{2}$/i.test(code)) {
+    const [lang, region] = code.split("-");
+    derived = `${lang.toLowerCase()}_${region.toUpperCase()}`;
+  } else if (/^[a-z]{2}$/i.test(code)) {
+    derived = `${code.toLowerCase()}_${code.toUpperCase()}`;
+  } else {
+    derived = String(code).replace(/-/g, "_");
+  }
+  OG_LOCALE_MAP[code] = derived;
+  console.warn(`[build:web] Added unmapped language "${code}" to OG_LOCALE_MAP as "${derived}". Please add an explicit mapping in scripts/build_targets.mjs.`);
+  return derived;
+}
+
+/**
+ * Build Open Graph, Twitter/X Card, core SEO/transparency tags, and Schema.org JSON-LD for the web (`gh-pages`) build only.
+ * @returns {string} HTML tags to prepend in `<head>`
+ */
+function buildWebSeoHead() {
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
+  const langCodes = Object.keys(PACK_CONFIG.languages || {});
+  const ogImgWide = `${GH_PAGES_URL}og-preview.jpg`;
+  const ogImgSquare = `${GH_PAGES_URL}og-preview-square.jpg`;
+  const ogAltWide = "Stargazer 3D WebGL planetarium showing Orion, Betelgeuse, Rigel, Sirius, and the Milky Way over La Palma, with the Betelgeuse info panel and sky controls.";
+  const ogAltSquare = "Stargazer 3D WebGL planetarium showing Orion, Betelgeuse, Rigel, Sirius, and the Milky Way over La Palma with Stargazer's sky controls.";
+  const altLocaleTags = langCodes
+    .map((code) => `<meta property="og:locale:alternate" content="${resolveOgLocale(code)}" />`)
+    .join("");
+  const jsonLd = {
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    name: "Stargazer",
+    alternateName: "Stargazer — 3D Star Map & Planetarium",
+    url: GH_PAGES_URL,
+    description: "Free, open-source, offline-first 3D WebGL star map, astronomy guide, and Visibility Planner with 119,000+ stars, 4,000+ deep-sky objects, planets, eclipses, comets, light-pollution and weather simulation, and Night Vision Red Mode.",
+    applicationCategory: "EducationalApplication",
+    operatingSystem: "Any",
+    browserRequirements: "Requires WebGL and JavaScript",
+    isAccessibleForFree: true,
+    offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+    author: { "@type": "Person", name: "Tiago Becerra Paolini", url: "https://github.com/tbpaolini" },
+    license: "https://opensource.org/licenses/MIT",
+    codeRepository: "https://github.com/tbpaolini/stargazer",
+    softwareVersion: String(pkg.version || "1.0.0"),
+    inLanguage: ["en", ...langCodes],
+    image: [ogImgWide, ogImgSquare],
+    screenshot: ogImgWide,
+    featureList: [
+      "119,000+ HYG v4.1 stars and procedural Milky Way",
+      "4,000+ OpenNGC deep-sky objects (Messier, NGC, IC)",
+      "Real-time Sun, Moon, planets, solar & lunar eclipses, meteor showers, and comets",
+      "Bortle 1–9 light pollution, twilight, lunar glare, and Open-Meteo cloud cover filters",
+      "Night Vision Red Mode for dark-adapted stargazing",
+      "Time Machine playback and 12,496+ global cities with IANA timezones",
+      "Visibility Planner with watchlists and RFC 5545 .ics calendar export",
+      "Offline-first installable PWA available in 13 languages with no trackers or accounts"
+    ]
+  };
+  const safeJsonLd = JSON.stringify(jsonLd).replace(/<\/script/gi, "<\\/script");
+  return [
+    `<meta name="description" content="Free, open-source offline-first 3D WebGL planetarium with 119,000+ stars, Milky Way, planets, eclipses, weather filters, and a Visibility Planner." />`,
+    `<link rel="canonical" href="${GH_PAGES_URL}" />`,
+    `<meta name="application-name" content="Stargazer" />`,
+    `<meta name="robots" content="index, follow" />`,
+    `<link rel="author" href="https://github.com/tbpaolini" />`,
+    `<link rel="license" href="https://github.com/tbpaolini/stargazer/blob/dev/LICENSE" />`,
+    `<meta property="og:type" content="website" />`,
+    `<meta property="og:site_name" content="Stargazer" />`,
+    `<meta property="og:url" content="${GH_PAGES_URL}" />`,
+    `<meta property="og:title" content="Stargazer — 3D Star Map &amp; Planetarium" />`,
+    `<meta property="og:description" content="Offline-first 3D WebGL star map &amp; planetarium: 119,000+ stars, planets, eclipses, light-pollution &amp; weather filters, and a Visibility Planner." />`,
+    `<meta property="og:locale" content="en_US" />`,
+    altLocaleTags,
+    `<meta property="og:image" content="${ogImgWide}" />`,
+    `<meta property="og:image:type" content="image/jpeg" />`,
+    `<meta property="og:image:width" content="1200" />`,
+    `<meta property="og:image:height" content="630" />`,
+    `<meta property="og:image:alt" content="${ogAltWide}" />`,
+    `<meta property="og:image" content="${ogImgSquare}" />`,
+    `<meta property="og:image:type" content="image/jpeg" />`,
+    `<meta property="og:image:width" content="600" />`,
+    `<meta property="og:image:height" content="600" />`,
+    `<meta property="og:image:alt" content="${ogAltSquare}" />`,
+    `<meta name="twitter:card" content="summary_large_image" />`,
+    `<meta name="twitter:title" content="Stargazer — 3D Star Map &amp; Planetarium" />`,
+    `<meta name="twitter:description" content="Offline-first 3D WebGL star map &amp; planetarium: 119,000+ stars, planets, eclipses, light-pollution &amp; weather filters, and a Visibility Planner." />`,
+    `<meta name="twitter:image" content="${ogImgWide}" />`,
+    `<meta name="twitter:image:alt" content="${ogAltWide}" />`,
+    `<script type="application/ld+json">${safeJsonLd}</script>`
+  ].join("");
+}
+
+/**
+ * Build a self-contained dark-themed `<noscript>` fallback overlay for the web (`gh-pages`) build.
+ * Renders cleanly over the `overflow: clip` viewport when JavaScript is disabled and incurs zero UI impact when JS is enabled.
+ * @returns {string} HTML `<noscript>` block
+ */
+function buildWebNoscriptHtml() {
+  return `<noscript><div style="position:fixed;inset:0;z-index:9999;overflow:auto;background:#040814;color:#f1f5f9;font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;padding:32px 20px;line-height:1.6;"><main style="max-width:640px;margin:0 auto;background:#0b1224;border:1px solid rgba(148,163,184,.22);border-radius:16px;padding:24px 28px;"><h1 style="margin:0 0 12px;font-size:24px;line-height:1.25;color:#f1f5f9;">Stargazer — 3D Star Map &amp; Planetarium</h1><p style="margin:0 0 12px;color:#cbd5e1;">Stargazer is a free, MIT open-source, offline-first 3D WebGL planetarium featuring 119,000+ stars, 4,000+ deep-sky objects, planets, eclipses, light-pollution and weather simulation, Night Vision Red Mode, a Visibility Planner, and 13 languages — with no trackers, analytics, or accounts.</p><p style="margin:0 0 16px;color:#94a3b8;">JavaScript and WebGL are required to run the interactive 3D sky map.</p><ul style="margin:0;padding-left:20px;color:#cbd5e1;"><li>Source code &amp; documentation: <a href="https://github.com/tbpaolini/stargazer" style="color:#38bdf8;">https://github.com/tbpaolini/stargazer</a></li><li>Single-file offline HTML edition: <a href="https://github.com/tbpaolini/stargazer/blob/offline/stargazer.html" style="color:#38bdf8;">https://github.com/tbpaolini/stargazer/blob/offline/stargazer.html</a></li></ul></main></div></noscript>`;
+}
+
 /** Build Web @param {*} packs @param {*} eventsText */
 function buildWeb(packs, eventsText) {
   const outDir = path.join(DIST_ROOT, "web");
@@ -694,18 +818,28 @@ function buildWeb(packs, eventsText) {
   // Events JSON
   fs.writeFileSync(path.join(outDir, "data", "events.json"), eventsText);
 
-  // PWA assets
+  // PWA assets & web-only social preview images (excluded from SW APP_SHELL)
   fs.copyFileSync(path.join(STANDALONE_DIR, "pwa", "manifest.webmanifest"), path.join(outDir, "manifest.webmanifest"));
   fs.copyFileSync(path.join(STANDALONE_DIR, "pwa", "icon.svg"), path.join(outDir, "icons", "icon.svg"));
   fs.writeFileSync(path.join(outDir, "icons", "icon-192.png"), generateIconPng(192));
   fs.writeFileSync(path.join(outDir, "icons", "icon-512.png"), generateIconPng(512));
+  fs.copyFileSync(path.join(STANDALONE_DIR, "pwa", "og-preview.jpg"), path.join(outDir, "og-preview.jpg"));
+  fs.copyFileSync(path.join(STANDALONE_DIR, "pwa", "og-preview-square.jpg"), path.join(outDir, "og-preview-square.jpg"));
 
-  // Index HTML
+  // Crawlability files (web-only, excluded from SW APP_SHELL)
+  const buildDate = new Date().toISOString().slice(0, 10);
+  fs.writeFileSync(path.join(outDir, "robots.txt"), `User-agent: *\nAllow: /\n\nSitemap: ${GH_PAGES_URL}sitemap.xml\n`);
+  fs.writeFileSync(
+    path.join(outDir, "sitemap.xml"),
+    `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url>\n    <loc>${GH_PAGES_URL}</loc>\n    <lastmod>${buildDate}</lastmod>\n  </url>\n</urlset>\n`
+  );
+
+  // Index HTML (prepend SEO/OG/Twitter/JSON-LD ahead of config script for crawler head limits)
   const baseHtml = fs.readFileSync(path.join(SCREEN_DIR, "index.html"), "utf8");
   const webCfg = `<script>window.__SG_CONFIG__=${JSON.stringify({ mode: "web", eventsUrl: "./data/events.json", packsBaseUrl: "./packs" })};</script>`;
-  const extraHead = `<meta name="theme-color" content="#040814" /><link rel="manifest" href="./manifest.webmanifest" /><link rel="icon" type="image/svg+xml" href="./icons/icon.svg" /><link rel="apple-touch-icon" href="./icons/icon-192.png" />${webCfg}`;
+  const extraHead = `${buildWebSeoHead()}<meta name="theme-color" content="#040814" /><link rel="manifest" href="./manifest.webmanifest" /><link rel="icon" type="image/svg+xml" href="./icons/icon.svg" /><link rel="apple-touch-icon" href="./icons/icon-192.png" />${webCfg}`;
   const swReg = `<script>if("serviceWorker"in navigator&&location.protocol==="https:"){window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));}</script>`;
-  fs.writeFileSync(path.join(outDir, "index.html"), transformHtmlForStandalone(baseHtml, { mode: "web", extraHead, extraBodyEnd: swReg }));
+  fs.writeFileSync(path.join(outDir, "index.html"), transformHtmlForStandalone(baseHtml, { mode: "web", extraHead, extraBodyEnd: `${buildWebNoscriptHtml()}${swReg}` }));
 
   // Service worker with build-hash cache stamp & complete app shell list
   const jsFiles = fs.readdirSync(outDir).filter((f) => f.endsWith(".js")).sort();

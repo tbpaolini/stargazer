@@ -721,6 +721,126 @@ await test("10. Hardening: IndexedDB Cleanup, Pack Timeout & Trimmed Kindroid Mo
   }
 });
 
+await test("11. Web-Only Social/SEO Metadata, Crawlability, SW Exclusion & Target Isolation", async () => {
+  const { PACK_CONFIG } = await import("../screen/pack_config.js");
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
+  const webDir = path.join(ROOT, "dist", "web");
+  const offDir = path.join(ROOT, "dist", "offline");
+  const kinDir = path.join(ROOT, "dist", "kindroid");
+
+  // 1. Web preview images, robots.txt, sitemap.xml, and .nojekyll must exist
+  for (const name of ["og-preview.jpg", "og-preview-square.jpg"]) {
+    const fp = path.join(webDir, name);
+    assert.ok(fs.existsSync(fp), `dist/web/${name} must exist`);
+    const buf = fs.readFileSync(fp);
+    assert.ok(buf.byteLength > 1000 && buf[0] === 0xff && buf[1] === 0xd8, `dist/web/${name} must be a valid JPEG`);
+  }
+  assert.ok(fs.existsSync(path.join(webDir, ".nojekyll")), "dist/web/.nojekyll must be preserved");
+  const robotsTxt = fs.readFileSync(path.join(webDir, "robots.txt"), "utf8");
+  assert.ok(
+    robotsTxt.includes("User-agent: *") &&
+    robotsTxt.includes("Allow: /") &&
+    robotsTxt.includes("Sitemap: https://tbpaolini.github.io/stargazer/sitemap.xml"),
+    "dist/web/robots.txt must allow crawling and link sitemap.xml"
+  );
+  const sitemapXml = fs.readFileSync(path.join(webDir, "sitemap.xml"), "utf8");
+  assert.ok(
+    sitemapXml.includes("<loc>https://tbpaolini.github.io/stargazer/</loc>") &&
+    /<lastmod>\d{4}-\d{2}-\d{2}<\/lastmod>/.test(sitemapXml),
+    "dist/web/sitemap.xml must include canonical URL and YYYY-MM-DD lastmod"
+  );
+
+  // 2. dist/web/index.html SEO, OG, Twitter Cards, JSON-LD, and <noscript>
+  const webHtml = fs.readFileSync(path.join(webDir, "index.html"), "utf8");
+  const wideUrl = "https://tbpaolini.github.io/stargazer/og-preview.jpg";
+  const squareUrl = "https://tbpaolini.github.io/stargazer/og-preview-square.jpg";
+  for (const marker of [
+    '<meta name="description"',
+    '<link rel="canonical" href="https://tbpaolini.github.io/stargazer/"',
+    '<meta name="application-name" content="Stargazer"',
+    '<meta name="robots" content="index, follow"',
+    '<link rel="author" href="https://github.com/tbpaolini"',
+    '<link rel="license" href="https://github.com/tbpaolini/stargazer/blob/dev/LICENSE"',
+    '<meta property="og:type" content="website"',
+    '<meta property="og:site_name" content="Stargazer"',
+    '<meta property="og:url" content="https://tbpaolini.github.io/stargazer/"',
+    '<meta property="og:title"',
+    '<meta property="og:description"',
+    '<meta property="og:locale" content="en_US"',
+    '<meta name="twitter:card" content="summary_large_image"',
+    '<meta name="twitter:title"',
+    '<meta name="twitter:description"',
+    `<meta name="twitter:image" content="${wideUrl}"`,
+    '<meta name="twitter:image:alt"'
+  ]) {
+    assert.ok(webHtml.includes(marker), `dist/web/index.html missing ${marker}`);
+  }
+  const wideIdx = webHtml.indexOf(`<meta property="og:image" content="${wideUrl}"`);
+  const squareIdx = webHtml.indexOf(`<meta property="og:image" content="${squareUrl}"`);
+  assert.ok(wideIdx !== -1 && squareIdx !== -1 && wideIdx < squareIdx, "og:image must list og-preview.jpg before og-preview-square.jpg");
+  for (const loc of ["pt_BR", "es_ES", "fr_FR", "de_DE", "it_IT", "ru_RU", "zh_CN", "ja_JP", "ko_KR", "id_ID", "hi_IN", "ar_AR"]) {
+    assert.ok(webHtml.includes(`<meta property="og:locale:alternate" content="${loc}"`), `dist/web/index.html missing og:locale:alternate ${loc}`);
+  }
+
+  const ldMatch = webHtml.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
+  assert.ok(ldMatch, "dist/web/index.html must contain application/ld+json script");
+  const ld = JSON.parse(ldMatch[1]);
+  assert.equal(ld["@context"], "https://schema.org");
+  assert.equal(ld["@type"], "WebApplication");
+  assert.equal(ld.softwareVersion, pkg.version);
+  assert.equal(ld.isAccessibleForFree, true);
+  assert.equal(ld.offers?.price, "0");
+  assert.equal(ld.author?.name, "Tiago Becerra Paolini");
+  assert.equal(ld.author?.url, "https://github.com/tbpaolini");
+  assert.deepEqual(ld.inLanguage, ["en", ...Object.keys(PACK_CONFIG.languages || {})]);
+  assert.deepEqual(ld.image, [wideUrl, squareUrl]);
+  assert.equal(ld.screenshot, wideUrl);
+  assert.ok(Array.isArray(ld.featureList) && ld.featureList.length >= 6);
+
+  const noscriptMatch = webHtml.match(/<noscript>([\s\S]*?)<\/noscript>/);
+  assert.ok(noscriptMatch, "dist/web/index.html must include a <noscript> fallback");
+  assert.ok(
+    noscriptMatch[1].includes("https://github.com/tbpaolini/stargazer") &&
+    noscriptMatch[1].includes("https://github.com/tbpaolini/stargazer/blob/offline/stargazer.html"),
+    "<noscript> must link to the GitHub repo and single-file offline edition"
+  );
+
+  // 3. Service Worker must exclude preview images and crawl files from APP_SHELL and bypass them in fetch
+  const swSrc = fs.readFileSync(path.join(webDir, "sw.js"), "utf8");
+  const shellMatch = swSrc.match(/const APP_SHELL = (\[[\s\S]*?\]);/);
+  assert.ok(shellMatch, "dist/web/sw.js must define APP_SHELL array");
+  const appShell = JSON.parse(shellMatch[1]);
+  for (const excluded of ["og-preview.jpg", "og-preview-square.jpg", "robots.txt", "sitemap.xml"]) {
+    assert.equal(appShell.some((entry) => entry.includes(excluded)), false, `APP_SHELL must exclude ${excluded}`);
+  }
+  assert.ok(swSrc.includes("og-preview(-square)?\\.jpg|robots\\.txt|sitemap\\.xml"), "dist/web/sw.js must bypass SEO and social preview assets on fetch");
+
+  // 4. PWA manifest enrichment
+  const manifest = JSON.parse(fs.readFileSync(path.join(webDir, "manifest.webmanifest"), "utf8"));
+  assert.equal(manifest.id, "./");
+  assert.equal(manifest.lang, "en");
+  assert.ok(Array.isArray(manifest.categories) && manifest.categories.includes("education"));
+  assert.ok(
+    Array.isArray(manifest.screenshots) &&
+    manifest.screenshots.some((s) => s.src === "./og-preview.jpg" && s.sizes === "1200x630" && s.type === "image/jpeg" && s.form_factor === "wide"),
+    "manifest.webmanifest must include wide screenshot referencing ./og-preview.jpg"
+  );
+
+  // 5. Strict isolation: offline & kindroid targets must contain none of the web-only SEO/OG metadata or assets
+  const offHtml = fs.readFileSync(path.join(offDir, "stargazer.html"), "utf8");
+  const kinHtml = fs.readFileSync(path.join(kinDir, "screen", "index.html"), "utf8");
+  for (const [label, html] of [["dist/offline/stargazer.html", offHtml], ["dist/kindroid/screen/index.html", kinHtml]]) {
+    for (const forbidden of ["og:image", "twitter:card", "application/ld+json", "<noscript>"]) {
+      assert.equal(html.includes(forbidden), false, `${label} must NOT include ${forbidden}`);
+    }
+  }
+  for (const [label, dir] of [["dist/offline", offDir], ["dist/kindroid", kinDir]]) {
+    for (const forbiddenFile of ["og-preview.jpg", "og-preview-square.jpg", "robots.txt", "sitemap.xml"]) {
+      assert.equal(fs.existsSync(path.join(dir, forbiddenFile)), false, `${label} must NOT contain ${forbiddenFile}`);
+    }
+  }
+});
+
 if (!process.exitCode) {
   console.log(`\nALL ${passed} STANDALONE TESTS PASSED!`);
 }

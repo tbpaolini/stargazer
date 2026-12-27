@@ -34,6 +34,9 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
+  // Bypass SEO & social preview assets so they never enter the PWA shell cache
+  if (/\/(og-preview(-square)?\.jpg|robots\.txt|sitemap\.xml)$/.test(url.pathname)) return;
+
   // Dynamic data, language packs & manifest: always network-first so manifest hashes stay in sync
   if (
     url.pathname.endsWith("/data/events.json") ||
