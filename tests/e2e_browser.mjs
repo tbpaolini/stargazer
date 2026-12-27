@@ -983,12 +983,21 @@ async function run() {
         b.dispatchEvent(dragEv);
         const childPointerEvents = Array.from(b.children).map((el) => getComputedStyle(el).pointerEvents);
         const existingImg = b.querySelector("img");
+        const badge = b.querySelector(".kin-bubble-badge");
+        const badgeCs = badge ? getComputedStyle(badge) : null;
         return {
           dragCancelled: dragEv.defaultPrevented,
           bubbleWebkitUserDrag: getComputedStyle(b).webkitUserDrag,
           childPointerEvents,
           imgDraggable: existingImg ? existingImg.draggable : null,
           imgWebkitUserDrag: existingImg ? getComputedStyle(existingImg).webkitUserDrag : null,
+          badge: badge ? {
+            hasNvEmoji: badge.classList.contains("nv-emoji"),
+            display: badgeCs.display,
+            alignItems: badgeCs.alignItems,
+            justifyContent: badgeCs.justifyContent,
+            padding: badgeCs.padding,
+          } : null,
         };
       `);
       assert.equal(dragGuard.dragCancelled, true, "Minimized bubble must cancel dragstart");
@@ -996,6 +1005,12 @@ async function run() {
       assert.ok(dragGuard.childPointerEvents.length > 0 && dragGuard.childPointerEvents.every((pe) => pe === "none"), `Expected all .kin-bubble children to have pointer-events:none, got ${JSON.stringify(dragGuard.childPointerEvents)}`);
       assert.equal(dragGuard.imgDraggable, false, "Avatar <img> inside minimized bubble must have draggable=false");
       assert.equal(dragGuard.imgWebkitUserDrag, "none", "Avatar <img> inside minimized bubble must set -webkit-user-drag:none");
+      assert.ok(dragGuard.badge, "Minimized bubble must include .kin-bubble-badge");
+      assert.equal(dragGuard.badge.hasNvEmoji, false, ".kin-bubble-badge must not carry redundant nv-emoji class");
+      assert.equal(dragGuard.badge.display, "flex", ".kin-bubble-badge must compute display: flex");
+      assert.equal(dragGuard.badge.alignItems, "center", ".kin-bubble-badge must compute align-items: center");
+      assert.equal(dragGuard.badge.justifyContent, "center", ".kin-bubble-badge must compute justify-content: center");
+      assert.equal(dragGuard.badge.padding, "0px", ".kin-bubble-badge must compute padding: 0px");
 
       // Real desktop mouse drag across viewport moves & edge-snaps bubble without expanding detached box
       const startX = Math.round(bubbleRect.x + bubbleRect.w / 2);
@@ -1033,6 +1048,8 @@ async function run() {
 
       await evalScreen(`document.getElementById("btn-night-vision").click();`);
       await sleep(120);
+      const nvBadgeFilter = await evalScreen(`const badge = document.querySelector(".kin-bubble:not(.hidden) .kin-bubble-badge"); return badge ? getComputedStyle(badge).filter : "";`);
+      assert.ok(nvBadgeFilter.includes("nv-red-filter"), `Expected Night Vision nv-red-filter on .kin-bubble-badge, got "${nvBadgeFilter}"`);
       await snapShot("04_night_vision_bubble");
       await evalScreen(`document.getElementById("btn-night-vision").click();`);
 

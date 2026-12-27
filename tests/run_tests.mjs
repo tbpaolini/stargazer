@@ -4790,6 +4790,11 @@ await test("66. Minimized Kin Bubble Desktop Mouse Drag Disables Native Image Dr
   assert.match(stylesSrc, /\.kin-bubble\{[^}]*-webkit-user-drag:none[^}]*\}/, ".kin-bubble must set -webkit-user-drag:none");
   assert.ok(stylesSrc.includes(".kin-bubble img{-webkit-user-drag:none}"), ".kin-bubble img must set -webkit-user-drag:none");
   assert.ok(stylesSrc.includes(".kin-bubble>*{pointer-events:none}"), ".kin-bubble>* must set pointer-events:none");
+
+  assert.ok(kinCompanionSrc.includes('mk("span", "kin-bubble-badge", subjectBadgeIcon(subjectKind))'), ".kin-bubble-badge must omit redundant nv-emoji class");
+  assert.ok(!kinCompanionSrc.includes("kin-bubble-badge nv-emoji"), ".kin-bubble-badge must not carry nv-emoji (overrides display:flex)");
+  assert.match(stylesSrc, /\.kin-bubble-badge\{[^}]*padding:0[^}]*display:flex;align-items:center;justify-content:center[^}]*line-height:1[^}]*\}/, ".kin-bubble-badge must enforce flex centering, padding:0, and line-height:1");
+  assert.ok(stylesSrc.includes(".night-vision .kin-bubble-badge,"), ".night-vision .kin-bubble-badge must remain in the Night Vision filter rule");
 });
 
 await test("67. Unified Location Resolution, City Comma/Abbreviation Search & In-App Visibility Sync", async () => {
