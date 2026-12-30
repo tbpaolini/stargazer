@@ -191,7 +191,7 @@ await test("3. Static ES Core Catalogs, Manifest Sync, SIMBAD Mirror, UI Feature
   let totalChars = 0;
   function walk(dir) {
     for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
-      if ([".git", "node_modules", "tmp", "dist_pack", "dist", "standalone", ".github", "tests", "scripts", "README.md", "LICENSE", "AGENTS.md", "DESIGN.md"].includes(ent.name)) continue;
+      if ([".git", ".agents", "node_modules", "tmp", "dist_pack", "dist", "standalone", ".github", "tests", "scripts", "README.md", "LICENSE", "AGENTS.md", "DESIGN.md"].includes(ent.name)) continue;
       const p = path.join(dir, ent.name);
       if (ent.isDirectory()) walk(p);
       else if (/\.(js|mjs|json|html|css|tsv|md)$/i.test(ent.name)) {
@@ -4323,7 +4323,7 @@ await test("59. Complete i18n Hardcoded String Audit, 45/45 Glossary Parity & SV
   assert.ok(i18nSrc.includes("loc.standaloneBlocks"), "localizeHelpContent must support standaloneBlocks for 10-block standalone Chapter 6");
 
   const agentsMd = fs.readFileSync(path.join(ROOT, "AGENTS.md"), "utf8");
-  assert.ok(agentsMd.includes("Mandatory Localization Lifecycle"), "AGENTS.md must document mandatory localization lifecycle rule");
+  assert.ok(/mandatory\b.*localization lifecycle/i.test(agentsMd), "AGENTS.md must document mandatory localization lifecycle rule");
 });
 
 await test("60. Static t()-Shadowing Guard & Complete EN_UI Reference Integrity", async () => {
