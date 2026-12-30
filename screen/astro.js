@@ -9,6 +9,12 @@ return ((h % 24) + 24) % 24;
 export function julianDate(date = new Date()) {
 return date.getTime() / 86400000 + 2440587.5;
 }
+export function utcMsFromParts(year, monthIndex, day, hours = 0, minutes = 0, seconds = 0) {
+const d = new Date(0);
+d.setUTCFullYear(year, monthIndex, day);
+d.setUTCHours(hours, minutes, seconds, 0);
+return d.getTime();
+}
 export function gmst(jd) {
 const T = (jd - 2451545.0) / 36525.0;
 const deg =
@@ -691,7 +697,7 @@ const eq = opts?.ofDate ? { ra: raHours, dec: decDeg } : precessRaDec(raHours, d
 const latRad = latDeg * DEG, decRad = eq.dec * DEG, h0Rad = altThresholdDeg * DEG;
 const approxTzHours = Math.round(lonDeg / 15);
 const localRef = new Date(date.getTime() + approxTzHours * 3600000);
-const dayStartUtcMs = Date.UTC(localRef.getUTCFullYear(), localRef.getUTCMonth(), localRef.getUTCDate(), 0, 0, 0) - approxTzHours * 3600000;
+const dayStartUtcMs = utcMsFromParts(localRef.getUTCFullYear(), localRef.getUTCMonth(), localRef.getUTCDate()) - approxTzHours * 3600000;
 const gmst0 = lastHours(julianDate(new Date(dayStartUtcMs)), 0) * 15.0;
 const m0 = normDeg(eq.ra * 15.0 - lonDeg - gmst0) / 360.98564736629;
 const transit = new Date(dayStartUtcMs + m0 * 86400000);
@@ -716,7 +722,7 @@ circumpolar: false, neverRises: false
 export function bodyRiseTransitSet(posFn, latDeg, lonDeg, date, h0 = -0.5667, opts = {}) {
 const approxTzHours = Math.round(lonDeg / 15);
 const localRef = new Date(date.getTime() + approxTzHours * 3600000);
-const dayStartMs = Date.UTC(localRef.getUTCFullYear(), localRef.getUTCMonth(), localRef.getUTCDate(), 0, 0, 0) - approxTzHours * 3600000;
+const dayStartMs = utcMsFromParts(localRef.getUTCFullYear(), localRef.getUTCMonth(), localRef.getUTCDate()) - approxTzHours * 3600000;
 const dayEndMs = dayStartMs + 86400000;
 const midDate = new Date(dayStartMs + 12 * 3600000);
 const p0 = posFn(midDate);
@@ -1013,7 +1019,7 @@ const startYear = startDate.getUTCFullYear();
 const endYear = new Date(endMs).getUTCFullYear() + 1;
 for (let yr = startYear; yr <= endYear; yr++) {
 for (const sh of METEOR_SHOWERS) {
-const approxMs = Date.UTC(yr, sh.month - 1, sh.day, 12, 0, 0);
+const approxMs = utcMsFromParts(yr, sh.month - 1, sh.day, 12, 0, 0);
 let peakMs = approxMs;
 if (Number.isFinite(sh.solLon)) {
 const curLon = sunPosition(new Date(approxMs)).eclLon;
