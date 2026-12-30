@@ -66,7 +66,7 @@ const { filesGet, filesGetJson, filesGetSafe, filesGetJsonSafe, enqueueWrite, fi
 const { getWeather, getWeatherForDate, fetchHistoricalWeather, selectWeatherFromPayload } = await import("../backend/weather.js");
 const { ensureFreshEvents, parseMpcCometElements, fetchDynamicEvents, EVENTS_CACHE_PATH, EVENTS_SCHEMA_VERSION } = await import("../backend/events_updater.js");
 const { resolveActionDateTime, parseTimezoneOffsetMinutes, handleSkyReport, handleSkyEvents, handleFindVisibilityWindows, handleLookupObject, handleManageReminders, handleObservingLog, handleAppChatHistory } = await import("../backend/actions.js");
-const { layoutSkyLabels } = await import("../screen/renderer.js");
+const { layoutSkyLabels, SkyRenderer, buildEqToEnuMatrix } = await import("../screen/renderer.js");
 const { buildStructuredAskPrompt, parseKinJsonReply, executeBackendSearch, runKinChatTurn, sanitizeKinAction } = await import("../backend/kin_companion.js");
 const { isInSkyRegion, computeNextReminderWindow, getEarliestNextWakeIso, processDueReminders, loadReminders, saveReminders, resolveReminderLocation, formatNoWindowStatus, pruneExpiredReminders, isReminderExpired, MAX_REMINDERS, EXPIRED_RETENTION_MS } = await import("../backend/reminders.js");
 const { checkReminderFeasibility, normalizeReminderTargets } = await import("../screen/reminder_feasibility.js");
@@ -4969,6 +4969,118 @@ await test("67. Unified Location Resolution, City Comma/Abbreviation Search & In
   // Verify standalone-sensitive anchor count in screen/app.js stays untouched
   const appSrc = fs.readFileSync(path.join(ROOT, "screen/app.js"), "utf8");
   assert.equal((appSrc.match(/\[c\.n, c\.s, c\.c\]/g) || []).length, 3, "screen/app.js must preserve 3 [c.n, c.s, c.c] standalone transform anchors");
+});
+
+await test("68. Precessed Equatorial-of-Date Grid, Ecliptic-of-Date Overlay & Year 0000–0099 Date Parsing", async () => {
+  const DEG = Math.PI / 180;
+  const RAD = 180 / Math.PI;
+  const eqToVec3 = (raH, decD) => {
+    const ra = raH * 15 * DEG, dec = decD * DEG, cd = Math.cos(dec);
+    return [cd * Math.cos(ra), cd * Math.sin(ra), Math.sin(dec)];
+  };
+  const mulMat3Vec = (m, [x, y, z]) => [
+    m[0] * x + m[3] * y + m[6] * z,
+    m[1] * x + m[4] * y + m[7] * z,
+    m[2] * x + m[5] * y + m[8] * z
+  ];
+  const angDeg = (a, b) => {
+    const cx = a[1] * b[2] - a[2] * b[1], cy = a[2] * b[0] - a[0] * b[2], cz = a[0] * b[1] - a[1] * b[0];
+    return Math.atan2(Math.hypot(cx, cy, cz), a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) * RAD;
+  };
+
+  // 1. AD 4000 Equatorial-of-Date pole matches true rotational pole (~2.1° from Errai, ~10.5° from Polaris)
+  const d4000 = new Date("4000-12-30T16:19:00Z");
+  const lat = 35.2, lon = -111.65;
+  const lst = astro.lastHours(astro.julianDate(d4000), lon);
+  const eqToEnu = buildEqToEnuMatrix(lst, lat, new Float32Array(9), d4000);
+  const eqOfDateToEnu = buildEqToEnuMatrix(lst, lat, new Float32Array(9), null);
+  const ncpOfDateEnu = mulMat3Vec(eqOfDateToEnu, [0, 0, 1]);
+  const expectedPoleEnu = [0, Math.cos(lat * DEG), Math.sin(lat * DEG)];
+  assert.ok(angDeg(ncpOfDateEnu, expectedPoleEnu) < 1e-5, "eqOfDateToEnu NCP must equal true local rotational pole");
+
+  const erraiEnu = mulMat3Vec(eqToEnu, eqToVec3(23.656, 77.63));
+  const polarisEnu = mulMat3Vec(eqToEnu, eqToVec3(2.53, 89.26));
+  const dErrai = angDeg(ncpOfDateEnu, erraiEnu);
+  const dPolaris = angDeg(ncpOfDateEnu, polarisEnu);
+  assert.ok(dErrai > 1.8 && dErrai < 2.4, `AD 4000 NCP should be ~2.1° from Errai, got ${dErrai.toFixed(3)}°`);
+  assert.ok(dPolaris > 10.0 && dPolaris < 11.0, `AD 4000 NCP should be ~10.5° from Polaris, got ${dPolaris.toFixed(3)}°`);
+  const ncpJ2000Enu = mulMat3Vec(eqToEnu, [0, 0, 1]);
+  assert.ok(angDeg(ncpJ2000Enu, polarisEnu) < 1.0, "J2000 NCP remains glued near Polaris");
+
+  // 2. Headless SkyRenderer.renderFrame() matrix wiring & AD 4000 Ecliptic-of-Date passes through Sun
+  const noop = () => {};
+  const mockCtx2d = {
+    save: noop, restore: noop, scale: noop, clearRect: noop, beginPath: noop, closePath: noop,
+    moveTo: noop, lineTo: noop, arc: noop, stroke: noop, fill: noop, fillRect: noop,
+    setLineDash: noop, createLinearGradient: () => ({ addColorStop: noop }),
+    createRadialGradient: () => ({ addColorStop: noop }), measureText: (s) => ({ width: String(s).length * 6 }), fillText: noop
+  };
+  const mockCanvas = { width: 800, height: 600, clientWidth: 800, clientHeight: 600, getContext: (k) => (k === "2d" ? mockCtx2d : null), addEventListener: noop };
+  const sun = astro.sunPosition(d4000);
+  const moon = astro.moonPosition(d4000);
+  const sunHoriz = astro.equatorialToHorizontal(sun.ra, sun.dec, lat, lon, d4000, true, { ofDate: true });
+  const moonHoriz = astro.equatorialToHorizontal(moon.ra, moon.dec, lat, lon, d4000, true, { ofDate: true });
+  const state = {
+    location: { name: "Flagstaff, US", lat, lon },
+    camera: { az: 0, alt: 35.2, fov: 70 },
+    bortle: 3,
+    equipmentMode: "naked_eye",
+    toggles: {
+      horizon: false, altAzGrid: false, eqGrid: true, ecliptic: true, constellations: false,
+      constellationLabels: false, dsos: false, starLabels: false, planets: false, sun: false,
+      moon: false, events: false, pinnedMarkers: false, lightPollution: false, daylight: false,
+      weather: false, milkyWay: false, nightVision: false
+    },
+    pinnedObjects: [],
+    selectedObject: null
+  };
+  const prevWindow = globalThis.window;
+  globalThis.window = { devicePixelRatio: 1, innerWidth: 800, innerHeight: 600 };
+  try {
+    const renderer = new SkyRenderer(mockCanvas, mockCanvas, state);
+    let eqGridMat = null;
+    const gcCalls = [];
+    renderer._drawEqGrid = (_ctx, mat) => { eqGridMat = mat; };
+    renderer._drawGreatCircle = (_ctx, mat, _cam, _scale, fn) => { gcCalls.push({ mat, fn }); };
+    renderer.renderFrame(1000, { date: d4000, sun, moon, sunHoriz, moonHoriz, constellations: [], dsos: [], planets: [], mapEvents: [] });
+
+    assert.equal(eqGridMat, renderer._eqOfDateToEnu, "_drawEqGrid must receive eqOfDateToEnu");
+    assert.notEqual(eqGridMat, renderer._eqToEnu, "_drawEqGrid must not use J2000 eqToEnu");
+    assert.equal(gcCalls.length, 2, "Expected Ecliptic and Galactic great circle draws");
+    assert.equal(gcCalls[0].mat, renderer._eqOfDateToEnu, "Ecliptic great circle must use eqOfDateToEnu");
+    assert.equal(gcCalls[1].mat, renderer._eqToEnu, "Galactic great circle must remain on J2000 eqToEnu");
+
+    const eclPt = gcCalls[0].fn(sun.eclLon / 360);
+    const eclEnu = mulMat3Vec(gcCalls[0].mat, eqToVec3(eclPt.ra, eclPt.dec));
+    const sunEnu = mulMat3Vec(renderer._eqToEnu, eqToVec3(sun.raJ2000, sun.decJ2000));
+    const sunDistDeg = angDeg(eclEnu, sunEnu);
+    assert.ok(sunDistDeg < 0.05, `AD 4000 Ecliptic-of-Date should pass through Sun (<0.05°), got ${sunDistDeg.toFixed(4)}°`);
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+  }
+
+  // 3. Years 0000–0099 date parsing, round-trip & astro.js Date.UTC callers
+  const d01 = parseDatetimeInputInTz("0001-01-01T00:00", 0);
+  assert.ok(d01 instanceof Date);
+  assert.equal(d01.getUTCFullYear(), 1, "0001-01-01T00:00 must not shift to 1901");
+  assert.equal(d01.getUTCMonth(), 0);
+  assert.equal(d01.getUTCDate(), 1);
+  assert.equal(d01.getUTCHours(), 0);
+  assert.equal(d01.getUTCMinutes(), 0);
+  assert.equal(parseDatetimeInputInTz("0000-01-01T00:00", 0).getUTCFullYear(), 0);
+  assert.equal(parseDatetimeInputInTz("0099-12-31T23:59", 0).getUTCFullYear(), 99);
+  for (const s of ["0001-01-01T00:00", "0050-06-15T12:30"]) {
+    for (const off of [0, -180, 330]) {
+      assert.equal(toDatetimeInputInTz(parseDatetimeInputInTz(s, off), off), s, `Round-trip failed for ${s} at offset ${off}`);
+    }
+  }
+
+  const d0001 = new Date("0001-06-21T12:00:00Z");
+  assert.equal(astro.riseTransitSet(6.7525, -16.716, lat, lon, d0001).transit.getUTCFullYear(), 1);
+  assert.equal(astro.sunTimes(d0001, lat, lon).sunrise.getUTCFullYear(), 1);
+  const ev0001 = astro.upcomingEvents(d0001, 60, lat, lon);
+  assert.ok(ev0001.showers.length > 0 && ev0001.showers.every((sh) => sh.date.getUTCFullYear() === 1), "upcomingEvents meteor showers must stay in year 1");
 });
 
 if (!process.exitCode) {

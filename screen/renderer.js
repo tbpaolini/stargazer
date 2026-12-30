@@ -69,8 +69,8 @@ function eqToVec3(raHours, decDeg) {
  const cd = Math.cos(dec);
  return [cd * Math.cos(ra), cd * Math.sin(ra), Math.sin(dec)];
 }
-/** Build column-major 3x3 matrix rotating Equatorial J2000 vectors to local ENU (East, North, Up) using apparent sidereal time and IAU 1976 Lieske precession (`R_enu * P_J2000_to_Date`) @param {num} lstHours Local Apparent Sidereal Time hr @param {num} latDeg Lat deg @param {Float32Array} [out] preallocated 9-float output matrix @param {Date|null} [date] Date for J2000→Of-Date precession matrix @returns {Float32Array} Column-major 3x3 matrix */
-function buildEqToEnuMatrix(lstHours, latDeg, out = new Float32Array(9), date = null) {
+/** Build column-major 3x3 matrix rotating Equatorial vectors to local ENU (East, North, Up) using apparent sidereal time; when `date` is provided, applies IAU 1976 Lieske precession (`R_enu * P_J2000_to_Date`) for J2000 inputs, and when `date` is null returns Equatorial-of-Date-to-ENU (`R_enu`) @param {num} lstHours Local Apparent Sidereal Time hr @param {num} latDeg Lat deg @param {Float32Array} [out] preallocated 9-float output matrix @param {Date|null} [date] Date for J2000→Of-Date precession matrix, or null for Equatorial-of-Date @returns {Float32Array} Column-major 3x3 matrix */
+export function buildEqToEnuMatrix(lstHours, latDeg, out = new Float32Array(9), date = null) {
  const L = lstHours * 15 * DEG, phi = latDeg * DEG;
  const cL = Math.cos(L), sL = Math.sin(L), cP = Math.cos(phi), sP = Math.sin(phi);
  const r00 = -sL, r01 = cL, r02 = 0;
@@ -568,8 +568,10 @@ export class SkyRenderer {
 	if (t >= 1) this._slewAnim = null;
  }
  const jd = julianDate(snapshot.date);
- if (!this._eqToEnu) { this._eqToEnu = new Float32Array(9); this._enuToGal = new Float32Array(9); this._enuToCam = new Float32Array(9); }
- const eqToEnu = buildEqToEnuMatrix(lastHours(jd, st.location.lon), st.location.lat, this._eqToEnu, snapshot.date);
+ if (!this._eqToEnu) { this._eqToEnu = new Float32Array(9); this._eqOfDateToEnu = new Float32Array(9); this._enuToGal = new Float32Array(9); this._enuToCam = new Float32Array(9); }
+ const lst = lastHours(jd, st.location.lon);
+ const eqToEnu = buildEqToEnuMatrix(lst, st.location.lat, this._eqToEnu, snapshot.date);
+ const eqOfDateToEnu = buildEqToEnuMatrix(lst, st.location.lat, this._eqOfDateToEnu, null);
  const camBasis = buildEnuToCamMatrix(st.camera.az, st.camera.alt, this._enuToCam, this._camBasis), scale = this._stereographicScale();
  const sunHoriz = snapshot.sunHoriz, moonHoriz = snapshot.moonHoriz, cloudPct = st.weather?.cloudCoverPct ?? 0;
  const lim = effectiveLimitingMag({
@@ -645,10 +647,11 @@ export class SkyRenderer {
 	this._drawAltAzGrid(ctx, camBasis, scale, redTint);
  }
  if (st.toggles.eqGrid) {
-	this._drawEqGrid(ctx, eqToEnu, camBasis, scale, redTint);
+	this._drawEqGrid(ctx, eqOfDateToEnu, camBasis, scale, redTint);
  }
  if (st.toggles.ecliptic) {
-	this._drawGreatCircle(ctx, eqToEnu, camBasis, scale, (t) => eclipticToEquatorial(t * 360, 0, 0), redTint(235, 195, 90, 0.35), [5, 5]);
+	const T = (julianDateTT(snapshot.date) - 2451545.0) / 36525.0;
+	this._drawGreatCircle(ctx, eqOfDateToEnu, camBasis, scale, (t) => eclipticToEquatorial(t * 360, 0, T), redTint(235, 195, 90, 0.35), [5, 5]);
 	this._drawGreatCircle(ctx, eqToEnu, camBasis, scale, (t) => galacticToEquatorial(t * 360, 0), redTint(140, 195, 255, 0.28), [2, 5]);
  }
  // Constellation Lines & Labels (smooth daylight & cloud fade)

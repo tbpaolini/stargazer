@@ -841,6 +841,24 @@ await test("11. Web-Only Social/SEO Metadata, Crawlability, SW Exclusion & Targe
   }
 });
 
+await test("12. Standalone Builds Include Precessed Grid, Ecliptic-of-Date & Year 0000–0099 Fixes", async () => {
+  const { parseDatetimeInputInTz, toDatetimeInputInTz } = await import("../dist/web/events_engine.js");
+  const d01 = parseDatetimeInputInTz("0001-01-01T00:00", 0);
+  assert.ok(d01 instanceof Date && d01.getUTCFullYear() === 1, "dist/web/events_engine.js must parse 0001 without shifting to 1901");
+  assert.equal(toDatetimeInputInTz(d01, 0), "0001-01-01T00:00", "dist/web/events_engine.js must round-trip 0001-01-01T00:00");
+  assert.equal(toDatetimeInputInTz(parseDatetimeInputInTz("0050-06-15T12:30", -180), -180), "0050-06-15T12:30");
+
+  const webRendererSrc = fs.readFileSync(path.join(ROOT, "dist", "web", "renderer.js"), "utf8");
+  const offHtmlSrc = fs.readFileSync(path.join(ROOT, "dist", "offline", "stargazer.html"), "utf8");
+  for (const [label, src] of [["dist/web/renderer.js", webRendererSrc], ["dist/offline/stargazer.html", offHtmlSrc]]) {
+    assert.ok(src.includes("_eqOfDateToEnu"), `${label} must allocate _eqOfDateToEnu`);
+    assert.ok(src.includes("this._drawEqGrid(ctx, eqOfDateToEnu"), `${label} must draw Equatorial Grid with eqOfDateToEnu`);
+    assert.ok(src.includes("this._drawGreatCircle(ctx, eqOfDateToEnu, camBasis, scale, (t) => eclipticToEquatorial(t * 360, 0, T)"), `${label} must draw Ecliptic-of-Date with eqOfDateToEnu and T`);
+    assert.ok(src.includes("this._drawGreatCircle(ctx, eqToEnu, camBasis, scale, (t) => galacticToEquatorial(t * 360, 0)"), `${label} must keep Galactic great circle on J2000 eqToEnu`);
+  }
+  assert.ok(offHtmlSrc.includes("utcMsFromParts"), "dist/offline/stargazer.html must include utcMsFromParts");
+});
+
 if (!process.exitCode) {
   console.log(`\nALL ${passed} STANDALONE TESTS PASSED!`);
 }

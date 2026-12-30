@@ -13,6 +13,7 @@ import {
  findLocalLunarEclipse,
  gmst,
  julianDate,
+ utcMsFromParts,
  PERIODIC_COMETS
 } from "./astro.js";
 import { normalizeSearchText, damerauLevenshtein } from "./search_utils.js";
@@ -152,7 +153,7 @@ export function parseDatetimeInputInTz(valStr, offsetMin = 0) {
  if (!m) return null;
  const [, yr, mo, dy, hr, mi, sc = "0"] = m;
  const utcMs =
- Date.UTC(Number(yr), Number(mo) - 1, Number(dy), Number(hr), Number(mi), Number(sc)) -
+ utcMsFromParts(Number(yr), Number(mo) - 1, Number(dy), Number(hr), Number(mi), Number(sc)) -
  (Number(offsetMin) || 0) * 60000;
  const d = new Date(utcMs);
  return Number.isNaN(d.getTime()) ? null : d;

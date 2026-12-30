@@ -13,6 +13,13 @@ export function normHours(h) {
 export function julianDate(date = new Date()) {
  return date.getTime() / 86400000 + 2440587.5;
 }
+/** Compute UTC epoch ms without JavaScript's Date.UTC 0..99 -> 1900..1999 year shift @param {num} year Full astronomical year @param {num} monthIndex Zero-based month [0..11] @param {num} day Day of month @param {num} [hours=0] UTC hours @param {num} [minutes=0] UTC minutes @param {num} [seconds=0] UTC seconds @returns {num} UTC timestamp in ms */
+export function utcMsFromParts(year, monthIndex, day, hours = 0, minutes = 0, seconds = 0) {
+ const d = new Date(0);
+ d.setUTCFullYear(year, monthIndex, day);
+ d.setUTCHours(hours, minutes, seconds, 0);
+ return d.getTime();
+}
 /** Compute Greenwich Mean Sidereal Time (GMST) hr using the IAU 1982 polynomial @param {num} jd Julian Date @returns {num} GMST hr [0, 24) */
 export function gmst(jd) {
  const T = (jd - 2451545.0) / 36525.0;
@@ -741,7 +748,7 @@ export function riseTransitSet(raHours, decDeg, latDeg, lonDeg, date = new Date(
  const latRad = latDeg * DEG, decRad = eq.dec * DEG, h0Rad = altThresholdDeg * DEG;
  const approxTzHours = Math.round(lonDeg / 15);
  const localRef = new Date(date.getTime() + approxTzHours * 3600000);
- const dayStartUtcMs = Date.UTC(localRef.getUTCFullYear(), localRef.getUTCMonth(), localRef.getUTCDate(), 0, 0, 0) - approxTzHours * 3600000;
+ const dayStartUtcMs = utcMsFromParts(localRef.getUTCFullYear(), localRef.getUTCMonth(), localRef.getUTCDate()) - approxTzHours * 3600000;
  const gmst0 = lastHours(julianDate(new Date(dayStartUtcMs)), 0) * 15.0;
  const m0 = normDeg(eq.ra * 15.0 - lonDeg - gmst0) / 360.98564736629;
  const transit = new Date(dayStartUtcMs + m0 * 86400000);
@@ -767,7 +774,7 @@ export function riseTransitSet(raHours, decDeg, latDeg, lonDeg, date = new Date(
 export function bodyRiseTransitSet(posFn, latDeg, lonDeg, date, h0 = -0.5667, opts = {}) {
  const approxTzHours = Math.round(lonDeg / 15);
  const localRef = new Date(date.getTime() + approxTzHours * 3600000);
- const dayStartMs = Date.UTC(localRef.getUTCFullYear(), localRef.getUTCMonth(), localRef.getUTCDate(), 0, 0, 0) - approxTzHours * 3600000;
+ const dayStartMs = utcMsFromParts(localRef.getUTCFullYear(), localRef.getUTCMonth(), localRef.getUTCDate()) - approxTzHours * 3600000;
  const dayEndMs = dayStartMs + 86400000;
  const midDate = new Date(dayStartMs + 12 * 3600000);
  const p0 = posFn(midDate);
@@ -1080,7 +1087,7 @@ export function upcomingEvents(startDate = new Date(), days = 30, latDeg = 0, lo
  const endYear = new Date(endMs).getUTCFullYear() + 1;
  for (let yr = startYear; yr <= endYear; yr++) {
 	for (const sh of METEOR_SHOWERS) {
-	 const approxMs = Date.UTC(yr, sh.month - 1, sh.day, 12, 0, 0);
+	 const approxMs = utcMsFromParts(yr, sh.month - 1, sh.day, 12, 0, 0);
 	 let peakMs = approxMs;
 	 if (Number.isFinite(sh.solLon)) {
 		const curLon = sunPosition(new Date(approxMs)).eclLon;
